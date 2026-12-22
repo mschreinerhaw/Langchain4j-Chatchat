@@ -55,6 +55,8 @@ class ExcelAnalysisTest(unittest.TestCase):
             result = self.profile(source, "--all-sheets")
             self.assertEqual(result["keyCoverage"], [{
                 "column": "key", "matchedLeftToRight": "many-to-one",
+                "join": {"cardinality": "N:1", "expectedJoinRows": 2, "coverage": [0.666667, 0.5],
+                         "expansion": [0.666667, 1], "risk": "FANOUT", "semanticConfirmed": False},
                 "left": {"sheet": "left", "distinct": 2, "nonBlankRows": 3, "maxPerKey": 2, "matchedRowsPerKey": [2, 2], "unmatchedRows": 1},
                 "right": {"sheet": "right", "distinct": 2, "nonBlankRows": 2, "maxPerKey": 1, "matchedRowsPerKey": [1, 1], "unmatchedRows": 1}}])
             self.assertNotIn("keyCoverage", self.profile(source, "--all-sheets", "--max-rows", "2"))

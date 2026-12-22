@@ -135,6 +135,20 @@ class KeyCoverage:
         return result
 
 
+def join_evidence(a, b, matched):
+    """Exact inner equality join of indexed, nonblank cells. No materialized join."""
+    rows = sum(a[k] * b[k] for k in matched)
+    counts = [sum(c.values()) for c in (a, b)]
+    hits = [sum(c[k] for k in matched) for c in (a, b)]
+    multiples = [any(c[k] > 1 for k in matched) for c in (a, b)]
+    cardinality = ":".join("N" if flag else "1" for flag in multiples) if matched else "NONE"
+    return dict(cardinality=cardinality, expectedJoinRows=rows,
+                coverage=[round(hit / n, 6) for hit, n in zip(hits, counts)],
+                expansion=[round(rows / n, 6) for n in counts],
+                risk="HIGH" if all(multiples) else "FANOUT" if any(multiples) else "NO_MATCH" if not matched else "ONE_TO_ONE",
+                semanticConfirmed=False)
+
+
 def key_coverage(profiles, indexes):
     checks = []
     for i, left in enumerate(indexes):
@@ -161,7 +175,7 @@ def key_coverage(profiles, indexes):
                 else:
                     relation = "no-match"
                 checks.append(dict(column=name, matchedLeftToRight=relation,
-                                   left=side(i, a, b), right=side(j, b, a)))
+                                   left=side(i, a, b), right=side(j, b, a), join=join_evidence(a, b, matched)))
     return checks
 
 
@@ -221,14 +235,13 @@ def candidate_links(profiles, indexes):
                     if len(common) < 3 or len(common) * 5 < size * 4:
                         continue
                     remaining -= len(a) + len(b)
-                    if max(a.values()) > 1 and max(b.values()) > 1:
-                        continue
                     def side(idx, name, counts):
                         observed = [counts[v] for v in common]
                         return dict(sheet=profiles[idx]["sheet"], column=name, distinct=len(counts),
                                     unmatchedRows=sum(counts.values()) - sum(observed),
                                     matchedRowsPerKey=[min(observed), max(observed)])
-                    link = dict(left=side(i, key, a), right=side(j, other, b), matchedDistinct=len(common))
+                    link = dict(left=side(i, key, a), right=side(j, other, b), matchedDistinct=len(common),
+                                join=join_evidence(a, b, common))
                     ranked.append((len(common) / size, len(common), link))
     ranked.sort(key=lambda item: item[:2], reverse=True)
     return [item[2] for item in ranked[:4]]

@@ -156,7 +156,7 @@ def workbook_index(path, workspace, *, inspect_keys=True):
         return workbook(path, workspace=workspace, inspect_keys=inspect_keys)
     _, bound, _, _ = _resolve(path, workspace, False, documents=True)
     scope = (Path(workspace) / "input/manifest.json").read_bytes()
-    key = sha256(b"sheet-index-v1:" + sha256(scope).digest() + bound.path.encode()).digest()
+    key = sha256(b"sheet-index-v2:" + sha256(scope).digest() + bound.path.encode()).digest()
     cached = receipt_bytes(key)
     if cached:
         return dict(json.loads(cached), indexReused=True)
@@ -192,14 +192,14 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
                 left, right = link["left"], link["right"]
                 links.append(dict(left=labels[left["sheet"]], right=labels[right["sheet"]],
                                   column=left["column"], rightColumn=right["column"],
-                                  matchedDistinct=link["matchedDistinct"],
+                                  matchedDistinct=link["matchedDistinct"], join=link["join"],
                                   distinct=[left["distinct"], right["distinct"]],
                                   unmatchedRows=[left["unmatchedRows"], right["unmatchedRows"]],
                                   matchedRowsPerKey=[left["matchedRowsPerKey"], right["matchedRowsPerKey"]]))
             for check in info.get("keyCoverage", []):
                 left, right = check["left"], check["right"]
                 checks[labels[left["sheet"]], labels[right["sheet"]], check["column"]] = dict(
-                    matchedLeftToRight=check["matchedLeftToRight"],
+                    matchedLeftToRight=check["matchedLeftToRight"], join=check["join"],
                     unmatchedRows=[left["unmatchedRows"], right["unmatchedRows"]],
                     matchedRowsPerKey=[left.get("matchedRowsPerKey"), right.get("matchedRowsPerKey")])
         headers = {h["sheet"]: h["cells"] for h in info["headerSamples"]}
@@ -237,12 +237,15 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
             if not name:
                 continue
             previous = by_column.setdefault(name, [])
-            if previous and len(candidates) < 8:
-                evidence = checks.get((previous[0], item["tableName"], name), {})
-                candidates.append(dict(column=name, left=previous[0], right=item["tableName"], **evidence))
+            for other in previous:
+                evidence = checks.get((other, item["tableName"], name), {})
+                if evidence or other == previous[0]:
+                    candidates.append(dict(column=name, left=other, right=item["tableName"], **evidence))
             previous.append(item["tableName"])
+    candidates.sort(key=lambda c: (c.get("join", {}).get("risk") != "HIGH", "join" not in c))
+    del candidates[8:]
     result = dict(tables=items, fileCount=len(refs), offset=offset,
-                  sharedColumns=candidates, scope="Shared names are candidates. Optional multiplicity covers matched nonblank keys only. Sheet headers default to row 1.")
+                  sharedColumns=candidates, scope="Candidates only. join: inner equality on nonblank keys; coverage=matched rows/input, expansion=joined rows/input [left,right]. HIGH: check grain or composite keys. Header row 1.")
     visible = {item.get("tableName") for item in items}
     related = [link for link in links if link["left"] in visible and link["right"] in visible][:4]
     if related:

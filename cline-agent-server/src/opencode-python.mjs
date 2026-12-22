@@ -220,6 +220,7 @@ async function inspectFiles(input={},excelOptions={}) {
   const args=selected?['--compare-selected']:preview?['--'+operation,input.name]:['--files'];
   if(operation==='workbook')args.push(JSON.stringify({sheet:input.sheet,headerRow:input.headerRow??1,...excelOptions}));
   if(!selected && operation==='compare')args.push(input.compareWith);
+  if(args[0]==='--files' && warming)await warming.catch(()=>{});
   const response=await execute({module:'analysis_sdk',args});
   const result=JSON.parse(response.content[0].text);
   if(result.exitCode!==0) {
@@ -255,7 +256,7 @@ async function inspectFiles(input={},excelOptions={}) {
     const summary=data.summary;
     const hints=(summary.keyCoverage||summary.candidateLinks) ? {
       ...queryHint(summary.headerSamples??summary.profiles??[]),
-      coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. Preserving row counts does not imply one-to-one. Check semantic fit and reuse applicable checks.',
+      coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. join: inner equality, coverage and expansion use each nonblank input as denominator. HIGH: consider grain or composite keys. Preserving row counts does not imply one-to-one. Check semantic fit and reuse applicable checks.',
       ...(tableRefs?{sqlHint:'Use tableName directly in runtime_python_analysis_query SQL, or bind tableRefs explicitly. Combine related totals in one SELECT when useful.'}:{})
     } : queryHint(summary.headerSamples??summary.profiles??[summary]);
     return resultContent({cached:!!result.cached,receiptId,...summary,...hints,...(operation==='workbook'?await reusableResults():{})});
@@ -623,6 +624,41 @@ async function execute(input, render=false, sdk=null) {
 }
 
 if (process.getuid?.() !== 10001) throw Error('Python tool requires the isolated Worker identity');
+// Generated aliases and counts only. Never put uploaded labels or cell values into tool instructions.
+let warming;
+async function startupTools(){
+  if(!tableRefs || !/\b(?:XLSX?|CSV|TSV|PARQUET|JSONL?|NDJSON) x/.test(formats)
+      || !await helpers.smallTableInventory())return sdkTools;
+  const key=await helpers.inventoryKey();
+  if(!key)return sdkTools;
+  warming=execute({module:'analysis_sdk',args:['--files']});
+  try{
+    const receipt=JSON.parse((await warming).content[0].text);
+    if(receipt.exitCode!==0 || key!==await helpers.inventoryKey())return sdkTools;
+    const {files,tableIndex}=JSON.parse(receipt.stdout);
+    const rows=[...files,...(tableIndex?.headerSamples??[])];
+    const tables=rows.filter(r=>/^t[0-9]+(?:_s[0-9]+)?$/.test(r.tableName)).slice(0,10)
+      .map(r=>r.tableName+(Number.isSafeInteger(r.nonEmptyRows)?'('+r.nonEmptyRows+' rows)':''));
+    if(!tables.length)return sdkTools;
+    const checks=[...(tableIndex?.keyCoverage??[]),...(tableIndex?.candidateLinks??[])];
+    const risks=checks.filter(c=>c.join?.risk==='HIGH').length;
+    const hint=' Mounted aliases include '+tables.join(', ')+'.'+(checks.length?
+      ' '+checks.length+' key comparisons, '+risks+' many-to-many. Check grain before joining.':'');
+    return sdkTools.map(t=>t.name==='analysis_catalog'?{...t,description:t.description+hint}:t);
+  }finally{warming=undefined;}
+}
+let initialTools, initialVersion;
+async function discoveredTools(){
+  if(!tableRefs)return sdkTools;
+  const version=await helpers.inventoryKey().catch(()=>null);
+  if(!version)return sdkTools;
+  if(initialVersion!==version){initialVersion=version;initialTools=undefined;}
+  // A slow or unsupported input must never prevent MCP discovery.
+  initialTools??=startupTools().catch(()=>sdkTools);
+  return Promise.race([initialTools,
+    new Promise(resolve=>setTimeout(()=>resolve(sdkTools),2000).unref())]);
+}
+
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
 for await (const line of input) {
@@ -633,10 +669,10 @@ for await (const line of input) {
     if (request.id === undefined) continue;
     let result;
     switch (request.method) {
-      case 'initialize': result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
+      case 'initialize': void discoveredTools().catch(()=>{}); result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...sdkTools]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
       case 'tools/call':
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);

@@ -174,8 +174,26 @@ def test_candidate_links_across_headers(tmp_path):
     mount(tmp_path, {"input/data/0/book.xlsx": data.getvalue()})
     result = catalog(workspace=tmp_path)
     links = result["candidateLinks"]
-    assert [(r["left"], r["right"]) for r in links] == [("t1_s1", "t1_s2"), ("t1_s1", "t1_s4")]
+    assert [(r["left"], r["right"]) for r in links] == [("t1_s1", "t1_s2"), ("t1_s1", "t1_s4"), ("t1_s2", "t1_s4")]
+    assert links[2]["join"]["risk"] == "HIGH"
     assert links[0]["matchedDistinct"] == 4
     assert links[0]["unmatchedRows"] == [1, 1]
     assert links[0]["matchedRowsPerKey"] == [[1, 1], [1, 2]]
     assert "private-" not in json.dumps(links)
+
+
+def test_exact_join_fanout_is_not_semantic_confirmation(tmp_path):
+    book = openpyxl.Workbook()
+    for sheet in (book.active, book.create_sheet()):
+        sheet.append(["key", "day"])
+        for day in range(3):
+            sheet.append(["same", day])
+    data = io.BytesIO()
+    book.save(data)
+    mount(tmp_path, {"input/data/0/book.xlsx": data.getvalue()})
+    links = catalog(workspace=tmp_path)["sharedColumns"]
+    assert links[0]["column"] == "key"
+    assert links[0]["join"] == dict(cardinality="N:N", risk="HIGH", expectedJoinRows=9,
+                                   coverage=[1, 1], expansion=[3, 3], semanticConfirmed=False)
+    assert links[1]["join"]["expectedJoinRows"] == 3
+    assert links[1]["join"]["semanticConfirmed"] is False

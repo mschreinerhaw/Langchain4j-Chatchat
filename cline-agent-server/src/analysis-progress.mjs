@@ -161,6 +161,14 @@ export async function mountedWorkbooks(){
 }
 
 // Tool schemas contain fixed format labels only, never untrusted names or row values.
+export async function smallTableInventory(){
+  const {files}=await inventory();
+  return files.length>0 && files.length<=12 &&
+    files.every(f=>Number.isSafeInteger(f.size)&&f.size>=0) &&
+    files.reduce((sum,f)=>sum+f.size,0)<=1024*1024 &&
+    files.filter(f=>/\.xlsx?$/i.test(f.path)).every(f=>f.size<=128*1024);
+}
+
 export async function fileCapabilities() {
   const {files}=await inventory();
   const counts=new Map();

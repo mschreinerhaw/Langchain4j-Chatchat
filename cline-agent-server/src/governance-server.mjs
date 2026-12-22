@@ -35,10 +35,12 @@ import {executionRecords,executionContent} from './command-evidence.mjs';
 import {replacesStoppedDialogChild,stageCodingRecovery} from './native-coding-recovery.mjs';
 import {codingDeliveryInventory} from './coding-delivery.mjs';
 import {partialDelivery,partialDeliveryPolicy} from './partial-delivery.mjs';
+import {nodeAdmission} from './node-admission.mjs';
 import {hashDeliveryArtifacts,interpretationPlanArtifact} from './delivery-manifest.mjs';
 import {frozenValidationInputs,matchesNodeValidation,nextValidationAttempt,nodeArtifactPaths,restoreNodeDraft,snapshotAnalysis,snapshotArtifact,validateSnapshot} from './node-validation.mjs';
 
 const cfg=JSON.parse(readFileSync(process.env.CLINE_GOVERNANCE_CONFIG,'utf8'));
+const admission=nodeAdmission(cfg);
 const maxStructureRepairs=cfg.maxStructureRepairs??3;
 const draining=()=>typeof cfg.capacityDrainFile==='string'&&existsSync(cfg.capacityDrainFile);
 if(!Number.isInteger(maxStructureRepairs)||maxStructureRepairs<0||maxStructureRepairs>10)throw Error('Invalid maxStructureRepairs');
@@ -963,7 +965,7 @@ const server=http.createServer(async(req,res)=>{
    const settling=[...records.values()].filter(r=>r.contract.s3&&r.provisioningAttempted&&!r.revoked&&!r.acceptance).length;
    let memoryBytes=0,cpuTimeNanos=0,available=!!executor;
    if(executor)for(const r of active)try{const m=await executor.metrics(grant(r),r.workerId);if(!Number.isSafeInteger(m.memoryBytes)||!Number.isSafeInteger(m.cpuTimeNanos)){available=false;continue;}memoryBytes+=m.memoryBytes;cpuTimeNanos+=m.cpuTimeNanos;}catch{available=false;}
-   return send(res,200,{live:true,engine:'cline-standalone',version:'4.1.28',legacySdkWorker:false,protocolVersion:1,capabilities:['native-s3-v2','message-receipts-v1'],releaseVersion:'1.0.0',enterpriseAcceptance:false,capacity:{maxWorkers:cfg.maxWorkers,activeWorkers:active.length,settling,draining:draining()},gatewayMemoryBytes:process.memoryUsage().rss,workerMemoryBytes:available?memoryBytes:null,workerCpuTimeNanos:available?cpuTimeNanos:null});
+   return send(res,200,{live:true,engine:'cline-standalone',version:'4.1.28',legacySdkWorker:false,protocolVersion:1,capabilities:['native-s3-v2','message-receipts-v1'],releaseVersion:'1.0.0',enterpriseAcceptance:false,capacity:{maxWorkers:cfg.maxWorkers,activeWorkers:active.length,settling,draining:draining(),...(admission?{admission:admission.snapshot(active)}:{})},gatewayMemoryBytes:process.memoryUsage().rss,workerMemoryBytes:available?memoryBytes:null,workerCpuTimeNanos:available?cpuTimeNanos:null});
   }
   const issuerGrant=(req.headers.authorization??'').replace(/^Bearer /,'');
   const c=granted(req,issuerGrant),tenant=Object.hasOwn(cfg.tenants,c.tenantId)?cfg.tenants[c.tenantId]:undefined;if(!tenant||!tenantAllowsTaskOwner(tenant,c)||!Object.hasOwn(tenant.workspaces,c.workspaceRef)||!(c.runtimeModel?typeof tenant.runtimeModelAuthority==='string':tenant.models.includes(c.modelProfile))||!c.dataPermissions.every(x=>tenant.datasets.includes(x))||!c.toolPermissions.every(x=>tenant.tools.includes(x)||studioMcpPermission(c,tenant,x)||publishedTemplatePermission(c,tenant,x)))throw error('Task policy not granted',403);
@@ -989,7 +991,10 @@ const server=http.createServer(async(req,res)=>{
    }
    if(draining())return send(res,429,{code:'NATIVE_CAPACITY_FULL'});
    for(const r of records.values())refreshRevocation(r);
-   const active=[...records.values()].filter(holdsCapacity);if(active.length>=cfg.maxWorkers||active.filter(x=>x.contract.tenantId===c.tenantId).length>=cfg.maxPerTenant)return send(res,429,{code:'NATIVE_CAPACITY_FULL'});
+   const active=[...records.values()].filter(holdsCapacity);
+   const allowed=admission?admission.admit(active,c,b.inputs)
+    :active.length<cfg.maxWorkers&&active.filter(x=>x.contract.tenantId===c.tenantId).length<cfg.maxPerTenant;
+   if(!allowed)return send(res,429,{code:'NATIVE_CAPACITY_FULL'});
    const slot=Array.from({length:cfg.maxWorkers},(_,i)=>i).find(i=>!active.some(x=>x.slot===i));
    if(c.continueCodingSession){
     const previous=records.get(c.continueCodingSession);

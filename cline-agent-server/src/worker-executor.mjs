@@ -13,6 +13,7 @@ import {evidenceToolName} from './analysis-evidence-mcp.mjs';
 import {resolveAnalysisObservation,validateObservationGrants} from './analysis-observation.mjs';
 import {reject,exact,taskGrant,identity,validateCreate,safeTree,mountAnchor,assertAnchors,buildSpec,verifyOwned,uuid,workerRuntime,workerStoragePolicy} from './worker-executor-policy.mjs';
 
+import {nodeAdmission} from './node-admission.mjs';
 const cfg=JSON.parse(readFileSync(process.env.CLINE_EXECUTOR_CONFIG));
 const analysisObservationGrants=validateObservationGrants(cfg.analysisObservationGrants);
 if(process.env.CLINE_EXECUTOR_PUBLISHED_DAEMON_BINDINGS==='1')cfg.usePublishedDaemonBindings=true;
@@ -20,6 +21,7 @@ if(cfg.mcpServerName&&!['runtime','tenant_data'].includes(cfg.mcpServerName))thr
 if(cfg.mcpServerName==='runtime'&&Object.values(cfg.tenants??{}).some(t=>!t.tools?.includes('submit_and_exit')))
  throw Error('Native Runtime Executor policy must permit the official submit_and_exit tool');
 if(!/^sha256:[a-f0-9]{64}$/.test(cfg.workerImage)||!cfg.expectedDaemonId||!cfg.ownershipKey||!cfg.instanceId||!cfg.apiToken||!cfg.signingKey)throw Error('Pinned Executor policy required');
+const admission=nodeAdmission(cfg);
 const docker=new DockerEngine(cfg.dockerSocket);
 const daemon=await docker.call('GET','/info');
 const daemonPolicy=verifyExecutorDaemon(cfg,daemon);
@@ -145,7 +147,7 @@ async function create(c,b){
  // A confirmed never-started container with an Executor-owned close marker cannot
  // run later. Running/restarting/paused containers always retain their reservation.
  const active=listed.filter(x=>!(x.State==='created'&&uuid.test(x.Labels['cline.workerId'])&&existsSync(closed(x.Labels['cline.workerId']))));
- if(active.length>=cfg.maxWorkers||active.filter(x=>x.Labels['cline.tenantId']===c.tenantId).length>=cfg.maxPerTenant)throw reject('Executor independent capacity limit',429);
+ if((admission&&!admission.executorAllows(active,c,built.spec))||active.length>=cfg.maxWorkers||active.filter(x=>x.Labels['cline.tenantId']===c.tenantId).length>=cfg.maxPerTenant)throw reject('Executor independent capacity limit',429);
  // Verify the image before preparing a durable workspace. The outer Docker
  // image store and the private Executor image store are independent.
  if(c.engineType==='OPENCODE'&&!resourceSupport)throw reject('OpenCode requires enforced Worker resource limits',503);

@@ -89,3 +89,23 @@ Java 在 OpenCode 数据分析授权中签发 budgetPolicy.analysis。以下配�
 Worker 的 /tmp 使用 tmpfs，最多 128 MiB 且不高于 Worker 内存的 1/4。DuckDB 查询可用其中一半，解析连接禁止溢写。所有并发查询受同一容器上限约束。工作区挂载、归档存储另按原规则管理。SDK 环境参数只规范受管连接和默认线程池，直接自建 Python 连接仍受容器 CPU、内存、PID 和临时空间限制。单个引擎至少需要一个执行线程，低于两核时由容器调度共享 CPU。节点并发和集群总容量仍由现有准入策略管理。
 
 221 默认配置下 Worker 为 1.5 核、2560 MiB，Shell 为 0.5 核、512 MiB。受限容器 10 万行 Polars → Arrow → DuckDB 求和为 4999950000，两引擎各 1 线程，查询内存 128 MiB、溢写上限 64 MiB。首次 SDK 全测有 1 个旧用例假定始终为 2 线程，改为明确验证无预算时的兼容默认值。预算环境复测 100 项通过，另 3 个子测试通过，14 条弃用警告。未进行 16 任务并发压测。
+
+### sdk146-dev 节点准入和动态排队
+
+Broker 和 Executor 的部署配置需使用同一份 nodeAdmission。未配置时沿用原有并发上限。221 使用以下值，maxWorkers 和 maxPerTenant 仍为 2。配置上限仅覆盖该执行器管理的任务，跨节点共享主机需分配不重叠的容量。
+
+```json
+{
+  "nodeAdmission": {
+    "worker": {"nanoCpus":2000000000,"memoryBytes":3221225472,"pidsLimit":256,"tmpMiB":160},
+    "limits": {"nanoCpus":4000000000,"memoryBytes":6442450944,"pidsLimit":512,"tmpMiB":320},
+    "minAvailableBytes":2147483648,
+    "minDiskBytes":4294967296
+  }
+}
+```
+
+- Broker 在创建会话前检查已保留资源，保留 Shell 份额。MemAvailable 低于节点内存预算加 2 GiB，或 Worker 所在卷可用空间不足 4 GiB 时，暂停新准入。HTTP 429 NATIVE_CAPACITY_FULL 由原 Java 等待逻辑处理，约 3 秒重试，保留取消、授权、租约与超时检查。已运行任务不被抢占。
+- 输入字节总量仅用于等待队列短任务排序。等待 15 秒起按到达时间优先，遇到无法容纳的老任务时暂停后续填充，租户达到限额时可跳过。队列最多 512 个临时名额，连续 12 秒没有重试或授权过期即清理。Broker 重启后由 Java 重试重建等待顺序。没有保存输入内容、地址或令牌。
+- Executor 创建容器前串行复核实际占用。按容器标签恢复预留，缺少预留信息的旧容器按满额计入。/health/live 的 capacity.admission 展示 limits、free、queued、oldestWaitMs 和 pressure。free 是预算余额，排队数是近期重试的会话数，不等于全平台待办任务数。
+- 27 项本地测试通过，其中 16 个混合任务为模拟调度。两个服务镜像内各 6 项调度用例通过。221 独立调度进程使用已部署模块和配置启动 4 个受限 Worker 容器，30 万、20 万行任务先启动，40 万、8000 行排队，空位释放后 8000 行先启动。Polars 和 DuckDB 求和均符合基准，峰值并发 2，排队 2 → 1 → 0。未覆盖 Java 真实模型会话端到端并发或大文件吞吐压测。

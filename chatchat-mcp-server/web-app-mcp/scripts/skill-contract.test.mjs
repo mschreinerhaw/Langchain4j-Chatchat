@@ -2,6 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skillFields, skillBatch, queryContent } from '../src/utils/skill-contract.js';
 
+test('HTTP gateway exposes the session editor between body and input schema', () => {
+  const session = {key: 'sessionConfigJson', type: 'gateway-session'};
+  const fields = skillFields('http', [{key: 'inputSchemaJson'}, session, {key: 'bodyTemplate'}]);
+  assert.deepEqual(fields.map(f => f.key), ['bodyTemplate', 'sessionConfigJson', 'inputSchemaJson']);
+  assert.equal(fields[1].type, session.type);
+});
+
 test('each authoring form excludes publication and policy controls', () => {
   for (const [kind, required] of Object.entries({
     ssh: 'hostname', sql: 'jdbcUrl', http: 'urlTemplate', api: 'gatewayId', query: 'datasourceId',

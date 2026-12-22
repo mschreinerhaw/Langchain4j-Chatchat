@@ -456,3 +456,15 @@ def test_scalar_checks_detect_fanout_without_truncating_totals():
     assert exc.value.code == "RESOURCE_LIMIT"
     assert "1000" in exc.value.detail and "outer FROM" in exc.value.detail
     assert query(checks, tables=frames, max_rows=1000).to_pylist() == [{"na": 40, "nb": 30}]
+
+
+def test_query_when_python_thread_slots_exhausted(monkeypatch):
+    import threading
+    from analysis_sdk.engine import query
+
+    def reject_thread(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", reject_thread)
+    result = query("SELECT sum(v) AS total FROM t", tables={"t": pa.table({"v": [2, 3]})}, max_rows=1)
+    assert result.to_pylist() == [{"total": 5}]

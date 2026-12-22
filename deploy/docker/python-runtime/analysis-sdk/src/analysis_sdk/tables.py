@@ -20,7 +20,7 @@ BOOKS = {"XLS", "XLSX", "EXCEL"}
 FLAT_FORMATS = {"CSV", "TSV", "PARQUET", "JSON_LINES", "JSONL", "JSON"}
 FORMATS = BOOKS | FLAT_FORMATS
 LIMIT = 8 * 1024 * 1024
-CACHE_VERSION = f"tables-v5:{pl.__version__}:{duckdb.__version__}:".encode()
+CACHE_VERSION = f"tables-v6:{pl.__version__}:{duckdb.__version__}:".encode()
 
 
 def _key(ctx, bound):
@@ -302,7 +302,7 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
     omitted = max(0, len(candidates) - 8)
     del candidates[8:]
     result = dict(tables=items, fileCount=len(refs), offset=offset,
-                  sharedColumns=candidates, scope="Candidates only. join: inner equality on nonblank keys; coverage=matched rows/input, expansion=joined rows/input [left,right]. HIGH: check grain or composite keys. Header row 1.")
+                  sharedColumns=candidates, scope="Candidates only. join: inner equality on nonblank keys; coverage=matched rows/input, expansion=joined rows/input [left,right]. variableRowsPerKey maps rows per matched key to key count (or min/max). HIGH: check grain or composite keys. Header row 1.")
     if omitted:
         result["omittedSharedColumns"] = omitted
     visible = {item.get("tableName") for item in items}

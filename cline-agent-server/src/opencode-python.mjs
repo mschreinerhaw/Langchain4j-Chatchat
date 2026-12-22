@@ -100,7 +100,7 @@ if(excelAvailable){
       name:{type:'string',minLength:1,maxLength:512,description:'Mounted workbook path or filename. Omit for unique workbook.'},
       ...properties,full:{type:'boolean',description:'Replay cached details.'}
     }}});
-  add('excel_inspect','Headers and tableRefs. Small workbooks may include exact row and key checks. matchedRowsPerKey is [min,max] among matched keys only. excel_profile({}) also gives statistics.'+tableHint,{headerRow});
+  add('excel_inspect','Headers and tableRefs. Small workbooks may include exact row and key checks. matchedRowsPerKey is [min,max] among matched keys only. variableRowsPerKey maps rows per key to key count (or min/max). Averages do not establish uniform counts. excel_profile({}) also gives statistics.'+tableHint,{headerRow});
   add('excel_profile','One workbook scan: headers, counts, types, missing, sums and candidate keyCoverage. Empty args: up to 16 sheets, 12 columns, 20000 rows/sheet. Specify sheet for details.'+tableHint,{sheet,headerRow});
   add('excel_read','Read Excel cells by inclusive one-based row and column numbers. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.',
     {sheet,startRow:integer(50000),endRow:integer(50000),startColumn:integer(256),endColumn:integer(256)},['sheet']);
@@ -564,6 +564,8 @@ async function execute(input, render=false, sdk=null) {
     || !sdk && args[0]==='-m' && args[1]==='analysis_sdk' && ['--files','--workbook'].includes(args[2]));
   const registered=tableRefs && (sdk || relative) ? await progress.recentQueries().catch(()=>[]) : [];
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
+  // Enforce the wall clock outside the sandbox process even when no thread slots remain.
+  const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
         ...(tableRefs && (sdk || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
@@ -575,7 +577,7 @@ async function execute(input, render=false, sdk=null) {
         OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
         POLARS_MAX_THREADS: '2', RAYON_NUM_THREADS: '2',
       },
-      stdio: [pipe?'pipe':'ignore','pipe','pipe',exchange?'pipe':'ignore'], timeout: 120000, killSignal: 'SIGKILL',
+      stdio: [pipe?'pipe':'ignore','pipe','pipe',exchange?'pipe':'ignore'], timeout: queryProcess ? 30000 : 120000, killSignal: 'SIGKILL',
   });
   try {
     if(exchange)serveFrames(child.stdio[3]);

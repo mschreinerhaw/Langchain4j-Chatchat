@@ -276,3 +276,49 @@ def test_key_budget_rejects_partial_verification(tmp_path):
     mount(tmp_path, {"input/data/0/data.csv": b"id\n" + b"1\n" * 100001})
     with pytest.raises(AnalysisError, match="RESOURCE_LIMIT"):
         tables.relation("t1", "t1", ["id"], ["id"], workspace=tmp_path)
+
+
+def test_five_sheet_composite_price_and_multiple_refunds(tmp_path):
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    stores = [(f"S{i:02}", ["North", "South", "West"][i % 3]) for i in range(1, 7)]
+    orders = [(f"O{i:03}", stores[i % 6][0]) for i in range(1, 25)]
+    items = [(order, j + 1, f"P{(i + j) % 4}", j + 1)
+             for i, (order, _) in enumerate(orders) for j in range(1 + i % 3)]
+    prices = [(region, f"P{i}", (k + 1) * 10 + i + 1)
+              for k, region in enumerate(["North", "South", "West"]) for i in range(4)]
+    refunds = [("O002", 3), ("O002", 5), ("O003", 2), ("O009", 7), ("O015", 10), ("O099", 20)]
+    for title, header, rows in [
+        ("门店", ["门店编号", "区域"], stores),
+        ("订单", ["订单编号", "门店编号"], orders),
+        ("商品明细", ["订单编号", "行号", "商品编码", "数量"], items),
+        ("地区定价", ["区域", "商品编码", "单价"], prices),
+        ("退款", ["原订单号", "退款金额"], refunds),
+    ]:
+        sheet = book.create_sheet(title)
+        sheet.append(header)
+        for row in rows:
+            sheet.append(row)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    mount(tmp_path, {"input/data/0/five.xlsx": buffer.getvalue()})
+    summary = catalog(workspace=tmp_path)
+    assert summary["tableCount"] == 5
+    price_key = next(c for c in summary["sharedColumns"] if c["column"] == "商品编码")
+    assert price_key["join"]["expectedJoinRows"] == 144
+    assert price_key["join"]["risk"] == "HIGH"
+    lines = next(c for c in summary["sharedColumns"] if c["column"] == "订单编号")
+    assert lines["join"]["variableRowsPerKey"] == {"right": {"1": 8, "2": 8, "3": 8}}
+    statement = """
+        WITH sales AS (
+          SELECT "订单编号", "区域", SUM("数量" * "单价") AS gross
+          FROM t1_s2 JOIN t1_s1 USING ("门店编号") JOIN t1_s3 USING ("订单编号")
+          JOIN t1_s4 USING ("区域", "商品编码") GROUP BY 1, 2
+        ), refunds AS (
+          SELECT "原订单号" AS "订单编号", SUM("退款金额") AS amount FROM t1_s5 GROUP BY 1
+        )
+        SELECT "区域", count(*), sum(gross), sum(coalesce(amount, 0))
+        FROM sales LEFT JOIN refunds USING ("订单编号") GROUP BY 1 ORDER BY 1
+    """
+    assert sql(statement, workspace=tmp_path).rows() == [
+        ("North", 8, 300, 8), ("South", 8, 1080, 19), ("West", 8, 260, 0)]

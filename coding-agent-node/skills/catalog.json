@@ -84,8 +84,8 @@
     "resources": [
       {
         "path": "scripts/profile_excel.py",
-        "sha256": "1bce7f0c6e04039cc4ce9094fecd716a1a8fb7e9e6d9c291624db3731cf21c9d",
-        "size": 21302
+        "sha256": "597942b54b16d912c4c4c26691b40e463f1e12c2b1c5f54b9238926d5d9ce8af",
+        "size": 21821
       }
     ]
   },

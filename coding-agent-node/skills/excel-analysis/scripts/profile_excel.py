@@ -144,7 +144,16 @@ def join_evidence(a, b, matched):
     hits = [sum(c[k] for k in matched) for c in (a, b)]
     multiples = [any(c[k] > 1 for k in matched) for c in (a, b)]
     cardinality = ":".join("N" if flag else "1" for flag in multiples) if matched else "NONE"
+    # A ratio of two row counts cannot establish uniform multiplicity.
+    distributions = {}
+    for side, index in (("left", a), ("right", b)):
+        histogram = Counter(index[k] for k in matched)
+        if 1 < len(histogram) <= 5:
+            distributions[side] = {str(n): histogram[n] for n in sorted(histogram)}
+        elif len(histogram) > 5:
+            distributions[side] = {"min": min(histogram), "max": max(histogram)}
     return dict(cardinality=cardinality, expectedJoinRows=rows,
+                **({"variableRowsPerKey": distributions} if distributions else {}),
                 coverage=[round(hit / n, 6) for hit, n in zip(hits, counts)],
                 expansion=[round(rows / n, 6) for n in counts],
                 risk="HIGH" if all(multiples) else "FANOUT" if any(multiples) else "NO_MATCH" if not matched else "ONE_TO_ONE",

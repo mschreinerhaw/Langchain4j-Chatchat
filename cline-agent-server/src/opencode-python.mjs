@@ -502,6 +502,18 @@ async function sdkCall(name,input={}){
     if(run.exitCode!==0)return fileError(JSON.stringify(receipt));
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
     if(name==='analysis_catalog' && receipt.tables){
+      const recent=await progress.recentQueries().catch(()=>[]);
+      const verified=new Set((receipt.resultTables??[]).map(t=>t.tableName));
+      const evidence=[];
+      for(const item of recent.reverse()){
+        if(!item.previewComplete || !verified.has(item.resultTable))continue;
+        const record={resultTable:item.resultTable,outerSelect:item.outerSelect,
+          values:item.preview,...(item.resultFormat==='arrays'?{fields:item.fields}:{})};
+        if(item.resultFormat==='arrays' && item.preview.some(row=>row.length!==item.fields.length))continue;
+        if(Buffer.byteLength(JSON.stringify([...evidence,record]))<=1024)evidence.push(record);
+      }
+      if(evidence.length && Buffer.byteLength(JSON.stringify(receipt))<6400)
+        receipt.completeResults=evidence;
       if(!receipt.resultTables?.length)Object.assign(receipt,queryHint(receipt.tables));
       if(receipt.tables.some(t=>t.state==='FAILED'||t.state==='PARTIAL'))receipt.status='PARTIAL_SUCCESS';
     }
@@ -521,7 +533,7 @@ async function sdkCall(name,input={}){
       if(Buffer.byteLength(JSON.stringify(summary))<=6144){
         if(!await progress.rememberQuery(summary).catch(()=>false))delete receipt.resultTable;
       }else delete receipt.resultTable;
-      if(computation==='reused'){
+      if(computation==='reused' && !receipt.reusedExploration){
         return resultContent({status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});

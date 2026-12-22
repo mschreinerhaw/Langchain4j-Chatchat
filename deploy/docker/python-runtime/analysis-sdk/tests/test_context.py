@@ -468,3 +468,21 @@ def test_query_when_python_thread_slots_exhausted(monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", reject_thread)
     result = query("SELECT sum(v) AS total FROM t", tables={"t": pa.table({"v": [2, 3]})}, max_rows=1)
     assert result.to_pylist() == [{"total": 5}]
+
+
+def test_query_identity_and_distinct_evidence():
+    from analysis_sdk.engine import reusable_select
+
+    def signature(sql):
+        fingerprint = {}
+        assert reusable_select(sql, {"t"}, fingerprint=fingerprint)
+        return fingerprint["sql"]
+
+    base = "SELECT count(DISTINCT k) AS n FROM t WHERE v = 'a b'"
+    assert signature(base) == signature(base.replace("SELECT ", "select   ").replace(" FROM", "\nFROM"))
+    for other in (base.replace("DISTINCT ", ""), base.replace("a b", "a  b"),
+                  base.replace("AS n", "AS other"), base.replace("=", "<>")):
+        assert signature(base) != signature(other)
+    facts = {}
+    assert reusable_select(base, {"t"}, facts)
+    assert facts["functionsByIndex"] == {"0": "count_distinct"}

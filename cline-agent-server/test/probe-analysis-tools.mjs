@@ -107,6 +107,18 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.deepEqual(book.keyCoverage[0].right.matchedRowsPerKey,[2,2]);
       assert.deepEqual(book.headerSamples.map(s=>s.tableName),sheets.map(t=>t.tableName));
       const large=catalog.tables.find(t=>t.path.endsWith('/large.csv')).tableName;
+      const grouped={sql:`SELECT n%4 AS bucket, count(DISTINCT n) AS unique_n FROM ${large} WHERE n < ? GROUP BY 1 ORDER BY 1`,parameters:[8]};
+      const buckets=await rpc('analysis_explore',grouped);
+      assert.equal(buckets.previewComplete,true,JSON.stringify(buckets));
+      assert.equal(buckets.outerSelect.aggregates.unique_n,'count_distinct');
+      assert.deepEqual(buckets.preview.map(r=>r.unique_n),[2,2,2,2]);
+      const changedParameters=await rpc('analysis_explore',{...grouped,parameters:[9]});
+      assert.equal(changedParameters.computation,'computed');
+      assert.deepEqual(changedParameters.preview.map(r=>r.unique_n),[3,2,2,2]);
+      writeFileSync(changedParameters.resultRef.path,'[]');
+      const fresh=await rpc('analysis_query',{...grouped,parameters:[9]});
+      assert.equal(fresh.computation,'computed',JSON.stringify(fresh));
+      assert.deepEqual(fresh.preview,changedParameters.preview);
       const count=await rpc('analysis_explore',{sql:`SELECT count(*) AS n FROM ${large}`});
       assert.equal(count.preview[0].n,100000);
       const max=await rpc('analysis_explore',{sql:`SELECT max(n) AS hi FROM ${large}`});
@@ -120,8 +132,15 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(checked.relation.join.semanticConfirmed,false);
       assert.ok(catalog.sharedColumns.some(c=>c.column==='k'));
       const request={sql:`SELECT CAST(sum(a.n*b.n) AS BIGINT) AS total FROM ${source} a JOIN ${stream.tableName} b USING(k)`};
+      const exploratory=await rpc('analysis_explore',request);
       const first=await rpc('analysis_query',request);
+      assert.equal(first.reusedExploration,true,JSON.stringify(first));
+      assert.notEqual(first.resultRef.path,exploratory.resultRef.path);
+      assert.deepEqual(JSON.parse(readFileSync(first.resultRef.path)),exploratory.preview);
       assert.deepEqual(first.preview,[{total:25}],JSON.stringify(first));
+      const formatted=await rpc('analysis_query',{sql:request.sql.replace('SELECT ', 'select  ').replace(' FROM ', '\nFROM ')});
+      assert.equal(formatted.computation,'reused',JSON.stringify(formatted));
+      assert.equal(formatted.resultRef.path,first.resultRef.path);
       const second=await rpc('analysis_query',request);
       assert.equal(second.computation,'reused',JSON.stringify(second));
       assert.match(first.resultTable,/^r_[0-9a-f]{20}$/,JSON.stringify(first));
@@ -135,7 +154,9 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       const status=await rpc('status');
       assert.equal(status.pastQueryReceipts.at(-1).resultTable,first.resultTable);
       assert.ok(!JSON.stringify(status).includes('registration'));
-      const prior=(await rpc('analysis_catalog')).resultTables;
+      const refreshedCatalog=await rpc('analysis_catalog');
+      const prior=refreshedCatalog.resultTables;
+      assert.deepEqual(refreshedCatalog.completeResults.find(t=>t.resultTable===first.resultTable).values,[{total:25}]);
       assert.ok(prior.some(t=>t.tableName===first.resultTable));
       const py=await rpc('execute',{source:`from analysis_sdk import tables
 print(tables.scan("${first.resultTable}").select("total").collect().item())`});
@@ -260,6 +281,7 @@ print(query("SELECT CAST(sum(n) AS BIGINT) AS total FROM t", tables={"t":df}).to
     const trial=await rpc('analysis_explore',combined);
     assert.equal(trial.rows,1,JSON.stringify(trial));
     const out=await rpc('analysis_query',combined);
+    assert.equal(out.reusedExploration,true,JSON.stringify(out));
     assert.ok(out.inputs,JSON.stringify(out));
     assert.equal((await rpc('analysis_query',combined)).computation,'reused');
     assert.equal(out.inputs.filter(x=>x.cacheHit).length,3);

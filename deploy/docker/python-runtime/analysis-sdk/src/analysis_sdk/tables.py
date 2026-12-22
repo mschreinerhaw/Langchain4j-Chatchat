@@ -427,6 +427,11 @@ def _scope(ctx):
 
 
 def _result(ctx, name):
+    raw, item = _verified_result_bytes(ctx, name)
+    return pl.scan_parquet(raw, parallel="none"), item
+
+
+def _verified_result_bytes(ctx, name):
     item = _results().get(name)
     if not item or item["scope"] != _scope(ctx) or not re.fullmatch("[a-f0-9]{64}", item["digest"]):
         raise AnalysisError("DATASET_NOT_FOUND", "Result expired. Check analysis_catalog")
@@ -451,7 +456,7 @@ def _result(ctx, name):
         raw = stream.read(LIMIT + 1)
     if len(raw) > 2097152 or sha256(raw).hexdigest() != item["digest"]:
         raise AnalysisError("SCHEMA_MISMATCH", "Result cache changed. Recompute the query")
-    return pl.scan_parquet(raw, parallel="none"), item
+    return raw, item
 
 
 def register_result(ctx, rows, refs, output):

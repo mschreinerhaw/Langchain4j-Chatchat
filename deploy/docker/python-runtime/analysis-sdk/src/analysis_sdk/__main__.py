@@ -40,6 +40,27 @@ def run_query(ctx, path, *, exploration=False):
     return execute_query(ctx, _decode(raw), exploration=exploration)
 
 
+def _exploration_rows(ctx, key):
+    """Promote only a still-registered and verified scratch result from this task."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    saved = tables.receipt_bytes(key)
+    if not saved:
+        return None
+    receipt = json.loads(saved)
+    name = receipt.get("resultTable")
+    if not name or not receipt.get("scratch") or tables._results().get(name) != receipt.get("_registry"):
+        return None
+    try:
+        raw, _ = tables._verified_result_bytes(ctx, name)
+        rows = pq.ParquetFile(pa.BufferReader(raw)).read(use_threads=False)
+        if rows.num_rows == receipt["rows"] and rows.column_names == receipt["fields"]:
+            return rows
+    except (AnalysisError, OSError, ValueError, pa.ArrowException):
+        pass
+    return None
+
+
 def execute_query(ctx, payload, *, exploration=False, direct=False):
     if direct and DIRECT and isinstance(payload, dict) and "tables" not in payload:
         statement = payload.get("sql")
@@ -77,13 +98,20 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
               for ref in refs}
     frames = {ref: pair[0] for ref, pair in loaded.items()}
     cache_key = None
+    rows = None
     facts = {}
     if direct and os.getenv("SDK_FRAME_CHANNEL") == "3":
         from .engine import reusable_select
-        if reusable_select(request.sql, request.tables, facts) and request.resultPath is None and request.reportPath is None:
-            identity = [request.model_dump(), scratch, ctx.snapshot_id, [loaded[r][1]["sha256"] for r in refs]]
+        fingerprint = {}
+        if (reusable_select(request.sql, request.tables, facts, fingerprint=fingerprint)
+                and request.resultPath is None and request.reportPath is None):
+            options = request.model_dump(exclude={"sql", "tables"})
+            bindings = sorted((alias, ref, loaded[ref][1]["sha256"]) for alias, ref in request.tables.items())
+            identity = [fingerprint, options, bindings, ctx.snapshot_id]
             scope = sha256((ctx.workspace / "input/manifest.json").read_bytes()).digest()
-            cache_key = sha256(tables.CACHE_VERSION + b"query:" + scope + json.dumps(identity).encode()).digest()
+            base = tables.CACHE_VERSION + b"parsed-query-v2:" + scope + json.dumps(identity).encode()
+            scratch_key = sha256(base + b":scratch").digest()
+            cache_key = scratch_key if scratch else sha256(base + b":output").digest()
             saved = tables.receipt_bytes(cache_key)
             if saved:
                 receipt = json.loads(saved)
@@ -92,9 +120,21 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 if path.is_file() and path.stat().st_size == receipt["resultBytes"]:
                     with path.open("rb") as stream:
                         if file_digest(stream, "sha256").hexdigest() == ref["sha256"]:
+                            registered = receipt.get("_registry")
+                            if registered:
+                                try:
+                                    tables._result(ctx, registered["name"])
+                                except (AnalysisError, OSError):
+                                    receipt.pop("_registry", None)
+                                    receipt.pop("resultTable", None)
+                            receipt.pop("reusedExploration", None)
                             return dict(receipt, computation="reused", inputs=[loaded[r][1] for r in refs])
-    rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
-                     parameters=request.parameters, max_rows=request.maxRows)
+            if not scratch:
+                rows = _exploration_rows(ctx, scratch_key)
+    promoted = rows is not None
+    if rows is None:
+        rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
+                         parameters=request.parameters, max_rows=request.maxRows)
     if rows.nbytes > 16 * 1024 * 1024:
         raise AnalysisError("RESOURCE_LIMIT", "Query output exceeds the result byte budget")
     if direct and len(set(rows.column_names)) != rows.num_columns:
@@ -120,12 +160,18 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 extra["outerSelect"] = facts
         # Preview only the computed result, using the artifact's exact JSON conventions.
         # Keep wide values out of the model context and preserve the receipt envelope.
-        sample = rows.slice(0, 3)
-        if sample.nbytes <= 2048:
-            values = sample.to_pylist() if request.resultFormat == "records" else data[:3]
+        sizes = [3]
+        if facts.get("grouped") and 3 < rows.num_rows <= 12:
+            sizes.insert(0, rows.num_rows)
+        for size in sizes:
+            sample = rows.slice(0, size)
+            if sample.nbytes > 2048:
+                continue
+            values = sample.to_pylist() if request.resultFormat == "records" else data[:size]
             encoded = json.dumps(values, default=_json_value, ensure_ascii=False, allow_nan=False)
             if len(encoded.encode()) <= 1024:
-                extra.update(preview=json.loads(encoded), previewComplete=rows.num_rows <= 3)
+                extra.update(preview=json.loads(encoded), previewComplete=rows.num_rows <= size)
+                break
         if scratch:
             extra["scratch"] = True
         if (not scratch and request.resultFormat == "records" and rows.num_rows
@@ -137,7 +183,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             del extra["preview"], extra["previewComplete"]
     if direct:
         receipt = dict(extra, rows=rows.num_rows, fields=rows.column_names, outputs=outputs,
-                       resultBytes=artifacts[0].stat().st_size, computation="computed")
+                       resultBytes=artifacts[0].stat().st_size, computation="reused" if promoted else "computed")
+        if promoted:
+            receipt["reusedExploration"] = True
         if not exploration:
             receipt["fieldsCount"] = rows.num_columns
         if os.getenv("SDK_FRAME_CHANNEL") == "3" and os.getenv("SDK_REGISTER_RESULTS") == "1":

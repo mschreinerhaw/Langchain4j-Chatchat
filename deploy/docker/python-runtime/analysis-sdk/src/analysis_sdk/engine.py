@@ -8,7 +8,7 @@ import pyarrow as pa
 from .errors import AnalysisError
 
 
-def reusable_select(sql, aliases, facts=None):
+def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
     """Opt in only parsed SELECTs over supplied frames and known stable functions."""
     import json
     allowed = set("sum avg count count_star min max round abs floor ceil coalesce nullif "
@@ -54,10 +54,31 @@ def reusable_select(sql, aliases, facts=None):
                 for i, expr in enumerate(node.get("select_list", [])[:12]):
                     fn = expr.get("function_name")
                     if fn in {"count", "count_star", "sum", "avg", "min", "max", "median", "stddev", "variance"}:
-                        aggregates[str(i)] = fn
+                        label = fn
+                        if expr.get("distinct"):
+                            label += "_distinct"
+                        if expr.get("filter"):
+                            label += "_filtered"
+                        aggregates[str(i)] = label
                 if aggregates and not any(e.get("class") == "STAR" for e in node.get("select_list", [])):
                     facts["functionsByIndex"] = aggregates
-        return stable(tree)
+        if not stable(tree):
+            return False
+        if fingerprint is not None:
+            from hashlib import sha256
+
+            def without_locations(node):
+                if isinstance(node, list):
+                    return [without_locations(v) for v in node]
+                if isinstance(node, dict):
+                    return {k: without_locations(v) for k, v in node.items()
+                            if not (k == "query_location" and type(v) is int)}
+                return node
+
+            # Preserve aliases, literal values, projection order, filters and parameter slots.
+            parsed = json.dumps(without_locations(tree), separators=(",", ":"))
+            fingerprint["sql"] = sha256(parsed.encode()).hexdigest()
+        return True
     except (duckdb.Error, KeyError, ValueError, RecursionError, TypeError):
         return False
 

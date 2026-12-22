@@ -83,7 +83,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         if reusable_select(request.sql, request.tables, facts) and request.resultPath is None and request.reportPath is None:
             identity = [request.model_dump(), scratch, ctx.snapshot_id, [loaded[r][1]["sha256"] for r in refs]]
             scope = sha256((ctx.workspace / "input/manifest.json").read_bytes()).digest()
-            cache_key = sha256(b"query-v1:" + scope + json.dumps(identity).encode()).digest()
+            cache_key = sha256(tables.CACHE_VERSION + b"query:" + scope + json.dumps(identity).encode()).digest()
             saved = tables.receipt_bytes(cache_key)
             if saved:
                 receipt = json.loads(saved)
@@ -163,6 +163,13 @@ def _catalog_operation(args, result):
     result.update(pythonVersion=platform.python_version(), inputSnapshotVersion=ctx.snapshot_id)
     if isinstance(ctx.analysis_programs, dict) and "taskId" in ctx.analysis_programs:
         result["taskId"] = ctx.analysis_programs["taskId"]
+    if DIRECT and getattr(args, "relation", None):
+        spec = json.loads(args.relation)
+        if not isinstance(spec, dict) or set(spec) != {"left", "right", "leftKeys", "rightKeys"}:
+            raise AnalysisError("INVALID_REQUEST", "Expected left, right, leftKeys and rightKeys")
+        result.update(tool="analysis.catalog", relation=tables.relation(
+            spec["left"], spec["right"], spec["leftKeys"], spec["rightKeys"], workspace=ctx.workspace))
+        return
     if args.explore_stdin or args.query_stdin:
         result["tool"] = "analysis.explore" if args.explore_stdin else "analysis.query"
         raw = sys.stdin.buffer.read(65537)
@@ -220,6 +227,7 @@ def main():
     parser = argparse.ArgumentParser(description="Inspect authorized analysis input")
     parser.add_argument("--workspace", default=".")
     parser.add_argument("--sheet-offset", type=int, default=0)
+    parser.add_argument("--relation")
     parser.add_argument("--catalog-offset", type=int, default=0)
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--files", action="store_true", help="List mounted analysis files")

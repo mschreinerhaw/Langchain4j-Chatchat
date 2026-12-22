@@ -22,7 +22,7 @@ def _identity(name, sheet, header, workspace):
     root = Path(workspace).resolve()
     scope = sha256((root / "input/manifest.json").read_bytes()).hexdigest()
     return (root, scope, bound.path, bound.object_version, bound.sha256, sheet, header,
-            "whole-sheet-v1", openpyxl.__version__, pl.__version__), path
+            "whole-sheet-v2", openpyxl.__version__, pl.__version__), path
 
 
 def read_cached(name, sheet, header, workspace, read, metrics=None):

@@ -119,7 +119,9 @@ class KeyCoverage:
 
     def finish(self, profile):
         counts, self.columns = self.columns, {}
-        if profile["status"] != "SUCCESS":
+        # Column-level exclusions below preserve unrelated keys. Section changes affect every key.
+        warnings = profile.get("structureWarnings", {})
+        if profile["status"] != "SUCCESS" or set(warnings) - {"ambiguousHeader", "formulaExcluded"}:
             return {}
         columns = profile["columns"]
         names = Counter(c["header"] for c in columns)
@@ -149,7 +151,7 @@ def join_evidence(a, b, matched):
                 semanticConfirmed=False)
 
 
-def key_coverage(profiles, indexes):
+def key_coverage(profiles, indexes, diagnostics):
     checks = []
     for i, left in enumerate(indexes):
         for j in range(i + 1, len(indexes)):
@@ -159,6 +161,7 @@ def key_coverage(profiles, indexes):
                 if not b or next(iter(a))[0] != next(iter(b))[0]:
                     continue
                 if len(checks) == 8:
+                    diagnostics["comparisonLimitReached"] = True
                     return checks
                 matched = a.keys() & b.keys()
                 def side(index, counts, other):
@@ -250,7 +253,7 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
     }
 
 
-def candidate_links(profiles, indexes):
+def candidate_links(profiles, indexes, diagnostics):
     """Bounded inclusion tests on already indexed complete columns, not foreign keys."""
     ranked = []
     remaining = 250_000
@@ -263,6 +266,7 @@ def candidate_links(profiles, indexes):
                         continue
                     cost = size + len(a) + len(b)
                     if cost > remaining:
+                        diagnostics["comparisonBudgetReached"] = True
                         continue
                     remaining -= cost
                     common = a.keys() & b.keys()
@@ -277,7 +281,41 @@ def candidate_links(profiles, indexes):
                                 join=join_evidence(a, b, common))
                     ranked.append((len(common) / size, len(common), link))
     ranked.sort(key=lambda item: item[:2], reverse=True)
+    if len(ranked) > 4:
+        diagnostics["omittedCandidates"] = len(ranked) - 4
     return [item[2] for item in ranked[:4]]
+
+
+def layout(book, sheet, budget):
+    """Bounded metadata pass on XLSX. Preserve physical coordinates for explicit reads."""
+    from defusedxml.ElementTree import iterparse
+    archive = book._archive
+    path = sheet._worksheet_path
+    size = archive.getinfo(path).file_size
+    result = {}
+    if sheet.sheet_state != "visible":
+        result["hiddenSheet"] = True
+    if size > budget[0]:
+        result["layoutDeferred"] = True
+        return result
+    budget[0] -= size
+    with archive.open(path) as stream:
+        for _, node in iterparse(stream, events=("end",)):
+            tag = node.tag.rsplit("}", 1)[-1]
+            if tag == "mergeCell":
+                key, value = "mergedRanges", node.get("ref", "")[:32]
+            elif tag in ("row", "col") and node.get("hidden") in ("1", "true"):
+                key = "hiddenRows" if tag == "row" else "hiddenColumns"
+                value = node.get("r", "")[:10] if tag == "row" else [node.get(k, "")[:5] for k in ("min", "max")]
+            else:
+                node.clear()
+                continue
+            if len(result.setdefault(key, [])) < 6:
+                result[key].append(value)
+            else:
+                result["layoutTruncated"] = True
+            node.clear()
+    return result
 
 
 def workbook_profile(book, sheets, args, row_reader, formula_policy):
@@ -285,6 +323,7 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
     if args.list_sheets:
         # Sample the selected row directly; read-only XLSX may have no dimensions.
         headers, indexes = [], []
+        layout_budget = [2 * 1024 * 1024]
         # Small workbooks only: share the header iterator, never reopen a sheet.
         quick = (getattr(args, "inspect_keys", False) and 1 <= len(sheets) <= 8
                  and args.file.stat().st_size <= 128 * 1024)
@@ -295,6 +334,10 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
                 row = next(rows, ())
                 headers.append({"sheet": name, "cells": [header_text(cell) for cell in row[:32]],
                                 "columnLimitReached": len(row) > 32})
+                if book is not None and getattr(args, "inspect_keys", False) and formula_policy == "excluded":
+                    details = layout(book, book[name], layout_budget)
+                    if details:
+                        headers[-1]["layout"] = details
                 if quick:
                     indexes.append({})
                     if 0 < len(row) <= 32:
@@ -305,37 +348,42 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
                         warnings = profile.get("structureWarnings")
                         if warnings:
                             headers[-1]["structureWarnings"] = warnings
-                            counts = {}
                         if profile["status"] == "SUCCESS":
                             headers[-1]["nonEmptyRows"] = profile["nonEmptyRows"]
-                            indexes[-1] = counts
+                            if not headers[-1].get("layout"):
+                                indexes[-1] = counts
             finally:
                 rows.close()
                 if row_reader is xls_rows:
                     book.unload_sheet(name)
-        links = candidate_links(headers, indexes)
+        links = candidate_links(headers, indexes, result)
         if links:
             result["candidateLinks"] = links
-        checks = key_coverage(headers, indexes)
+        checks = key_coverage(headers, indexes, result)
         if checks:
             result["keyCoverage"] = checks
         return dict(result, status="SUCCESS", mode="inventory", headerRow=args.header_row,
                     headerSamples=headers, unsampledSheets=sheets[16:])
     if args.all_sheets and sheets:
         profiles, indexes = [], []
+        layout_budget = [2 * 1024 * 1024]
         coverage = KeyCoverage()
         for name in sheets[:16]:
             profile = profile_sheet(row_reader(book, name, args.header_row), args.header_row, args.max_rows, coverage)
             counts = coverage.finish(profile)
-            indexes.append({} if profile.get("structureWarnings") else counts)
+            if book is not None and formula_policy == "excluded":
+                details = layout(book, book[name], layout_budget)
+                if details:
+                    profile["layout"] = details
+            indexes.append({} if profile.get("layout") else counts)
             profiles.append(dict(profile, sheet=name))
             if row_reader is xls_rows:
                 book.unload_sheet(name)
         partial = len(profiles) < len(sheets) or any(p["status"] != "SUCCESS" for p in profiles)
-        links = candidate_links(profiles, indexes)
+        links = candidate_links(profiles, indexes, result)
         if links:
             result["candidateLinks"] = links
-        checks = key_coverage(profiles, indexes)
+        checks = key_coverage(profiles, indexes, result)
         if checks:
             result["keyCoverage"] = checks
         return dict(result, mode="workbook", profiles=profiles, skippedSheets=sheets[len(profiles):],

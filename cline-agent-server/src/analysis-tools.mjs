@@ -25,8 +25,11 @@ const query = {
 function tool(name,description,properties={},required=[]){
   return {name:'analysis_'+name,description,inputSchema:{type:'object',additionalProperties:false,properties,required}};
 }
+const joinKeys={type:'array',minItems:1,maxItems:2,uniqueItems:true,items:{type:'string',minLength:1,maxLength:160}};
+const relation={type:'object',additionalProperties:false,required:['left','right','leftKeys','rightKeys'],
+  properties:{left:{type:'string'},right:{type:'string'},leftKeys:joinKeys,rightKeys:joinKeys}};
 export const analysisTools = enabled ? [
-  tool('catalog','Automatic SQL tableNames for each Excel sheet and flat file (JSONL, JSON, CSV, TSV, Parquet). Use for first look or recovery: columns, key multiplicity, different-name candidateLinks and reusable resultTables. Check candidate semantics. No data rows. Continue with nextOffset and nextSheetOffset as offset and sheetOffset.',{offset:{type:'integer',minimum:0},sheetOffset:{type:'integer',minimum:0}}),
+  tool('catalog','Automatic SQL tableNames for each Excel sheet and flat file (JSONL, JSON, CSV, TSV, Parquet). Use for first look or recovery: columns, key multiplicity, different-name candidateLinks and reusable resultTables. Optional relation={left,right,leftKeys,rightKeys} checks one or two keys on two aliases across files (100k rows each). Excludes incomplete keys. Check candidate semantics. Use excel_read for flagged layout coordinates. Continue with nextOffset and nextSheetOffset as offset and sheetOffset.',{relation,offset:{type:'integer',minimum:0},sheetOffset:{type:'integer',minimum:0}}),
   tool('profile','Field types, row and null counts. Specify dataset or all:true.',
     {dataset:ref,all:{type:'boolean',const:true}}),
   tool('discover','Discover authorized analysis programs and their references.'),
@@ -44,6 +47,13 @@ export function sdkArgs(name,input){
       schema.required.some(k=>!Object.hasOwn(input,k))) throw Error('Invalid SDK arguments');
   switch(name){
     case 'analysis_catalog':
+      if(Object.hasOwn(input,'relation')){
+        const value=input.relation;
+        if(Object.keys(input).length!==1 || !value || Object.keys(value).length!==4 ||
+            !relation.required.every(k=>Object.hasOwn(value,k)) || JSON.stringify(value).length>2048)
+          throw Error('Specify relation alone with left, right, leftKeys, rightKeys');
+        return ['--catalog-offset','0','--relation',JSON.stringify(value)];
+      }
       if(!Object.values(input).every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid catalog offset');
       return ['--catalog-offset',String(input.offset??0),'--sheet-offset',String(input.sheetOffset??0)];
     case 'analysis_discover': return ['--discover'];

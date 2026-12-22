@@ -1,5 +1,7 @@
 from collections.abc import Mapping, Sequence
 from tempfile import TemporaryDirectory
+from contextlib import contextmanager
+from threading import Timer
 
 import duckdb
 import polars as pl
@@ -79,6 +81,18 @@ def diagnostic(error):
     return (detail + " " + hint).strip()
 
 
+@contextmanager
+def _deadline(connection):
+    timer = Timer(30, connection.interrupt)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()
+
+
 def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
           parameters: Sequence | Mapping | None = None, max_rows: int | None = None) -> pa.Table:
     """Run one SELECT over explicitly registered in-memory frames and Arrow tables."""
@@ -92,7 +106,8 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
                 "autoinstall_known_extensions": "false",
                 "autoload_known_extensions": "false",
                 "python_enable_replacements": "false",
-            }) as connection:
+                "allow_unsigned_extensions": "false",
+            }) as connection, _deadline(connection):
                 connection.execute("SET enable_external_access = false")
                 connection.execute("SET lock_configuration = true")
                 statements = connection.extract_statements(sql)
@@ -120,6 +135,8 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
                             "Aggregate for totals or use LIMIT for a sample only.")
                     return rows
                 return result.to_arrow_table()
+    except duckdb.InterruptException as error:
+        raise AnalysisError("RESOURCE_LIMIT", "Query interrupted. Reduce the join or input range") from error
     except (duckdb.OutOfMemoryException, MemoryError) as error:
         raise AnalysisError("RESOURCE_LIMIT", str(error)) from error
     except duckdb.Error as error:

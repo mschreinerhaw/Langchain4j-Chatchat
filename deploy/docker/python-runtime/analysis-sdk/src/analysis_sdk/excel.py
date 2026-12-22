@@ -78,7 +78,11 @@ def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None):
             if len(columns) > 256:
                 raise AnalysisError("RESOURCE_LIMIT", "Sheet exceeds 256 columns")
             records = []
+            text_size = 0
             for index, row in enumerate(islice(data, 50001)):
+                text_size += sum(len(value) for kind, value in row if kind == "text")
+                if (index + 1) * len(columns) > 2_000_000 or text_size > 16_777_216:
+                    raise AnalysisError("RESOURCE_LIMIT", "Sheet exceeds materialization budget. Read bounded ranges or stream the original snapshot")
                 if index >= 50000:
                     raise AnalysisError("RESOURCE_LIMIT", "Sheet exceeds 50000 rows")
                 if any(kind != "blank" for kind, _ in row[len(columns):]):

@@ -114,6 +114,10 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(max.inputs[0].cacheHit,true);
       const stream=catalog.tables.find(t=>t.path===snapshot.path);
       const source=sheets[2].tableName;
+      const checked=await rpc('analysis_catalog',{relation:{
+        left:source,right:stream.tableName,leftKeys:['k'],rightKeys:['k']}});
+      assert.equal(checked.relation?.join.expectedJoinRows,2,JSON.stringify(checked));
+      assert.equal(checked.relation.join.semanticConfirmed,false);
       assert.ok(catalog.sharedColumns.some(c=>c.column==='k'));
       const request={sql:`SELECT CAST(sum(a.n*b.n) AS BIGINT) AS total FROM ${source} a JOIN ${stream.tableName} b USING(k)`};
       const first=await rpc('analysis_query',request);
@@ -139,6 +143,17 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
       const follow=await rpc('analysis_explore',{sql:`select total+1 as next_value from ${first.resultTable}`});
       assert.deepEqual(follow.preview,[{next_value:26}],JSON.stringify(follow));
       assert.ok((await rpc('analysis_query',{sql:'SELECT * FROM t999'})).error);
+      assert.equal(existsSync(count.resultRef.path),false,'expired scratch should be retired');
+      assert.ok(existsSync(first.resultRef.path),'preserve delivery files');
+      const manifestBytes=readFileSync('input/manifest.json');
+      writeFileSync('input/manifest.json',manifestBytes);
+      assert.ok((await rpc('analysis_catalog')).resultTables?.some(t=>t.tableName===first.resultTable),
+        'revalidate identical snapshot after file identity changes');
+      const changed=JSON.parse(manifestBytes);
+      changed.files=changed.files.filter(f=>f.path!==snapshot.path);
+      writeFileSync('input/manifest.json',JSON.stringify(changed));
+      assert.equal((await rpc('status')).pastQueryReceipts?.length??0,0);
+      writeFileSync('input/manifest.json',manifestBytes);
       writeFileSync(first.resultRef.path,'[]');
       assert.ok((await rpc('analysis_query',{sql:`select * from ${follow.resultTable}`})).error);
       writeFileSync(snapshot.path,'changed');

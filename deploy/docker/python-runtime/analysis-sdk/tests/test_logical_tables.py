@@ -217,3 +217,62 @@ def test_structure_warnings_use_original_rows_and_preserve_totals(tmp_path):
     assert findings["repeatedHeader"]["rows"] == [4]
     assert findings["sectionAfterBlank"]["rows"] == [4]
     assert row["columns"] == ["ID", "value"]
+
+
+def test_layout_and_state(tmp_path):
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["Report"])
+    sheet.merge_cells("A1:B1")
+    sheet.append(["id", "value"])
+    sheet.append(["01", 10])
+    sheet.row_dimensions[3].hidden = True
+    sheet.column_dimensions["B"].hidden = True
+    data = io.BytesIO()
+    book.save(data)
+    mount(tmp_path, {"input/data/0/layout.xlsx": data.getvalue()})
+    item = catalog(workspace=tmp_path)["tables"][0]
+    assert item["layout"]["mergedRanges"] == ["A1:B1"]
+    assert item["layout"]["hiddenRows"] == ["3"]
+    assert item["layout"]["hiddenColumns"] == [["2", "2"]]
+    assert item["candidateHeaderRow"] == 2
+    assert item["state"] == "PARTIAL"
+
+
+def test_cross_file_composite_keys(tmp_path):
+    mount(tmp_path, {"input/data/0/a.csv": b"id,day\nx,1\nx,2\nx,3\nx,\n",
+                     "input/data/0/b.csv": b"key,d\nx,1\nx,2\nx,3\n"})
+    one = tables.relation("t1", "t2", ["id"], ["key"], workspace=tmp_path)
+    two = tables.relation("t1", "t2", ["id", "day"], ["key", "d"], workspace=tmp_path)
+    assert one["join"]["expectedJoinRows"] == 12
+    assert two["join"]["expectedJoinRows"] == 3
+    assert two["excludedRows"] == [1, 0]
+    assert not two["join"]["semanticConfirmed"]
+    with pytest.raises(AnalysisError):
+        tables.relation("t1", "t2", ["id"], ["key", "d"], workspace=tmp_path)
+
+
+def test_catalog_reports_relation_limits(tmp_path):
+    book = openpyxl.Workbook()
+    for index in range(3):
+        sheet = book.active if not index else book.create_sheet()
+        sheet.append([f"a{i}" for i in range(4)] + [f"x{index}_{i}" for i in range(8)])
+        for value in range(512):
+            sheet.append([value] * 12)
+    buf = io.BytesIO()
+    book.save(buf)
+    assert buf.tell() < 128 * 1024
+    mount(tmp_path, {"input/data/0/wide.xlsx": buf.getvalue()})
+    result = catalog(workspace=tmp_path)
+    limits = result["tables"][0]["relationLimits"]
+    assert limits["comparisonBudgetReached"]
+    assert limits["comparisonLimitReached"]
+    assert limits["omittedCandidates"] > 0
+    assert len(result["sharedColumns"]) <= 8
+    assert len(json.dumps(result, ensure_ascii=False).encode()) <= 5000
+
+
+def test_key_budget_rejects_partial_verification(tmp_path):
+    mount(tmp_path, {"input/data/0/data.csv": b"id\n" + b"1\n" * 100001})
+    with pytest.raises(AnalysisError, match="RESOURCE_LIMIT"):
+        tables.relation("t1", "t1", ["id"], ["id"], workspace=tmp_path)

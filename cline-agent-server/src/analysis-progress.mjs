@@ -1,6 +1,6 @@
 import {constants} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {open, opendir, realpath, lstat} from 'node:fs/promises';
+import {open, opendir, realpath, lstat, unlink} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
 
 const text = {type:'string'};
@@ -102,6 +102,62 @@ async function identity(path) {
   const stat=await lstat(absolute,{bigint:true});
   if (!stat.isFile() || stat.nlink!==1n) throw Error('Invalid snapshot file');
   return [stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(':');
+}
+
+// Retire only SDK-generated scratch paths registered by the task, never delivery files.
+async function retireScratch(old, current){
+  const retained=new Set();
+  for(const item of current){
+    retained.add(item.resultRef.path);
+    if(item.registration){
+      retained.add('work/analysis/cache/'+item.registration.digest+'.parquet');
+      for(const path of Object.keys(item.registration.outputs))retained.add(path);
+    }
+  }
+  for(const item of old){
+    const targets=[];
+    if(item.kind==='TEMP' && /^work\/analysis\/exploration\/[a-f0-9]{32}\.json$/.test(item.resultRef.path))
+      targets.push(item.resultRef);
+    const digest=item.registration?.digest;
+    if(/^[a-f0-9]{64}$/.test(digest))
+      targets.push({path:'work/analysis/cache/'+digest+'.parquet',sha256:digest});
+    for(const {path,sha256} of targets){
+      if(retained.has(path) || !sha256)continue;
+      const live=await inspect(path).catch(()=>null);
+      if(live?.sha256===sha256)await unlink('/workspace/'+path).catch(()=>{});
+    }
+  }
+}
+
+// The progress database belongs to one task. Remounting can change inode numbers.
+async function verifyRemount(scope){
+  const {files}=await inventory();
+  for(const file of files){
+    if(!/^[a-f0-9]{64}$/.test(file.sha256))return false;
+    const identityBefore=await identity(file.path);
+    const handle=await open('/workspace/'+file.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+    try{
+      if(await realpath('/proc/self/fd/'+handle.fd)!=='/workspace/'+file.path)return false;
+      const stat=await handle.stat();
+      if(!stat.isFile() || stat.size!==file.size)return false;
+      const digest=createHash('sha256');
+      for await(const chunk of handle.createReadStream({autoClose:false}))digest.update(chunk);
+      if(digest.digest('hex')!==file.sha256 || identityBefore!==await identity(file.path))return false;
+    }finally{await handle.close();}
+  }
+  return scope.before===await inventoryKey();
+}
+
+async function verifiedQueryScope(){
+  const before=await inventoryKey();
+  if(!before)return;
+  const manifest=await open('/workspace/input/manifest.json',constants.O_RDONLY|constants.O_NOFOLLOW);
+  try{
+    const data=await manifest.readFile();
+    if(data.length>1048576 || before!==await inventoryKey())return;
+    const hash=createHash('sha256').update('query-scope-v2').update(data).digest('hex');
+    return {hash,before};
+  }finally{await manifest.close();}
 }
 
 async function inventory() {
@@ -379,21 +435,33 @@ export async function progressStore(directory,draftDir) {
       return (await inspect(path).catch(()=>null))?.sha256;
     },
     async rememberQuery(summary) {
-      const scope=await inventoryKey();
+      const scope=await verifiedQueryScope();
       if(!scope)return false;
+      const saved=()=>db.prepare('SELECT value FROM queries ORDER BY rowid').all().map(row=>JSON.parse(row.value));
+      const previous=saved();
       db.prepare('INSERT OR REPLACE INTO queries VALUES(?,?,?)')
-        .run(summary.resultRef.path,createHash('sha256').update(scope).digest('hex'),JSON.stringify(summary));
+        .run(summary.resultRef.path,scope.hash,JSON.stringify({...summary,inventoryIdentity:scope.before}));
       db.exec('DELETE FROM queries WHERE rowid NOT IN (SELECT rowid FROM queries ORDER BY rowid DESC LIMIT 3)');
+      await retireScratch(previous,saved());
       return true;
     },
     async recentQueries() {
-      const scope=await inventoryKey();
+      const scope=await verifiedQueryScope();
       if(!scope)return [];
       const rows=db.prepare('SELECT value FROM queries WHERE scope=? ORDER BY rowid')
-        .all(createHash('sha256').update(scope).digest('hex'));
+        .all(scope.hash);
       const valid=[];
+      let verified=false;
       for(const row of rows){
         const summary=JSON.parse(row.value);
+        if(summary.inventoryIdentity!==scope.before){
+          if(!verified && !await verifyRemount(scope))return [];
+          verified=true;
+          summary.inventoryIdentity=scope.before;
+          db.prepare('UPDATE queries SET value=? WHERE scope=? AND path=?')
+            .run(JSON.stringify(summary),scope.hash,summary.resultRef.path);
+        }
+        delete summary.inventoryIdentity;
         const {path,sha256}=summary.resultRef;
         const live=await inspect(path).catch(()=>null);
         if(live?.sha256!==sha256)continue;
@@ -409,7 +477,7 @@ export async function progressStore(directory,draftDir) {
         }
         valid.push(summary);
       }
-      return valid;
+      return scope.before===await inventoryKey()?valid:[];
     },
     save(receipt) {
       insert.run(JSON.stringify(receipt));

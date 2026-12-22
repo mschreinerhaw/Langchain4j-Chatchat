@@ -20,6 +20,7 @@ BOOKS = {"XLS", "XLSX", "EXCEL"}
 FLAT_FORMATS = {"CSV", "TSV", "PARQUET", "JSON_LINES", "JSONL", "JSON"}
 FORMATS = BOOKS | FLAT_FORMATS
 LIMIT = 8 * 1024 * 1024
+CACHE_VERSION = f"tables-v5:{pl.__version__}:{duckdb.__version__}:".encode()
 
 
 def _key(ctx, bound):
@@ -116,7 +117,9 @@ def load_table(ctx, ref):
         return frame.collect(), dict(tableRef=ref, sha256=item["digest"], rowCount=item["rows"], cacheHit=True)
     if not ref.startswith("tbl:") or any(e.id == ref for e in ctx.list_datasets()):
         ctx.verify_snapshot(ref)
-        return ctx.load_dataset(ref), ctx.evidence(ref)
+        key = sha256(CACHE_VERSION + b"dataset:" + _scope(ctx).encode() + ref.encode()).digest()
+        frame, hit = _cached(key, lambda: ctx.load_dataset(ref))
+        return frame, dict(ctx.evidence(ref), cacheHit=hit)
     parts = ref.split(":", 3)
     name = next((p for p, k in inventory(ctx.workspace).items() if k == ":".join(parts[:2])), None)
     if not name:
@@ -139,7 +142,7 @@ def load_table(ctx, ref):
     else:
         raise AnalysisError("INVALID_REQUEST", "Only workbooks support sheet selection")
     scope = (ctx.workspace / "input/manifest.json").read_bytes()
-    key = sha256(scope + ref.encode()).digest()
+    key = sha256(CACHE_VERSION + scope + ref.encode()).digest()
     frame, hit = _cached(key, load)
     evidence.update(rowCount=frame.height, cacheHit=hit)
     return frame, evidence
@@ -156,7 +159,7 @@ def workbook_index(path, workspace, *, inspect_keys=True):
         return workbook(path, workspace=workspace, inspect_keys=inspect_keys)
     _, bound, _, _ = _resolve(path, workspace, False, documents=True)
     scope = (Path(workspace) / "input/manifest.json").read_bytes()
-    key = sha256(b"sheet-index-v3:" + sha256(scope).digest() + bound.path.encode()).digest()
+    key = sha256(CACHE_VERSION + b"index:" + sha256(scope).digest() + bound.path.encode()).digest()
     cached = receipt_bytes(key)
     if cached:
         return dict(json.loads(cached), indexReused=True)
@@ -177,14 +180,14 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
             continue
         _, fmt, _ = files[path]
         if fmt not in BOOKS:
-            yield dict(tableName=prefix, path=path, format=fmt, tableRef=refs[path])
+            yield dict(tableName=prefix, path=path, format=fmt, tableRef=refs[path], bytes=files[path][0].size)
             continue
         try:
             info = workbook_index(path, workspace, inspect_keys=checks is not None)
         except AnalysisError as error:
             if wanted is not None:
                 raise
-            yield dict(path=path, errorCode=error.code)
+            yield dict(path=path, errorCode=error.code, state="FAILED")
             continue
         if checks is not None:
             labels = {s: f"{prefix}_s{i}" for i, s in enumerate(info["sheets"], 1)}
@@ -210,11 +213,54 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
                        tableRef=f"{refs[path]}:1:{sheet}")
             if sheet in headers:
                 row["columns"] = headers[sheet]["cells"][:16]
+                for key in ("layout", "nonEmptyRows"):
+                    if key in headers[sheet]:
+                        row[key] = headers[sheet][key]
                 if "candidateHeaderRow" in headers[sheet]:
                     row["candidateHeaderRow"] = headers[sheet]["candidateHeaderRow"]
                 if "structureWarnings" in headers[sheet]:
                     row["structureWarnings"] = headers[sheet]["structureWarnings"]
+            limits = {k: info[k] for k in ("comparisonBudgetReached", "comparisonLimitReached", "omittedCandidates") if k in info}
+            if limits and idx == (sheet_offset + 1 if i == offset + 1 else 1):
+                row["relationLimits"] = limits
             yield row
+
+
+def relation(left, right, left_keys, right_keys, *, workspace="."):
+    """Validate one explicit equality join without materializing the cross product."""
+    from collections import Counter
+    if not all(isinstance(name, str) and _valid_name(name) for name in (left, right)):
+        raise AnalysisError("INVALID_REQUEST", "Expected two catalog aliases")
+    for keys in (left_keys, right_keys):
+        if (not isinstance(keys, list) or not 1 <= len(keys) <= 2 or
+                not all(isinstance(k, str) and 0 < len(k) <= 160 for k in keys) or len(set(keys)) != len(keys)):
+            raise AnalysisError("INVALID_REQUEST", "Specify one or two distinct keys per table")
+    if len(left_keys) != len(right_keys):
+        raise AnalysisError("INVALID_REQUEST", "Key counts must match")
+    counts, excluded, types = [], [], None
+    for name, keys in ((left, left_keys), (right, right_keys)):
+        lazy = scan(name, workspace=workspace)
+        schema = lazy.collect_schema()
+        if any(key not in schema for key in keys):
+            raise AnalysisError("SCHEMA_MISMATCH", "Check the exact key names in analysis_catalog")
+        current = [schema[k] for k in keys]
+        if any(t.is_nested() or t == pl.Object for t in current) or (types is not None and current != types):
+            raise AnalysisError("SCHEMA_MISMATCH", "Use SQL for nested or differently typed keys")
+        types = current
+        frame = lazy.select(keys).limit(100001).collect()
+        if frame.height > 100000 or frame.estimated_size() > 8388608:
+            raise AnalysisError("RESOURCE_LIMIT", "Use aggregate SQL for larger key sets")
+        index = Counter(row for row in frame.iter_rows()
+                        if all(v is not None and v != "" and v == v for v in row))
+        excluded.append(frame.height - sum(index.values()))
+        if not index:
+            raise AnalysisError("SCHEMA_MISMATCH", "No complete nonblank keys")
+        counts.append(index)
+    from .excel import _reader
+    common = counts[0].keys() & counts[1].keys()
+    return dict(left=left, right=right, leftKeys=left_keys, rightKeys=right_keys,
+                excludedRows=excluded, matchedDistinct=len(common),
+                join=_reader().join_evidence(*counts, common))
 
 
 def catalog(*, workspace=".", offset=0, sheet_offset=0):
@@ -236,6 +282,12 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
                 item["sampleFields"] = sample["fields"][:16]
             except AnalysisError as error:
                 item["previewError"] = error.code
+        if any(k in item for k in ("previewError", "structureWarnings", "layout")):
+            item["state"] = "PARTIAL"
+        elif "sampleFields" in item or item.get("columns"):
+            item["state"] = "READY"
+        else:
+            item["state"] = "DISCOVERED"
         names = item.get("columns", [f["name"] for f in item.get("sampleFields", [])])
         for name in dict.fromkeys(names):
             if not name:
@@ -247,16 +299,27 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
                     candidates.append(dict(column=name, left=other, right=item["tableName"], **evidence))
             previous.append(item["tableName"])
     candidates.sort(key=lambda c: (c.get("join", {}).get("risk") != "HIGH", "join" not in c))
+    omitted = max(0, len(candidates) - 8)
     del candidates[8:]
     result = dict(tables=items, fileCount=len(refs), offset=offset,
                   sharedColumns=candidates, scope="Candidates only. join: inner equality on nonblank keys; coverage=matched rows/input, expansion=joined rows/input [left,right]. HIGH: check grain or composite keys. Header row 1.")
+    if omitted:
+        result["omittedSharedColumns"] = omitted
     visible = {item.get("tableName") for item in items}
     related = [link for link in links if link["left"] in visible and link["right"] in visible][:4]
+    if len(links) > len(related):
+        result["candidateLinksTruncated"] = True
     if related:
         result["candidateLinks"] = related
-    recent = _results()
+    recent = {}
+    for name in _results():
+        try:
+            _, recent[name] = _result(ctx, name)
+        except (AnalysisError, OSError):
+            continue  # A missing dependency retires this derived alias, not the input catalog.
     if recent:
-        result["resultTables"] = [dict(tableName=name, rows=item["rows"], fields=item["fields"])
+        result["resultTables"] = [dict(tableName=name, rows=item["rows"], fields=item["fields"], kind="DERIVED",
+                                      sourceCount=len(item["inputs"]))
                                   for name, item in recent.items()]
         if len(json.dumps(result["resultTables"], ensure_ascii=False).encode()) > 1500:
             for result_item in result["resultTables"]:
@@ -276,6 +339,9 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
         items[0].pop("columns", None)
         items[0].pop("sampleFields", None)
         items[0]["metadataTruncated"] = True
+    if items and len(json.dumps(result, ensure_ascii=False).encode()) > 5000:
+        result.pop("resultTables", None)
+        result["metadataTruncated"] = True
     result["tableCount"] = sum("tableName" in item for item in items)
     return result
 
@@ -357,7 +423,7 @@ def _results():
 
 
 def _scope(ctx):
-    return sha256((ctx.workspace / "input/manifest.json").read_bytes()).hexdigest()
+    return sha256(CACHE_VERSION + (ctx.workspace / "input/manifest.json").read_bytes()).hexdigest()
 
 
 def _result(ctx, name):
@@ -383,7 +449,7 @@ def _result(ctx, name):
         raise AnalysisError("DATASET_NOT_FOUND", "Result cache unavailable")
     with path.open("rb") as stream:
         raw = stream.read(LIMIT + 1)
-    if len(raw) > LIMIT or sha256(raw).hexdigest() != item["digest"]:
+    if len(raw) > 2097152 or sha256(raw).hexdigest() != item["digest"]:
         raise AnalysisError("SCHEMA_MISMATCH", "Result cache changed. Recompute the query")
     return pl.scan_parquet(raw, parallel="none"), item
 
@@ -420,12 +486,13 @@ def register_result(ctx, rows, refs, output):
     if not path.exists():
         if sum(f.stat().st_size for f in path.parent.glob("*.parquet")) + len(raw) > 4 * LIMIT:
             return
-        with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        with NamedTemporaryFile(dir=path.parent) as temp:
             temp.write(raw)
-        try:
-            path.hardlink_to(temp.name)
-        finally:
-            os.unlink(temp.name)
+            temp.flush()
+            try:
+                path.hardlink_to(temp.name)
+            except FileExistsError:
+                pass  # A concurrent publisher must still pass the digest check below.
     _verify(path, len(raw), digest)
     return item
 

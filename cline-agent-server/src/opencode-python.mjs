@@ -454,7 +454,11 @@ function serveFrames(channel){
         const size=Buffer.alloc(4);
         size.writeUInt32BE(data?.length||0);
         channel.write(size);
-        if(data)channel.write(data);
+        if(data){
+          frames.delete(key);
+          frames.set(key,data);
+          channel.write(data);
+        }
         buffer=buffer.subarray(33);
       }else if(buffer[0]===80){ // PUT
         if(buffer.length<37)return;
@@ -497,12 +501,16 @@ async function sdkCall(name,input={}){
     const receipt=JSON.parse(run.stdout);
     if(run.exitCode!==0)return fileError(JSON.stringify(receipt));
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
-    if(name==='analysis_catalog') Object.assign(receipt,queryHint(receipt.tables??[]));
+    if(name==='analysis_catalog' && receipt.tables){
+      if(!receipt.resultTables?.length)Object.assign(receipt,queryHint(receipt.tables));
+      if(receipt.tables.some(t=>t.state==='FAILED'||t.state==='PARTIAL'))receipt.status='PARTIAL_SUCCESS';
+    }
     const registration=receipt._registry;
     delete receipt._registry;
     if(receipt.computation && receipt.status==='SUCCEEDED' && receipt.resultRef){
       const {computation,resultRef,rows,fields,preview,previewComplete,resultFormat}=receipt;
-      const summary={resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
+      const kind=receipt.scratch?'TEMP':'DELIVERY';
+      const summary={kind,resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
       if(previewComplete)Object.assign(summary,{preview,previewComplete});
       // Historical observations only. Replaying SQL always rechecks inputs and artifact bytes in the SDK.
       if(registration){
@@ -640,9 +648,11 @@ async function startupTools(){
     const tables=rows.filter(r=>/^t[0-9]+(?:_s[0-9]+)?$/.test(r.tableName)).slice(0,10)
       .map(r=>r.tableName+(Number.isSafeInteger(r.nonEmptyRows)?'('+r.nonEmptyRows+' rows)':''));
     if(!tables.length)return sdkTools;
+    const flagged=(tableIndex?.headerSamples??[]).filter(row=>row.layout||row.structureWarnings).length;
     const checks=[...(tableIndex?.keyCoverage??[]),...(tableIndex?.candidateLinks??[])];
     const risks=checks.filter(c=>c.join?.risk==='HIGH').length;
-    const hint=' Mounted aliases include '+tables.join(', ')+'.'+(checks.length?
+    const hint=' Mounted aliases include '+tables.join(', ')+'.'+
+      (flagged?' '+flagged+' sheets have layout or data warnings; inspect coordinates.':'')+(checks.length?
       ' '+checks.length+' key comparisons, '+risks+' many-to-many. Check grain before joining.':'');
     return sdkTools.map(t=>t.name==='analysis_catalog'?{...t,description:t.description+hint}:t);
   }finally{warming=undefined;}

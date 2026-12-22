@@ -75,7 +75,13 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         raise AnalysisError("INVALID_REQUEST", "Exploration has no report options")
     if exploration and (request.resultPath is not None or request.reportPath is not None):
         raise AnalysisError("INVALID_REQUEST", "Exploration uses a fixed scratch result path")
-    scratch = exploration or (direct and os.environ.get("SDK_TEXT_ANALYSIS") == "1"
+    # Partial coverage is a property of the upstream source, never permission to
+    # skip snapshot verification or publish a population result.
+    sample_ids = {e.id for e in ctx.list_datasets() if tables.sample_only(e)} if direct and DIRECT else set()
+    sampled = {alias for alias, ref in request.tables.items() if ref in sample_ids}
+    if sampled and (request.resultPath is not None or request.reportPath is not None):
+        raise AnalysisError("DATASET_INCOMPLETE", "Sample only. Omit resultPath and reportPath for a scratch query.")
+    scratch = bool(sampled) or exploration or (direct and os.environ.get("SDK_TEXT_ANALYSIS") == "1"
                               and request.resultPath is None and request.reportPath is None)
     result_path = ("work/analysis/exploration/result.json" if scratch
                    else request.resultPath if request.resultPath is not None else "output/result/query.json")
@@ -95,7 +101,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     ):
         raise AnalysisError("INVALID_REQUEST", "Use JSON or direct records Parquet and optional Markdown or HTML paths")
     refs = tuple(dict.fromkeys(request.tables.values()))
-    loaded = {ref: tables.prepare_table(ctx, ref) if direct or ctx.snapshot_id and any(
+    loaded = {ref: tables.prepare_table(ctx, ref, sample=ref in sample_ids) if direct or ctx.snapshot_id and any(
                   e.id == ref for e in ctx.list_datasets()) else
               (lambda ref=ref: ctx.load_dataset(ref), ctx.evidence(ref)) for ref in refs}
     cache_key = None
@@ -167,6 +173,11 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                             "sha256": file_digest(stream, "sha256").hexdigest()})
     extra = {}
     if direct:
+        if sampled:
+            extra["sampleScope"] = {
+                "capturedRows": {a: loaded[request.tables[a]][1]["rowCount"] for a in sorted(sampled)},
+                "warning": "SOURCE_INCOMPLETE: captured rows only. Label findings as partial. Missing matches do not prove absence. previewComplete covers query output only."
+            }
         extra.update(resultRef=outputs[0], resultFormat="parquet" if parquet else request.resultFormat)
         if facts:
             functions = facts.pop("functionsByIndex", {})
@@ -212,7 +223,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             receipt["reusedExploration"] = True
         if not exploration:
             receipt["fieldsCount"] = rows.num_columns
-        if os.getenv("SDK_FRAME_CHANNEL") == "3" and os.getenv("SDK_REGISTER_RESULTS") == "1":
+        if not sampled and os.getenv("SDK_FRAME_CHANNEL") == "3" and os.getenv("SDK_REGISTER_RESULTS") == "1":
             try:
                 item = tables.register_result(ctx, rows, refs, outputs[0])
                 if item and len(json.dumps([receipt, item, [loaded[r][1] for r in refs]]).encode()) < 7000:
@@ -282,6 +293,9 @@ def _catalog_operation(args, result):
         result["datasets"] = datasets
         if DIRECT:
             # Leave room for the MCP envelope. Wide metadata used to hide all refs in stdoutFile.
+            if any(tables.sample_only(e) for e in ctx.list_datasets()):
+                result["sampleQuery"] = ("Nonempty SOURCE_INCOMPLETE JSON_LINES: bind tables by dataset id for "
+                                         "captured rows only. Omit output paths. Never infer full coverage.")
             result["datasetCount"] = len(datasets)
             if len(json.dumps(result, ensure_ascii=False).encode()) > 7300:
                 result["metadataTruncated"] = True

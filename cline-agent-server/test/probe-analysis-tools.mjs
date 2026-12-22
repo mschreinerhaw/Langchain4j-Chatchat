@@ -30,6 +30,10 @@ if(snapshots){
     return {datasetReference,path:file.path,contextPath,format:'JSON_LINES',rowCount:i?1:2,bytes:file.size,
       sha256:file.sha256,inputStatus:'DELIVERED_SNAPSHOT',observedFields:i?['k','w']:['k','n']};
   });
+  mkdirSync('input/data/4');
+  const part=mount('input/data/4/source-3.jsonl','{"k":"a","n":5}\n{"k":"c","n":7}\n');
+  datasets.push({datasetReference:'partial',path:part.path,format:'JSON_LINES',rowCount:2,bytes:part.size,
+    sha256:part.sha256,inputStatus:'SOURCE_INCOMPLETE',observedFields:['k','n']});
   mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',datasets,queryBindings:bindings}));
 }else{
 f=mount('input/data/0/a.csv','id,n\n01,3\n02,4\n');
@@ -110,7 +114,25 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(Number(result.preview?.[0]?.total),6,JSON.stringify(result));
       assert.equal((await rpc('analysis_query',q)).computation,'reused');
       assert.ok((await rpc('analysis_query',{...q,tables:{...bindings,s2:'unmounted'}})).error);
-      console.log('PASS snapshot discovery, join, reuse, unknown ref denial');
+      assert.match((await rpc('analysis_catalog')).sampleQuery,/SOURCE_INCOMPLETE/);
+      const sample={...q,tables:{...bindings,s1:'partial'}};
+      for(const computation of ['computed','reused']){
+        const result=await rpc('analysis_query',sample);
+        assert.equal(result.computation,computation,JSON.stringify(result));
+        assert.equal(Number(result.preview[0].total),10);
+        assert.equal(result.scratch,true);
+        assert.equal(result.resultTable,undefined);
+        assert.deepEqual(result.sampleScope.capturedRows,{s1:2});
+        assert.match(result.sampleScope.warning,/SOURCE_INCOMPLETE/);
+      }
+      assert.ok((await rpc('analysis_query',{...sample,resultPath:'output/result/bad.json'})).error);
+      const path='input/data/4/source-3.jsonl';
+      const original=readFileSync(path);
+      try{
+        writeFileSync(path,'tampered');
+        assert.match((await rpc('analysis_query',sample)).error,/Snapshot integrity mismatch/);
+      }finally{writeFileSync(path,original);}
+      console.log('PASS snapshot join, reuse, sample scope, delivery guard, tamper and unknown ref denial');
       continue;
     }
     if(largeExcel){

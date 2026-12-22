@@ -527,8 +527,9 @@ async function sdkCall(name,input={}){
     delete receipt._registry;
     if(receipt.computation && receipt.status==='SUCCEEDED' && receipt.resultRef){
       const {computation,resultRef,rows,fields,preview,previewComplete,resultFormat}=receipt;
+      const scope=receipt.sampleScope ? {sampleScope:receipt.sampleScope} : {};
       const kind=receipt.scratch?'TEMP':'DELIVERY';
-      const summary={kind,resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
+      const summary={...scope,kind,resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
       if(previewComplete)Object.assign(summary,{preview,previewComplete});
       // Historical observations only. Replaying SQL always rechecks inputs and artifact bytes in the SDK.
       if(registration){
@@ -540,7 +541,7 @@ async function sdkCall(name,input={}){
         if(!await progress.rememberQuery(summary).catch(()=>false))delete receipt.resultTable;
       }else delete receipt.resultTable;
       if(computation==='reused' && !receipt.reusedExploration){
-        return resultContent({status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -548,7 +549,7 @@ async function sdkCall(name,input={}){
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({status,tool,resultTable:receipt.resultTable,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({status,tool,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);

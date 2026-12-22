@@ -121,7 +121,11 @@ def load_table(ctx, ref):
     return fetch(), evidence
 
 
-def prepare_table(ctx, ref, *, query=True):
+def sample_only(entry):
+    return entry.status == "SOURCE_INCOMPLETE" and entry.format == "JSON_LINES" and entry.row_count > 0
+
+
+def prepare_table(ctx, ref, *, query=True, sample=False):
     """Verify bindings now, defer decoding until a computation actually needs rows."""
     if ref.startswith("result:") and ref[7:] in _results():
         raw, item = _verified_result_bytes(ctx, ref[7:])
@@ -133,10 +137,10 @@ def prepare_table(ctx, ref, *, query=True):
         entry = ctx.verify_snapshot(ref)
         if entry.status in ("FAILED", "MISSING", "UNAVAILABLE"):
             raise AnalysisError("DATASET_NOT_FOUND", ref)
-        if entry.status == "SOURCE_INCOMPLETE":
+        if entry.status == "SOURCE_INCOMPLETE" and not (sample and query and sample_only(entry)):
             raise AnalysisError("DATASET_INCOMPLETE", ref)
         key = sha256(CACHE_VERSION + b"dataset:" + _scope(ctx).encode() + ref.encode()).digest()
-        return _prepare(ctx.workspace, key, lambda: ctx.load_dataset(ref), ctx.evidence(ref), query,
+        return _prepare(ctx.workspace, key, lambda: ctx.load_dataset(ref, allow_partial=sample), ctx.evidence(ref), query,
                         _safe_path(ctx.workspace, entry.path), entry, entry.format, entry)
     parts = ref.split(":", 3)
     name = next((p for p, k in inventory(ctx.workspace).items() if k == ":".join(parts[:2])), None)

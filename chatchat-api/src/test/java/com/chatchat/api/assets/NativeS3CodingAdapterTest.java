@@ -656,6 +656,8 @@ class NativeS3CodingAdapterTest {
         var result=runDelivery("receipt-only",Map.of(),List.of("REPORT"),context);
         assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
         assertThat(result.summary()).contains("without deliverable");
+        assertThat(grant.at("/budgetPolicy/analysis/cpuMillis").asInt()).isEqualTo(2000);
+        assertThat(grant.at("/budgetPolicy/analysis/memoryBytes").asLong()).isEqualTo(1024*1024);
         assertThat(messageCalls).hasValue(1);
         assertThat(manifest).isNull();
     }

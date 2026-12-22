@@ -33,8 +33,10 @@ const runtimeAssets=validateRuntime(config.distDir);
 const execFileAsync=promisify(execFile);
 const starterScript=fileURLToPath(new URL('../../coding-agent-node/skills/analysis-framework/scripts/initialize.py',import.meta.url));
 const analysisStarterEnabled=process.env.CLINE_ANALYSIS_FRAMEWORK==='1'&&config.analysisMetadataPath&&config.analysisStarter!==false;
+const analysisEnv=Object.fromEntries(['ANALYSIS_DUCK_THREADS','ANALYSIS_DUCK_MEMORY_MIB','ANALYSIS_DUCK_TEMP_MIB',
+ 'POLARS_MAX_THREADS','RAYON_NUM_THREADS'].filter(k=>process.env.ANALYSIS_DUCK_THREADS && process.env[k]).map(k=>[k,process.env[k]]));
 const frameworkEnv={PATH:'/usr/local/bin:/usr/bin:/bin',LANG:'C.UTF-8',OPENBLAS_NUM_THREADS:'1',
- OMP_NUM_THREADS:'1',POLARS_MAX_THREADS:'2',RAYON_NUM_THREADS:'2',KEDRO_DISABLE_TELEMETRY:'1',
+ OMP_NUM_THREADS:'1',POLARS_MAX_THREADS:'2',RAYON_NUM_THREADS:'2',...analysisEnv,KEDRO_DISABLE_TELEMETRY:'1',
  QUARTO_DENO_NO_UPDATE_CHECK:'1'};
 async function initializeAnalysisWorkspace(s,args){
  const command=execFileAsync('/usr/local/bin/python3',['-I','-B',starterScript,...args],{
@@ -326,7 +328,7 @@ function runPublishedAnalysis(s){
  const startedAt=new Date().toISOString(),started=performance.now(),recordId=randomUUID();
  const child=spawn(executable,args,{cwd:s.workspace,uid:config.coreUid,gid:config.coreGid,detached:true,
   env:{PATH:'/usr/local/bin:/usr/bin:/bin',HOME:'/workspace/work',LANG:'C.UTF-8',
-   OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1',MKL_NUM_THREADS:'1',POLARS_MAX_THREADS:'2',RAYON_NUM_THREADS:'2'},stdio:['ignore','ignore','ignore','pipe']});
+   OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1',MKL_NUM_THREADS:'1',POLARS_MAX_THREADS:'2',RAYON_NUM_THREADS:'2',...analysisEnv},stdio:['ignore','ignore','ignore','pipe']});
  s.worker=child;
  emit(s,'command.started',{command,recordId,startedAt,pid:child.pid,status:'RUNNING'});
  const data=[];let size=0;

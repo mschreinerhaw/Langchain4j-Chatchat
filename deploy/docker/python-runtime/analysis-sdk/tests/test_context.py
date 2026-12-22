@@ -16,6 +16,23 @@ from analysis_sdk.bound_results import SCHEMA, validate_delivery
 from analysis_sdk.native_evidence import summarize
 
 
+def test_signed_engine_limits(monkeypatch):
+    from analysis_sdk.engine import query
+    from analysis_sdk import AnalysisError
+    import pytest
+
+    for key, value in (("THREADS", "1"), ("MEMORY_MIB", "64"), ("TEMP_MIB", "8")):
+        monkeypatch.setenv("ANALYSIS_DUCK_" + key, value)
+    row = query("select current_setting('threads') as n, current_setting('memory_limit') as mem, "
+                "current_setting('max_temp_directory_size') as tmp", tables={}).to_pylist()[0]
+    assert row["n"] == 1
+    assert float(row["mem"].split()[0]) <= 64
+    assert float(row["tmp"].split()[0]) <= 8
+    monkeypatch.setenv("ANALYSIS_DUCK_THREADS", "0")
+    with pytest.raises(AnalysisError, match="Invalid DuckDB allocation"):
+        query("select 1", tables={})
+
+
 def test_query_reuse_eligibility_and_sql_repair():
     from analysis_sdk.engine import reusable_select, query
 
@@ -345,7 +362,9 @@ def test_partial_and_format_handling(tmp_path):
         ctx.load_dataset("parquet", required_fields=("other",))
 
 
-def test_integrity_and_query_configuration(tmp_path):
+def test_integrity_and_query_configuration(tmp_path, monkeypatch):
+    # Exercise the legacy unsigned SDK default even on a budgeted Worker.
+    monkeypatch.delenv("ANALYSIS_DUCK_THREADS", raising=False)
     ctx = native_catalog(tmp_path, [
         ("sample", "jsonl", "JSONL", b'{"value":12}\n', 1, "DELIVERED_SNAPSHOT"),
     ])

@@ -402,9 +402,9 @@ def _referenced_tables(tree):
 
 
 def bindings(workspace, statement):
-    from .engine import diagnostic
+    from .engine import diagnostic, engine_limits
     try:
-        with duckdb.connect(":memory:", config={"threads": "1", "enable_external_access": "false",
+        with duckdb.connect(":memory:", config={**engine_limits(parsing=True), "enable_external_access": "false",
                 "autoinstall_known_extensions": "false", "autoload_known_extensions": "false",
                 "python_enable_replacements": "false"}) as conn:
             parsed = conn.extract_statements(statement)

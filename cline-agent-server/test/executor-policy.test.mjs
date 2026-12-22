@@ -10,6 +10,27 @@ import {WorkerExecutorClient} from '../src/worker-executor-client.mjs';
 const key='k'.repeat(64),cfg={signingKey:key,ownershipKey:'o'.repeat(64),instanceId:'executor-review',workerImage:'sha256:'+'a'.repeat(64),hostWorkersRoot:'/isolated/workers',resources:{memoryBytes:2147483648,nanoCpus:2000000000,pidsLimit:256,cpuSet:'8,9'},tenants:{alpha:{users:['alice'],workspaces:{project:'/trusted/template'},models:['model'],tools:['read_files'],datasets:['dataset']}}};
 const contract={version:1,tenantId:'alpha',userId:'alice',sessionId:'session',taskId:'task',workspaceRef:'project',modelProfile:'model',toolPermissions:['read_files'],dataPermissions:['dataset'],networkPolicy:'broker-only',budgetPolicy:{status:'DEFERRED_STAGE_2_REVIEW'},expiresAt:Date.now()+3600000};
 const request=()=>({workerId:randomUUID(),resourceProfile:'standard',apiToken:'a'.repeat(64),brokerToken:'b'.repeat(64),editTool:'editor'});
+test('signed Java limits are capped by node and split with Shell before engine sizing',()=>{
+ const b={cpuMillis:2000,memoryBytes:1024**3,tmpMiB:96,duckThreads:4,polarsThreads:4,duckMemoryMiB:512};
+ const signed={...contract,engineType:'OPENCODE',openCodeOciShell:true,budgetPolicy:{...contract.budgetPolicy,analysis:b}};
+ const node={...cfg,openCodeWorkerImage:cfg.workerImage,workerRuntime:'cline-python311',
+  ociShell:{image:cfg.workerImage,memoryBytes:512*1024**2,nanoCpus:500000000,pidsLimit:64}};
+ const create=()=>buildSpec(signed,request(),node).spec;
+ const {HostConfig:h,Env:env}=create();
+ assert.equal(h.NanoCpus,1500000000);
+ assert.equal(h.Memory,512*1024**2);
+ assert.equal(h.MemorySwap,h.Memory);
+ assert.match(h.Tmpfs['/tmp'],/size=64m/);
+ for(const expected of ['POLARS_MAX_THREADS=1','ANALYSIS_DUCK_THREADS=1','ANALYSIS_DUCK_MEMORY_MIB=128','ANALYSIS_DUCK_TEMP_MIB=32'])
+  assert.ok(env.includes(expected));
+ b.cpuMillis=8000;
+ assert.equal(create().HostConfig.NanoCpus,1500000000);
+ b.cpuMillis=500;
+ assert.throws(create,/Insufficient/);
+ b.cpuMillis=NaN;
+ assert.throws(create,/Invalid signed/);
+});
+
 test('open-page admission allows only signed-profile portal owners in an opted-in tenant',()=>{
  const portal={version:2,userId:'open-'+randomUUID(),runtimeModel:{logicalName:'model',providerModel:'provider'}};
  const restricted={users:['alice'],openPageSessions:true};

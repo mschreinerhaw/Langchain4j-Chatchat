@@ -380,6 +380,9 @@ export async function openCodeWorker(config, session) {
       }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
         type: 'local', command: [process.execPath, python,
+          ...(process.env.ANALYSIS_DUCK_THREADS ? ['--engine-limits', [process.env.POLARS_MAX_THREADS,
+            process.env.ANALYSIS_DUCK_THREADS,process.env.ANALYSIS_DUCK_MEMORY_MIB,
+            process.env.ANALYSIS_DUCK_TEMP_MIB].join(',')] : []),
           ...(fileInspection ? ['--mounted-files'] : []),
           ...(progressDir ? ['--progress-dir',progressDir] : []),
           ...(progressDir && config.nativeAnalysisText === true ? ['--text-analysis'] : []),

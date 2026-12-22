@@ -66,7 +66,7 @@ for(const name of names.map(n=>'runtime_python_'+n)){
 for(const authorized of logical?[false,true]:[false,"text",true]){
   const proc=spawn(process.execPath,['/opt/runtime-os/coding-node/service/src/opencode-python.mjs',
     ...(authorized==='text'?['--text-analysis']:[]),
-    ...(authorized?['--create-source','--dataset-profile','--progress-dir','/tmp/state']:['--mounted-files'])],
+    ...(authorized?['--engine-limits','1,1,96,24','--create-source','--dataset-profile','--progress-dir','/tmp/state']:['--mounted-files'])],
     {stdio:['pipe','pipe','inherit']});
   const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
   let id=0;
@@ -158,6 +158,10 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       const prior=refreshedCatalog.resultTables;
       assert.deepEqual(refreshedCatalog.completeResults.find(t=>t.resultTable===first.resultTable).values,[{total:25}]);
       assert.ok(prior.some(t=>t.tableName===first.resultTable));
+      const pools=await rpc('execute',{source:`import polars as pl
+from analysis_sdk.engine import query
+print(pl.thread_pool_size(),query("SELECT current_setting('threads') AS n",tables={}).column(0)[0].as_py())`});
+      assert.equal(pools.stdout?.trim(),'1 1',JSON.stringify(pools));
       const py=await rpc('execute',{source:`from analysis_sdk import tables
 print(tables.scan("${first.resultTable}").select("total").collect().item())`});
       assert.equal(py.stdout?.trim(),'25',JSON.stringify(py));

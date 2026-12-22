@@ -8,6 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
+const limitsIndex=process.argv.indexOf('--engine-limits');
+const limits=limitsIndex<0?null:process.argv[limitsIndex+1].split(',').map(Number);
+if(limits && (limits.length!==4 || limits.some((n,i)=>!Number.isSafeInteger(n)||n<1||n>[64,64,65536,64][i])))
+  throw Error('Invalid analysis engine limits');
+const poolSize=String(limits?.[0]??2);
 const workspace = '/workspace';
 const python = '/usr/local/bin/python3';
 const safePath = path => typeof path === 'string' && path.length <= 512
@@ -588,7 +593,9 @@ async function execute(input, render=false, sdk=null) {
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
         MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
         OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
-        POLARS_MAX_THREADS: '2', RAYON_NUM_THREADS: '2',
+        POLARS_MAX_THREADS: poolSize, RAYON_NUM_THREADS: poolSize,
+        ...(limits?{ANALYSIS_DUCK_THREADS:String(limits[1]),ANALYSIS_DUCK_MEMORY_MIB:String(limits[2]),
+          ANALYSIS_DUCK_TEMP_MIB:String(limits[3])}:{}),
       },
       stdio: [pipe?'pipe':'ignore','pipe','pipe',exchange?'pipe':'ignore'], timeout: queryProcess ? 30000 : 120000, killSignal: 'SIGKILL',
   });

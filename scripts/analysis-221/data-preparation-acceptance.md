@@ -73,3 +73,19 @@ sdk142-dev 在当前任务内按 DuckDB 解析结构、参数、别名绑定、�
 普通分析报告在签发任务前使用 output/ 扩展名清单。允许单独交付 JSON、HTML、Markdown 等支持的文件，也允许查询结果与多个报告共存。SDK 查询 JSON 作为文件归档，不要求指定 RESULT 文件数量、结构或业务字段。明确指定的内部机器接口、已发布程序和节点协议沿用原合同。
 
 原生回合完成与文件归档独立记录。没有可归档文件时，必须验证当前任务、会话和执行轮次的完成回执、停止证明及授权。存在正文时保留原生正文，无正文时保存空结果集和完成证据，不伪造报告、不自动请求补写。没有文件不计为成功归档。取消、超时、未绑定回执、授权及完整性错误仍按真实情况处理。只应用于新签发任务，不重写历史记录。
+
+### sdk145-dev 分析任务资源预算
+
+Java 在 OpenCode 数据分析授权中签发 budgetPolicy.analysis。以下配置前缀均为 chatchat.runtime.coding.unified，变更在 API 配置生效后用于新任务授权。任务内存上限沿用 CodingTaskContract.Budget.maxMemoryBytes。执行器按签发值和节点限制取小值，扣除 OCI Shell 预留，剩余资源不足时拒绝创建。CPU 速率与累计 CPU 耗时分开计算。
+
+|配置后缀|默认值|含义|
+|---|---:|---|
+|analysis-cpu-millis|2000|任务 CPU 速率上限，1000 为 1 核|
+|analysis-polars-threads|1|Polars 进程启动线程上限|
+|analysis-duckdb-threads|1|SDK DuckDB 查询线程上限，解析连接固定单线程|
+|analysis-duckdb-memory-mib|128|单连接内存上限，最多为所属容器预算的 1/4|
+|analysis-tmp-mib|160|容器 /tmp 总上限，48 至 160 MiB。启用 Shell 时为其预留 32 MiB|
+
+Worker 的 /tmp 使用 tmpfs，最多 128 MiB 且不高于 Worker 内存的 1/4。DuckDB 查询可用其中一半，解析连接禁止溢写。所有并发查询受同一容器上限约束。工作区挂载、归档存储另按原规则管理。SDK 环境参数只规范受管连接和默认线程池，直接自建 Python 连接仍受容器 CPU、内存、PID 和临时空间限制。单个引擎至少需要一个执行线程，低于两核时由容器调度共享 CPU。节点并发和集群总容量仍由现有准入策略管理。
+
+221 默认配置下 Worker 为 1.5 核、2560 MiB，Shell 为 0.5 核、512 MiB。受限容器 10 万行 Polars → Arrow → DuckDB 求和为 4999950000，两引擎各 1 线程，查询内存 128 MiB、溢写上限 64 MiB。首次 SDK 全测有 1 个旧用例假定始终为 2 线程，改为明确验证无预算时的兼容默认值。预算环境复测 100 项通过，另 3 个子测试通过，14 条弃用警告。未进行 16 任务并发压测。

@@ -238,7 +238,10 @@ export class OciShellExecutor {
     if(!parent.State.Running||parent.State.Restarting||parent.State.Paused)
      throw invalid('Task Worker is no longer running',409);
     let spec=shellSpec({image:this.cfg.ociShell.image,mountRoot:posix.join(this.cfg.hostWorkersRoot,task.workerId),
-     ...args,workerId:task.workerId,owner:task.owner,workerContainer:task.parent,executor:this.cfg.instanceId,
+     ...args,...(task.contract.budgetPolicy?.analysis?{environment:{...args.environment,
+      POLARS_MAX_THREADS:'1',RAYON_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',MKL_NUM_THREADS:'1',OMP_NUM_THREADS:'1',
+      ANALYSIS_DUCK_THREADS:'1',ANALYSIS_DUCK_MEMORY_MIB:String(Math.min(task.contract.budgetPolicy.analysis.duckMemoryMiB,
+       Math.floor(shell.memoryBytes/(4*1024*1024)))),ANALYSIS_DUCK_TEMP_MIB:'16'}}:{}),workerId:task.workerId,owner:task.owner,workerContainer:task.parent,executor:this.cfg.instanceId,
      uid:this.uid,resources:shell,limits:this.cfg.resources,
      seconds:Math.max(1,Math.min(3600,Math.ceil((task.contract.expiresAt-Date.now())/1000)))});
     if(browser)spec=browserSpec(spec,this.cfg.openCodeWorkerImage,task.contract);

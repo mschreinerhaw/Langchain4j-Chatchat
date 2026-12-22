@@ -78,6 +78,33 @@ export function validateCreate(body){
 export function safeTree(path){const stat=lstatSync(path);if(stat.isSymbolicLink())throw reject('Symbolic links forbidden in mount anchors/templates');return stat;}
 export function mountAnchor(root,id){if(!uuid.test(id))throw reject('Invalid Worker ID');safeTree(root);const resolved=realpathSync(root);if(resolved!==resolve(root))throw reject('Untrusted anchor root');return join(resolved,id);}
 export function assertAnchors(root,id){const anchor=mountAnchor(root,id);safeTree(anchor);for(const name of ['workspace','state','bridge','config.json'])safeTree(join(anchor,name));if(realpathSync(anchor)!==anchor||!anchor.startsWith(realpathSync(root)+sep))throw reject('Mount anchor outside Executor root');}
+// Java signs ceilings. Node policy may only lower them; reserve Shell before sizing pools.
+function applyAnalysisLimits(c,spec,cfg){
+ const b=c.budgetPolicy?.analysis;
+ if(b===undefined)return;
+ const bounds={cpuMillis:[100,64000],memoryBytes:[128*1024*1024,Number.MAX_SAFE_INTEGER],
+  tmpMiB:[48,160],duckThreads:[1,64],polarsThreads:[1,64],duckMemoryMiB:[16,65536]};
+ exact(b,Object.keys(bounds));
+ for(const [key,[min,max]] of Object.entries(bounds))
+  if(!Number.isSafeInteger(b[key])||b[key]<min||b[key]>max)throw reject('Invalid signed analysis budget');
+ const host=spec.HostConfig;
+ const reserve=c.openCodeOciShell===true?cfg.ociShell:null;
+ const cpu=Math.min(host.NanoCpus,b.cpuMillis*1e6-(reserve?.nanoCpus??0));
+ const memory=Math.min(host.Memory,b.memoryBytes-(reserve?.memoryBytes??0));
+ if(cpu<1e8||memory<128*1024*1024)throw reject('Insufficient analysis budget after Shell reservation');
+ host.NanoCpus=cpu;
+ host.Memory=host.MemorySwap=memory;
+ const tmp=Math.min(128,b.tmpMiB-(reserve?32:0),Math.floor(memory/(4*1024*1024)));
+ host.Tmpfs['/tmp']='rw,nosuid,nodev,size='+tmp+'m,mode=1777';
+ // Each engine needs a main thread, even under a fractional CPU quota.
+ const slots=Math.max(2,Math.floor(cpu/1e9));
+ const polars=Math.min(b.polarsThreads,Math.max(1,Math.floor(slots/2)));
+ const duck=Math.min(b.duckThreads,slots-polars);
+ const limit=Math.min(b.duckMemoryMiB,Math.floor(memory/(4*1024*1024)));
+ spec.Env.push('POLARS_MAX_THREADS='+polars,'RAYON_NUM_THREADS='+polars,
+  'ANALYSIS_DUCK_THREADS='+duck,'ANALYSIS_DUCK_MEMORY_MIB='+limit,'ANALYSIS_DUCK_TEMP_MIB='+Math.floor(tmp/2));
+}
+
 export function buildSpec(c,body,cfg){
  validateCreate(body);const i=identity(c,cfg);const ownership=createHmac('sha256',cfg.ownershipKey).update(i.owner+'\0'+body.workerId).digest('hex');
  const image=c.engineType==='OPENCODE'?cfg.openCodeWorkerImage:cfg.workerImage;
@@ -102,6 +129,7 @@ export function buildSpec(c,body,cfg){
   spec.HostConfig.Mounts.push(workerBind(posix.join(cfg.hostWorkersRoot,body.workerId,'shell'),ociShellMount,true));
  }
 
+ if(runtime.python && c.engineType==='OPENCODE')applyAnalysisLimits(c,spec,cfg);
  const normalized={workerId:body.workerId,resourceProfile:body.resourceProfile,apiToken:body.apiToken,brokerToken:body.brokerToken,editTool:body.editTool,
   ...(body.openCodeMcpSkills?{openCodeMcpSkills:true}:{}),
   ...(body.modelRouteSha256?{modelRouteSha256:body.modelRouteSha256}:{}),

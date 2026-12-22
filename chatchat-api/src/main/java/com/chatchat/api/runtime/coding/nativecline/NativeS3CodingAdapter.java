@@ -49,6 +49,28 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     private static final Set<String> LOCAL_CODING_TOOLS=Set.of("read_files","search_codebase","editor","apply_patch","skills","run_commands");
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.open-code-enabled:false}")
     private boolean openCodeEnabled;
+
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.analysis-cpu-millis:2000}")
+    private int analysisCpuMillis=2000;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.analysis-duckdb-threads:1}")
+    private int analysisDuckThreads=1;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.analysis-polars-threads:1}")
+    private int analysisPolarsThreads=1;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.analysis-duckdb-memory-mib:128}")
+    private int analysisDuckMemory=128;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.analysis-tmp-mib:160}")
+    private int analysisTmp=160;
+
+    // CPU rate in millicores, independent of the cumulative CPU time budget.
+    private Map<String,Object> engineBudget(long memoryBytes) {
+        if (analysisCpuMillis<100 || analysisCpuMillis>64000 || analysisDuckThreads<1 || analysisDuckThreads>64
+                || analysisPolarsThreads<1 || analysisPolarsThreads>64 || analysisDuckMemory<16
+                || analysisDuckMemory>65536 || analysisTmp<48 || analysisTmp>160)
+            throw new IllegalArgumentException("Invalid analysis resource limits");
+        long memory=memoryBytes<0?3L<<30:memoryBytes;
+        return Map.of("cpuMillis",analysisCpuMillis,"memoryBytes",memory,"tmpMiB",analysisTmp,
+            "duckThreads",analysisDuckThreads,"polarsThreads",analysisPolarsThreads,"duckMemoryMiB",analysisDuckMemory);
+    }
     @org.springframework.beans.factory.annotation.Value("${chatchat.runtime.coding.unified.max-coding-replacements:2}")
     private int maxCodingReplacements=2;
     private static final String STAGE_BUDGET="RUNTIME_CODING_STAGE_BUDGET_EXHAUSTED";
@@ -1003,6 +1025,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         String analysisDelivery="";
         boolean planning=CodingRuntimeContext.isInterpretationPlanning(c.runtimeContext());
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(c.runtimeContext());
+        if(openCode && analysis)
+            grant.put("budgetPolicy", Map.of("status","DEFERRED_STAGE_2_REVIEW","analysis",engineBudget(c.budget().maxMemoryBytes())));
         boolean analysisModelBudget=planning||analysis;
         boolean codingModelBudget=!analysisModelBudget&&CodingRuntimeContext.enforcesNativeModelBudget(c.runtimeContext(),c.budget());
         if(analysisModelBudget)

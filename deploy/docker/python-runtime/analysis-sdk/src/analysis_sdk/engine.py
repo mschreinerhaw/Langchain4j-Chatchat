@@ -1,11 +1,25 @@
 from collections.abc import Mapping, Sequence
 from tempfile import TemporaryDirectory
+import os
 
 import duckdb
 import polars as pl
 import pyarrow as pa
 
 from .errors import AnalysisError
+
+
+def engine_limits(*, parsing=False):
+    """Read the process allocation before opening each SDK connection."""
+    def read(key, default, maximum):
+        value = os.environ.get("ANALYSIS_DUCK_" + key, str(default))
+        if not value.isascii() or not value.isdigit() or len(value) > 5 or not 1 <= int(value) <= maximum:
+            raise AnalysisError("RESOURCE_LIMIT", "Invalid DuckDB allocation: " + key)
+        return int(value)
+
+    return {"threads": "1" if parsing else str(read("THREADS", 2, 64)),
+            "memory_limit": str(read("MEMORY_MIB", 128, 65536)) + "MiB",
+            "max_temp_directory_size": "0B" if parsing else str(read("TEMP_MIB", 128, 128)) + "MiB"}
 
 
 def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
@@ -34,7 +48,7 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
         return all(map(stable, node.values()))
 
     try:
-        with duckdb.connect(":memory:", config={"threads": "1", "enable_external_access": "false",
+        with duckdb.connect(":memory:", config={**engine_limits(parsing=True), "enable_external_access": "false",
                             "autoinstall_known_extensions": "false", "autoload_known_extensions": "false"}) as db:
             tree = json.loads(db.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()[0])
         if tree["error"] or len(tree["statements"]) != 1:
@@ -122,10 +136,8 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
     try:
         with TemporaryDirectory(prefix="analysis-sql-") as scratch:
             with duckdb.connect(":memory:", config={
-                "threads": "2",
-                "memory_limit": "128MB",
+                **engine_limits(),
                 "temp_directory": scratch,
-                "max_temp_directory_size": "128MB",
                 "autoinstall_known_extensions": "false",
                 "autoload_known_extensions": "false",
                 "python_enable_replacements": "false",

@@ -130,6 +130,26 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(restricted.scratch,true,JSON.stringify(restricted));
       assert.equal(Number(restricted.preview[0][0]),10);
       assert.match(restricted.sampleScope.delivery,/NOT_WRITTEN/);
+      const content=(name,offset=0)=>rpc('files',{operation:'content',name,offset});
+      assert.deepEqual((await content(restricted.resultRef.path)).sampleScope,restricted.sampleScope);
+      if(authorized===true){
+        const name=result.resultRef.path;
+        const wide=await rpc('analysis_query',{tables:{s1:'source:a'},sql:"SELECT repeat('X',12223) AS value FROM s1 LIMIT 1"});
+        assert.ok(wide.resultRef,JSON.stringify(wide));
+        let page=await content(wide.resultRef.path),text=page.text;
+        assert.equal(page.complete,false,JSON.stringify(page).slice(0,120));
+        while(page.nextOffset){
+          page=await content(wide.resultRef.path,page.nextOffset);
+          text+=page.text;
+        }
+        assert.equal(JSON.parse(text)[0].value.length,12223);
+        assert.equal(Number(JSON.parse((await content(name)).text)[0].total),6);
+        writeFileSync('output/result/unregistered.json','[]');
+        assert.ok((await content('output/result/unregistered.json')).error);
+        assert.ok((await content('output/result/../result/unregistered.json')).error);
+        writeFileSync(name,'[]');
+        assert.match((await content(name)).error,/SCHEMA_MISMATCH/);
+      }
       assert.match(restricted.resultRef.path,/^work\/analysis\/exploration\//);
       assert.ok(!existsSync('output/result/bad.json') && !existsSync('output/report/bad.html'));
       assert.ok((await rpc('analysis_query',{...sample,resultPath:'output/../bad.json'})).error);

@@ -430,22 +430,71 @@ export async function outputSummary(store,rule){
   }catch{return {platformRule:rule,partial:true};}
 }
 
+// A result locator is not an input mount. Only admit paths issued by the SDK
+// for this task and verify the exact bytes before releasing even a single page.
+const queryPath = path => typeof path==='string' && path.length<=512 &&
+  /^(?:output\/|work\/analysis\/exploration\/).+\.json$/.test(path) &&
+  !/[\\:\x00-\x1f]/.test(path) && path.split('/').every(p=>p && p!=='.' && p!=='..');
+const identityDigest = scope => createHash('sha256').update(scope.before).digest('hex');
+
+async function queryPage(db,path,offset){
+  if(!queryPath(path))return;
+  const scope=await verifiedQueryScope();
+  if(!scope)return;
+  const record=db.prepare('SELECT * FROM query_files WHERE path=? AND scope=?').get(path,scope.hash);
+  if(!record || (record.identity!==identityDigest(scope) && !await verifyRemount(scope)))return;
+  const absolute='/workspace/'+path;
+  if(await realpath(absolute)!==absolute)return;
+  const file=await open(absolute,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{
+    const info=await file.stat();
+    if(!info.isFile()||info.nlink!==1||info.size>16*1024*1024||
+       await realpath('/proc/self/fd/'+file.fd)!==absolute)return;
+    if(offset>=info.size)return {error:'INVALID_REQUEST: Use a returned nextOffset.'};
+    const hash=createHash('sha256');
+    const page=Buffer.alloc(6144);
+    let length=0,bytes=0;
+    for await(const chunk of file.createReadStream({autoClose:false})){
+      if(bytes+chunk.length>info.size)return;
+      hash.update(chunk);
+      if(bytes+chunk.length>offset && length<page.length)
+        length+=chunk.copy(page,length,Math.max(0,offset-bytes));
+      bytes+=chunk.length;
+    }
+    if(bytes!==info.size||hash.digest('hex')!==record.sha||scope.before!==await inventoryKey())
+      return {error:'SCHEMA_MISMATCH: Query output or inputs changed. Check runtime_python_status.'};
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(page.subarray(0,length),{stream:offset+length<bytes});
+    const next=offset+Buffer.byteLength(text);
+    return {path,format:'JSON',sha256:record.sha,bytes,offset,text,complete:offset===0&&next===bytes,
+      ...(next<bytes?{nextOffset:next}:{}),sampleScope:JSON.parse(record.coverage)};
+  }finally{await file.close();}
+}
+
 export async function progressStore(directory,draftDir) {
   if (!directory.startsWith('/') || directory.startsWith('/workspace/') || directory === '/workspace'
       || await realpath(directory) !== directory) throw Error('Invalid task progress directory');
   const db = new DatabaseSync(directory+'/progress.sqlite');
   db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS receipts(seq INTEGER PRIMARY KEY, value TEXT)');
   db.exec('CREATE TABLE IF NOT EXISTS queries(path TEXT PRIMARY KEY, scope TEXT, value TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS query_files(path TEXT PRIMARY KEY, scope TEXT, identity TEXT, sha TEXT, coverage TEXT)');
   const insert = db.prepare('INSERT INTO receipts(value) VALUES(?)');
   const last = db.prepare('SELECT value FROM receipts ORDER BY seq DESC LIMIT 32');
   return {
     async source(path) {
       return (await inspect(path).catch(()=>null))?.sha256;
     },
+    queryContent(path,offset=0){return queryPage(db,path,offset);},
     async rememberQuery(summary) {
       const scope=await verifiedQueryScope();
       if(!scope)return false;
       const saved=()=>db.prepare('SELECT value FROM queries ORDER BY rowid').all().map(row=>JSON.parse(row.value));
+      // Keep compact references independently of the three active result tables.
+      const {path,sha256}=summary.resultRef;
+      if(queryPath(path) && /^[a-f0-9]{64}$/.test(sha256)){
+        db.prepare('INSERT OR REPLACE INTO query_files VALUES(?,?,?,?,?)')
+          .run(path,scope.hash,identityDigest(scope),sha256,JSON.stringify(summary.sampleScope??null));
+        db.exec('DELETE FROM query_files WHERE rowid NOT IN (SELECT rowid FROM query_files ORDER BY rowid DESC LIMIT 128)');
+      }
       const previous=saved();
       db.prepare('INSERT OR REPLACE INTO queries VALUES(?,?,?)')
         .run(summary.resultRef.path,scope.hash,JSON.stringify({...summary,inventoryIdentity:scope.before}));

@@ -140,7 +140,8 @@ const filesTool = {
   name:'files',
   description:tableHint+(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or mounted outlines. Inspect sharedFields on prior JSON results and use content for exact values when sufficient; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
-    name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
+    ...(tableRefs?{offset:{type:'integer',minimum:0,description:'For SQL JSON content, pass nextOffset from the previous page.'}}:{}),
+    name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'+(tableRefs?'; for SQL JSON use content with exact resultRef.path':'')},
     operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. content accepts small JSON/MD/TXT only. JSONL/NDJSON content returns a bounded preview. Supply manifests are metadata, not data tables. stats counts distinct non-null values and nulls per column.'},
     receiptId:{type:'string',maxLength:36,description:'From this workspace. Use alone to replay the full inspection.'},
     sheet:{type:'string',minLength:1,maxLength:31,description:'Exact worksheet for workbook statistics.'},
@@ -201,6 +202,16 @@ async function inspectFiles(input={},excelOptions={}) {
       return resultContent({receipts,files:items,total,truncated:total>items.length,comparison,tableIndex,resultTables,reuse});
     }
     if(typeof input.receiptId==='string' && /^[a-f0-9-]{36}$/.test(input.receiptId))return recentFiles(input.receiptId);
+  }
+  if(tableRefs && typeof input?.name==='string' && /^(output|work)\//.test(input.name)){
+    if(!['content','preview'].includes(input.operation??'preview') ||
+       Object.keys(input).some(k=>!['operation','name','offset','full'].includes(k)) ||
+       (Object.hasOwn(input,'full') && typeof input.full!=='boolean') ||
+       (Object.hasOwn(input,'offset') && (!Number.isSafeInteger(input.offset)||input.offset<0)))
+      return fileError('INVALID_REQUEST: Use content with resultRef.path and optional nextOffset as offset.');
+    const page=await progress.queryContent(input.name,input.offset).catch(()=>null);
+    if(!page)return fileError('RECEIPT_UNAVAILABLE: Use the exact current SQL JSON resultRef.path or check runtime_python_status.');
+    return page.error?fileError(page.error):resultContent(page);
   }
   if (!input || typeof input!=='object' || Array.isArray(input)
       || Object.keys(input).some(k=>!['name','full','operation','compareWith','sheet','headerRow'].includes(k))

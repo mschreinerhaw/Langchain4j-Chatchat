@@ -13,7 +13,6 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public final class NativeS3Settings {
-    private static final int DEFAULT_OPENCODE_CONTEXT_LIMIT = 8192;
     private static final int DEFAULT_OPENCODE_OUTPUT_LIMIT = 4096;
 
     public final NativeS3NodeClient client;
@@ -92,7 +91,10 @@ public final class NativeS3Settings {
             "baseUrl",uri.getScheme()+"://"+uri.getRawAuthority()+path,"apiKey",config.getApiKey(),"maxTokens",config.getMaxTokens()));
         Integer context = config.getContextWindowTokens();
         if (engine == CodingEngineType.OPENCODE) {
-            int effectiveContext = context == null ? DEFAULT_OPENCODE_CONTEXT_LIMIT : context;
+            // Older publications can lack both a saved window and a file override.
+            // Use the same preset as a newly published model, including planning turns.
+            int effectiveContext = context == null
+                ? com.chatchat.api.model.PlatformModelCatalogService.DEFAULT_CONTEXT_WINDOW_TOKENS : context;
             int output = config.getMaxTokens() > 0 ? config.getMaxTokens()
                 : Math.min(DEFAULT_OPENCODE_OUTPUT_LIMIT, effectiveContext / 2);
             if (output < 1 || output >= effectiveContext)

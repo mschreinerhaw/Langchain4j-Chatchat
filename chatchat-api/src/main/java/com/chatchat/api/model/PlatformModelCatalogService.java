@@ -39,7 +39,7 @@ public class PlatformModelCatalogService implements ModelCatalogOverride, Applic
     @Override public synchronized void run(ApplicationArguments args) { initialize(); }
 
     // Platform starting limits for a new chat model, using the low preset.
-    private static final int DEFAULT_CONTEXT_WINDOW_TOKENS = 32768;
+    public static final int DEFAULT_CONTEXT_WINDOW_TOKENS = 32768;
     private static final int DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 
     public record ModelView(String name, String alias, String description, String type, String providerModel, String baseUrl,

@@ -45,6 +45,9 @@ class NativeDynamicModelTest {
         assertThat(settings.connection("chosen", CodingEngineType.CLINE))
             .containsEntry("maxTokens", -1).doesNotContainKey("contextWindow");
         assertThat(settings.connection("chosen", CodingEngineType.OPENCODE))
+            .containsEntry("contextWindow", 32768).containsEntry("maxTokens", 4096);
+        c.setContextWindowTokens(8192);
+        assertThat(settings.connection("chosen", CodingEngineType.OPENCODE))
             .containsEntry("contextWindow", 8192).containsEntry("maxTokens", 4096);
         c.setContextWindowTokens(2048);
         assertThat(settings.connection("chosen", CodingEngineType.OPENCODE))
@@ -53,7 +56,7 @@ class NativeDynamicModelTest {
         c.setMaxTokens(10000);
         assertThat(settings.connection("chosen", CodingEngineType.OPENCODE))
             .containsEntry("contextWindow", 131072).containsEntry("maxTokens", 10000);
-        c.setContextWindowTokens(null);
+        c.setContextWindowTokens(10000);
         assertThatThrownBy(() -> settings.connection("chosen", CodingEngineType.OPENCODE))
             .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("context window");
     }

@@ -203,6 +203,35 @@ class NativeTemplateParameterServiceTest {
             eq("model"), eq(List.of("RESULT")), anyMap(), anyMap());
     }
 
+    @Test void searchProjectsOnlyRequestedFieldsBeforeToolBinding() throws Exception {
+        var coding = mock(NativeCodingTasks.class);
+        var assets = mock(UserAssetService.class);
+        var json = new ObjectMapper();
+        var service = new NativeTemplateParameterService(coding, assets, new CodingInvocationContext(), json, "");
+        var scope = new KernelDataScope("tenant", "user", "request", "conversation", "run", null, Map.of());
+        var captured = new LinkedHashMap<String, byte[]>();
+        when(coding.usesOpenCode("model")).thenReturn(true);
+        when(coding.snapshot(eq(scope), anyString())).thenReturn(Optional.empty());
+        when(coding.taskIdentity(eq(scope), anyString())).thenReturn("task");
+        when(assets.store(any(), any(), eq("task"), eq("run"), anyString(), anyString(), anyString(), any(byte[].class)))
+            .thenAnswer(call -> {
+                String name = call.getArgument(5);
+                byte[] bytes = call.getArgument(7);
+                captured.put(name, bytes);
+                return file(name, bytes);
+            });
+        when(coding.submit(eq(scope), anyString(), anyList(), anyString(), eq("model"), anyList(), anyMap(), anyMap()))
+            .thenReturn(new NativeCodingTasks.Submitted("task", "run", null));
+        byte[] selection = json.writeValueAsBytes(Map.of("queryTerms", List.of("source"), "financial_data_required", true, "explanation", "unused", "selectedAssetIds", List.of("other")));
+        when(coding.await(eq(scope), eq("task"), any())).thenReturn(Map.of(
+            "status", "COMPLETED", "artifacts", List.of(file("asset-discovery.json", selection))));
+        when(assets.readTask(scope, "task", "asset-discovery.json")).thenReturn(selection);
+        assertThat(service.propose(scope,"model",1,ClineDiscoveryPort.Stage.SEARCH_TERMS,
+            Map.of("maximumTerms",4),()->false)).isEqualTo(Map.of("queryTerms",List.of("source")));
+        verify(coding).submit(eq(scope), anyString(), anyList(), contains("as its only field."),
+            eq("model"), anyList(), anyMap(), anyMap());
+    }
+
     @Test void deliversTheWholeCatalogAsTypeGroupedFilesInOneNativeTask() throws Exception {
         var coding = mock(NativeCodingTasks.class);
         var assets = mock(UserAssetService.class);
@@ -223,7 +252,7 @@ class NativeTemplateParameterServiceTest {
         when(coding.submit(eq(scope), anyString(), anyList(), anyString(), eq("model"), anyList(), anyMap(), anyMap()))
             .thenReturn(new NativeCodingTasks.Submitted("task", "run", null));
         byte[] selection = json.writeValueAsBytes(Map.of(
-            "selectedAssetIds", List.of("asset-149"), "selectionStatus", "MATCHED"));
+            "selectedAssetIds", List.of("asset-149"), "selectionStatus", "MATCHED", "comment", "unused"));
         when(coding.await(eq(scope), eq("task"), any())).thenReturn(Map.of(
             "status", "COMPLETED", "artifacts", List.of(file("asset-discovery.json", selection))));
         when(assets.readTask(scope, "task", "asset-discovery.json")).thenReturn(selection);

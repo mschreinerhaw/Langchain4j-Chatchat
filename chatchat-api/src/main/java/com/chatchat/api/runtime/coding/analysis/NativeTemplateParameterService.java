@@ -144,7 +144,7 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
         var result = runProposal(scope, modelName, stepId, SELECTION_SKILL,
             "catalog-manifest.json", "catalog-selection.json",
             Map.of("question", question, "candidates", templates, "context", context), cancelled, progress);
-        if (!result.isObject() || result.size() != 1 || !result.path("selectedTemplateIds").isArray()) {
+        if (!result.isObject() || !result.path("selectedTemplateIds").isArray()) {
             throw new IllegalArgumentException("Invalid template Catalog selection");
         }
         if (result.path("selectedTemplateIds").size() > ToolCallBatchSchema.DEFAULT_MAX_CALLS) {
@@ -179,7 +179,19 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
         var result = runProposal(scope, modelName, stepId, "opensearch-asset-discovery",
             "discovery-input.json", "asset-discovery.json", taskInput, cancelled, null);
         if (result == null || !result.isObject()) throw new IllegalStateException("Invalid discovery proposal");
-        return json.convertValue(result, new TypeReference<Map<String, Object>>() {});
+        ObjectNode selected = ((ObjectNode) result).deepCopy();
+        if (stage == Stage.SEARCH_TERMS) {
+            var fields = Boolean.TRUE.equals(taskInput.get("includeFinancialDataDecision"))
+                ? Set.of("queryTerms", "financial_data_required") : Set.of("queryTerms");
+            selected.retain(fields);
+            if (!selected.path("queryTerms").isArray() || fields.contains("financial_data_required")
+                    && !selected.path("financial_data_required").isBoolean())
+                throw new IllegalArgumentException("Invalid search proposal");
+        } else {
+            selected.retain("selectedAssetIds", "selectionStatus");
+            if (!selected.path("selectedAssetIds").isArray()) throw new IllegalArgumentException("Invalid asset proposal");
+        }
+        return json.convertValue(selected, new TypeReference<Map<String, Object>>() {});
     }
 
     // Explicit references are accepted only on standalone lines in the user's request.
@@ -259,8 +271,12 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
                                     + " Omit a capability when no authorized template matches."
                                     + " After saving the JSON, finish the turn for platform validation." : "")
                             : "Read input/data/" + (files.size() + 1) + "/SKILL.md and input/data/" + files.size()
-                                + "/" + inputName + ". Follow the skill and read any catalog pages at the paths"
-                                + " listed in the manifest, relative to /workspace."
+                                + "/" + inputName + ("SEARCH_TERMS".equals(inputData.get("stage"))
+                                    ? ". Follow SEARCH_TERMS only. No catalog pages to read. Return one JSON object with queryTerms"
+                                        + " (array of unique strings within maximumTerms)"
+                                        + (Boolean.TRUE.equals(inputData.get("includeFinancialDataDecision"))
+                                            ? " and financial_data_required (boolean). No other fields." : " as its only field.")
+                                    : ". Follow the skill and read any catalog pages at the paths listed in the manifest, relative to /workspace.")
                                 + (catalog ? " For CONFIRM_ASSETS return exactly selectedAssetIds (array of assetId strings) and selectionStatus (MATCHED, TARGET_NOT_FOUND or AMBIGUOUS_TARGET)." : "")
                                 + " Save only output/" + outputName + "."
                                 + (openCode ? " Finish the turn after saving the JSON for platform validation." : "");
@@ -416,34 +432,24 @@ public final class NativeTemplateParameterService implements ClineTemplateParame
         if (result == null || !result.isObject() || !result.path("parameterProtocols").isArray())
             throw new IllegalArgumentException("Invalid parameter proposals");
         boolean versionedEnvelope = result.has("protocol_version");
-        if (versionedEnvelope) {
-            if (!TemplateInvocationBridge.PROTOCOL_VERSION.equals(result.path("protocol_version").asText())
-                    || result.has("metadata") && !result.path("metadata").isObject()
-                    || result.size() != (result.has("metadata") ? 3 : 2))
-                throw new IllegalArgumentException("Invalid parameter proposal envelope");
-        } else if (result.size() != 1) {
-            throw new IllegalArgumentException("Invalid parameter proposals");
-        }
+        if (versionedEnvelope && !TemplateInvocationBridge.PROTOCOL_VERSION.equals(result.path("protocol_version").asText()))
+            throw new IllegalArgumentException("Invalid parameter proposal envelope");
         Set<String> remaining = new HashSet<>();
         templates.forEach(template -> remaining.add(template.get("templateId").toString()));
         List<Map<String, Object>> proposals = new ArrayList<>();
         for (var raw : result.path("parameterProtocols")) {
-            JsonNode proposal = raw;
-            if (versionedEnvelope && raw instanceof ObjectNode object && !object.has("protocol_version")) {
-                ObjectNode canonical = object.deepCopy();
-                canonical.set("protocol_version", result.get("protocol_version"));
-                proposal = canonical;
-            }
-            if (proposal instanceof ObjectNode object && object.size() == 5
-                    && object.path("evidence").isObject() && object.path("arguments").isObject()
-                    && object.path("arguments").isEmpty()) {
-                // Parameterless proposals cannot bind provenance at the proposal level.
-                var canonical = object.deepCopy();
-                canonical.remove("evidence");
-                proposal = canonical;
+            if (!(raw instanceof ObjectNode object)) throw new IllegalArgumentException("Invalid parameter proposal");
+            var proposal = object.deepCopy().retain("protocol_version", "template_id", "arguments", "unresolved_parameters");
+            if (versionedEnvelope && !proposal.has("protocol_version")) proposal.set("protocol_version", result.get("protocol_version"));
+            // Argument names are execution inputs. Never discard an undeclared parameter to make a call pass.
+            for (var argument : proposal.path("arguments")) {
+                if (argument instanceof ObjectNode item) {
+                    item.retain("value", "source", "evidence");
+                    if (item.path("evidence") instanceof ObjectNode evidence) evidence.retain("quote", "interpretation");
+                }
             }
             String id = proposal.path("template_id").asText();
-            if (!proposal.isObject() || proposal.size() != 4 || !remaining.remove(id)
+            if (!proposal.path("template_id").isTextual() || proposal.size() != 4 || !remaining.remove(id)
                 || !TemplateInvocationBridge.PROTOCOL_VERSION.equals(proposal.path("protocol_version").asText())
                 || !proposal.path("arguments").isObject() || !proposal.path("unresolved_parameters").isArray())
                 throw new IllegalArgumentException("Invalid or unauthorized template parameter proposal");

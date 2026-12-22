@@ -91,7 +91,9 @@ test('lean interpretation requires data scope, intent and up to four keyword str
  assert.equal((await run('interpretation.v3',{...lean,data_scope:'other'})).valid,false);
  assert.equal((await run('interpretation.v3',{...lean,asset_keywords:[]})).valid,true);
  assert.equal((await run('interpretation.v3',{...lean,asset_keywords:['a','b','c','d','e']})).valid,false);
- assert.equal((await run('interpretation.v3',{...lean,required_data:[]})).valid,false);
+ const extended={...lean,required_data:[],extra:{id:1}};
+ assert.equal((await run('interpretation.v3',extended)).valid,true);
+ assert.deepEqual((await validateSnapshot('interpretation.v3',Buffer.from(JSON.stringify(extended)),{python,normalizeInterpretation:true})).normalizedInterpretation,lean);
  assert.equal((await run('interpretation.v3',{user_intent:lean.user_intent})).valid,false);
  const fenced=Buffer.from('\uFEFF```json\n'+JSON.stringify(lean)+'\n```');
  const receipt=await validateSnapshot('interpretation.v3',fenced,{python,normalizeInterpretation:true});
@@ -170,7 +172,16 @@ test('knowledge search requires a boolean financial decision only when declared 
   assert.equal((await run('asset-search.v1',value,inputs)).errors[0].code,'FINANCIAL_DATA_DECISION_REQUIRED');
  }
  assert.equal((await run('asset-search.v1',terms)).valid,true);
- assert.equal((await run('asset-search.v1',{...terms,financial_data_required:true})).valid,false);
+ assert.equal((await run('asset-search.v1',{...terms,financial_data_required:true})).valid,true);
+});
+
+test('search validates required terms independently of unrelated fields',async()=>{
+ const inputs={'input/data/0/discovery-input.json':encode({stage:'SEARCH_TERMS',maximumTerms:4})};
+ const check=value=>run('asset-search.v1',value,inputs);
+ for(const flag of [true,false,'false',null]){
+  assert.equal((await check({queryTerms:['a','b','c','d'],financial_data_required:flag,notes:{},selectedAssetIds:['other']})).valid,true);
+ }
+ for(const value of [{notes:[]},{queryTerms:['same','same']},{queryTerms:[null]}])assert.equal((await check(value)).valid,false);
 });
 
 test('asset selection rejects IDs outside the supplied catalog',async()=>{
@@ -185,7 +196,7 @@ test('asset selection rejects IDs outside the supplied catalog',async()=>{
  assert.match(shape.errors[0].message,/received dict/);
  assert.doesNotMatch(JSON.stringify(shape.errors),/hidden value/);
  const extra=await run('asset-selection.v1',{selectedAssetIds:['listed'],unexpected:'hidden value'},inputs);
- assert.equal(extra.errors[0].code,'UNEXPECTED_SELECTION_FIELDS');
+ assert.equal(extra.valid,true);
  assert.doesNotMatch(JSON.stringify(extra.errors),/hidden value|unexpected"/);
 });
 
@@ -193,6 +204,8 @@ test('binding preserves legal business gaps and rejects wrong parameter types',a
  const inputs={'input/data/0/template-input.json':encode({templates:[{templateId:'status',parameterSchema:{properties:{limit:{type:'integer'}},required:['limit']}}]})};
  const proposal={protocol_version:'template_parameter_protocol_v2',template_id:'status',arguments:{},unresolved_parameters:['limit']};
  assert.equal((await run('parameter-binding.v1',{parameterProtocols:[proposal]},inputs)).valid,true);
+ const annotated={...proposal,notes:'ok',arguments:{limit:{value:4,source:'user_query',notes:1,evidence:{quote:'4',notes:1}}},unresolved_parameters:[]};
+ assert.equal((await run('parameter-binding.v1',{parameterProtocols:[annotated],notes:1},inputs)).valid,true);
  proposal.arguments={limit:{value:'4',source:'user_query',evidence:{quote:'4'}}};
  assert.equal((await run('parameter-binding.v1',{parameterProtocols:[proposal]},inputs)).errors[0].code,'INVALID_PARAMETER');
 });

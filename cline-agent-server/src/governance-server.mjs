@@ -116,7 +116,7 @@ async function validateOpenCodeArtifact(r,native){
   if(!live(r)||current.status!=='turn_completed'||!matchesSubmittedTurn(turn,current))return;
   if(!validation.valid){
    const issue=validation.errors[0];
-   const terminal=contract.nodeArtifactContract==='interpretation.v3'&&issue
+   const terminal=['interpretation.v3','asset-search.v1'].includes(contract.nodeArtifactContract)&&issue
     ? 'STRUCTURED_ARTIFACT_INVALID: '+issue.code+' '+issue.path
     : 'OUTPUT_CONTRACT_VIOLATION: STRUCTURED_ARTIFACT_INVALID';
    const rejectedAsset=contract.nodeArtifactContract==='asset-selection.v1';

@@ -48,6 +48,8 @@ def scoped_interpretation(payload):
         tag = re.fullmatch(r"(INPUT_ONLY|EXTERNAL):([A-Za-z][A-Za-z0-9_.-]{0,63})", scope)
         if tag and tag[2].upper() not in ("INPUT_ONLY", "EXTERNAL"):
             value["data_scope"] = tag[1]
+    if isinstance(value, dict):
+        return {key: value[key] for key in ("data_scope", "user_intent", "asset_keywords") if key in value}
     return value
 
 
@@ -243,7 +245,7 @@ def validate(request):
         return errors
     contract = request["contractVersion"]
     if contract == "interpretation.v3":
-        if set(value) != {"data_scope", "user_intent", "asset_keywords"}:
+        if not {"data_scope", "user_intent", "asset_keywords"} <= value.keys():
             issue("INVALID_FIELDS", "$", "Expected user_intent, asset_keywords and data_scope", "Use declared fields only")
         if "data_scope" in value and value["data_scope"] not in ("INPUT_ONLY", "EXTERNAL"):
             issue("INVALID_SCOPE", "$.data_scope", "Invalid data scope", "Use INPUT_ONLY or EXTERNAL")
@@ -255,13 +257,13 @@ def validate(request):
                   "Copy asset names from the question, or use an empty array")
         return errors
     if contract in ("catalog-selection.v1", "asset-selection.v1", "asset-search.v1"):
-        key, fields, ids = "queryTerms", {"queryTerms"}, None
+        key, ids = "queryTerms", None
         if contract == "catalog-selection.v1":
             _, cards = catalog(request, "catalog-manifest.json")
-            key, fields, ids = "selectedTemplateIds", {"selectedTemplateIds"}, {card["templateId"] for card in cards}
+            key, ids = "selectedTemplateIds", {card["templateId"] for card in cards}
         elif contract == "asset-selection.v1":
             _, cards = catalog(request, "discovery-input.json")
-            key, fields, ids = "selectedAssetIds", {"selectedAssetIds", "selectionStatus"}, {card["assetId"] for card in cards}
+            key, ids = "selectedAssetIds", {card["assetId"] for card in cards}
             if "selectionStatus" in value and value["selectionStatus"] not in ("MATCHED", "TARGET_NOT_FOUND", "AMBIGUOUS_TARGET"):
                 issue("INVALID_SELECTION_STATUS", "$.selectionStatus", "Unknown selection status", "Use a status declared in the Skill")
             if "selectionStatus" in value and (value["selectionStatus"] == "MATCHED") != bool(value.get(key)):
@@ -269,14 +271,11 @@ def validate(request):
         if contract == "asset-search.v1":
             frozen = next((raw for path, raw in request.get("inputs", {}).items()
                            if path.endswith("/discovery-input.json")), None)
-            if frozen and decode(frozen).get("includeFinancialDataDecision") is True:
-                fields.add("financial_data_required")
+            discovery = decode(frozen) if frozen else {}
+            if discovery.get("includeFinancialDataDecision") is True:
                 if type(value.get("financial_data_required")) is not bool:
                     issue("FINANCIAL_DATA_DECISION_REQUIRED", "$.financial_data_required",
                           "Expected a boolean evidence decision", "Use true or false according to the retrieval Skill")
-        if contract == "asset-selection.v1" and value.keys() - fields:
-            issue("UNEXPECTED_SELECTION_FIELDS", "$", "Unexpected proposal fields",
-                  "Use selectedAssetIds and optional selectionStatus only")
         if contract == "asset-selection.v1" and key not in value:
             issue("SELECTION_IDS_REQUIRED", "$." + key, "Selection IDs field is missing",
                   "Supply an array of catalog IDs, or an empty array for an unmatched target")
@@ -285,7 +284,7 @@ def validate(request):
             received = type(proposed_ids).__name__ if not isinstance(proposed_ids, list) else "invalid list items or size"
             issue("INVALID_SELECTION_IDS", "$." + key, "Expected a bounded list of nonempty strings; received " + received,
                   "Use up to 64 strings copied from the catalog")
-        elif contract != "asset-selection.v1" and (value.keys() - fields or not text_list(value.get(key))):
+        elif contract != "asset-selection.v1" and not text_list(value.get(key)):
             issue("INVALID_SELECTION", "$." + key, "Expected a list of bounded nonempty strings", "Use only the selection fields declared in the Skill")
         else:
             seen = set()
@@ -300,13 +299,13 @@ def validate(request):
         if "catalog" in descriptor:
             descriptor = decode(files[descriptor["catalog"]["path"]])
         templates = {row["templateId"]: row.get("parameterSchema", {}) for row in descriptor["templates"]}
-        if set(value) != {"parameterProtocols"} or not isinstance(value["parameterProtocols"], list) or len(value["parameterProtocols"]) > 64:
+        if not isinstance(value.get("parameterProtocols"), list) or len(value["parameterProtocols"]) > 64:
             issue("INVALID_PARAMETER_ENVELOPE", "$.parameterProtocols", "Expected a bounded list of proposals", "Follow the parameter Skill example")
             return errors
         seen = set()
         for i, row in enumerate(value["parameterProtocols"]):
             path = f"$.parameterProtocols[{i}]"
-            if not isinstance(row, dict) or set(row) != {"protocol_version", "template_id", "arguments", "unresolved_parameters"} or row["protocol_version"] != "template_parameter_protocol_v2" or not isinstance(row["arguments"], dict) or not text_list(row["unresolved_parameters"]):
+            if not isinstance(row, dict) or not {"protocol_version", "template_id", "arguments", "unresolved_parameters"} <= row.keys() or row["protocol_version"] != "template_parameter_protocol_v2" or not isinstance(row["arguments"], dict) or not text_list(row["unresolved_parameters"]):
                 issue("INVALID_PARAMETER_PROPOSAL", path, "Malformed parameter proposal", "Correct the proposal fields, leaving unknown arguments unresolved")
                 continue
             name = row["template_id"]
@@ -318,8 +317,7 @@ def validate(request):
             for field, arg in row["arguments"].items():
                 evidence = arg.get("evidence") if isinstance(arg, dict) else None
                 if (field not in properties or not isinstance(evidence, dict)
-                    or set(arg) != {"value", "source", "evidence"} or not text(evidence.get("quote"))
-                    or evidence.keys() - {"quote", "interpretation"}
+                    or not {"value", "source", "evidence"} <= arg.keys() or not text(evidence.get("quote"))
                     or ("interpretation" in evidence and evidence["interpretation"] != "model")
                     or arg.get("source") != "user_query" or arg["value"] is None
                     or not parameter_matches(arg["value"], properties[field])):

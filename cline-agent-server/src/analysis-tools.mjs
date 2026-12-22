@@ -31,7 +31,7 @@ export const analysisTools = enabled ? [
     {dataset:ref,all:{type:'boolean',const:true}}),
   tool('discover','Discover authorized analysis programs and their references.'),
   tool('explore','One bounded SELECT on catalog tableNames or explicit aliases. Scratch JSON only.',query,['sql']),
-  tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Use tableName from analysis_catalog or excel_inspect directly in SQL, no tables argument needed. Alternatively bind aliases to tableRefs or dataset IDs. previewComplete=true contains all result rows. Reuse resultRef or pastQueryReceipts in status when sufficient. Reuse dashboardInputs for charts.',
+  tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Use tableName from analysis_catalog or excel_inspect directly in SQL, no tables argument needed. Alternatively bind aliases to tableRefs or dataset IDs. previewComplete=true contains all result rows. Use recent resultTable directly in SQL or Python tables.get(name). Check analysis_catalog for live names. Reuse resultRef or pastQueryReceipts when sufficient. Reuse dashboardInputs for charts.',
     {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.]json$'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
       title:{type:'string',minLength:1,maxLength:200}},['sql'])
 ] : [];

@@ -43,6 +43,7 @@ pl.DataFrame({'n':[3,4]}).write_parquet('/tmp/sample.parquet')
 `]);
   for(const file of ['book.xlsx','sample.parquet'])mount('input/data/0/'+file,readFileSync('/tmp/'+file));
 }
+if(logical)mount('input/data/0/large.csv','n\n'+Array.from({length:100000},(_,i)=>i+'\n').join(''));
 const snapshot=mount('input/data/0/source.jsonl','{"n":3,"k":"a"}\n{"n":4,"k":"b"}\n');
 mount('input/data/0/lookup.json','[{"k":"a","weight":2},{"k":"b","weight":3}]');
 mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
@@ -86,11 +87,22 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
     }
     for(const name of names)assert.ok(tools.some(t=>t.name===name));
     if(logical){
+      const manifest=await rpc('files',{operation:'content',name:'input/data/0/data-supply-manifest.json'});
+      assert.match(String(manifest.error),/analysis_catalog/);
+      const lines=await rpc('files',{operation:'content',name:snapshot.path});
+      assert.match(String(lines.error),/preview/);
       const catalog=await rpc('analysis_catalog');
       const sheets=catalog.tables.filter(t=>t.sheet);
       assert.equal(sheets.length,3);
       const book=await rpc('excel_inspect');
+      assert.deepEqual(book.keyCoverage[0].right.matchedRowsPerKey,[2,2]);
       assert.deepEqual(book.headerSamples.map(s=>s.tableName),sheets.map(t=>t.tableName));
+      const large=catalog.tables.find(t=>t.path.endsWith('/large.csv')).tableName;
+      const count=await rpc('analysis_explore',{sql:`SELECT count(*) AS n FROM ${large}`});
+      assert.equal(count.preview[0].n,100000);
+      const max=await rpc('analysis_explore',{sql:`SELECT max(n) AS hi FROM ${large}`});
+      assert.equal(max.preview[0].hi,99999);
+      assert.equal(max.inputs[0].cacheHit,true);
       const stream=catalog.tables.find(t=>t.path===snapshot.path);
       const source=sheets[2].tableName;
       assert.ok(catalog.sharedColumns.some(c=>c.column==='k'));
@@ -99,10 +111,25 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.deepEqual(first.preview,[{total:25}],JSON.stringify(first));
       const second=await rpc('analysis_query',request);
       assert.equal(second.computation,'reused',JSON.stringify(second));
+      assert.match(first.resultTable,/^r_[0-9a-f]{20}$/,JSON.stringify(first));
+      assert.equal(second.resultTable,first.resultTable);
+      assert.equal(first._registry,undefined);
+      const status=await rpc('status');
+      assert.equal(status.pastQueryReceipts.at(-1).resultTable,first.resultTable);
+      assert.ok(!JSON.stringify(status).includes('registration'));
+      const prior=(await rpc('analysis_catalog')).resultTables;
+      assert.ok(prior.some(t=>t.tableName===first.resultTable));
+      const py=await rpc('execute',{source:`from analysis_sdk import tables
+print(tables.scan("${first.resultTable}").select("total").collect().item())`});
+      assert.equal(py.stdout?.trim(),'25',JSON.stringify(py));
+      const follow=await rpc('analysis_explore',{sql:`select total+1 as next_value from ${first.resultTable}`});
+      assert.deepEqual(follow.preview,[{next_value:26}],JSON.stringify(follow));
       assert.ok((await rpc('analysis_query',{sql:'SELECT * FROM t999'})).error);
+      writeFileSync(first.resultRef.path,'[]');
+      assert.ok((await rpc('analysis_query',{sql:`select * from ${follow.resultTable}`})).error);
       writeFileSync(snapshot.path,'changed');
       assert.ok((await rpc('analysis_query',request)).error);
-      console.log('PASS 3 sheets + JSONL JOIN, reuse, unknown table and tamper denial');
+      console.log('PASS SQL to SQL/Python, discovery, cache, derived lineage and tamper denial');
       continue;
     }
     if(authorized==='text'){
@@ -162,8 +189,8 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
     assert.equal(profile.profiles[0].tableRef,excel);
     assert.deepEqual(book.keyCoverage,profile.keyCoverage);
     assert.deepEqual(profile.keyCoverage,[{column:'id',matchedLeftToRight:'one-to-many',
-      left:{sheet:'Sheet',distinct:2,nonBlankRows:2,maxPerKey:1,unmatchedRows:1},
-      right:{sheet:'more',distinct:2,nonBlankRows:3,maxPerKey:2,unmatchedRows:1}}]);
+      left:{sheet:'Sheet',distinct:2,nonBlankRows:2,maxPerKey:1,matchedRowsPerKey:[1,1],unmatchedRows:1},
+      right:{sheet:'more',distinct:2,nonBlankRows:3,maxPerKey:2,matchedRowsPerKey:[2,2],unmatchedRows:1}}]);
     for(const ref of [csv,parquet,excel])assert.match(ref,/^tbl:/);
     const stream=catalog.tables.find(t=>t.path===snapshot.path).tableRef;
     const lookup=files.files.find(t=>t.path.endsWith('/lookup.json')).tableRef;

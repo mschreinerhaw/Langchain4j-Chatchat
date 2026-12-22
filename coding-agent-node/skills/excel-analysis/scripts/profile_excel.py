@@ -146,12 +146,14 @@ def key_coverage(profiles, indexes):
                     continue
                 if len(checks) == 8:
                     return checks
+                matched = a.keys() & b.keys()
                 def side(index, counts, other):
                     return dict(sheet=profiles[index]["sheet"], distinct=len(counts),
                                 nonBlankRows=sum(counts.values()),
                                 maxPerKey=max(counts.values()),
+                                matchedRowsPerKey=[min(counts[k] for k in matched),
+                                                   max(counts[k] for k in matched)] if matched else None,
                                 unmatchedRows=sum(n for v, n in counts.items() if v not in other))
-                matched = a.keys() & b.keys()
                 if matched:
                     lhs = "many" if any(a[v] > 1 for v in matched) else "one"
                     rhs = "many" if any(b[v] > 1 for v in matched) else "one"

@@ -140,6 +140,14 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                        resultBytes=artifacts[0].stat().st_size, computation="computed")
         if not exploration:
             receipt["fieldsCount"] = rows.num_columns
+        if os.getenv("SDK_FRAME_CHANNEL") == "3" and os.getenv("SDK_REGISTER_RESULTS") == "1":
+            try:
+                item = tables.register_result(ctx, rows, refs, outputs[0])
+                if item and len(json.dumps([receipt, item, [loaded[r][1] for r in refs]]).encode()) < 7000:
+                    receipt.update(resultTable=item["name"], _registry=item)
+            except (AnalysisError, OSError, ValueError, TypeError, OverflowError, NotImplementedError):
+                # An optional cache must not invalidate an already written artifact.
+                pass
         if cache_key:
             tables.receipt_bytes(cache_key, json.dumps(receipt, ensure_ascii=False).encode())
         return dict(receipt, inputs=[loaded[r][1] for r in refs])

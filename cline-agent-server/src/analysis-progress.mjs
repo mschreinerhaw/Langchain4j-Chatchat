@@ -372,10 +372,11 @@ export async function progressStore(directory,draftDir) {
     },
     async rememberQuery(summary) {
       const scope=await inventoryKey();
-      if(!scope)return;
+      if(!scope)return false;
       db.prepare('INSERT OR REPLACE INTO queries VALUES(?,?,?)')
         .run(summary.resultRef.path,createHash('sha256').update(scope).digest('hex'),JSON.stringify(summary));
       db.exec('DELETE FROM queries WHERE rowid NOT IN (SELECT rowid FROM queries ORDER BY rowid DESC LIMIT 3)');
+      return true;
     },
     async recentQueries() {
       const scope=await inventoryKey();
@@ -387,7 +388,18 @@ export async function progressStore(directory,draftDir) {
         const summary=JSON.parse(row.value);
         const {path,sha256}=summary.resultRef;
         const live=await inspect(path).catch(()=>null);
-        if(live?.sha256===sha256)valid.push(summary);
+        if(live?.sha256!==sha256)continue;
+        if(summary.registration){
+          const {outputs,digest}=summary.registration;
+          const path='work/analysis/cache/'+digest+'.parquet';
+          const deps=Object.entries(outputs).filter(([name])=>name!==summary.resultRef.path);
+          deps.push([path,digest]);
+          if(!(await Promise.all(deps.map(async ([name,hash])=>(await inspect(name).catch(()=>null))?.sha256===hash))).every(Boolean)){
+            delete summary.resultTable;
+            delete summary.registration;
+          }
+        }
+        valid.push(summary);
       }
       return valid;
     },

@@ -5,6 +5,8 @@ import json
 import os
 import re
 import duckdb
+from hashlib import file_digest
+from .context import _safe_path, _verify
 import socket
 import struct
 
@@ -77,13 +79,20 @@ def _cached(key, load):
                 raw = stream.read(size)
                 if len(raw) == size:
                     try:
+                        if raw.startswith(b"PAR1"):
+                            return pl.read_parquet(BytesIO(raw), parallel="none"), True
                         return pl.read_ipc(BytesIO(raw)), True
                     except (pl.exceptions.PolarsError, OSError, ValueError):
                         pass
         frame = load()
-        if frame.estimated_size() <= LIMIT:
+        if frame.estimated_size() <= 4 * LIMIT:
             try:
-                raw = frame.write_ipc(None).getvalue()
+                if frame.estimated_size() >= 512 * 1024:
+                    buf = BytesIO()
+                    frame.write_parquet(buf, compression="zstd", row_group_size=16384)
+                    raw = buf.getvalue()
+                else:
+                    raw = frame.write_ipc(None).getvalue()
                 if len(raw) <= LIMIT:
                     sock.sendall(b"P" + key + struct.pack(">I", len(raw)) + raw)
             except (pl.exceptions.PolarsError, OSError, ValueError):
@@ -101,6 +110,9 @@ def read_table(ref: str, *, workspace=".") -> pl.DataFrame:
 
 
 def load_table(ctx, ref):
+    if ref.startswith("result:") and ref[7:] in _results():
+        frame, item = _result(ctx, ref[7:])
+        return frame.collect(), dict(tableRef=ref, sha256=item["digest"], rowCount=item["rows"], cacheHit=True)
     if not ref.startswith("tbl:") or any(e.id == ref for e in ctx.list_datasets()):
         ctx.verify_snapshot(ref)
         return ctx.load_dataset(ref), ctx.evidence(ref)
@@ -163,7 +175,8 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
                 left, right = check["left"], check["right"]
                 checks[labels[left["sheet"]], labels[right["sheet"]], check["column"]] = dict(
                     matchedLeftToRight=check["matchedLeftToRight"],
-                    unmatchedRows=[left["unmatchedRows"], right["unmatchedRows"]])
+                    unmatchedRows=[left["unmatchedRows"], right["unmatchedRows"]],
+                    matchedRowsPerKey=[left.get("matchedRowsPerKey"), right.get("matchedRowsPerKey")])
         headers = {h["sheet"]: h["cells"] for h in info["headerSamples"]}
         for idx, sheet in enumerate(info["sheets"], 1):
             if i == offset + 1 and idx <= sheet_offset:
@@ -205,6 +218,13 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
             previous.append(item["tableName"])
     result = dict(tables=items, fileCount=len(refs), offset=offset,
                   sharedColumns=candidates, scope="Shared names are candidates. Optional multiplicity covers matched nonblank keys only. Sheet headers default to row 1.")
+    recent = _results()
+    if recent:
+        result["resultTables"] = [dict(tableName=name, rows=item["rows"], fields=item["fields"])
+                                  for name, item in recent.items()]
+        if len(json.dumps(result["resultTables"], ensure_ascii=False).encode()) > 1500:
+            for result_item in result["resultTables"]:
+                result_item.pop("fields")
     result["tableCount"] = len(items)
     if offset + 8 < result["fileCount"]:
         result["nextOffset"] = offset + 8
@@ -259,7 +279,7 @@ def bindings(workspace, statement):
             names = sorted(_referenced_tables(tree))
     except duckdb.Error as error:
         raise AnalysisError("SQL_EXECUTION_ERROR", diagnostic(error)) from error
-    if not 1 <= len(names) <= 32 or not all(re.fullmatch(r"t[1-9][0-9]*(?:_s[1-9][0-9]*)?", n) for n in names):
+    if not 1 <= len(names) <= 32 or not all(_valid_name(n) for n in names):
         raise AnalysisError("INVALID_REQUEST", "Use tableName from analysis_catalog or supply explicit tables")
     return _resolve_names(workspace, names)
 
@@ -268,6 +288,7 @@ def _resolve_names(workspace, names):
     wanted = {n.split("_")[0] for n in names}
     ctx, files = _catalog(workspace, documents=True)
     refs = {r["tableName"]: r["tableRef"] for r in _names(workspace, files, _refs(ctx, files), wanted)}
+    refs.update({n: "result:" + n for n in _results()})
     if not all(n in refs for n in names):
         raise AnalysisError("DATASET_NOT_FOUND", "Unknown tableName in this snapshot. Check analysis_catalog")
     return {n: refs[n] for n in names}
@@ -275,7 +296,7 @@ def _resolve_names(workspace, names):
 
 def get(name, *, workspace="."):
     """Load a catalog table as a verified Polars DataFrame."""
-    if not isinstance(name, str) or not re.fullmatch(r"t[1-9][0-9]*(?:_s[1-9][0-9]*)?", name):
+    if not isinstance(name, str) or not _valid_name(name):
         raise AnalysisError("INVALID_REQUEST", "Expected a catalog tableName")
     ref = _resolve_names(workspace, [name])[name]
     return read_table(ref, workspace=workspace)
@@ -287,3 +308,110 @@ def sql(statement, *, workspace=".", parameters=None, max_rows=1000):
     refs = bindings(workspace, statement)
     frames = {key: read_table(ref, workspace=workspace) for key, ref in refs.items()}
     return pl.from_arrow(query(statement, tables=frames, parameters=parameters, max_rows=max_rows))
+
+
+def _valid_name(name):
+    return re.fullmatch(r"t[1-9][0-9]*(?:_s[1-9][0-9]*)?|r_[0-9a-f]{20}", name)
+
+
+def _results():
+    # Provided by the task MCP server, never from tool arguments or a workspace index.
+    return json.loads(os.environ.get("SDK_RESULT_TABLES", "{}"))
+
+
+def _scope(ctx):
+    return sha256((ctx.workspace / "input/manifest.json").read_bytes()).hexdigest()
+
+
+def _result(ctx, name):
+    item = _results().get(name)
+    if not item or item["scope"] != _scope(ctx) or not re.fullmatch("[a-f0-9]{64}", item["digest"]):
+        raise AnalysisError("DATASET_NOT_FOUND", "Result expired. Check analysis_catalog")
+    for source in item["inputs"]:
+        bound = ctx._files.get(source)
+        if not bound:
+            raise AnalysisError("EVIDENCE_UNBOUND", "Source is no longer mounted")
+        _verify(_safe_path(ctx.workspace, source), bound.size, bound.sha256)
+    for path, digest in item["outputs"].items():
+        prefix = "work" if path.startswith("work/") else "output"
+        target = _safe_path(ctx.workspace, path, prefix)
+        if not target.is_file() or target.stat().st_size > 2097152:
+            raise AnalysisError("SCHEMA_MISMATCH", "Source result unavailable")
+        with target.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != digest:
+                raise AnalysisError("SCHEMA_MISMATCH", "A source result changed. Recompute the query")
+    # Pin bytes before handing them to the Parquet reader. Never scan a mutable path.
+    path = _safe_path(ctx.workspace, "work/analysis/cache/" + item["digest"] + ".parquet", "work")
+    if not path.is_file():
+        raise AnalysisError("DATASET_NOT_FOUND", "Result cache unavailable")
+    with path.open("rb") as stream:
+        raw = stream.read(LIMIT + 1)
+    if len(raw) > LIMIT or sha256(raw).hexdigest() != item["digest"]:
+        raise AnalysisError("SCHEMA_MISMATCH", "Result cache changed. Recompute the query")
+    return pl.scan_parquet(raw, parallel="none"), item
+
+
+def register_result(ctx, rows, refs, output):
+    """Keep typed results in a bounded, task-local scratch area. Never publish the cache."""
+    if not rows.num_columns or rows.nbytes > LIMIT or (ctx.workspace / output["path"]).stat().st_size > 2097152:
+        return
+    import pyarrow.parquet as pq
+    from tempfile import NamedTemporaryFile
+    sources, outputs = set(), {output["path"]:output["sha256"]}
+    registry = _results()
+    by_ref = {value:key for key, value in inventory(ctx.workspace).items()}
+    for ref in refs:
+        if ref.startswith("result:") and ref[7:] in registry:
+            parent = registry[ref[7:]]
+            sources.update(parent["inputs"])
+            outputs.update(parent["outputs"])
+        elif ref.startswith("tbl:") and ":".join(ref.split(":")[:2]) in by_ref:
+            sources.add(by_ref[":".join(ref.split(":")[:2])])
+        else:
+            sources.add(ctx.dataset(ref).path)
+    buf = BytesIO()
+    pq.write_table(rows, buf, compression="zstd", row_group_size=4096)
+    raw = buf.getvalue()
+    digest = sha256(raw).hexdigest()
+    item = dict(scope=_scope(ctx), digest=digest, inputs=sorted(sources), outputs=outputs,
+                rows=rows.num_rows, fields=[n[:48] for n in rows.column_names[:8]])
+    if len(raw) > 2097152 or len(json.dumps(item).encode()) > 4096:
+        return
+    item["name"] = "r_" + sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()[:20]
+    path = _safe_path(ctx.workspace, f"work/analysis/cache/{digest}.parquet", "work")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        if sum(f.stat().st_size for f in path.parent.glob("*.parquet")) + len(raw) > 4 * LIMIT:
+            return
+        with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp.write(raw)
+        try:
+            path.hardlink_to(temp.name)
+        finally:
+            os.unlink(temp.name)
+    _verify(path, len(raw), digest)
+    return item
+
+
+def scan(name, *, workspace="."):
+    """Lazy Polars plan over verified Parquet bytes. Other inputs use the normal reader."""
+    if not isinstance(name, str) or not _valid_name(name):
+        raise AnalysisError("INVALID_REQUEST", "Expected a catalog tableName")
+    ctx, files = _catalog(workspace, documents=True)
+    if name.startswith("r_"):
+        return _result(ctx, name)[0]
+    if "_s" not in name:
+        keys = sorted(_refs(ctx, files))
+        index = int(name[1:]) - 1
+        if index < len(keys):
+            path = keys[index]
+            bound, fmt, entry = files[path]
+            if fmt == "PARQUET" and 0 < bound.size <= 64 * 1024 * 1024:
+                if entry:
+                    return ctx.scan_dataset(entry.id)
+                with _safe_path(ctx.workspace, path).open("rb") as stream:
+                    raw = stream.read(bound.size + 1)
+                if len(raw) != bound.size or sha256(raw).hexdigest() != bound.sha256:
+                    raise AnalysisError("SCHEMA_MISMATCH", "Parquet input changed")
+                return pl.scan_parquet(raw, parallel="none")
+    return get(name, workspace=workspace).lazy()

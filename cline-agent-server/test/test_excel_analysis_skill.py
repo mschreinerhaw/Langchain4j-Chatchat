@@ -55,8 +55,8 @@ class ExcelAnalysisTest(unittest.TestCase):
             result = self.profile(source, "--all-sheets")
             self.assertEqual(result["keyCoverage"], [{
                 "column": "key", "matchedLeftToRight": "many-to-one",
-                "left": {"sheet": "left", "distinct": 2, "nonBlankRows": 3, "maxPerKey": 2, "unmatchedRows": 1},
-                "right": {"sheet": "right", "distinct": 2, "nonBlankRows": 2, "maxPerKey": 1, "unmatchedRows": 1}}])
+                "left": {"sheet": "left", "distinct": 2, "nonBlankRows": 3, "maxPerKey": 2, "matchedRowsPerKey": [2, 2], "unmatchedRows": 1},
+                "right": {"sheet": "right", "distinct": 2, "nonBlankRows": 2, "maxPerKey": 1, "matchedRowsPerKey": [1, 1], "unmatchedRows": 1}}])
             self.assertNotIn("keyCoverage", self.profile(source, "--all-sheets", "--max-rows", "2"))
 
     def test_quick_coverage_never_claims_a_partial_sheet(self):

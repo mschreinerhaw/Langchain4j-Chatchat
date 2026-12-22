@@ -1,4 +1,5 @@
 """Synthetic mounted inputs only. No service credentials or business assets."""
+from hashlib import sha256
 import io
 import json
 import os
@@ -104,3 +105,58 @@ def test_tabular_formats_and_duplicate_filenames(tmp_path):
                      "input/e/data.tsv":b"id\tlabel\n2\tvalue\n"})
     assert sql("SELECT label FROM t1 JOIN t2 USING(id) JOIN t3 USING(id) "
                "JOIN t4 USING(id) JOIN t5 USING(id)", workspace=tmp_path).item() == "value"
+
+
+def test_large_parquet_scan_pins_verified_version(tmp_path):
+    buf = io.BytesIO()
+    pl.DataFrame({"key":range(150000), "value":range(150000)}).write_parquet(buf)
+    path = "input/data/1/large.parquet"
+    mount(tmp_path, {path:buf.getvalue()})
+    plan = tables.scan("t1", workspace=tmp_path).filter(pl.col("key") >= 149998).select("value")
+    assert isinstance(plan, pl.LazyFrame)
+    (tmp_path/path).write_bytes(b"changed")
+    assert plan.collect()["value"].to_list() == [149998, 149999]
+    with pytest.raises(AnalysisError):
+        tables.scan("t1", workspace=tmp_path)
+
+
+def test_registered_result_integrity(tmp_path, monkeypatch):
+    import pyarrow as pa
+    from analysis_sdk.files import _catalog
+    source = "input/data/0/values.csv"
+    mount(tmp_path, {source:b"n\n3\n4\n"})
+    ctx, _ = _catalog(tmp_path, documents=True)
+    ref = tables.inventory(tmp_path)[source]
+    data = pa.table({"amount":[7]})
+    path = ctx.write_result(data)
+    output = dict(path="output/result/result.json", sha256=sha256(path.read_bytes()).hexdigest())
+    reg = tables.register_result(ctx, data, [ref], output)
+    name = reg["name"]
+    monkeypatch.setenv("SDK_RESULT_TABLES", json.dumps({name:reg}))
+    assert sql(f"select amount+3 as total from {name}", workspace=tmp_path).item() == 10
+    assert tables.get(name, workspace=tmp_path).item() == 7
+    cache = tmp_path / "work/analysis/cache" / (reg["digest"] + ".parquet")
+    original = cache.read_bytes()
+    cache.write_bytes(b"modified")
+    with pytest.raises(AnalysisError):
+        tables.get(name, workspace=tmp_path)
+    cache.write_bytes(original)
+    (tmp_path/source).write_bytes(b"n\n5\n6\n")
+    with pytest.raises(AnalysisError):
+        tables.get(name, workspace=tmp_path)
+
+
+def test_observed_multiplicity_excludes_unmatched_keys(tmp_path):
+    book = openpyxl.Workbook()
+    left = book.active
+    right = book.create_sheet()
+    for sheet, keys in [(left, [1, 2, 3]), (right, [1, 2, 2, 3, 3, 3, 4, 4, 4, 4])]:
+        sheet.append(["id"])
+        for key in keys:
+            sheet.append([key])
+    buf = io.BytesIO()
+    book.save(buf)
+    mount(tmp_path, {"input/a.xlsx":buf.getvalue()})
+    observed = catalog(workspace=tmp_path)["sharedColumns"][0]
+    assert observed["matchedRowsPerKey"] == [[1, 1], [1, 3]]
+    assert observed["unmatchedRows"] == [0, 4]

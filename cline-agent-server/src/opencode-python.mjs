@@ -59,7 +59,7 @@ const tool = {
     + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + (fileInspection ? pairHint || 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
-    + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. Python: from analysis_sdk import tables, sql; tables.get(tableName) or sql(statement) returns Polars. For explicit refs: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
+    + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. Python: from analysis_sdk import tables, sql; tables.get(tableName) or sql(statement) returns Polars. tables.scan(name) is lazy for Parquet and recent resultTable names. For explicit refs: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
     + (tableRefs ? polarsBranchHint+' ' : '')
     + 'analysis_sdk.read_file(name) handles BOM and returns Polars. df.iter_rows(named=True) yields dicts. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
@@ -87,7 +87,7 @@ const tool = {
   },
 };
 
-const tableHint=tableRefs?' Use tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
+const tableHint=tableRefs?' runtime_python_analysis_catalog({}) lists logical tables. Query tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
 const excelTools=[];
@@ -100,7 +100,7 @@ if(excelAvailable){
       name:{type:'string',minLength:1,maxLength:512,description:'Mounted workbook path or filename. Omit for unique workbook.'},
       ...properties,full:{type:'boolean',description:'Replay cached details.'}
     }}});
-  add('excel_inspect','Headers and tableRefs. Small workbooks may include exact row and key checks. excel_profile({}) also gives statistics.'+tableHint,{headerRow});
+  add('excel_inspect','Headers and tableRefs. Small workbooks may include exact row and key checks. matchedRowsPerKey is [min,max] among matched keys only. excel_profile({}) also gives statistics.'+tableHint,{headerRow});
   add('excel_profile','One workbook scan: headers, counts, types, missing, sums and candidate keyCoverage. Empty args: up to 16 sheets, 12 columns, 20000 rows/sheet. Specify sheet for details.'+tableHint,{sheet,headerRow});
   add('excel_read','Read Excel cells by inclusive one-based row and column numbers. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.',
     {sheet,startRow:integer(50000),endRow:integer(50000),startColumn:integer(256),endColumn:integer(256)},['sheet']);
@@ -136,7 +136,7 @@ const filesTool = {
   description:tableHint+(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or mounted outlines. Inspect sharedFields on prior JSON results and use content for exact values when sufficient; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
-    operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. stats counts distinct non-null values and nulls per column.'},
+    operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. content accepts small JSON/MD/TXT only. For JSONL use preview. Supply manifests are metadata, not data tables. stats counts distinct non-null values and nulls per column.'},
     receiptId:{type:'string',maxLength:36,description:'From this workspace. Use alone to replay the full inspection.'},
     sheet:{type:'string',minLength:1,maxLength:31,description:'Exact worksheet for workbook statistics.'},
     headerRow:{type:'integer',minimum:1,maximum:50000,description:'One-based Excel header row.'},
@@ -196,6 +196,10 @@ async function inspectFiles(input={},excelOptions={}) {
       || Object.hasOwn(input,'sheet')&&(typeof input.sheet!=='string'||!input.sheet||input.sheet.length>31)
       || Object.hasOwn(input,'headerRow')&&(!Number.isInteger(input.headerRow)||input.headerRow<1||input.headerRow>50000))
     return fileError('INVALID_REQUEST: workbook accepts an exact sheet and a one-based headerRow.');
+  if(operation==='content' && /(?:^|\/)data-supply-manifest\.json$/i.test(input.name))
+    return fileError('INVALID_REQUEST: Supply manifest is metadata. Use files({}) for mounted inputs.'+tableHint);
+  if(operation==='content' && /\.(?:jsonl|ndjson)$/i.test(input.name))
+    return fileError('INVALID_REQUEST: For line-delimited records use operation="preview" with the same name.'+tableHint);
   if(operation==='content' && /\.xlsx?$/i.test(input.name))
     return fileError('INVALID_REQUEST: Excel is binary. Use runtime_python_excel_profile for statistics or runtime_python_excel_read for cells.');
   const selected=operation==='compare' && !preview && !Object.hasOwn(input,'compareWith');
@@ -480,16 +484,23 @@ async function sdkCall(name,input={}){
     if(run.exitCode!==0)return fileError(JSON.stringify(receipt));
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
     if(name==='analysis_catalog') Object.assign(receipt,queryHint(receipt.tables??[]));
+    const registration=receipt._registry;
+    delete receipt._registry;
     if(receipt.computation && receipt.status==='SUCCEEDED' && receipt.resultRef){
       const {computation,resultRef,rows,fields,preview,previewComplete,resultFormat}=receipt;
       const summary={resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
       if(previewComplete)Object.assign(summary,{preview,previewComplete});
       // Historical observations only. Replaying SQL always rechecks inputs and artifact bytes in the SDK.
-      if(Buffer.byteLength(JSON.stringify(summary))<=1536){
-        await progress.rememberQuery(summary).catch(()=>{});
+      if(registration){
+        if(Buffer.byteLength(JSON.stringify(summary))>1536){delete summary.preview;summary.previewComplete=false;}
+        summary.registration=registration;
+        summary.resultTable=registration.name;
       }
+      if(Buffer.byteLength(JSON.stringify(summary))<=6144){
+        if(!await progress.rememberQuery(summary).catch(()=>false))delete receipt.resultTable;
+      }else delete receipt.resultTable;
       if(computation==='reused'){
-        return resultContent({status:receipt.status,tool:receipt.tool,computation,resultRef,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -497,7 +508,7 @@ async function sdkCall(name,input={}){
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({status,tool,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({status,tool,resultTable:receipt.resultTable,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);
@@ -528,10 +539,13 @@ async function execute(input, render=false, sdk=null) {
   const sourceSha256 = relative && progress ? await progress.source(relative) : undefined;
   const pipe=render || sdk?.[0]?.endsWith('-stdin');
   const exchange=tableRefs && sdk && ['--query-stdin','--explore-stdin','--dataset'].includes(sdk[0]);
+  const registered=tableRefs && (sdk || relative) ? await progress.recentQueries().catch(()=>[]) : [];
+  const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
         ...(tableRefs && (sdk || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
-        ...(exchange ? {SDK_FRAME_CHANNEL:'3'} : {}),
+        ...(exchange ? {SDK_FRAME_CHANNEL:'3',SDK_REGISTER_RESULTS:'1'} : {}),
+        ...(Object.keys(resultTables).length ? {SDK_RESULT_TABLES:JSON.stringify(resultTables)} : {}),
         ...(textAnalysis && sdk?.[0]==='--query-stdin' ? {SDK_TEXT_ANALYSIS:'1'} : {}),
         PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
         MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
@@ -615,7 +629,7 @@ for await (const line of input) {
         } else if (progress && request.params?.name==='status') {
           const status=await progress.status();
           const receipts=await recentFiles();
-          const pastQueryReceipts=tableRefs?await progress.recentQueries().catch(()=>[]):[];
+          const pastQueryReceipts=tableRefs?(await progress.recentQueries().catch(()=>[])).map(({registration,...publicFields})=>publicFields):[];
           result=resultContent({...status,...(pastQueryReceipts.length?{pastQueryReceipts}:{}),
             ...(receipts.length?{fileReceipts:receipts}:{})});
         } else if (excelTools.some(t=>t.name===request.params?.name)) {

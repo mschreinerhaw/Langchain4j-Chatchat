@@ -79,9 +79,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     # skip snapshot verification or publish a population result.
     sample_ids = {e.id for e in ctx.list_datasets() if tables.sample_only(e)} if direct and DIRECT else set()
     sampled = {alias for alias, ref in request.tables.items() if ref in sample_ids}
-    if sampled and (request.resultPath is not None or request.reportPath is not None):
-        raise AnalysisError("DATASET_INCOMPLETE", "Sample only. Omit resultPath and reportPath for a scratch query.")
-    scratch = bool(sampled) or exploration or (direct and os.environ.get("SDK_TEXT_ANALYSIS") == "1"
+    withheld = bool(sampled) and (request.resultPath is not None or request.reportPath is not None)
+    scratch = exploration or (direct and os.environ.get("SDK_TEXT_ANALYSIS") == "1"
                               and request.resultPath is None and request.reportPath is None)
     result_path = ("work/analysis/exploration/result.json" if scratch
                    else request.resultPath if request.resultPath is not None else "output/result/query.json")
@@ -100,6 +99,12 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         request.reportPath is not None and not request.reportPath.endswith((".md", ".html"))
     ):
         raise AnalysisError("INVALID_REQUEST", "Use JSON or direct records Parquet and optional Markdown or HTML paths")
+    # Validate requested paths and formats before restricting the computation to scratch.
+    if sampled and not scratch:
+        scratch = True
+        parquet = False
+        result_path = f"work/analysis/exploration/{uuid4().hex}.json"
+        _safe_path(ctx.workspace, result_path, prefix="work")
     refs = tuple(dict.fromkeys(request.tables.values()))
     loaded = {ref: tables.prepare_table(ctx, ref, sample=ref in sample_ids) if direct or ctx.snapshot_id and any(
                   e.id == ref for e in ctx.list_datasets()) else
@@ -164,7 +169,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         artifacts = [ctx._write(result_path, render, "RESULT_WRITE_ERROR", exclusive=True)]
     else:
         artifacts = [ctx.write_result(data, path=result_path, exploration=scratch, exclusive=direct)]
-    if request.reportPath:
+    if request.reportPath and not scratch:
         artifacts.append(ctx.write_report(request.title, rows.to_pylist(), path=request.reportPath, exclusive=direct))
     outputs = []
     for artifact in artifacts:
@@ -178,6 +183,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 "capturedRows": {a: loaded[request.tables[a]][1]["rowCount"] for a in sorted(sampled)},
                 "warning": "SOURCE_INCOMPLETE: captured rows only. Label findings as partial. Missing matches do not prove absence. previewComplete covers query output only."
             }
+            if withheld:
+                extra["sampleScope"]["delivery"] = "NOT_WRITTEN: requested outputs withheld. Scratch JSON only; no report or result delivered."
         extra.update(resultRef=outputs[0], resultFormat="parquet" if parquet else request.resultFormat)
         if facts:
             functions = facts.pop("functionsByIndex", {})

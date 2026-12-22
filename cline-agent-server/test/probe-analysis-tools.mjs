@@ -125,7 +125,20 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         assert.deepEqual(result.sampleScope.capturedRows,{s1:2});
         assert.match(result.sampleScope.warning,/SOURCE_INCOMPLETE/);
       }
-      assert.ok((await rpc('analysis_query',{...sample,resultPath:'output/result/bad.json'})).error);
+      const restricted=await rpc('analysis_query',{...sample,resultPath:'output/result/bad.json',
+        resultFormat:'arrays',reportPath:'output/report/bad.html'});
+      assert.equal(restricted.scratch,true,JSON.stringify(restricted));
+      assert.equal(Number(restricted.preview[0][0]),10);
+      assert.match(restricted.sampleScope.delivery,/NOT_WRITTEN/);
+      assert.match(restricted.resultRef.path,/^work\/analysis\/exploration\//);
+      assert.ok(!existsSync('output/result/bad.json') && !existsSync('output/report/bad.html'));
+      assert.ok((await rpc('analysis_query',{...sample,resultPath:'output/../bad.json'})).error);
+      for(const full of [false,true]){
+        const preview=await rpc('files',{operation:'content',name:'input/data/0/source-1.jsonl',full});
+        assert.equal(preview.operation,'preview',JSON.stringify(preview));
+        assert.equal(preview.complete,false);
+        assert.ok(preview.fields.length);
+      }
       const path='input/data/4/source-3.jsonl';
       const original=readFileSync(path);
       try{
@@ -155,7 +168,8 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       const manifest=await rpc('files',{operation:'content',name:'input/data/0/data-supply-manifest.json'});
       assert.match(String(manifest.error),/analysis_catalog/);
       const lines=await rpc('files',{operation:'content',name:snapshot.path});
-      assert.match(String(lines.error),/preview/);
+      assert.equal(lines.operation,'preview');
+      assert.equal(lines.complete,false);
       const inventory=await rpc('files');
       const discovered=(await rpc()).find(t=>t.name==='analysis_catalog').description;
       assert.match(discovered,/Mounted aliases include .*_s1/);

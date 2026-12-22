@@ -141,7 +141,7 @@ const filesTool = {
   description:tableHint+(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or mounted outlines. Inspect sharedFields on prior JSON results and use content for exact values when sufficient; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'},
-    operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. content accepts small JSON/MD/TXT only. For JSONL use preview. Supply manifests are metadata, not data tables. stats counts distinct non-null values and nulls per column.'},
+    operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. content accepts small JSON/MD/TXT only. JSONL/NDJSON content returns a bounded preview. Supply manifests are metadata, not data tables. stats counts distinct non-null values and nulls per column.'},
     receiptId:{type:'string',maxLength:36,description:'From this workspace. Use alone to replay the full inspection.'},
     sheet:{type:'string',minLength:1,maxLength:31,description:'Exact worksheet for workbook statistics.'},
     headerRow:{type:'integer',minimum:1,maximum:50000,description:'One-based Excel header row.'},
@@ -207,15 +207,14 @@ async function inspectFiles(input={},excelOptions={}) {
       || Object.hasOwn(input,'full') && typeof input.full!=='boolean')
     return fileError('INVALID_REQUEST: Use receiptId alone, recent alone, or a file operation.');
   const preview=Object.hasOwn(input,'name');
-  const operation=input.operation??(Object.hasOwn(input,'compareWith')?'compare':'preview');
+  const lines=input.operation==='content' && typeof input.name==='string' && /\.(?:jsonl|ndjson)$/i.test(input.name);
+  const operation=lines?'preview':input.operation??(Object.hasOwn(input,'compareWith')?'compare':'preview');
   if((Object.hasOwn(input,'sheet')||Object.hasOwn(input,'headerRow'))&&operation!=='workbook'
       || Object.hasOwn(input,'sheet')&&(typeof input.sheet!=='string'||!input.sheet||input.sheet.length>31)
       || Object.hasOwn(input,'headerRow')&&(!Number.isInteger(input.headerRow)||input.headerRow<1||input.headerRow>50000))
     return fileError('INVALID_REQUEST: workbook accepts an exact sheet and a one-based headerRow.');
   if(operation==='content' && /(?:^|\/)data-supply-manifest\.json$/i.test(input.name))
     return fileError('INVALID_REQUEST: Supply manifest is metadata. Use files({}) for mounted inputs.'+tableHint);
-  if(operation==='content' && /\.(?:jsonl|ndjson)$/i.test(input.name))
-    return fileError('INVALID_REQUEST: For line-delimited records use operation="preview" with the same name.'+tableHint);
   if(operation==='content' && /\.xlsx?$/i.test(input.name))
     return fileError('INVALID_REQUEST: Excel is binary. Use runtime_python_excel_profile for statistics or runtime_python_excel_read for cells.');
   const selected=operation==='compare' && !preview && !Object.hasOwn(input,'compareWith');
@@ -274,9 +273,10 @@ async function inspectFiles(input={},excelOptions={}) {
       ...(receipts.length?{receipts}:{})});
   }
   const {path,encoding,fields,sha256Prefix}=data.preview;
+  const scope=lines?{operation:'preview',complete:false,notice:'Line-delimited records: bounded preview only.'}:{};
   if(result.cached && !input.full)
-    return resultContent({cached:true,receiptId,path,encoding,sha256Prefix,tableRef:data.preview.tableRef,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
-  return resultContent({cached:!!result.cached,receiptId,...data.preview,...queryHint([data.preview]),python:'analysis_sdk.read_file(name) returns polars.DataFrame'});
+    return resultContent({cached:true,...scope,receiptId,path,encoding,sha256Prefix,tableRef:data.preview.tableRef,fields:fields.map(f=>[f.name,f.type]),sample:'Use full:true to repeat rows.'});
+  return resultContent({cached:!!result.cached,receiptId,...data.preview,...scope,...queryHint([data.preview]),python:'analysis_sdk.read_file(name) returns polars.DataFrame'});
 }
 
 async function readDiagnostic(stderr) {

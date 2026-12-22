@@ -52,7 +52,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc(addFilters = false)
 @ActiveProfiles("test")
-@TestPropertySource(properties = "chatchat.test.context=agent-task-controller")
+@TestPropertySource(properties = {
+    "chatchat.test.context=agent-task-controller",
+    "chatchat.enterprise.bootstrap.admin-password=${random.uuid}"
+})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class AgentTaskControllerTest {
 
@@ -64,6 +67,9 @@ class AgentTaskControllerTest {
 
     @Autowired
     private AgentTaskService agentTaskService;
+
+    @Autowired
+    private com.chatchat.chat.task.learning.AgentLearningService learningService;
 
     @Autowired
     private AgentScheduledTaskService scheduledTaskService;
@@ -87,12 +93,15 @@ class AgentTaskControllerTest {
     private SkillCatalogService skillCatalogService;
 
     @MockBean
+    private com.chatchat.chat.interaction.service.DatabaseRuntimeSemanticPolicySource semanticPolicySource;
+
+    @org.springframework.boot.test.mock.mockito.SpyBean
     private EnterpriseAdminService enterpriseAdminService;
 
     @BeforeEach
     void allowPublishedAgentsForSchedulerScenarios() {
         when(skillCatalogService.isPublished(any())).thenReturn(true);
-        when(enterpriseAdminService.canAccessAgent(any(), any())).thenReturn(true);
+        org.mockito.Mockito.doReturn(true).when(enterpriseAdminService).canAccessAgent(any(), any());
     }
 
     @Test
@@ -263,12 +272,21 @@ class AgentTaskControllerTest {
             .andExpect(jsonPath("$.code").value(200))
             .andExpect(jsonPath("$.data.totalExperiences").value(1))
             .andExpect(jsonPath("$.data.totalIndexes").value(1))
-            .andExpect(jsonPath("$.data.indexes[0].sampleCount").value(1))
-            .andExpect(jsonPath("$.data.indexes[0].successRate").value(org.hamcrest.Matchers.greaterThan(60.0)))
+            .andExpect(jsonPath("$.data.aggregateContentRestricted").value(true))
+            .andExpect(jsonPath("$.data.indexes").isEmpty())
             .andExpect(jsonPath("$.data.experiences[0].taskId").value(taskId))
-            .andExpect(jsonPath("$.data.experiences[0].attributionSource").value("rule"))
-            .andExpect(jsonPath("$.data.experiences[0].feedbackScore").value(67))
-            .andExpect(jsonPath("$.data.experiences[0].improvementSuggestions").isArray());
+            .andExpect(jsonPath("$.data.experiences[0].contentRestricted").value(true))
+            .andExpect(jsonPath("$.data.experiences[0].feedbackScore").doesNotExist());
+
+        // The HTTP disclosure filter hides source-derived details without a current grant.
+        var summary = learningService.summarize("tenant-feedback-001", 5);
+        var index = summary.indexes().get(0);
+        org.assertj.core.api.Assertions.assertThat(index.sampleCount()).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(index.successRate()).isGreaterThan(60.0);
+        var experience = summary.experiences().get(0);
+        org.assertj.core.api.Assertions.assertThat(experience.attributionSource()).isEqualTo("rule");
+        org.assertj.core.api.Assertions.assertThat(experience.feedbackScore()).isEqualTo(67);
+        org.assertj.core.api.Assertions.assertThat(experience.improvementSuggestions()).isNotNull();
     }
 
     @Test

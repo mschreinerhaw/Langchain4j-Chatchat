@@ -23,21 +23,39 @@ public final class TaskSubmitterNames {
         var keys = ids.stream().filter(Objects::nonNull).filter(s -> !s.isBlank()).distinct().toList();
         if (keys.isEmpty()) return Collections.emptyMap();
         var names = new HashMap<String,String>();
+        var resolved = new HashMap<String,String>();
+        var byLogin = new HashMap<String,String>();
+        var ambiguous = new HashSet<String>();
         jdbc.query("""
             select id, display_name, username from sys_user
-            where tenant_id=:tenant and id in (:ids)
+            where tenant_id=:tenant and (id in (:ids) or username in (:ids))
             """, Map.of("tenant",tenant,"ids",keys), (org.springframework.jdbc.core.RowCallbackHandler) row -> {
             String id = row.getString("id");
+            resolved.put(id, null);
+            String login = row.getString("username");
+            if (login != null && !login.isBlank() && !isUuid(login) && byLogin.put(login, id) != null) {
+                ambiguous.add(login);
+            }
             for (String field : List.of("display_name","username")) {
                 String name = Objects.toString(row.getString(field),"").strip();
                 if (!name.isEmpty() && !id.equalsIgnoreCase(name) &&
-                        !name.matches("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
-                    names.put(id,name);
+                        !isUuid(name)) {
+                    resolved.put(id,name);
                     break;
                 }
             }
         });
+        // Older submitters stored a login in the same column. Never override an ID match.
+        for (String key : keys) {
+            String id = resolved.containsKey(key) ? key : ambiguous.contains(key) ? null : byLogin.get(key);
+            String name = resolved.get(id);
+            if (name != null) names.put(key, name);
+        }
         return names;
+    }
+
+    private static boolean isUuid(String value) {
+        return value.matches("(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
     }
 
     public Task task(String tenant, AgentTaskResponse task) {

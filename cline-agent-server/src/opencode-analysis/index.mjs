@@ -4,6 +4,32 @@ import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {join} from 'node:path';
 
+// Resolve only a missing inventory shorthand against this task's immutable
+// transport index. The native reader retains authorization and pagination.
+function inventoryTarget(root, path) {
+  const alias = 'input/data-supply-manifest.json';
+  if (path !== alias && path !== './' + alias && path !== join(root, alias)) return;
+  try {
+    if (!lstatSync(join(root, 'input')).isDirectory() ||
+        lstatSync(join(root, alias), {throwIfNoEntry:false})) return;
+    const index = join(root, 'input/manifest.json');
+    const stat = lstatSync(index);
+    if (!stat.isFile() || stat.size > 4194304) return;
+    const {schemaVersion, files} = JSON.parse(readFileSync(index, 'utf8'));
+    if (schemaVersion !== 'coding_node_input.v1' || !Array.isArray(files)) return;
+    const matches = files.filter(f => typeof f?.path === 'string' &&
+      /^input\/data\/\d+\/data-supply-manifest\.json$/.test(f.path));
+    if (matches.length !== 1) return;
+    const [entry] = matches;
+    const target = join(root, entry.path);
+    if (realpathSync(target) !== target) return;
+    const mounted = lstatSync(target);
+    if (mounted.isFile() && mounted.size === entry.size) return entry.path;
+  } catch {
+    // Preserve native errors for unavailable or inconsistent mounts.
+  }
+}
+
 // Only project the default read of a large, immutable Runtime inventory. Explicit
 // pagination, programmatic reads, evidence and the signed file stay unchanged.
 export function inventoryPreview(root, input) {
@@ -151,6 +177,11 @@ export default {
       // A complete Python payload can use the execute tool's field name.
       // Keep the native write path, permission checks and execution unchanged.
       const input = event.input;
+      if (event.tool === 'read') {
+        const target = inventoryTarget(root, input?.path);
+        if (target) event.input = {...input, path:target};
+        return;
+      }
       if (event.tool === 'write' && input && Object.keys(input).sort().join(',') === 'path,source'
           && typeof input.path === 'string' && /^(?:\/workspace\/|\.\/)?(?:work\/)?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.py$/u.test(input.path)
           && typeof input.source === 'string' && input.source.length <= 16384

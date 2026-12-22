@@ -1,7 +1,7 @@
 /** Linux-only native integration probe. Run with the pinned binary and --network none. */
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {startOpenCodeNative} from '../../coding-agent-node/src/opencode-native-process.js';
@@ -12,7 +12,7 @@ assert(executable);
 const path = 'input/data/0/data-supply-manifest.json';
 const command = `python3 -c "print(open('input/data/0/sample.jsonl').read())"`;
 const dataset = 'input/data/0/source-1.jsonl';
-const calls = [['read',{path}], ...Array.from({length:7},()=>['shell',{command}]),
+const calls = [['read',{path:'input/data-supply-manifest.json'}], ...Array.from({length:7},()=>['shell',{command}]),
   ['read',{path,offset:1,limit:1}], ['read',{path:dataset}], ['read',{path:dataset,offset:48,limit:1}],
   ['read',{path:dataset}], ...Array.from({length:3},()=>['read',{path:dataset,offset:2,limit:12}])];
 const root = await mkdtemp(join(tmpdir(),'analysis-probe-'));
@@ -43,6 +43,9 @@ try {
   await writeFile(join(workspace,path),JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
     datasets:[{path:'input/data/0/sample.jsonl',contextPath:'input/data/0/meta.json',
       semantics:{fields:'large'.repeat(8000)}}]},null,2));
+  await writeFile(join(workspace,'input/manifest.json'), JSON.stringify({
+    schemaVersion:'coding_node_input.v1',files:[{path,size:(await stat(join(workspace,path))).size}]
+  }));
   await writeFile(configFile,JSON.stringify({
     providers:{fixture:{name:'Fixture',env:['RUNTIME_OPENCODE_LOCAL'],
       package:'@opencode/ai/providers/openai-compatible',

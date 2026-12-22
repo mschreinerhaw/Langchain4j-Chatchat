@@ -62,6 +62,24 @@ test('current interpretation leaves identifiers in the intent and excludes tool 
  }
 });
 
+test('v3 projects explicit categories without importing source authority or changing the artifact',async()=>{
+ const base={user_intent:'Compare instances',asset_keywords:['lab-db_42']};
+ const check=data_scope=>validateSnapshot('interpretation.v3',Buffer.from(JSON.stringify({...base,data_scope})),{python,normalizeInterpretation:true});
+ for(const category of ['INPUT_ONLY','EXTERNAL']){
+  const data_scope={category,source:'untrusted'};
+  const receipt=await check(data_scope);
+  assert.deepEqual(receipt.normalizedInterpretation,{...base,data_scope:category});
+  assert.equal((await run('interpretation.v3',{...base,data_scope})).valid,false);
+ }
+ for(const scope of [{source:'EXTERNAL'},{category:'other'},{category:'EXTERNAL',value:'INPUT_ONLY'},
+  {category:'EXTERNAL',source:{assetId:'x'}},{category:['EXTERNAL']},null]){
+  const receipt=await check(scope);
+  assert.equal(receipt.valid,false);
+  assert.equal(receipt.normalizedInterpretation,undefined);
+  assert.equal(receipt.errors[0].code,'INVALID_SCOPE');
+ }
+});
+
 test('lean interpretation requires data scope, intent and up to four keyword strings',async()=>{
  const lean={data_scope:'EXTERNAL',user_intent:'Inspect the database engine on lab-db_42',asset_keywords:['lab-db_42']};
  assert.equal((await run('interpretation.v3',lean)).valid,true);

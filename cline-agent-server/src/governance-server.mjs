@@ -115,7 +115,10 @@ async function validateOpenCodeArtifact(r,native){
   const {data:current}=await workerJSON(r,'/v1/sessions/'+r.nativeSessionId+'/status');
   if(!live(r)||current.status!=='turn_completed'||!matchesSubmittedTurn(turn,current))return;
   if(!validation.valid){
-   const terminal='OUTPUT_CONTRACT_VIOLATION: STRUCTURED_ARTIFACT_INVALID';
+   const issue=validation.errors[0];
+   const terminal=contract.nodeArtifactContract==='interpretation.v3'&&issue
+    ? 'STRUCTURED_ARTIFACT_INVALID: '+issue.code+' '+issue.path
+    : 'OUTPUT_CONTRACT_VIOLATION: STRUCTURED_ARTIFACT_INVALID';
    const rejectedAsset=contract.nodeArtifactContract==='asset-selection.v1';
    if(rejectedAsset){
     const manifest=Object.entries(inputs).find(([path])=>path.endsWith('/discovery-input.json'));

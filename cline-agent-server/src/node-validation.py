@@ -33,6 +33,18 @@ def interpretation_json(payload):
     return json.loads(fenced[1] if fenced else text, object_pairs_hook=unique, parse_constant=reject_constant)
 
 
+def scoped_interpretation(payload):
+    value = interpretation_json(payload)
+    scope = value.get("data_scope") if isinstance(value, dict) else None
+    # Only project an explicit category. Source is descriptive, never an asset
+    # selection or an authorization input. Keep the original snapshot untouched.
+    if (isinstance(scope, dict) and "category" in scope
+            and scope.keys() <= {"category", "source"}
+            and isinstance(scope.get("source", ""), str)):
+        value["data_scope"] = scope["category"]
+    return value
+
+
 def interpretation_projection(payload, legacy):
     value = interpretation_json(payload)
     if isinstance(value, list) and len(value) == 1:
@@ -213,7 +225,7 @@ def validate(request):
             value = interpretation_projection(request["artifactBase64"], request["contractVersion"] == "interpretation.v1")
             request["_normalizedInterpretation"] = value
         elif request.get("normalizeInterpretation") and request["contractVersion"] == "interpretation.v3":
-            value = interpretation_json(request["artifactBase64"])
+            value = scoped_interpretation(request["artifactBase64"])
             request["_normalizedInterpretation"] = value
         else:
             value = decode(request["artifactBase64"])

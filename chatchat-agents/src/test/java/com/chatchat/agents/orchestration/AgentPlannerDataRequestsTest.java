@@ -437,14 +437,16 @@ class AgentPlannerDataRequestsTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void suppliedInputsDoNotTriggerDiscoveryOrOverrideMandatoryWorkflow(boolean mandatory) {
-        planner.setPlanEnhancement(request ->
-            new com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.Result(
+        planner.setPlanEnhancement(request -> {
+            assertThat(request.context().path("externalEvidenceRequired").asBoolean()).isEqualTo(mandatory);
+            return new com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.Result(
                 "DELIVERED", "task", "hash", """
-                {"user_intent":"Summarize supplied values","asset_keywords":[],"data_scope":"INPUT_ONLY"}
-                """, 1, 20));
+                {"user_intent":"Summarize supplied values","asset_keywords":["lab_42"],"data_scope":"INPUT_ONLY"}
+                """, 1, 20);
+        });
         var scope = new com.chatchat.common.kernel.KernelDataScope("tenant", "user", "request", null, "run", null, Map.of());
         var decision = planner.plan(new AgentPlanningRequest(new NativePlanningBudget(new java.util.LinkedHashMap<>(), 0, 0),
-            "Use supplied values", "", List.of("external"), List.of(), List.of(), List.of(),
+            "Use supplied values for lab_42 only", "", List.of("external"), List.of(), List.of(), List.of(),
             mandatory ? List.of("external") : List.of(), mandatory, false, null, null, Map.of("taskType", "DATA_ANALYSIS"),
             new AgentPlanningRequest.PlanEnhancementContext(scope, "model", () -> 60_000, () -> false))).decision();
         if (mandatory) {

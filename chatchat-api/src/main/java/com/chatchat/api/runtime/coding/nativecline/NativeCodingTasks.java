@@ -221,10 +221,13 @@ public final class NativeCodingTasks {
             limits.modelCalls(), maxTokens, -1, 0, "unlimited", "USD", -1, 3L * 1024 * 1024 * 1024, limits.planBytes());
         String objective = "Read input/data/0/planning-context.json and write output/interpretation_plan.json. "
             + (lean
-                ? "Write one JSON object with exactly three fields. data_scope is a string, never an object: "
-                    + "\"INPUT_ONLY\" for values already present in the message or attachments, or when retrieval is unnecessary, "
-                    + "\"EXTERNAL\" for retrieval including a single named source whose values are not supplied. "
-                    + "user_intent is a concise business objective string. asset_keywords is a string array (up to four literal asset names "
+                ? "Write exactly three JSON fields. user_intent: describe the requested result and which facts it needs. "
+                    + "data_scope: one exact string. Choose \"EXTERNAL\" if any requested fact needs lookup or verification, "
+                    + "including current values, or externalEvidenceRequired is true. Identifiers and filters locate facts; "
+                    + "they do not supply their values. A restriction to one source still permits lookup there. "
+                    + "Choose \"INPUT_ONLY\" for supplied evidence alone, no lookup needed, or explicit offline-only requests. "
+                    + "An authorizedFileCount alone does not establish sufficiency. "
+                    + "asset_keywords is a string array (up to four literal asset names "
                     + "or instance identifiers from the question). Keep each full name and instance suffix as written. "
                     + "Exclude surrounding asset-type words that are outside the name, operation names, diagnostic terms "
                     + "and record parameters. Use [] when no asset is named. "

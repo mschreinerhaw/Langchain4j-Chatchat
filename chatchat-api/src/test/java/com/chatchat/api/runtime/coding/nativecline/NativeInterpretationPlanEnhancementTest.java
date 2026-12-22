@@ -84,6 +84,13 @@ class NativeInterpretationPlanEnhancementTest {
              "agent":{"agentId":"ops","roleName":"Operations Assistant"}}
             """));
         assertThat(context.has("authorizedTools")).isTrue();
+        var withEvidence = ((com.fasterxml.jackson.databind.node.ObjectNode) context.deepCopy())
+            .put("authorizedFileCount", 2).put("externalEvidenceRequired", true)
+            .put("fileReference", "private");
+        var projected = NativeInterpretationPlanEnhancement.interpretationContext(withEvidence);
+        assertThat(projected.path("authorizedFileCount").asInt()).isEqualTo(2);
+        assertThat(projected.path("externalEvidenceRequired").asBoolean()).isTrue();
+        assertThat(projected.has("fileReference")).isFalse();
     }
 
     @Test

@@ -69,9 +69,12 @@ test('v3 projects explicit categories without importing source authority or chan
   const data_scope={category,source:'untrusted'};
   const receipt=await check(data_scope);
   assert.deepEqual(receipt.normalizedInterpretation,{...base,data_scope:category});
+  const tagged=await check(category+':source_1');
+  assert.deepEqual(tagged.normalizedInterpretation,{...base,data_scope:category});
   assert.equal((await run('interpretation.v3',{...base,data_scope})).valid,false);
  }
- for(const scope of [{source:'EXTERNAL'},{category:'other'},{category:'EXTERNAL',value:'INPUT_ONLY'},
+ for(const scope of ['EXTERNAL:input_only','INPUT_ONLY:EXTERNAL','EXTERNAL:','EXTERNAL:a:b','EXTERNAL:foo bar',
+  {source:'EXTERNAL'},{category:'other'},{category:'EXTERNAL',value:'INPUT_ONLY'},
   {category:'EXTERNAL',source:{assetId:'x'}},{category:['EXTERNAL']},null]){
   const receipt=await check(scope);
   assert.equal(receipt.valid,false);

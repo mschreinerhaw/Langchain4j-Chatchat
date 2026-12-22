@@ -42,6 +42,12 @@ def scoped_interpretation(payload):
             and scope.keys() <= {"category", "source"}
             and isinstance(scope.get("source", ""), str)):
         value["data_scope"] = scope["category"]
+    elif isinstance(scope, str):
+        # A single source tag is metadata, just like the object form's source.
+        # Do not infer a scope from free text or accept a second decision.
+        tag = re.fullmatch(r"(INPUT_ONLY|EXTERNAL):([A-Za-z][A-Za-z0-9_.-]{0,63})", scope)
+        if tag and tag[2].upper() not in ("INPUT_ONLY", "EXTERNAL"):
+            value["data_scope"] = tag[1]
     return value
 
 

@@ -6,6 +6,21 @@ import {tmpdir} from 'node:os';
 import {buildDeliveryManifest,confinedReportRules,discoverAnalysisDelivery,discoverContractDelivery,readDeliverySelection,selectContractPaths} from '../src/delivery-manifest.mjs';
 import {compactPlanningReadHistory,isNativeAnalysis,matchesPlanningSubmission,nativeWorkerAnalysisProfile,restrictPlanningModelTools,signContract,verifyContract} from '../src/task-contract.mjs';
 
+test('OpenCode output accepts SDK query JSON alongside a report without requiring a RESULT envelope',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'opencode-results-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const rules=[{directory:'output',type:'REPORT',formats:['md','html','pdf','docx'],minCount:1,maxCount:1000,
+  htmlCompanions:{CHART:['png','svg','jpg','jpeg','webp','gif'],AUXILIARY:['json','jsonl','csv','tsv','txt','xlsx','parquet','css','js','woff','woff2']}}];
+ await mkdir(join(root,'output/result'),{recursive:true});
+ const discover=()=>discoverContractDelivery(root,rules,undefined,true);
+ await assert.rejects(discover(),{code:'ARTIFACT_REQUIRED'});
+ await writeFile(join(root,'output/result/query.json'),'[1]');
+ assert.deepEqual(await discover(),[{path:'output/result/query.json',type:'AUXILIARY'}]);
+ await writeFile(join(root,'output/result/result.json'),'{}');
+ await writeFile(join(root,'output/index.html'),'<h1>Report</h1>');
+ assert.deepEqual((await discover()).map(f=>f.type).sort(),['AUXILIARY','AUXILIARY','REPORT']);
+});
+
 test('confined standalone reports are selected without a workspace manifest',async t=>{
  const root=await mkdtemp(join(tmpdir(),'confined-report-'));
  t.after(()=>rm(root,{recursive:true,force:true}));

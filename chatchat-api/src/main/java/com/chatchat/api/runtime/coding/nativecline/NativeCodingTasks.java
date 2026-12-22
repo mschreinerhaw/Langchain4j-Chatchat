@@ -105,7 +105,7 @@ public final class NativeCodingTasks {
         if(instruction.length()>24000)throw new IllegalArgumentException("Native task objective exceeds 24000 UTF-16 code units");
         String selected = resolveModel(model);
         settings.profile(selected);
-        if(schema==null)schema=Map.of();if(!schema.isEmpty())new CodingSchemaResultVerifier().validateRules(Map.of("rowSchema",schema));
+        if(schema==null)schema=Map.of();
         String task=taskIdentity(scope,requestId);
         var original=files==null?List.<String>of():List.copyOf(files);
         if(original.isEmpty()){
@@ -124,6 +124,16 @@ public final class NativeCodingTasks {
         if(VisualReportMode.active(runtimeContext))
             runtimeContext.put("reportPresentation",ReportPresentation.read(runtimeContext));
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(runtimeContext);
+        if (openCode && analysis && artifactTypes != null && artifactTypes.contains("REPORT")
+                && List.of("REPORT","RESULT").containsAll(artifactTypes)
+                && !runtimeContext.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
+                && !runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+                && !runtimeContext.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE)) {
+            artifactTypes=List.of("REPORT");
+            schema=Map.of();
+            runtimeContext.remove("analysisSchemaInInventory");
+        }
+        if(!schema.isEmpty())new CodingSchemaResultVerifier().validateRules(Map.of("rowSchema",schema));
         List<String> deliverables;
         if(artifactTypes!=null&&!artifactTypes.isEmpty()){
             deliverables=List.copyOf(artifactTypes);
@@ -683,8 +693,10 @@ public final class NativeCodingTasks {
         if (fileDeliveryCompleted) result.put("fileDeliveryCompleted", true);
         boolean consoleDeliveryCompleted=canReadArchives && completedConsoleDelivery(scope,task,outcome);
         if (consoleDeliveryCompleted) {
-            result.put("consoleDeliveryCompleted", true);
-            result.put("formalArtifactDeliveryStatus","NOT_APPLICABLE");
+            boolean noOutput=tasks.privateState(scope,task,NativeS3CodingAdapter.CONSOLE_DELIVERY).path("noOutput").asBoolean();
+            result.put("nativeTurnCompleted",true);
+            result.put("consoleDeliveryCompleted", !noOutput);
+            result.put("formalArtifactDeliveryStatus",noOutput?"NOT_ARCHIVED":"NOT_APPLICABLE");
         }
         if(outcome.resultDatasetRef()!=null){
             try {

@@ -93,7 +93,7 @@ class NativeAnalysisBridgeTest {
             .thenReturn(selection);
         boolean visual = "visual".equals(mode);
         when(coding.submit(eq(scope), eq("request"), anyList(), anyString(), eq("test-model"),
-            eq(List.of(visual ? "REPORT" : "TEXT")), anyMap(), anyMap())).thenAnswer(call -> {
+            eq(List.of(visual ? "REPORT" : "TEXT")), eq(Map.of()), anyMap())).thenAnswer(call -> {
                 Map<String, Object> nativeContext = call.getArgument(7);
                 String instruction = call.getArgument(3);
                 assertThat(instruction).contains("The supplied snapshots are document excerpts.")
@@ -107,7 +107,7 @@ class NativeAnalysisBridgeTest {
                 : Map.of("status", "COMPLETED", "answer", "Document findings.", "datasetReference", "report")));
         var docs = new Dataset("docs", Map.of(), List.of(Map.of("text", "Document content")));
         var sources = new LinkedHashMap<>(Map.of("docs", docs));
-        var receipt = bridge.execute(context, scope, "request", context.query(), Map.of(), sources,
+        var receipt = bridge.execute(context, scope, "request", context.query(), visual ? Map.of("type","object") : Map.of(), sources,
             ignored -> {}, visual);
         assertThat(receipt).containsEntry("status", "COMPLETED");
         if (!visual)

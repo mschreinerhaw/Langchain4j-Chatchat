@@ -498,7 +498,9 @@ public final class NativeAnalysisBridge {
             // A plain answer over verified template snapshots needs no model-generated JSON envelope.
             boolean workflowText=!visual && submittedSchema.isEmpty() && programs.execution()==null
                 && !workflowSnapshots.isEmpty() && workflowSnapshots.size()==inventory.size();
-            Map<String,Object> frozenSchema=!workflowText && !visual && submittedSchema.isEmpty()
+            // Ordinary visual analysis uses the signed output inventory. SDK query JSON is not a required row envelope.
+            Map<String,Object> frozenSchema=visual && programs.execution()==null ? Map.of()
+                : !workflowText && !visual && submittedSchema.isEmpty()
                 ? Map.of("type","object","properties",Map.of("reportMarkdown",Map.of("type","string")),
                     "required",List.of("reportMarkdown"),"additionalProperties",true)
                 : submittedSchema;

@@ -1852,7 +1852,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                             if(!poll(r,"core",true))return stopDeliveryIfRequested(r);
                             var turn=boundCompletedTurn(r);
                             if(turn.isPresent()){
-                                if(prepareCloseout(r,remote,turn.get(),invalid.protocolCode()))return false;
+                                if(!NativeDeliveryPolicy.outputByExtension(r.c.runtimeContext())
+                                        &&prepareCloseout(r,remote,turn.get(),invalid.protocolCode()))return false;
                                 stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,null);
                                 return true;
                             }
@@ -2396,14 +2397,15 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             String visible=consoleDelivery
                 ?com.chatchat.api.runtime.coding.monitor.AgentWorkbenchView.redactText(answer):answer;
             String resultField=NativeSiloTaskService.textDelivery(r.c)?"text":"reportMarkdown";
-            byte[] rows=evidence.bytes(List.of(Map.of(resultField,visible)));
+            boolean noOutput=consoleDelivery && visible.isBlank();
+            byte[] rows=evidence.bytes(noOutput ? List.of() : List.of(Map.of(resultField,visible)));
             if(consoleDelivery)evidence.assets.checkTaskPreviewDisclosure(r.c.scope(),rows);
             if(rows.length>r.c.budget().maxOutputBytes())throw new DeliveryRejected("Native text exceeds the task output budget");
             var archived=evidence.archive(r.c,"text-turn","native-text-turn.json",evidence.bytes(receipt));
             var data=evidence.archive(r.c,"result-rows","native-text-result.json",rows);
             String result=evidence.register(r.c,"CODING_STRUCTURED_DATASET","text-result",
                 Map.of("taskId",r.c.taskId(),"delivery","NATIVE_SILO_ROWS","assetId",data.id(),
-                    "artifactSha256",data.sha256(),"size",data.size(),"rowCount",1,"schemaJson","{}"),
+                    "artifactSha256",data.sha256(),"size",data.size(),"rowCount",noOutput?0:1,"schemaJson","{}"),
                 List.of(r.c.inputSnapshotRef(),stopRef));
             String code=evidence.register(r.c,"CODING_NATIVE_SOURCE_INVENTORY","text-source",
                 Map.of("taskId",r.c.taskId(),"artifacts",List.of(),"required",false),List.of(result));
@@ -2414,11 +2416,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             String bundle=evidence.bundle(r.c,List.of(r.c.inputSnapshotRef(),code,stopRef,result,validation));
             var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
             workspace.completeText(r.c.scope(),r.c.taskId(),binding.path("transportEpoch").asText());
-            if(consoleDelivery)save(r,CONSOLE_DELIVERY,Map.of("resultRef",result));
+            if(consoleDelivery)save(r,CONSOLE_DELIVERY,Map.of("resultRef",result,"noOutput",noOutput));
             tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),new CodingTaskOutcome(
                 prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),Status.COMPLETED,
                 prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,null,
-                consoleDelivery?"Native turn completed with console delivery":"Native text turn completed",List.of("Business validation was not performed"),
+                noOutput?"Native turn completed without deliverable files or text":consoleDelivery?"Native turn completed with console delivery":"Native text turn completed",List.of("Business validation was not performed"),
                 prior.inputSnapshotRef(),code,stopRef,result,validation,bundle,ValidationStatus.INCONCLUSIVE,
                 prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),
                 prior.parentTaskId(),prior.supersedesTaskId(),Map.of()));
@@ -2583,10 +2585,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                             .map(text->text.lines().map(line->"    "+line).collect(java.util.stream.Collectors.joining("\n")))
                             .collect(java.util.stream.Collectors.joining("\n\n"));
                 }
-                if(answer.isBlank())reason="报告交付未完成：未找到可用报告，原生回合未返回正文。已停止自动执行。";
+                boolean receiptOnly=answer.isBlank() && NativeDeliveryPolicy.outputByExtension(r.c.runtimeContext());
+                if(answer.isBlank()&&!receiptOnly)reason="报告交付未完成：未找到可用报告，原生回合未返回正文。已停止自动执行。";
                 else archiveStoppedArtifacts(r,b,remote,proof,true);
                 enforceDeadline(r);
-                if(!answer.isBlank()&&!stopRequested(r)){
+                if((receiptOnly||!answer.isBlank())&&!stopRequested(r)){
                     commitTextCompletion(r,b,proof,receipt.get(),answer,true);
                     return;
                 }

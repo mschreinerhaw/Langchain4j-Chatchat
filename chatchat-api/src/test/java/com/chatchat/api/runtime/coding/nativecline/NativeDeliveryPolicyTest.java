@@ -32,6 +32,9 @@ class NativeDeliveryPolicyTest {
         assertTrue(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(
             file("output/质检分析.md","REPORT"),file("output/monthly/详情.html","REPORT"),
             file("output/统计.csv","AUXILIARY")))));
+        assertTrue(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(
+            file("output/result/query-1.json","AUXILIARY"),file("output/result/result.json","AUXILIARY"),
+            file("output/report/index.html","REPORT")))));
         assertFalse(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(file("input/report.md","REPORT")))));
         assertFalse(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(file("output/md","REPORT")))));
         assertFalse(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(file("output/r.csv","REPORT")))));

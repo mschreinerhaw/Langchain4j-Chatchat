@@ -643,6 +643,23 @@ class NativeS3CodingAdapterTest {
         assertOpenCodeConsoleDelivery(true, "The verified result is 42.");
     }
 
+    @Test void completedAnalysisWithNoFilesOrTextKeepsOnlyExecutionSuccess() throws Exception {
+        enableOpenCode();
+        nativeCompletionText="";
+        noDeliveryFiles=true;
+        var context=new LinkedHashMap<>(analysisReportRules());
+        context.put("model",Map.of("codingEngine","OPENCODE"));
+        context.put(CodingRuntimeContext.DELIVERY_RULES,List.of(Map.of("directory","output","type","REPORT",
+            "formats",List.of("md","html","pdf","docx"),"minCount",1,"maxCount",1000,"htmlCompanions",Map.of(
+                "CHART",List.of("png","svg","jpg","jpeg","webp","gif"),
+                "AUXILIARY",List.of("json","jsonl","csv","tsv","txt","xlsx","parquet","css","js","woff","woff2")))));
+        var result=runDelivery("receipt-only",Map.of(),List.of("REPORT"),context);
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(result.summary()).contains("without deliverable");
+        assertThat(messageCalls).hasValue(1);
+        assertThat(manifest).isNull();
+    }
+
     @Test void emptyReportTurnCannotPublishASuccessPlaceholder() throws Exception {
         enableOpenCode();
         nativeCompletionText="";

@@ -11,7 +11,7 @@ export function browserBatch(path) {
 
 export const dashboardTool = {
   name:'dashboard',
-  description:'Build a deliverable offline HTML in output/ with bundled ECharts, CSS, linked hover, dropdowns, range, reset and tabs. No installation or copy needed. All row fields displayed. Use dashboardInputs arguments from Python receipts for exact file rows (work/ or output/result/ JSON), or supply inline rows. Returns path, bindings and optional browserBatch arguments for desktop + phone in one runtime_browser_test.',
+  description:'One call builds an offline HTML report with ECharts, CSS, filters, tabs and narrative sections. Supply title, x, charts:[{type:"bar",y:"amount"}] and rows or spread dashboardInputs from SQL/Python. All main fields displayed. Add independent charts and tables via sections. Pass returned browserBatch to runtime_browser_test once for desktop + phone.',
   inputSchema:{type:'object',additionalProperties:false,required:['title','x','charts'],properties:{
     title:text,subtitle:text,summary:text,theme:{type:'string',enum:['professional','financial','dashboard','minimal','presentation','print']},
     fileName:{type:'string',maxLength:96,description:'Final .html filename without directories. Existing files never overwritten.'},
@@ -31,6 +31,12 @@ export const dashboardTool = {
     metrics:{type:'array',maxItems:24,description:'Fixed literals supplied by caller. For calculated cards use aggregates.',
       items:{type:'object',additionalProperties:false,required:['label','value'],properties:{
       label:text,value:{oneOf:[text,{type:'number'}]},unit:text,format:{type:'string',enum:['percent'],description:'Numeric ratio'}}}},
+    sections:{type:'array',maxItems:12,description:'After the linked dashboard: independent findings. Markdown, rows as a table, or rows with chart. Not filtered by the main controls.',
+      items:{type:'object',additionalProperties:false,required:['title'],properties:{
+        title:text,markdown:text,rows:{type:'array',maxItems:200,items:{type:'object',additionalProperties:true}},
+        chart:{type:'object',additionalProperties:false,required:['type','x','y'],properties:{
+          type:{type:'string',enum:['bar','line','area','pie','scatter']},x:text,y:text}}
+      }}},
     tabs:{type:'boolean'},columns:{type:'integer',minimum:1,maximum:4}
   }}
 };
@@ -327,7 +333,9 @@ export function dashboardHistory() {
     const identity=portable?['document',fingerprints.get(project.path)]:['project',project.path,names];
     const stepsFor=view=>project.steps.filter(step=>!step.viewport||step.viewport===view)
       .map(({viewport,...step})=>step);
-    const key=view=>hash([identity,view,stepsFor(view),!!project.dashboardChecks]);
+    // Field order in a JSON object is immaterial. Preserve action order and all values.
+    const key=view=>hash([identity,view,stepsFor(view).map(step=>
+      Object.keys(step).sort().map(k=>[k,step[k]])),!!project.dashboardChecks]);
     const reports=new Map();
     const missing=[];
     for(const view of views){

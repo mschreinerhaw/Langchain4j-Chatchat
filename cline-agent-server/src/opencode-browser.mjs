@@ -128,6 +128,7 @@ async function existingSection(path,part,content,final){
  }finally{await fd.close();}
 }
 function draftStatus(count){
+ if(count>1)return {nextPart:count+1};
  return {nextPart:count+1,hint:'Draft only. Continue with the same path and nextPart as part. Set final=true on the last part before read, edit or execute.'};
 }
 async function section(path,content,part,final){
@@ -214,6 +215,7 @@ async function chunk({path,content,sha256,part,final}){
 const progressIndex = process.argv.indexOf('--progress-dir');
 let progress, verifyBrowser;
 if(progressIndex>0) {
+ chunkTool.description+=' For standard HTML reports runtime_python_dashboard renders ECharts, tables and Markdown sections without writing markup.';
  tool.description=tool.description.replace('Fresh browser per call.', 'viewports:["desktop","phone"] runs both in one call without screenshots; accepts SDK browserBatch. Successful checks reusable for 5 min per viewport and loaded assets.');
  tool.inputSchema.properties.steps.items.properties.viewport={
   ...tool.inputSchema.properties.viewport,description:'Optional for batches. Run this step only on the specified viewport.'};

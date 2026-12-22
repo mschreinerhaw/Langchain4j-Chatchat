@@ -75,3 +75,19 @@ test('output snapshot is bounded, optional and cannot claim delivery',async()=>{
  assert.ok(!JSON.stringify(result).includes('secret'));
  assert.deepEqual((await outputSummary({},rule)),{platformRule:rule,partial:true});
 });
+
+test('equivalent step objects reuse checks without ignoring order or assertion changes',async()=>{
+ const verify=dashboardHistory();
+ const path='output/index.html';
+ let calls=0;
+ const run=steps=>verify({path,steps,viewport:'desktop',input:JSON.stringify({files:{[path]:'<p>ok</p>'}}),projectSha256:'same'},false,async p=>{
+   calls++;
+   return {status:'PASSED',viewport:'desktop',results:p.steps,projectSha256:'same'};
+ });
+ const a={action:'text',selector:'p',value:'ok'}, b={action:'click',selector:'button'};
+ await run([a,b]);
+ assert.equal((await run([{value:'ok',selector:'p',action:'text'},b])).reused,true);
+ await run([b,a]);
+ await run([{...a,value:'other'},b]);
+ assert.equal(calls,3);
+});

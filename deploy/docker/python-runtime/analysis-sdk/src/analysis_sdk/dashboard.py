@@ -50,11 +50,50 @@ class Metric(Fields):
         return self
 
 
+class Figure(Fields):
+    type: Literal["bar", "line", "area", "pie", "scatter"]
+    x: str
+    y: str
+
+
+class Section(Fields):
+    title: str = Field(min_length=1)
+    markdown: str = ""
+    rows: list[dict[str, int | float | str | bool | None]] = Field(default_factory=list, max_length=200)
+    chart: Figure | None = None
+
+    def append_to(self, page):
+        import pandas as pd
+
+        page.section(self.title)
+        if self.markdown:
+            page.markdown(self.markdown)
+        if not self.rows:
+            if self.chart or not self.markdown:
+                raise ValueError("Section needs markdown or rows; charts require rows")
+            return
+        keys = self.rows[0].keys()
+        if not 1 <= len(keys) <= 32 or any(row.keys() != keys for row in self.rows):
+            raise ValueError("Section rows require consistent fields (1 to 32)")
+        frame = pd.DataFrame(self.rows, dtype=object)
+        if not self.chart:
+            page.table(frame)
+            return
+        c = self.chart
+        if not {c.x, c.y}.issubset(keys):
+            raise ValueError("Section chart fields must exist in its own rows")
+        numeric = (c.x, c.y) if c.type == "scatter" else (c.y,)
+        if any(type(row[k]) not in (int, float) for row in self.rows for k in numeric):
+            raise ValueError("Use numeric y values and numeric scatter x values")
+        page.add(getattr(charts, c.type)(frame, c.x, c.y))
+
+
 class Dashboard(Fields):
     title: str = Field(min_length=1)
     subtitle: str = ""
     theme: str = "professional"
     summary: str = ""
+    sections: list[Section] = Field(default_factory=list, max_length=12)
     metrics: list[Metric] = Field(default_factory=list, max_length=24)
     liveMetrics: list[LiveMetric] = Field(default_factory=list, max_length=24)
     aggregates: list[Aggregate] = Field(default_factory=list, max_length=24)
@@ -98,8 +137,11 @@ class Dashboard(Fields):
             page.metrics([m.model_dump() for m in self.metrics])
         if self.summary:
             page.summary(self.summary)
-        return page.dashboard(frame, self.x, parts, self.filters, self.columns, self.tabs,
+        page.dashboard(frame, self.x, parts, self.filters, self.columns, self.tabs,
                               live_metrics=[m.model_dump() for m in self.aggregates + self.liveMetrics])
+        for section in self.sections:
+            section.append_to(page)
+        return page
 
 
 def read_regular(directory, name, limit):
@@ -206,9 +248,12 @@ def render(spec):
             checks.append(dict(action="text", selector=".board output", value=f"1 / {len(config.rows)}"))
         checks.append(dict(action="click", selector=selectors["reset"]))
         checks.append(dict(action="text", selector=".board output", value=f"{len(config.rows)} / {len(config.rows)}"))
+        extra_types = [s.chart.type for s in config.sections if s.chart]
+        for index in range(len(config.charts), len(config.charts) + len(extra_types)):
+            checks.append(dict(action="chart", selector=f"#chart-{index} canvas"))
         return dict(path="output/" + name, source=source, sha256=sha, bytes=len(data), rows=len(config.rows),
-                    charts=len(config.charts), filters=len(config.filters), tabs=config.tabs,
-                    chartTypes=[item.type for item in config.charts],
+                    charts=len(config.charts) + len(extra_types), filters=len(config.filters), tabs=config.tabs,
+                    chartTypes=[item.type for item in config.charts] + extra_types,
                     liveMetrics=sum(getattr(m, "scope", "visible") == "visible" for m in cards),
                     browserSteps=checks, optionExamples=options, rangeValues=[0, len(config.rows)-1],
                     bindings=dict(axis=config.x[:64], dropdowns=[key[:64] for key in config.filters],

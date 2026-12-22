@@ -61,7 +61,7 @@ const sdkTools=textAnalysis ? analysisTools.map(t=>t.name==='analysis_query' ? {
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
-    + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
+    + (dashboard ? 'Offline HTML: runtime_python_dashboard takes rows or SQL dashboardInputs plus narrative sections. For custom compositions: from analysis_sdk import Report, charts; r=Report(title); r.markdown(text); r.add(charts.bar(df,x,y)); r.table(df); r.save("output/report.html"). ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + (fileInspection ? pairHint || 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
     + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. Python: from analysis_sdk import tables, sql; tables.get(tableName) or sql(statement) returns Polars. tables.scan(name) is lazy for Parquet and recent resultTable names. For explicit refs: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
@@ -528,6 +528,9 @@ async function sdkCall(name,input={}){
     if(receipt.computation && receipt.status==='SUCCEEDED' && receipt.resultRef){
       const {computation,resultRef,rows,fields,preview,previewComplete,resultFormat}=receipt;
       const scope=receipt.sampleScope ? {sampleScope:receipt.sampleScope} : {};
+      if(dashboard && receipt.dashboardInputs && !receipt.scratch){
+        receipt.dashboardHint='runtime_python_dashboard accepts these dashboardInputs fields directly. Add title, x and charts using result fields. Use sections for narrative or separate data.';
+      }
       const kind=receipt.scratch?'TEMP':'DELIVERY';
       const summary={...scope,kind,resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
       if(previewComplete)Object.assign(summary,{preview,previewComplete});

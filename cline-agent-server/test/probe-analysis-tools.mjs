@@ -6,6 +6,7 @@ import {createInterface} from 'node:readline';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
 import {analysisTools} from '../src/analysis-tools.mjs';
 
+const logical=process.argv.includes('--logical-only');
 process.chdir('/workspace');
 mkdirSync('/tmp/state');
 mkdirSync('input/data/0',{recursive:true});
@@ -31,6 +32,12 @@ sheet.append(['id','label'])
 sheet.append(['01','a'])
 sheet.append(['01','b'])
 sheet.append(['03','c'])
+${logical ? `book.active.delete_rows(1)
+sheet.delete_rows(1)
+third=book.create_sheet("third")
+third.append(["k","n"])
+third.append(["a",3])
+third.append(["b",4])` : ''}
 book.save('/tmp/book.xlsx')
 pl.DataFrame({'n':[3,4]}).write_parquet('/tmp/sample.parquet')
 `]);
@@ -55,7 +62,7 @@ for(const name of names.map(n=>'runtime_python_'+n)){
   assert.ok(!grants('runtime-analysis',full,true).includes(name));
   assert.ok(!grants('runtime-planning',full).includes(name));
 }
-for(const authorized of [false,"text",true]){
+for(const authorized of logical?[false,true]:[false,"text",true]){
   const proc=spawn(process.execPath,['/opt/runtime-os/coding-node/service/src/opencode-python.mjs',
     ...(authorized==='text'?['--text-analysis']:[]),
     ...(authorized?['--create-source','--dataset-profile','--progress-dir','/tmp/state']:['--mounted-files'])],
@@ -78,6 +85,26 @@ for(const authorized of [false,"text",true]){
       continue;
     }
     for(const name of names)assert.ok(tools.some(t=>t.name===name));
+    if(logical){
+      const catalog=await rpc('analysis_catalog');
+      const sheets=catalog.tables.filter(t=>t.sheet);
+      assert.equal(sheets.length,3);
+      const book=await rpc('excel_inspect');
+      assert.deepEqual(book.headerSamples.map(s=>s.tableName),sheets.map(t=>t.tableName));
+      const stream=catalog.tables.find(t=>t.path===snapshot.path);
+      const source=sheets[2].tableName;
+      assert.ok(catalog.sharedColumns.some(c=>c.column==='k'));
+      const request={sql:`SELECT CAST(sum(a.n*b.n) AS BIGINT) AS total FROM ${source} a JOIN ${stream.tableName} b USING(k)`};
+      const first=await rpc('analysis_query',request);
+      assert.deepEqual(first.preview,[{total:25}],JSON.stringify(first));
+      const second=await rpc('analysis_query',request);
+      assert.equal(second.computation,'reused',JSON.stringify(second));
+      assert.ok((await rpc('analysis_query',{sql:'SELECT * FROM t999'})).error);
+      writeFileSync(snapshot.path,'changed');
+      assert.ok((await rpc('analysis_query',request)).error);
+      console.log('PASS 3 sheets + JSONL JOIN, reuse, unknown table and tamper denial');
+      continue;
+    }
     if(authorized==='text'){
       const q={tables:{t:'sample'},sql:'SELECT count(*) AS n FROM t'};
       assert.match(tools.find(t=>t.name==='analysis_query').description,/scratch/);

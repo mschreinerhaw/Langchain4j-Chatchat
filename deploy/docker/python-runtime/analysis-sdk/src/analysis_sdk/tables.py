@@ -3,6 +3,8 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import os
+import re
+import duckdb
 import socket
 import struct
 
@@ -12,7 +14,7 @@ from .errors import AnalysisError
 from .files import _catalog, _resolve, read_file
 
 BOOKS = {"XLS", "XLSX", "EXCEL"}
-FLAT_FORMATS = {"CSV", "PARQUET", "JSON_LINES", "JSONL", "JSON"}
+FLAT_FORMATS = {"CSV", "TSV", "PARQUET", "JSON_LINES", "JSONL", "JSON"}
 FORMATS = BOOKS | FLAT_FORMATS
 LIMIT = 8 * 1024 * 1024
 
@@ -23,18 +25,26 @@ def _key(ctx, bound):
 
 
 def inventory(workspace):
-    ctx, files = _catalog(workspace, documents=True)
+    return _refs(*_catalog(workspace, documents=True))
+
+
+def _refs(ctx, files):
     return {path: _key(ctx, bound) for path, (bound, fmt, entry) in files.items()
             if fmt in FORMATS and (not entry or entry.status not in
                                    {"FAILED", "MISSING", "UNAVAILABLE", "SOURCE_INCOMPLETE"})}
 
 
 def attach_sheets(summary, workspace, header):
-    base = inventory(workspace).get(summary["path"])
+    refs = inventory(workspace)
+    base = refs.get(summary["path"])
     if not base:
         return
+    prefix = alias(refs, summary["path"])
+    sheets = summary.get("sheets", [])
     for item in summary.get("profiles", summary.get("headerSamples", [summary])):
         if "sheet" in item:
+            if header == 1 and item["sheet"] in sheets:
+                item["tableName"] = f"{prefix}_s{sheets.index(item['sheet']) + 1}"
             item["tableRef"] = f"{base}:{header}:{item['sheet']}"
 
 
@@ -120,3 +130,160 @@ def load_table(ctx, ref):
     frame, hit = _cached(key, load)
     evidence.update(rowCount=frame.height, cacheHit=hit)
     return frame, evidence
+
+
+def alias(refs, path):
+    return "t" + str(sorted(refs).index(path) + 1)
+
+
+def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks=None):
+    """Resolve only verified inputs. Sheet order comes from the original workbook."""
+    from .excel import workbook
+    paths = sorted(refs)
+    for i, path in enumerate(paths, 1):
+        prefix = f"t{i}"
+        if wanted is not None and prefix not in wanted:
+            continue
+        if wanted is None and not offset < i <= offset + 8:
+            continue
+        _, fmt, _ = files[path]
+        if fmt not in BOOKS:
+            yield dict(tableName=prefix, path=path, format=fmt, tableRef=refs[path])
+            continue
+        try:
+            info = workbook(path, workspace=workspace, inspect_keys=checks is not None)
+        except AnalysisError as error:
+            if wanted is not None:
+                raise
+            yield dict(path=path, errorCode=error.code)
+            continue
+        if checks is not None:
+            labels = {s: f"{prefix}_s{i}" for i, s in enumerate(info["sheets"], 1)}
+            for check in info.get("keyCoverage", []):
+                left, right = check["left"], check["right"]
+                checks[labels[left["sheet"]], labels[right["sheet"]], check["column"]] = dict(
+                    matchedLeftToRight=check["matchedLeftToRight"],
+                    unmatchedRows=[left["unmatchedRows"], right["unmatchedRows"]])
+        headers = {h["sheet"]: h["cells"] for h in info["headerSamples"]}
+        for idx, sheet in enumerate(info["sheets"], 1):
+            if i == offset + 1 and idx <= sheet_offset:
+                continue
+            row = dict(tableName=f"{prefix}_s{idx}", path=path, sheet=sheet, format=fmt,
+                       tableRef=f"{refs[path]}:1:{sheet}")
+            if sheet in headers:
+                row["columns"] = headers[sheet][:16]
+            yield row
+
+
+def catalog(*, workspace=".", offset=0, sheet_offset=0):
+    """File-page of logical tables. No raw data rows or assumed foreign keys."""
+    from .files import preview_file
+    if any(type(n) is not int or n < 0 for n in (offset, sheet_offset)):
+        raise AnalysisError("INVALID_REQUEST", "Expected a nonnegative file offset")
+    ctx, files = _catalog(workspace, documents=True)
+    refs = _refs(ctx, files)
+    checks = {}
+    items = list(_names(workspace, files, refs, offset=offset, sheet_offset=sheet_offset, checks=checks))
+    by_column, candidates = {}, []
+    for item in items:
+        if "tableName" not in item:
+            continue
+        if "sheet" not in item:
+            try:
+                sample = preview_file(item["path"], workspace=workspace, rows=0)
+                item["sampleFields"] = sample["fields"][:16]
+            except AnalysisError as error:
+                item["previewError"] = error.code
+        names = item.get("columns", [f["name"] for f in item.get("sampleFields", [])])
+        for name in dict.fromkeys(names):
+            if not name:
+                continue
+            previous = by_column.setdefault(name, [])
+            if previous and len(candidates) < 8:
+                evidence = checks.get((previous[0], item["tableName"], name), {})
+                candidates.append(dict(column=name, left=previous[0], right=item["tableName"], **evidence))
+            previous.append(item["tableName"])
+    result = dict(tables=items, fileCount=len(refs), offset=offset,
+                  sharedColumns=candidates, scope="Shared names are candidates. Optional multiplicity covers matched nonblank keys only. Sheet headers default to row 1.")
+    result["tableCount"] = len(items)
+    if offset + 8 < result["fileCount"]:
+        result["nextOffset"] = offset + 8
+    # Keep each page within the MCP envelope. Resume even inside a wide workbook.
+    paths = sorted(refs)
+    while len(items) > 1 and len(json.dumps(result, ensure_ascii=False).encode()) > 5000:
+        popped = items.pop()
+        result["nextOffset"] = paths.index(popped["path"])
+        result["nextSheetOffset"] = int(popped["tableName"].split("_s")[1]) - 1 if "sheet" in popped else 0
+        candidates[:] = [c for c in candidates if popped.get("tableName") not in (c["left"], c["right"])]
+    if len(items) == 1 and len(json.dumps(result, ensure_ascii=False).encode()) > 5000:
+        items[0].pop("columns", None)
+        items[0].pop("sampleFields", None)
+        items[0]["metadataTruncated"] = True
+    result["tableCount"] = sum("tableName" in item for item in items)
+    return result
+
+
+def _referenced_tables(tree):
+    names = set()
+    todo = [(tree, frozenset())]
+    while todo:
+        node, scope = todo.pop()
+        if isinstance(node, list):
+            todo.extend((value, scope) for value in node)
+        elif isinstance(node, dict):
+            if node.get("type") == "BASE_TABLE":
+                name = node["table_name"].lower()
+                if name not in scope:
+                    names.add(name)
+            ctes = node.get("cte_map", {}).get("map", [])
+            if ctes:
+                scope = scope.union(entry["key"].lower() for entry in ctes)
+            todo.extend((value, scope) for value in node.values() if isinstance(value, (list, dict)))
+    return names
+
+
+def bindings(workspace, statement):
+    from .engine import diagnostic
+    try:
+        with duckdb.connect(":memory:", config={"threads": "1", "enable_external_access": "false",
+                "autoinstall_known_extensions": "false", "autoload_known_extensions": "false",
+                "python_enable_replacements": "false"}) as conn:
+            parsed = conn.extract_statements(statement)
+            if len(parsed) != 1 or parsed[0].type != duckdb.StatementType.SELECT:
+                raise AnalysisError("SQL_EXECUTION_ERROR", "Expected one SELECT statement")
+            # get_table_names binds USING columns before frames exist. Inspect
+            # the parsed tree instead, without executing the user's statement.
+            tree = json.loads(conn.execute("SELECT json_serialize_sql(?)", [statement]).fetchone()[0])
+            if tree.get("error"):
+                raise AnalysisError("SQL_EXECUTION_ERROR", "Cannot parse SELECT. Check SQL syntax.")
+            names = sorted(_referenced_tables(tree))
+    except duckdb.Error as error:
+        raise AnalysisError("SQL_EXECUTION_ERROR", diagnostic(error)) from error
+    if not 1 <= len(names) <= 32 or not all(re.fullmatch(r"t[1-9][0-9]*(?:_s[1-9][0-9]*)?", n) for n in names):
+        raise AnalysisError("INVALID_REQUEST", "Use tableName from analysis_catalog or supply explicit tables")
+    return _resolve_names(workspace, names)
+
+
+def _resolve_names(workspace, names):
+    wanted = {n.split("_")[0] for n in names}
+    ctx, files = _catalog(workspace, documents=True)
+    refs = {r["tableName"]: r["tableRef"] for r in _names(workspace, files, _refs(ctx, files), wanted)}
+    if not all(n in refs for n in names):
+        raise AnalysisError("DATASET_NOT_FOUND", "Unknown tableName in this snapshot. Check analysis_catalog")
+    return {n: refs[n] for n in names}
+
+
+def get(name, *, workspace="."):
+    """Load a catalog table as a verified Polars DataFrame."""
+    if not isinstance(name, str) or not re.fullmatch(r"t[1-9][0-9]*(?:_s[1-9][0-9]*)?", name):
+        raise AnalysisError("INVALID_REQUEST", "Expected a catalog tableName")
+    ref = _resolve_names(workspace, [name])[name]
+    return read_table(ref, workspace=workspace)
+
+
+def sql(statement, *, workspace=".", parameters=None, max_rows=1000):
+    """One bounded DuckDB SELECT over catalog tables, returning Polars."""
+    from .engine import query
+    refs = bindings(workspace, statement)
+    frames = {key: read_table(ref, workspace=workspace) for key, ref in refs.items()}
+    return pl.from_arrow(query(statement, tables=frames, parameters=parameters, max_rows=max_rows))

@@ -59,7 +59,7 @@ const tool = {
     + (dashboard ? 'Offline dashboards: runtime_python_dashboard renders directly from rows. Workspace receipts: runtime_python_status. Custom Python: analysis_sdk.Report, charts; module analysis_sdk args ["--report-help"]. ' :
        createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + (fileInspection ? pairHint || 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
-    + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. For custom Python: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
+    + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. Python: from analysis_sdk import tables, sql; tables.get(tableName) or sql(statement) returns Polars. For explicit refs: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
     + (tableRefs ? polarsBranchHint+' ' : '')
     + 'analysis_sdk.read_file(name) handles BOM and returns Polars. df.iter_rows(named=True) yields dicts. '
     + 'Use input/ for authorized snapshots and output/ for deliverables. ' + (datasetProfile
@@ -87,7 +87,7 @@ const tool = {
   },
 };
 
-const tableHint=tableRefs?' Returns tableRef for runtime_python_analysis_query and _explore. ':'';
+const tableHint=tableRefs?' Use tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
 const excelTools=[];
@@ -228,8 +228,8 @@ async function inspectFiles(input={},excelOptions={}) {
       added,removed,typeChanges,details:'full:true returns cached schema and first rows.'});
   }
   if(operation==='workbook' && result.cached && !input.full){
-    const {path,sheet,mode,headerRow,nonEmptyRows,status,tableRef}=data.summary;
-    return resultContent({cached:true,receiptId,path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,details:'full:true replays workbook details.'});
+    const {path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,tableName}=data.summary;
+    return resultContent({cached:true,receiptId,path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,tableName,details:'full:true replays workbook details.'});
   }
   if(operation==='content' && result.cached && !input.full){
     const {path,bytes,sha256,format}=data.summary;
@@ -240,7 +240,7 @@ async function inspectFiles(input={},excelOptions={}) {
     const hints=summary.keyCoverage ? {
       ...queryHint(summary.headerSamples??summary.profiles??[]),
       coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. Preserving row counts does not imply one-to-one. Check semantic fit and reuse applicable checks.',
-      ...(tableRefs?{sqlHint:'Use sheet tableRefs in runtime_python_analysis_query. Combine related totals in one SELECT when useful.'}:{})
+      ...(tableRefs?{sqlHint:'Use tableName directly in runtime_python_analysis_query SQL, or bind tableRefs explicitly. Combine related totals in one SELECT when useful.'}:{})
     } : queryHint(summary.headerSamples??summary.profiles??[summary]);
     return resultContent({cached:!!result.cached,receiptId,...summary,...hints});
   }
@@ -456,12 +456,14 @@ function serveFrames(channel){
 const hintedRefs=new Set();
 function queryHint(items){
   if(!tableRefs) return {};
-  const ref=items.find(item=>item?.tableRef)?.tableRef;
+  const first=items.find(item=>item?.tableRef);
+  const ref=first?.tableRef;
   if(!ref || hintedRefs.has(ref))return {};
   if(hintedRefs.size>=64)hintedRefs.delete(hintedRefs.values().next().value);
   hintedRefs.add(ref);
   return {queryExample:{tool:'runtime_python_analysis_query',
-    arguments:{tables:{t:ref},sql:'SELECT * FROM t LIMIT 5'}},
+    arguments:first.tableName ? {sql:'SELECT count(*) AS rows_total FROM '+first.tableName} :
+      {tables:{t:ref},sql:'SELECT * FROM t LIMIT 5'}},
     sqlHint:'JOIN by mapping another alias to a tableRef or dataset ID. For custom Python use analysis_sdk.read_table(ref) for a verified Polars DataFrame.'};
 }
 async function sdkCall(name,input={}){

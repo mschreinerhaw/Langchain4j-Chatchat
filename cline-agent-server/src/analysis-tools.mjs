@@ -26,14 +26,14 @@ function tool(name,description,properties={},required=[]){
   return {name:'analysis_'+name,description,inputSchema:{type:'object',additionalProperties:false,properties,required}};
 }
 export const analysisTools = enabled ? [
-  tool('catalog','Find queryable tableRefs for JSONL/JSON_LINES, JSON, CSV, Parquet and registered snapshots. For Excel sheets use excel_inspect. No data rows.'),
+  tool('catalog','Automatic SQL tableNames for each Excel sheet and flat file (JSONL, JSON, CSV, TSV, Parquet). Headers and possible shared columns, no data rows. Continue with nextOffset and nextSheetOffset as offset and sheetOffset.',{offset:{type:'integer',minimum:0},sheetOffset:{type:'integer',minimum:0}}),
   tool('profile','Field types, row and null counts. Specify dataset or all:true.',
     {dataset:ref,all:{type:'boolean',const:true}}),
   tool('discover','Discover authorized analysis programs and their references.'),
-  tool('explore','One bounded SELECT on authorized dataset aliases. Scratch JSON only.',query,['sql','tables']),
-  tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Bind aliases to tableRefs or dataset IDs. previewComplete=true contains all result rows. Reuse resultRef or pastQueryReceipts in status when sufficient. Reuse dashboardInputs for charts.',
+  tool('explore','One bounded SELECT on catalog tableNames or explicit aliases. Scratch JSON only.',query,['sql']),
+  tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Use tableName from analysis_catalog or excel_inspect directly in SQL, no tables argument needed. Alternatively bind aliases to tableRefs or dataset IDs. previewComplete=true contains all result rows. Reuse resultRef or pastQueryReceipts in status when sufficient. Reuse dashboardInputs for charts.',
     {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.]json$'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
-      title:{type:'string',minLength:1,maxLength:200}},['sql','tables'])
+      title:{type:'string',minLength:1,maxLength:200}},['sql'])
 ] : [];
 if(enabled) analysisTools[1].inputSchema.oneOf=[{required:['dataset']},{required:['all']}];
 
@@ -43,7 +43,9 @@ export function sdkArgs(name,input){
       Object.keys(input).some(k=>!Object.hasOwn(schema.properties,k)) ||
       schema.required.some(k=>!Object.hasOwn(input,k))) throw Error('Invalid SDK arguments');
   switch(name){
-    case 'analysis_catalog': return [];
+    case 'analysis_catalog':
+      if(!Object.values(input).every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid catalog offset');
+      return ['--catalog-offset',String(input.offset??0),'--sheet-offset',String(input.sheetOffset??0)];
     case 'analysis_discover': return ['--discover'];
     case 'analysis_profile':
       if(Object.keys(input).length===1){

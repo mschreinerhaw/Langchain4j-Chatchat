@@ -41,6 +41,10 @@ def run_query(ctx, path, *, exploration=False):
 
 
 def execute_query(ctx, payload, *, exploration=False, direct=False):
+    if direct and DIRECT and isinstance(payload, dict) and "tables" not in payload:
+        statement = payload.get("sql")
+        if isinstance(statement, str) and 0 < len(statement) <= 16384:
+            payload = dict(payload, tables=tables.bindings(ctx.workspace, statement))
     request = QueryRequest.model_validate(payload)
     if "resultFormat" in payload and (not direct or exploration):
         raise AnalysisError("INVALID_REQUEST", "resultFormat requires direct query")
@@ -186,21 +190,15 @@ def _catalog_operation(args, result):
         result["datasets"] = profiles
     else:
         if DIRECT:
-            refs = tables.inventory(ctx.workspace)
-            result["tables"] = [dict(path=p, tableRef=k) if not p.lower().endswith((".xlsx", ".xls"))
-                                else dict(path=p, selection="Use excel_inspect with headerRow for sheet tableRefs")
-                                for p, k in list(refs.items())[:24]]
+            result.update(tables.catalog(workspace=ctx.workspace, offset=args.catalog_offset, sheet_offset=args.sheet_offset))
         datasets = [entry.model_dump(mode="json") for entry in ctx.list_datasets()]
         result["datasets"] = datasets
         if DIRECT:
             # Leave room for the MCP envelope. Wide metadata used to hide all refs in stdoutFile.
-            result["tableCount"] = len(refs)
             result["datasetCount"] = len(datasets)
             if len(json.dumps(result, ensure_ascii=False).encode()) > 7300:
                 result["metadataTruncated"] = True
                 result["datasets"] = []
-                while result["tables"] and len(json.dumps(result, ensure_ascii=False).encode()) > 5300:
-                    result["tables"].pop()
                 for item in datasets:
                     compact = {k: item[k] for k in ("id", "path", "format", "row_count", "status")}
                     compact["fields"] = item["fields"][:12]
@@ -213,6 +211,8 @@ def _catalog_operation(args, result):
 def main():
     parser = argparse.ArgumentParser(description="Inspect authorized analysis input")
     parser.add_argument("--workspace", default=".")
+    parser.add_argument("--sheet-offset", type=int, default=0)
+    parser.add_argument("--catalog-offset", type=int, default=0)
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--files", action="store_true", help="List mounted analysis files")
     operation.add_argument("--first", help="First named record")
@@ -318,6 +318,7 @@ def main():
                 for item in files:
                     if item["format"] in tables.FLAT_FORMATS and item["path"] in refs:
                         item["tableRef"] = refs[item["path"]]
+                        item["tableName"] = tables.alias(refs, item["path"])
                     if item["format"] in ("XLSX", "EXCEL", "XLS"):
                         item["operation"] = "workbook"
                     if item["format"] in ("JSON", "TEXT") and item["bytes"] <= 6144:
@@ -343,6 +344,7 @@ def main():
                     ref = tables.inventory(args.workspace).get(preview["path"])
                     if ref:
                         preview["tableRef"] = ref
+                        preview["tableName"] = tables.alias(tables.inventory(args.workspace), preview["path"])
         else:
             _catalog_operation(args, result)
     except AnalysisError as error:

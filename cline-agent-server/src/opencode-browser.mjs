@@ -255,6 +255,12 @@ async function run(args){
     const controls=progress.browser(project.entrySha256,report,{...project,check});
     if(controls)report.dashboardControls=controls;
    }catch{report.progressSaved=false;}
+   // Earlier successful assertions can contain entire table rows. Keep
+   // the failure and step index intact instead of replaying them per viewport.
+   if(receipt.reports && report.status==='FAILED' && Array.isArray(report.results)){
+    report.verifiedSteps=report.results.length;
+    delete report.results;
+   }
    if(compact){
     report.verifiedSteps=report.results.length;
     delete report.results;

@@ -237,7 +237,24 @@ async function probe({action,selector,value}){
    }
    if(action==='exact'||action==='text'){
     const visible=el.checkVisibility({opacityProperty:true,visibilityProperty:true});
-    const text=el.innerText;
+    // SVG has no innerText. Only rendered labels count, never title/desc,
+    // template definitions or hidden text. Keep split tspans in reading order.
+    let text=el.innerText;
+    if(el instanceof SVGElement){
+     const labels=[];
+     const nodes=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+     let previous=null;
+     for(let node=nodes.nextNode();node;node=nodes.nextNode()){
+      const parent=node.parentElement;
+      if(!(parent instanceof SVGTextContentElement)||parent.closest('defs,clipPath,mask,pattern,symbol')||
+         !parent.checkVisibility({opacityProperty:true,visibilityProperty:true}))continue;
+      const label=parent.closest('text');
+      if(!labels.length||label!==previous)labels.push('');
+      labels[labels.length-1]+=node.data;
+      previous=label;
+     }
+     text=labels.join('\n');
+    }
     if(visible&&(action==='exact'?text?.trim()===value:text?.includes(value)))return action==='exact'?value:text.slice(0,240);
     if(i===19){
      if(!visible)throw Error('Hidden element '+selector);

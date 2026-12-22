@@ -143,8 +143,6 @@ public class AgentPlanner implements AgentPlanningPort {
             com.chatchat.agents.orchestration.analysis.governance.FileAnalysisDependencies.AUTHORIZED_FILES);
         if (filePlan instanceof com.chatchat.common.runtime.capability.ProblemAnalysisPlan.FileAnalysis files)
             input.put("authorizedFileCount", files.inputs().size());
-        if (requiresExternalEvidence(request, validation))
-            input.put("externalEvidenceRequired", true);
         // Java still needs the authorization context; the worker receives its narrow interpretation projection.
         input.put("systemPrompt", request.systemPrompt());
         var agent = input.putObject("agent");

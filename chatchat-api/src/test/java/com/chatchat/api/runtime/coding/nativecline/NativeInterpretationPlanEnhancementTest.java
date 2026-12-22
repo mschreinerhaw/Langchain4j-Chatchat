@@ -89,7 +89,7 @@ class NativeInterpretationPlanEnhancementTest {
             .put("fileReference", "private");
         var projected = NativeInterpretationPlanEnhancement.interpretationContext(withEvidence);
         assertThat(projected.path("authorizedFileCount").asInt()).isEqualTo(2);
-        assertThat(projected.path("externalEvidenceRequired").asBoolean()).isTrue();
+        assertThat(projected.has("externalEvidenceRequired")).isFalse();
         assertThat(projected.has("fileReference")).isFalse();
     }
 

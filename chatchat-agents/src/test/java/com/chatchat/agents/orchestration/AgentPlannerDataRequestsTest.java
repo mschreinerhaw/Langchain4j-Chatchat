@@ -438,7 +438,7 @@ class AgentPlannerDataRequestsTest {
     @ValueSource(booleans = {true, false})
     void suppliedInputsDoNotTriggerDiscoveryOrOverrideMandatoryWorkflow(boolean mandatory) {
         planner.setPlanEnhancement(request -> {
-            assertThat(request.context().path("externalEvidenceRequired").asBoolean()).isEqualTo(mandatory);
+            assertThat(request.context().has("externalEvidenceRequired")).isFalse();
             return new com.chatchat.agents.orchestration.planning.generation.InterpretationPlanEnhancementPort.Result(
                 "DELIVERED", "task", "hash", """
                 {"user_intent":"Summarize supplied values","asset_keywords":["lab_42"],"data_scope":"INPUT_ONLY"}

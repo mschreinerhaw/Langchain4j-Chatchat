@@ -96,7 +96,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
             com.fasterxml.jackson.databind.JsonNode context) {
         var frozen = (com.fasterxml.jackson.databind.node.ObjectNode) context.deepCopy();
         if (INTERPRETATION_CONTRACT.equals(frozen.path("contractVersion").asText())) {
-            frozen.retain("contractVersion", "query", "agent", "authorizedFileCount", "externalEvidenceRequired");
+            frozen.retain("contractVersion", "query", "agent", "authorizedFileCount");
             if (frozen.get("agent") instanceof com.fasterxml.jackson.databind.node.ObjectNode agent) {
                 agent.retain("agentId", "roleName");
             }

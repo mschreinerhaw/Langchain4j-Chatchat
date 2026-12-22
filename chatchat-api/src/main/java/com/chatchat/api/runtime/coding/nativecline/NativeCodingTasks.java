@@ -223,7 +223,7 @@ public final class NativeCodingTasks {
             + (lean
                 ? "Write exactly three JSON fields. user_intent: describe the requested result and which facts it needs. "
                     + "data_scope: one exact string. Choose \"EXTERNAL\" if any requested fact needs lookup or verification, "
-                    + "including current values, or externalEvidenceRequired is true. Identifiers and filters locate facts; "
+                    + "including current values. Identifiers and filters locate facts; "
                     + "they do not supply their values. A restriction to one source still permits lookup there. "
                     + "Choose \"INPUT_ONLY\" for supplied evidence alone, no lookup needed, or explicit offline-only requests. "
                     + "An authorizedFileCount alone does not establish sufficiency. "

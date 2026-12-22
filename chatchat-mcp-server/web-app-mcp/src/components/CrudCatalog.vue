@@ -234,6 +234,7 @@
                         :value="option.value"
                       />
                     </el-select>
+                    <GatewaySessionField v-else-if="field.type === 'gateway-session'" v-model="form[field.key]" :disabled="isFieldReadonly(field)" />
                     <div v-else-if="field.type === 'textarea'" class="text-template-field">
                       <el-input
                         v-model="form[field.key]"

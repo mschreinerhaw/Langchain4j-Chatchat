@@ -15,6 +15,7 @@ import com.chatchat.tools.livedata.LivedataSessionService;
 import com.chatchat.common.tool.ToolLogSummarizer;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.chatchat.mcpserver.ops.http.GatewaySessions;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -47,6 +48,7 @@ public class ApiInvokeService {
     private static final Pattern SINGLE_BRACE_TOKEN = Pattern.compile("\\{\\s*([A-Za-z0-9_.-]+)\\s*}");
 
     private final ObjectMapper objectMapper;
+    @Autowired private GatewaySessions sessions;
     private final InvocationAuditService auditService;
     private final ApiResponseCacheService cacheService;
     private final ObjectProvider<LivedataSessionService> livedataSessionServiceProvider;
@@ -94,7 +96,7 @@ public class ApiInvokeService {
             transport.urlTemplate(),
             ToolLogSummarizer.summarize(auditArgs));
 
-        result = cacheService.getOrLoad(
+        result = transport.dynamicSession() ? invokeRemote(config, auditArgs, transport) : cacheService.getOrLoad(
             config,
             auditArgs,
             () -> invokeRemote(config, auditArgs, transport)
@@ -133,6 +135,15 @@ public class ApiInvokeService {
         long remoteStartedAt = System.currentTimeMillis();
         ApiInvokeResult result;
         try {
+            if (transport.dynamicSession()) {
+                PreparedRequest prepared = prepare(transport, auditArgs);
+                var reply = sessions.send(transport.gatewayId(), transport.urlTemplate(), transport.sessionConfig(),
+                    prepared.request(), prepared.body());
+                Object parsed = parseBody(reply.body());
+                String error = reply.status() / 100 == 2 ? ApiBusinessResponseEvaluator.failure(parsed)
+                    : "API returned HTTP " + reply.status();
+                return new ApiInvokeResult(error == null, reply.status(), reply.headers(), parsed, reply.body(), error);
+            }
             HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(Math.max(1000, transport.timeoutMs())))
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -220,7 +231,13 @@ public class ApiInvokeService {
      * @return the built request
      * @throws IOException if the operation fails
      */
+    private record PreparedRequest(HttpRequest request, String body) {}
+
     private HttpRequest buildRequest(ApiHttpTransport transport, Map<String, Object> args) throws IOException {
+        return prepare(transport, args).request();
+    }
+
+    private PreparedRequest prepare(ApiHttpTransport transport, Map<String, Object> args) throws IOException {
         Set<String> consumed = new LinkedHashSet<>();
         String method = transport.method().toUpperCase(Locale.ROOT);
         String url = renderUrl(transport.urlTemplate(), args, consumed);
@@ -245,7 +262,7 @@ public class ApiInvokeService {
         if (hasRequestBody(method, body) && !containsHeader(headers, "content-type")) {
             requestBuilder.header("Content-Type", "application/json");
         }
-        return requestBuilder.build();
+        return new PreparedRequest(requestBuilder.build(), body);
     }
 
     /** Prevents unresolved template placeholders from reaching a remote API. */
@@ -336,6 +353,7 @@ public class ApiInvokeService {
             transport.urlTemplate(),
             headersJson,
             bodyTemplate,
+            transport.sessionConfig(),
             transport.timeoutMs()
         );
     }
@@ -548,6 +566,7 @@ public class ApiInvokeService {
                 gateway.getUrlTemplate(),
                 gateway.getHeadersJson(),
                 gateway.getBodyTemplate(),
+                gateway.getSessionConfigJson(),
                 gateway.getTimeoutMs() <= 0 ? 10000 : gateway.getTimeoutMs()
             );
         }
@@ -559,6 +578,7 @@ public class ApiInvokeService {
             config.getUrlTemplate(),
             config.getHeadersJson(),
             config.getBodyTemplate(),
+            null,
             config.getTimeoutMs() <= 0 ? 20000 : config.getTimeoutMs()
         );
     }
@@ -577,8 +597,10 @@ public class ApiInvokeService {
         String urlTemplate,
         String headersJson,
         String bodyTemplate,
+        String sessionConfig,
         int timeoutMs
     ) {
+        boolean dynamicSession() { return sessionConfig != null && !sessionConfig.isBlank(); }
     }
 
     /**

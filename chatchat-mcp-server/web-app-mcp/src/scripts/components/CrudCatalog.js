@@ -1,6 +1,7 @@
 import { schemaFields } from './ApiTestParameterDialog.js';
 import { defineAsyncComponent } from 'vue';
 import { ElMessageBox } from 'element-plus';
+import GatewaySessionField from '../../components/GatewaySessionField.vue';
 import ModalPanel from '../../components/ModalPanel.vue';
 import ApiTestParameterDialog from '../../components/ApiTestParameterDialog.vue';
 import { parseJsonObject, prettyJson } from '../../utils/json';
@@ -13,7 +14,7 @@ const SqlQueryEditor = defineAsyncComponent(() => import('../../components/SqlQu
 
 export default {
   name: 'CrudCatalog',
-  components: { ModalPanel, ApiTestParameterDialog, SqlQueryEditor },
+  components: { GatewaySessionField, ModalPanel, ApiTestParameterDialog, SqlQueryEditor },
   props: {
     title: { type: String, required: true },
     createLabel: { type: String, default: '新增' },

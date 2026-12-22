@@ -52,6 +52,8 @@ public class HttpEndpointConfig {
     @Column(length = org.hibernate.Length.LONG32)
     private String bodyTemplate;
     @Column(length = org.hibernate.Length.LONG32)
+    private String sessionConfigJson;
+    @Column(length = org.hibernate.Length.LONG32)
     private String inputSchemaJson;
     @Column(length = org.hibernate.Length.LONG32)
     private String outputSchemaJson;

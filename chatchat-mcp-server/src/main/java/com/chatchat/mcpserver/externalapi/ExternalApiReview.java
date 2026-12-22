@@ -43,6 +43,8 @@ public class ExternalApiReview {
                 digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.length).array());
                 digest.update(bytes);
             }
+            if (gateway.getSessionConfigJson() != null && !gateway.getSessionConfigJson().isBlank())
+                digest.update(gateway.getSessionConfigJson().getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest.digest());
         } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }

@@ -47,6 +47,7 @@ public class HttpRequestToolService {
     private final TemplateParameterValidator parameterValidator;
     private final ObjectProvider<LivedataSessionService> livedataSessionServiceProvider;
     private TemplateParameterWorkflow parameterWorkflow;
+    @Autowired private GatewaySessions sessions;
 
     @Autowired
     void configureTemplateParameterWorkflow(TemplateParameterWorkflow parameterWorkflow) {
@@ -54,19 +55,19 @@ public class HttpRequestToolService {
     }
 
     public HttpRequestToolResult execute(Map<String, Object> arguments) {
-        return executeRequest(new LinkedHashMap<>(arguments == null ? Map.of() : arguments), false);
+        return executeRequest(new LinkedHashMap<>(arguments == null ? Map.of() : arguments), false, null);
     }
 
-    private HttpRequestToolResult executeRequest(Map<String, Object> request, boolean livedataRequest) {
+    private HttpRequestToolResult executeRequest(Map<String, Object> request, boolean livedataRequest, HttpEndpointConfig gateway) {
         long startedAt = System.currentTimeMillis();
         HttpRequestToolResult result;
         try {
-            result = send(request, startedAt, livedataRequest, "HTTP_REQUEST");
+            result = send(request, startedAt, gateway, "HTTP_REQUEST");
             if (livedataRequest && isLivedataAuthenticationFailure(result.body())) {
                 LivedataSessionService sessionService = livedataSessionServiceProvider.getIfAvailable();
                 if (sessionService != null) {
                     applyLivedataSession(request, sessionService.refreshSessionId());
-                    result = send(request, startedAt, true, "HTTP_REQUEST_RETRY");
+                    result = send(request, startedAt, null, "HTTP_REQUEST_RETRY");
                 }
             }
         } catch (Exception ex) {
@@ -91,7 +92,7 @@ public class HttpRequestToolService {
 
     private HttpRequestToolResult send(Map<String, Object> request,
                                        long startedAt,
-                                       boolean livedataRequest,
+                                       HttpEndpointConfig gateway,
                                        String executionType) throws Exception {
         String method = normalizeMethod(text(request, "method"));
         String url = requireText(text(request, "url"), "url is required");
@@ -114,26 +115,33 @@ public class HttpRequestToolService {
                 builder.header("Content-Type", "application/json");
             }
         }
-        HttpResponse<String> response = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofMillis(timeoutMs))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build()
-            .send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        Object parsedBody = parseBody(response.body());
-        boolean httpSuccess = response.statusCode() >= 200 && response.statusCode() < 300;
+        GatewaySessions.Reply reply;
+        if (gateway != null) {
+            reply = sessions.send(gateway.getId(), gateway.getUrlTemplate(), gateway.getSessionConfigJson(),
+                builder.build(), bodyText(body));
+        } else {
+            HttpResponse<String> response = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(timeoutMs))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build()
+                .send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            reply = new GatewaySessions.Reply(response.statusCode(), response.body(), response.headers().map());
+        }
+        Object parsedBody = parseBody(reply.body());
+        boolean httpSuccess = reply.status() >= 200 && reply.status() < 300;
         String businessFailure = ApiBusinessResponseEvaluator.failure(parsedBody);
         boolean success = httpSuccess && businessFailure == null;
         String errorMessage = !httpSuccess
-            ? "HTTP " + response.statusCode()
+            ? "HTTP " + reply.status()
             : businessFailure;
         return new HttpRequestToolResult(
             success,
             method,
             url,
-            response.statusCode(),
+            reply.status(),
             parsedBody,
-            response.body(),
-            Map.copyOf(response.headers().map()),
+            reply.body(),
+            Map.copyOf(reply.headers()),
             Math.max(0, System.currentTimeMillis() - startedAt),
             errorMessage,
             httpSourceMetadata(request, method, url)
@@ -143,7 +151,8 @@ public class HttpRequestToolService {
     public HttpRequestToolResult execute(HttpEndpointConfig config, Map<String, Object> arguments) {
         assertExecutionCapability(config);
         Map<String, Object> safeArguments = validatedTemplateArguments(config, arguments == null ? Map.of() : arguments);
-        boolean livedataRequest = isLivedataEndpoint(config);
+        boolean dynamic = config.getSessionConfigJson() != null && !config.getSessionConfigJson().isBlank();
+        boolean livedataRequest = !dynamic && isLivedataEndpoint(config);
         if (livedataRequest) {
             LivedataSessionService sessionService = livedataSessionServiceProvider.getIfAvailable();
             if (sessionService != null) {
@@ -161,7 +170,7 @@ public class HttpRequestToolService {
         request.put("endpointDescription", config.getDescription());
         request.put("endpointCategory", config.getCategory());
         request.put("environment", config.getEnvironment());
-        return executeRequest(request, livedataRequest);
+        return executeRequest(request, livedataRequest, dynamic ? config : null);
     }
 
     private Map<String, Object> httpSourceMetadata(Map<String, Object> request, String method, String url) {

@@ -88,6 +88,7 @@ public class HttpEndpointConfigService {
         config.setUrlTemplate(firstText(request.getUrlTemplate(), config.getUrlTemplate()));
         config.setHeadersJson(normalizeJsonObject(request.getHeadersJson(), "headers"));
         config.setBodyTemplate(blankToNull(request.getBodyTemplate()));
+        config.setSessionConfigJson(blankToNull(request.getSessionConfigJson()));
         config.setInputSchemaJson(normalizeJsonObject(request.getInputSchemaJson(), "inputSchema"));
         config.setOutputSchemaJson(normalizeJsonObject(request.getOutputSchemaJson(), "outputSchema"));
         config.setCapabilitySpecJson(normalizeJsonObject(request.getCapabilitySpecJson(), "capabilitySpec"));
@@ -158,6 +159,7 @@ public class HttpEndpointConfigService {
         config.setDescription(firstText(config.getDescription(), "用途：调用 " + config.getName() + " HTTP 接口。"));
         config.setMethod(normalizeMethod(config.getMethod()));
         config.setUrlTemplate(requireHttpUrl(config.getUrlTemplate()));
+        GatewaySessions.validate(config.getSessionConfigJson(), config.getUrlTemplate(), config.getMethod());
         config.setHeadersJson(normalizeJsonObject(config.getHeadersJson(), "headers"));
         config.setInputSchemaJson(normalizeJsonObject(config.getInputSchemaJson(), "inputSchema"));
         config.setOutputSchemaJson(normalizeJsonObject(config.getOutputSchemaJson(), "outputSchema"));

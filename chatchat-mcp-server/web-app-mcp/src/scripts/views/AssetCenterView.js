@@ -14,11 +14,6 @@ const objectSchemaText = JSON.stringify({
   additionalProperties: true
 }, null, 2);
 
-const livedataDynamicSessionBody = JSON.stringify({
-  sessionId: '{{__livedata_session_id}}',
-  data: {}
-}, null, 2);
-
 export default {
   name: 'AssetCenterView',
   components: { CrudCatalog, ModalPanel, MetadataImport, TemplateGrants },
@@ -170,6 +165,7 @@ export default {
         capabilitySpecJson: '{}',
         dependencySpecJson: '{}',
         bodyTemplate: '',
+        sessionConfigJson: '',
         routingLabelsJson: '["api_gateway","http_endpoint"]',
         capabilitiesJson: '["api_gateway","http","http_request"]',
         governanceJson: ''
@@ -301,9 +297,11 @@ export default {
         { key: 'inputSchemaJson', label: '入参 Schema', type: 'jsonSchemaString', span: 'col-md-6', help: '参数名必须和 URL 模板、Body 模板里的占位符一致；保存时自动生成 JSON Schema。' },
         {
           key: 'bodyTemplate', label: 'Body 模板', type: 'textarea', rows: 5, span: 'col-12',
-          placeholder: '{\n  "sessionId": "{{sessionId}}",\n  "orderId": "{{orderId}}"\n}',
-          textPresets: [{ label: '使用 LiveData 动态 sessionId', value: livedataDynamicSessionBody }],
-          help: 'POST/PUT/PATCH 可填写 JSON 模板；普通变量使用 {{参数名}} 并由调用方动态传入。LiveData 会话请使用 {{__livedata_session_id}}，服务端会在每次调用时自动获取并在失效后刷新，禁止填写固定 sessionId；GET 通常留空。'
+          placeholder: '{\n  "data": {}\n}',
+          help: 'POST、PUT、PATCH 支持 JSON 模板，普通变量使用 {{参数名}}。动态会话由下方配置自动写入，无需在模板中填写。'
+        },
+        {
+          key: 'sessionConfigJson', label: '动态会话', type: 'gateway-session', span: 'col-12'
         },
       ]);
     },

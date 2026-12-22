@@ -22,7 +22,12 @@ final class GatewayAuthFlow {
         }
     }
     record Binding(String target, String name, String value) {}
-    record Flow(List<Step> steps, List<Step> refreshSteps, List<Binding> bindings) {}
+    record Invalidation(String field, List<String> values) {}
+    record Flow(List<Step> steps, List<Step> refreshSteps, List<Binding> bindings, List<Invalidation> invalidResponses, String cacheScope) {
+        Flow(List<Step> steps, List<Step> refreshSteps, List<Binding> bindings) {
+            this(steps, refreshSteps, bindings, null, null);
+        }
+    }
     private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_-]*");
     private static final Pattern REF = Pattern.compile("\\{\\{([^{}]+)}}");
     private final ObjectMapper json;
@@ -36,6 +41,10 @@ final class GatewayAuthFlow {
     void validate(Flow flow, URI origin, String method, int ttl) throws Exception {
         require(flow.steps != null && !flow.steps.isEmpty(), "请添加认证步骤");
         require(flow.bindings != null && !flow.bindings.isEmpty(), "请添加凭据写入规则");
+        if (flow.invalidResponses != null) for (Invalidation rule : flow.invalidResponses) {
+            require(rule.field != null && !rule.field.isBlank() && rule.values != null && !rule.values.isEmpty()
+                && rule.values.stream().allMatch(value -> value != null && !value.isBlank()), "会话失效条件缺少字段或匹配值");
+        }
         Set<String> names = validateSteps(flow.steps, origin, new HashSet<>());
         if (flow.refreshSteps != null && !flow.refreshSteps.isEmpty()) {
             require(ttl > 0, "每次获取模式不使用独立刷新流程");
@@ -160,6 +169,24 @@ final class GatewayAuthFlow {
             }
         }
         return Map.copyOf(values);
+    }
+
+    boolean invalidated(Flow flow, HttpResponse<String> response) {
+        if (response.statusCode() == 401 || response.statusCode() == 403) return true;
+        if (flow.invalidResponses == null || flow.invalidResponses.isEmpty()) return false;
+        try {
+            JsonNode body = json.readTree(response.body());
+            if (body == null) return false;
+            for (Invalidation rule : flow.invalidResponses) {
+                JsonNode node = body;
+                if (rule.field.startsWith("/")) node = node.at(rule.field);
+                else for (String part : rule.field.split("\\.")) node = node.path(part);
+                if (node.isValueNode() && rule.values.contains(node.asText())) return true;
+            }
+        } catch (Exception ignored) {
+            // Non-JSON responses cannot match JSON-path conditions.
+        }
+        return false;
     }
 
     HttpRequest bind(Flow flow, HttpRequest request, String body, Map<String,String> values) throws Exception {

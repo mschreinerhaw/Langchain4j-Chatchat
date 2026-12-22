@@ -6,6 +6,19 @@
       <div class="gateway-setting"><el-form-item label="认证失效（401 / 403）"><el-checkbox v-model="policy.retry" :disabled="disabled">重新认证并重试一次</el-checkbox></el-form-item></div>
     </div>
     <p class="small text-secondary">周期为 0 时每次认证。请仅对可安全重复执行的接口开启重试。</p>
+    <details class="mb-3" :open="(flow.invalidResponses || []).length > 0">
+      <summary>会话高级配置</summary>
+      <el-form-item label="会话共享标识（可选）">
+        <el-input v-model="flow.cacheScope" :disabled="disabled" placeholder="相同标识、网关主机及认证策略共享会话" />
+      </el-form-item>
+      <p class="small text-secondary mb-2">HTTP 401、403 自动识别。其他响应可通过 JSON 字段及匹配值配置。</p>
+      <div v-for="(rule,index) in flow.invalidResponses || []" :key="index" class="gateway-invalidation-grid">
+        <el-input v-model="rule.field" :disabled="disabled" placeholder="JSON 字段路径" />
+        <el-select v-model="rule.values" multiple filterable allow-create default-first-option :disabled="disabled" placeholder="匹配值，回车确认" />
+        <el-button text :disabled="disabled" @click="flow.invalidResponses.splice(index,1)">删除</el-button>
+      </div>
+      <el-button size="small" plain :disabled="disabled" @click="addInvalidation">新增失效条件</el-button>
+    </details>
     <div class="gateway-flow-panel">
       <el-tabs v-model="activeFlow" class="gateway-flow-tabs">
         <el-tab-pane v-for="group in groups.filter(g => g.key === 'steps' || flow.refreshSteps.length)" :key="group.key" :label="group.label" :name="group.key">

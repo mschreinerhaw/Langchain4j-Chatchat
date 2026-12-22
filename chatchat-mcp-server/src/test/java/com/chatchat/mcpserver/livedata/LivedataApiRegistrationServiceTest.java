@@ -55,6 +55,7 @@ class LivedataApiRegistrationServiceTest {
         settings.setGatewayId("source");
         var source = gateway("source","base");
         source.setEnabled(true);
+        source.setSessionConfigJson("{}");
         when(configService.getConfig()).thenReturn(settings);
         when(gatewayConfigService.getById("source")).thenReturn(source);
         var generated = gateway("generated","gateway");
@@ -107,6 +108,7 @@ class LivedataApiRegistrationServiceTest {
         ApiServiceConfig mapped = apiService(null, "livedata_orders", null);
         HttpEndpointConfig selectedGateway = gateway("source-gateway", "livedata-base");
         selectedGateway.setEnabled(true);
+        selectedGateway.setSessionConfigJson("{}");
         HttpEndpointConfig transientGateway = gateway(null, "http_livedata_orders");
         transientGateway.setMethod("POST");
         transientGateway.setUrlTemplate("http://livedata.local/service/OrderService/call");
@@ -122,10 +124,10 @@ class LivedataApiRegistrationServiceTest {
         when(configService.getConfig()).thenReturn(config);
         when(gatewayConfigService.getById("source-gateway")).thenReturn(selectedGateway);
         when(mapper.toGatewayConfig(definition, selectedGateway)).thenReturn(transientGateway);
-        when(apiInvokeService.invoke(mapped, arguments)).thenReturn(expected);
+        when(apiInvokeService.invoke(mapped, arguments, transientGateway)).thenReturn(expected);
 
         assertThat(service.test("source-1", arguments)).isSameAs(expected);
-        verify(apiInvokeService).invoke(mapped, arguments);
+        verify(apiInvokeService).invoke(mapped, arguments, transientGateway);
         assertThat(mapped.getHeadersJson()).contains("x-ams-token");
         assertThat(mapped.getBodyTemplate()).contains("sessionId");
     }
@@ -174,6 +176,7 @@ class LivedataApiRegistrationServiceTest {
         livedataConfig.setGatewayId("source-gateway");
         HttpEndpointConfig sourceGateway = gateway("source-gateway", "http_livedata_source");
         sourceGateway.setEnabled(true);
+        sourceGateway.setSessionConfigJson("{}");
         ApiServiceConfig mapped = apiService(null, "livedata_orders", null);
         mapped.setInputSchemaJson("""
             {"type":"object","properties":{"orderId":{"type":"string","default":"A001"}},"required":[]}
@@ -225,6 +228,7 @@ class LivedataApiRegistrationServiceTest {
         livedataConfig.setGatewayId("source-gateway");
         HttpEndpointConfig sourceGateway = gateway("source-gateway", "http_livedata_source");
         sourceGateway.setEnabled(true);
+        sourceGateway.setSessionConfigJson("{}");
         ApiServiceConfig mapped = apiService(null, "livedata_orders", null);
         when(configService.getConfig()).thenReturn(livedataConfig);
         when(gatewayConfigService.getById("source-gateway")).thenReturn(sourceGateway);

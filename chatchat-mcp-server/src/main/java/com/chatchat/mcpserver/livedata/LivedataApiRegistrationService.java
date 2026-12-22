@@ -214,7 +214,7 @@ public class LivedataApiRegistrationService {
         applyTransientTransport(mapped, transientGateway);
         log.info("LiveData candidate test uses selected gateway defaults tool={} sourceGatewayId={}",
             mapped.getToolName(), sourceGateway.getId());
-        return apiInvokeService.invoke(mapped, arguments == null ? Map.of() : arguments);
+        return apiInvokeService.invoke(mapped, arguments == null ? Map.of() : arguments, transientGateway);
     }
 
     private void applyTransientTransport(ApiServiceConfig target, HttpEndpointConfig transport) {
@@ -443,6 +443,9 @@ public class LivedataApiRegistrationService {
         HttpEndpointConfig gateway = gatewayConfigService.getById(gatewayId);
         if (!gateway.isEnabled()) {
             throw new IllegalStateException("LiveData gateway asset is disabled: " + gatewayId);
+        }
+        if (gateway.getSessionConfigJson() == null || gateway.getSessionConfigJson().isBlank()) {
+            throw new IllegalStateException("所选网关尚未配置动态认证流程");
         }
         return gateway;
     }

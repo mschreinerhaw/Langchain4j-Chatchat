@@ -10,11 +10,9 @@ import com.chatchat.mcpserver.mcp.McpInvocationContext;
 import com.chatchat.mcpserver.ops.http.HttpEndpointConfig;
 import com.chatchat.mcpserver.ops.http.HttpEndpointConfigService;
 import com.chatchat.mcpserver.template.TemplateParameterValidator;
-import com.chatchat.tools.livedata.LivedataSessionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -136,14 +134,10 @@ class ApiInvokeServiceCacheConcurrencyTest {
         gateway.setTimeoutMs(5000);
         HttpEndpointConfigService gatewayService = mock(HttpEndpointConfigService.class);
         when(gatewayService.getById("maintained-api-gateway")).thenReturn(gateway);
-        @SuppressWarnings("unchecked")
-        ObjectProvider<LivedataSessionService> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(null);
         return new ApiInvokeService(
             objectMapper,
             mock(InvocationAuditService.class),
             cacheService,
-            provider,
             new TemplateParameterValidator(objectMapper),
             gatewayService
         );

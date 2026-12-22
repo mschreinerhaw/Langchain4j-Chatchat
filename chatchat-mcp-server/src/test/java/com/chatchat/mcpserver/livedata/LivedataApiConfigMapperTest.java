@@ -94,10 +94,12 @@ class LivedataApiConfigMapperTest {
             }
             """);
 
+        selectedGateway.setSessionConfigJson("{\"ttlSeconds\":60,\"flow\":{}}");
         HttpEndpointConfig mapped = mapper.toGatewayConfig(definition, selectedGateway);
+        assertThat(mapped.getSessionConfigJson()).isEqualTo(selectedGateway.getSessionConfigJson());
 
         var body = new ObjectMapper().readTree(mapped.getBodyTemplate());
-        assertThat(body.path("sessionId").asText()).isEqualTo("{{__livedata_session_id}}");
+        assertThat(body.has("sessionId")).isFalse();
         assertThat(body.path("namespace").asText()).isEqualTo("livedata");
         assertThat(body.path("head").path("x-ams-token").asText()).isEqualTo("token-from-gateway");
         var headers = new ObjectMapper().readTree(mapped.getHeadersJson());

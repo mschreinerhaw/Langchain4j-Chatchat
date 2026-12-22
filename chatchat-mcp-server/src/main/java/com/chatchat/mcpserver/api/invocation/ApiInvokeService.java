@@ -11,14 +11,12 @@ import com.chatchat.mcpserver.ops.http.HttpEndpointConfig;
 import com.chatchat.mcpserver.ops.http.HttpEndpointConfigService;
 import com.chatchat.mcpserver.template.TemplateParameterValidator;
 import com.chatchat.mcpserver.template.workflow.TemplateParameterWorkflow;
-import com.chatchat.tools.livedata.LivedataSessionService;
 import com.chatchat.common.tool.ToolLogSummarizer;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.chatchat.mcpserver.ops.http.GatewaySessions;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -51,7 +49,6 @@ public class ApiInvokeService {
     @Autowired private GatewaySessions sessions;
     private final InvocationAuditService auditService;
     private final ApiResponseCacheService cacheService;
-    private final ObjectProvider<LivedataSessionService> livedataSessionServiceProvider;
     private final TemplateParameterValidator parameterValidator;
     private final HttpEndpointConfigService gatewayConfigService;
     private TemplateParameterWorkflow parameterWorkflow;
@@ -71,12 +68,16 @@ public class ApiInvokeService {
      * @return the operation result
      */
     public ApiInvokeResult invoke(ApiServiceConfig config, Map<String, Object> arguments) {
+        return invoke(config, arguments, null);
+    }
+
+    public ApiInvokeResult invoke(ApiServiceConfig config, Map<String, Object> arguments, HttpEndpointConfig draftGateway) {
         long startedAt = System.currentTimeMillis();
         Map<String, Object> auditArgs = validatedTemplateArguments(config, arguments == null ? Map.of() : arguments);
         ApiInvokeResult result;
         ApiHttpTransport transport;
         try {
-            transport = httpTransport(config);
+            transport = draftGateway == null ? httpTransport(config) : transport(draftGateway);
         } catch (Exception ex) {
             result = new ApiInvokeResult(false, 0, Map.of(), null, null, ex.getMessage());
             auditService.recordApiCall(config, auditArgs, result, Math.max(0L, System.currentTimeMillis() - startedAt));
@@ -148,7 +149,7 @@ public class ApiInvokeService {
                 .connectTimeout(Duration.ofMillis(Math.max(1000, transport.timeoutMs())))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
-            Map<String, Object> renderArgs = enrichArguments(transport, auditArgs, false);
+            Map<String, Object> renderArgs = auditArgs;
             HttpRequest request = buildRequest(transport, renderArgs);
             log.info("MCP execution detail: executionType=HTTP_REQUEST, apiServiceId={}, tool={}, gatewayId={}, method={}, uri={}, timeoutMs={}, headerNames={}, args={}",
                 config.getId(),
@@ -160,20 +161,6 @@ public class ApiInvokeService {
                 request.headers().map().keySet(),
                 ToolLogSummarizer.summarize(renderArgs));
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (shouldRefreshLivedataSession(response, transport)) {
-                ApiHttpTransport retryTransport = withLivedataSessionPlaceholder(transport);
-                renderArgs = enrichArguments(retryTransport, auditArgs, true);
-                request = buildRequest(retryTransport, renderArgs);
-                log.info("MCP execution detail: executionType=HTTP_REQUEST_RETRY, apiServiceId={}, tool={}, gatewayId={}, method={}, uri={}, timeoutMs={}, headerNames={}, reason=refreshed_session",
-                    config.getId(),
-                    config.getToolName(),
-                    transport.gatewayId(),
-                    request.method(),
-                    safeUri(request.uri()),
-                    transport.timeoutMs(),
-                    request.headers().map().keySet());
-                response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            }
             result = toResult(response);
             log.info("External API HTTP response received apiServiceId={} tool={} statusCode={} bodyChars={} bodySummary={}",
                 config.getId(),
@@ -300,197 +287,13 @@ public class ApiInvokeService {
      * @param forceRefreshSession the force refresh session value
      * @return the operation result
      */
-    private Map<String, Object> enrichArguments(ApiHttpTransport transport, Map<String, Object> args, boolean forceRefreshSession) {
-        if (!usesLivedataSession(transport)) {
-            return args;
-        }
-        LivedataSessionService sessionService = livedataSessionServiceProvider.getIfAvailable();
-        if (sessionService == null) {
-            return args;
-        }
-        Map<String, Object> enriched = new LinkedHashMap<>(args);
-        String sessionId = forceRefreshSession ? sessionService.refreshSessionId() : sessionService.currentSessionId();
-        enriched.put(LivedataSessionService.SESSION_ARGUMENT, sessionId);
-        return enriched;
-    }
-
-    /**
-     * Returns whether uses livedata session.
-     *
-     * @param transport the transport value
-     * @return whether the condition is satisfied
-     */
-    private boolean usesLivedataSession(ApiHttpTransport transport) {
-        String placeholder = "{{" + LivedataSessionService.SESSION_ARGUMENT + "}}";
-        return (transport.bodyTemplate() != null && transport.bodyTemplate().contains(placeholder))
-            || (transport.headersJson() != null && transport.headersJson().contains(placeholder));
-    }
-
-    private boolean isLivedataTransport(ApiHttpTransport transport) {
-        if (usesLivedataSession(transport) || transport.bodyTemplate() == null || transport.bodyTemplate().isBlank()) {
-            return usesLivedataSession(transport);
-        }
-        try {
-            Object parsed = objectMapper.readValue(transport.bodyTemplate(), Object.class);
-            if (!(parsed instanceof Map<?, ?> body)) {
-                return false;
-            }
-            return body.containsKey("sessionId") && body.get("head") instanceof Map<?, ?> head
-                && head.keySet().stream().anyMatch(key -> "x-ams-token".equalsIgnoreCase(String.valueOf(key)));
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    private ApiHttpTransport withLivedataSessionPlaceholder(ApiHttpTransport transport) {
-        String placeholder = "{{" + LivedataSessionService.SESSION_ARGUMENT + "}}";
-        String bodyTemplate = replaceJsonField(transport.bodyTemplate(), "sessionId", placeholder);
-        String headersJson = replaceJsonField(transport.headersJson(), "sessionId", placeholder);
-        return new ApiHttpTransport(
-            transport.gatewayId(),
-            transport.gatewayName(),
-            transport.method(),
-            transport.urlTemplate(),
-            headersJson,
-            bodyTemplate,
-            transport.sessionConfig(),
-            transport.timeoutMs()
-        );
-    }
-
-    private String replaceJsonField(String json, String fieldName, String value) {
-        if (json == null || json.isBlank()) {
-            return json;
-        }
-        try {
-            Map<String, Object> object = objectMapper.readValue(json, new TypeReference<>() {});
-            String key = object.keySet().stream()
-                .filter(candidate -> candidate != null && candidate.equalsIgnoreCase(fieldName))
-                .findFirst()
-                .orElse(null);
-            if (key == null) {
-                return json;
-            }
-            object.put(key, value);
-            return ModelProtocolJson.compact(object);
-        } catch (Exception ignored) {
-            return json;
-        }
-    }
-
-    /**
-     * Returns whether is auth failure.
-     *
-     * @param response the response value
-     * @return whether the condition is satisfied
-     */
-    private boolean isAuthFailure(HttpResponse<String> response) {
-        if (response.statusCode() == 401 || response.statusCode() == 403) {
-            return true;
-        }
-        String body = response.body();
-        if (body == null || body.isBlank()) {
-            return false;
-        }
-        try {
-            Object parsed = objectMapper.readValue(body, Object.class);
-            if (parsed instanceof Map<?, ?> map) {
-                Object code = map.get("code");
-                String codeText = code == null ? "" : String.valueOf(code);
-                Object note = map.get("note");
-                String noteText = note == null ? "" : String.valueOf(note).toUpperCase(Locale.ROOT);
-                return "401".equals(codeText)
-                    || "403".equals(codeText)
-                    || "-10002".equals(codeText)
-                    || "-10014".equals(codeText)
-                    || noteText.contains("UNAUTHENTICATED")
-                    || (noteText.contains("SESSIONID") && noteText.contains("无效"));
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
-    }
-
-    private boolean shouldRefreshLivedataSession(HttpResponse<String> response, ApiHttpTransport transport) {
-        if (!isLivedataTransport(transport)) {
-            return false;
-        }
-        // Some LiveData deployments hide an expired session behind the generic
-        // HTTP-200 payload {"retu_code":-1,"memo":"调用服务失败！"}.
-        // Refresh once for that response as well, so gateways imported with an
-        // old fixed sessionId repair themselves without re-registration.
-        return isAuthFailure(response) || livedataBusinessFailure(response.body()) != null;
-    }
-
-    /**
-     * Converts the value to result.
-     *
-     * @param response the response value
-     * @return the converted result
-     */
     private ApiInvokeResult toResult(HttpResponse<String> response) {
-        Object parsedBody = parseBody(response.body());
-        boolean httpSuccess = response.statusCode() >= 200 && response.statusCode() < 300;
-        boolean authFailure = isAuthFailure(response);
-        String businessFailure = livedataBusinessFailure(response.body());
-        String responseFailure = businessFailure != null
-            ? businessFailure
-            : ApiBusinessResponseEvaluator.failure(parsedBody);
-        boolean success = httpSuccess && !authFailure && responseFailure == null;
-        String errorMessage = null;
-        if (!httpSuccess) {
-            errorMessage = "API returned HTTP " + response.statusCode();
-        } else if (authFailure) {
-            errorMessage = "API authentication failed";
-        } else if (responseFailure != null) {
-            errorMessage = responseFailure;
-        }
-        return new ApiInvokeResult(success, response.statusCode(), response.headers().map(), parsedBody,
-            response.body(), errorMessage);
+        Object parsed = parseBody(response.body());
+        String error = response.statusCode() / 100 == 2 ? ApiBusinessResponseEvaluator.failure(parsed)
+            : "API returned HTTP " + response.statusCode();
+        return new ApiInvokeResult(error == null, response.statusCode(), response.headers().map(), parsed, response.body(), error);
     }
 
-    private String livedataBusinessFailure(String responseBody) {
-        if (responseBody == null || responseBody.isBlank()) {
-            return null;
-        }
-        try {
-            Object parsed = objectMapper.readValue(responseBody, Object.class);
-            if (!(parsed instanceof Map<?, ?> map)) {
-                return null;
-            }
-            Object code = firstMapValue(map, "retu_code", "retuCode", "returnCode");
-            if (code == null || "0".equals(String.valueOf(code).trim())) {
-                return null;
-            }
-            Object memo = firstMapValue(map, "memo", "message", "msg", "note");
-            String detail = memo == null ? "" : String.valueOf(memo).trim();
-            return detail.isBlank()
-                ? "LiveData service returned business code " + code
-                : detail + " (retu_code=" + code + ")";
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private Object firstMapValue(Map<?, ?> map, String... names) {
-        for (String name : names) {
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (entry.getKey() != null && name.equalsIgnoreCase(String.valueOf(entry.getKey()))) {
-                    return entry.getValue();
-                }
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Performs the render url operation.
-     *
-     * @param template the template value
-     * @param args the args value
-     * @param consumed the consumed value
-     * @return the operation result
-     */
     private String renderUrl(String template, Map<String, Object> args, Set<String> consumed) {
         String rendered = replaceTokens(template, args, consumed, true);
         rendered = replaceSingleBraceTokens(rendered, args, consumed);
@@ -559,16 +362,7 @@ public class ApiInvokeService {
                             config.getId(),reviewed ? "read" : "write").allowed())
                     throw new SecurityException("API execution scope denied");
             }
-            return new ApiHttpTransport(
-                gateway.getId(),
-                gateway.getName(),
-                firstText(gateway.getMethod(), "GET"),
-                gateway.getUrlTemplate(),
-                gateway.getHeadersJson(),
-                gateway.getBodyTemplate(),
-                gateway.getSessionConfigJson(),
-                gateway.getTimeoutMs() <= 0 ? 10000 : gateway.getTimeoutMs()
-            );
+            return transport(gateway);
         }
         if (reviews!=null) reviews.reviewed(config,null);
         return new ApiHttpTransport(
@@ -581,6 +375,19 @@ public class ApiInvokeService {
             null,
             config.getTimeoutMs() <= 0 ? 20000 : config.getTimeoutMs()
         );
+    }
+
+    private ApiHttpTransport transport(HttpEndpointConfig gateway) {
+        return new ApiHttpTransport(
+                gateway.getId(),
+                gateway.getName(),
+                firstText(gateway.getMethod(), "GET"),
+                gateway.getUrlTemplate(),
+                gateway.getHeadersJson(),
+                gateway.getBodyTemplate(),
+                gateway.getSessionConfigJson(),
+                gateway.getTimeoutMs() <= 0 ? 10000 : gateway.getTimeoutMs()
+            );
     }
 
     private String firstText(String value, String fallback) {

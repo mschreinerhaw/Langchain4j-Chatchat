@@ -17,6 +17,10 @@ export default {
   computed: { flow() { return this.policy.flow; } },
   methods: {
     newBinding,
+    addInvalidation() {
+      if (!this.flow.invalidResponses) this.flow.invalidResponses = [];
+      this.flow.invalidResponses.push({ field: '', values: [] });
+    },
     addStep(key) {
       this.flow[key].push(newStep());
       this.selected[key] = this.flow[key].length - 1;

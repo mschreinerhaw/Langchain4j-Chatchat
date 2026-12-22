@@ -6,12 +6,10 @@ import com.chatchat.mcpserver.audit.InvocationAuditService;
 import com.chatchat.mcpserver.http.ApiBusinessResponseEvaluator;
 import com.chatchat.mcpserver.template.TemplateParameterValidator;
 import com.chatchat.mcpserver.template.workflow.TemplateParameterWorkflow;
-import com.chatchat.tools.livedata.LivedataSessionService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -45,7 +43,6 @@ public class HttpRequestToolService {
     private final ObjectMapper objectMapper;
     private final InvocationAuditService auditService;
     private final TemplateParameterValidator parameterValidator;
-    private final ObjectProvider<LivedataSessionService> livedataSessionServiceProvider;
     private TemplateParameterWorkflow parameterWorkflow;
     @Autowired private GatewaySessions sessions;
 
@@ -55,21 +52,14 @@ public class HttpRequestToolService {
     }
 
     public HttpRequestToolResult execute(Map<String, Object> arguments) {
-        return executeRequest(new LinkedHashMap<>(arguments == null ? Map.of() : arguments), false, null);
+        return executeRequest(new LinkedHashMap<>(arguments == null ? Map.of() : arguments), null);
     }
 
-    private HttpRequestToolResult executeRequest(Map<String, Object> request, boolean livedataRequest, HttpEndpointConfig gateway) {
+    private HttpRequestToolResult executeRequest(Map<String, Object> request, HttpEndpointConfig gateway) {
         long startedAt = System.currentTimeMillis();
         HttpRequestToolResult result;
         try {
             result = send(request, startedAt, gateway, "HTTP_REQUEST");
-            if (livedataRequest && isLivedataAuthenticationFailure(result.body())) {
-                LivedataSessionService sessionService = livedataSessionServiceProvider.getIfAvailable();
-                if (sessionService != null) {
-                    applyLivedataSession(request, sessionService.refreshSessionId());
-                    result = send(request, startedAt, null, "HTTP_REQUEST_RETRY");
-                }
-            }
         } catch (Exception ex) {
             long durationMs = Math.max(0, System.currentTimeMillis() - startedAt);
             result = new HttpRequestToolResult(
@@ -152,17 +142,7 @@ public class HttpRequestToolService {
         assertExecutionCapability(config);
         Map<String, Object> safeArguments = validatedTemplateArguments(config, arguments == null ? Map.of() : arguments);
         boolean dynamic = config.getSessionConfigJson() != null && !config.getSessionConfigJson().isBlank();
-        boolean livedataRequest = !dynamic && isLivedataEndpoint(config);
-        if (livedataRequest) {
-            LivedataSessionService sessionService = livedataSessionServiceProvider.getIfAvailable();
-            if (sessionService != null) {
-                safeArguments.put(LivedataSessionService.SESSION_ARGUMENT, sessionService.currentSessionId());
-            }
-        }
         Map<String, Object> request = toRequest(config, safeArguments);
-        if (livedataRequest && safeArguments.containsKey(LivedataSessionService.SESSION_ARGUMENT)) {
-            applyLivedataSession(request, String.valueOf(safeArguments.get(LivedataSessionService.SESSION_ARGUMENT)));
-        }
         request.put("toolName", config.getToolName());
         request.put("endpointId", config.getId());
         request.put("endpointName", config.getName());
@@ -170,7 +150,7 @@ public class HttpRequestToolService {
         request.put("endpointDescription", config.getDescription());
         request.put("endpointCategory", config.getCategory());
         request.put("environment", config.getEnvironment());
-        return executeRequest(request, livedataRequest, dynamic ? config : null);
+        return executeRequest(request, dynamic ? config : null);
     }
 
     private Map<String, Object> httpSourceMetadata(Map<String, Object> request, String method, String url) {
@@ -423,95 +403,6 @@ public class HttpRequestToolService {
         } catch (Exception ignored) {
             return body;
         }
-    }
-
-    private boolean isLivedataEndpoint(HttpEndpointConfig config) {
-        String placeholder = "{{" + LivedataSessionService.SESSION_ARGUMENT + "}}";
-        if ((config.getBodyTemplate() != null && config.getBodyTemplate().contains(placeholder))
-            || (config.getHeadersJson() != null && config.getHeadersJson().contains(placeholder))) {
-            return true;
-        }
-        try {
-            Object parsed = parseBody(config.getBodyTemplate());
-            if (parsed instanceof Map<?, ?> body && mapValue(body, "sessionId") != null) {
-                Object namespace = mapValue(body, "namespace");
-                Object headValue = mapValue(body, "head");
-                boolean tokenHeader = headValue instanceof Map<?, ?> head
-                    && head.keySet().stream().anyMatch(key ->
-                        "x-ams-token".equalsIgnoreCase(String.valueOf(key)));
-                return tokenHeader || (namespace != null
-                    && "livedata".equalsIgnoreCase(String.valueOf(namespace)));
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
-    }
-
-    @SuppressWarnings("unchecked")
-    private void applyLivedataSession(Map<String, Object> request, String sessionId) {
-        if (request == null || sessionId == null || sessionId.isBlank()) {
-            return;
-        }
-        Object bodyValue = request.get("body");
-        if (bodyValue instanceof String bodyText) {
-            Object parsed = parseBody(bodyText);
-            if (parsed instanceof Map<?, ?> map) {
-                Map<String, Object> body = new LinkedHashMap<>((Map<String, Object>) map);
-                putCaseInsensitive(body, "sessionId", sessionId);
-                request.put("body", ModelProtocolJson.compact(body));
-            }
-        } else if (bodyValue instanceof Map<?, ?> map) {
-            Map<String, Object> body = new LinkedHashMap<>((Map<String, Object>) map);
-            putCaseInsensitive(body, "sessionId", sessionId);
-            request.put("body", body);
-        }
-        Object headersValue = request.get("headers");
-        if (headersValue instanceof Map<?, ?> map) {
-            Map<String, Object> headers = new LinkedHashMap<>((Map<String, Object>) map);
-            String sessionHeader = headers.keySet().stream()
-                .filter(key -> "sessionId".equalsIgnoreCase(key))
-                .findFirst()
-                .orElse(null);
-            if (sessionHeader != null) {
-                headers.put(sessionHeader, sessionId);
-                request.put("headers", headers);
-            }
-        }
-    }
-
-    private void putCaseInsensitive(Map<String, Object> map, String name, Object value) {
-        String existing = map.keySet().stream()
-            .filter(key -> name.equalsIgnoreCase(key))
-            .findFirst()
-            .orElse(name);
-        map.put(existing, value);
-    }
-
-    private boolean isLivedataAuthenticationFailure(Object body) {
-        if (!(body instanceof Map<?, ?> map)) {
-            return false;
-        }
-        String code = String.valueOf(mapValue(map, "code", "retu_code", "retuCode")).trim();
-        String note = String.valueOf(mapValue(map, "note", "memo", "message", "msg"))
-            .toUpperCase(Locale.ROOT);
-        return "-10002".equals(code)
-            || "-10014".equals(code)
-            || "401".equals(code)
-            || "403".equals(code)
-            || note.contains("UNAUTHENTICATED")
-            || (note.contains("SESSIONID")
-                && (note.contains("无效") || note.contains("INVALID") || note.contains("EXPIRED")));
-    }
-
-    private Object mapValue(Map<?, ?> map, String... names) {
-        for (String name : names) {
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (entry.getKey() != null && name.equalsIgnoreCase(String.valueOf(entry.getKey()))) {
-                    return entry.getValue();
-                }
-            }
-        }
-        return null;
     }
 
     private void logHttpResult(Map<String, Object> request, HttpRequestToolResult result) {

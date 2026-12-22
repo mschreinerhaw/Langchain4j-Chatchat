@@ -53,7 +53,7 @@ public class LivedataConfigService implements LivedataSettingsProvider {
             if (!gateway.isEnabled()) {
                 throw new IllegalArgumentException("LiveData gateway asset is disabled: " + config.getGatewayId());
             }
-            config.setServiceBaseUrl(normalizeGatewayBaseUrl(gateway.getUrlTemplate(), request.getLoginPath()));
+            config.setServiceBaseUrl(normalizeServiceBaseUrl(gateway.getUrlTemplate(), request.getLoginPath(), request.getServicePathTemplate()));
         } else {
             config.setServiceBaseUrl(blankToNull(request.getServiceBaseUrl()));
         }
@@ -239,6 +239,19 @@ public class LivedataConfigService implements LivedataSettingsProvider {
 
     private void validateTableName(String tableName) {
         safeTableName(tableName);
+    }
+
+    private String normalizeServiceBaseUrl(String value, String loginPath, String servicePathTemplate) {
+        String base = normalizeGatewayBaseUrl(value, loginPath);
+        if (base == null) return null;
+        String servicePath = firstText(servicePathTemplate, "/service/{serviceName}/call");
+        int brace = servicePath.indexOf('{');
+        if (brace >= 0) {
+            String prefix = servicePath.substring(0, brace);
+            int start = base.indexOf(prefix, base.indexOf("://") + 3);
+            if (!prefix.isBlank() && start >= 0) return base.substring(0, start).replaceAll("/+$", "");
+        }
+        return base;
     }
 
     private String normalizeGatewayBaseUrl(String value, String loginPath) {

@@ -166,7 +166,9 @@ public class GatewaySessions {
 
     public Reply send(String id, String template, String config, HttpRequest request, String body) {
         Policy policy = validate(config, template, request.method());
-        Key key = new Key(id, origin(template), policy);
+        String scope = policy.flow == null ? null : policy.flow.cacheScope();
+        String cacheId = !blank(id) && !blank(scope) ? "scope:" + scope : id;
+        Key key = new Key(cacheId, origin(template), policy);
         check(key.origin.equals(origin(request.uri().toString())), "实际请求与配置的网关主机不一致");
         Slot slot = slot(key);
         Duration timeout = request.timeout().orElse(Duration.ofSeconds(10));
@@ -235,7 +237,7 @@ public class GatewaySessions {
         for (int attempt = 0; ; attempt++) {
             Map<String,String> variables = flowVariables(key, slot, timeout);
             var response = client.send(authFlow.bind(key.policy.flow, request, body, variables), HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 401 || response.statusCode() == 403) {
+            if (authFlow.invalidated(key.policy.flow, response)) {
                 synchronized (slot) {
                     if (slot.variables == variables) slot.variables = null;
                 }

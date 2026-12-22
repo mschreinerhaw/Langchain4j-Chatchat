@@ -7,11 +7,9 @@ import com.chatchat.mcpserver.cache.api.ApiResponseCacheService;
 import com.chatchat.mcpserver.ops.http.HttpEndpointConfig;
 import com.chatchat.mcpserver.ops.http.HttpEndpointConfigService;
 import com.chatchat.mcpserver.template.TemplateParameterValidator;
-import com.chatchat.tools.livedata.LivedataSessionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -52,7 +50,7 @@ class ApiInvokeServiceTest {
                 + "/branches/{{branchId}}");
             when(gateways.getById("gateway-unbound")).thenReturn(gateway);
             ApiInvokeService service = new ApiInvokeService(objectMapper,
-                mock(InvocationAuditService.class), cacheService, mockObjectProvider(),
+                mock(InvocationAuditService.class), cacheService,
                 new TemplateParameterValidator(objectMapper), gateways);
             ApiServiceConfig config = new ApiServiceConfig();
             config.setId("api-unbound");
@@ -60,6 +58,7 @@ class ApiInvokeServiceTest {
             config.setGatewayId("gateway-unbound");
             config.setInputSchemaJson("{\"type\":\"object\",\"properties\":{\"branchId\":{\"type\":\"string\"}}}");
 
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", new com.chatchat.mcpserver.ops.http.GatewaySessions());
             ApiInvokeResult result = service.invoke(config, Map.of());
 
             assertThat(result.success()).isFalse();
@@ -102,7 +101,6 @@ class ApiInvokeServiceTest {
                 objectMapper,
                 mock(InvocationAuditService.class),
                 cacheService,
-                mockObjectProvider(),
                 new TemplateParameterValidator(objectMapper),
                 gatewayConfigService
             );
@@ -161,7 +159,6 @@ class ApiInvokeServiceTest {
                 objectMapper,
                 mock(InvocationAuditService.class),
                 cacheService,
-                mockObjectProvider(),
                 new TemplateParameterValidator(objectMapper),
                 gatewayConfigService
             );
@@ -171,18 +168,19 @@ class ApiInvokeServiceTest {
             config.setGatewayId("gateway-1");
             config.setInputSchemaJson("{\"type\":\"object\",\"properties\":{}}");
 
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", new com.chatchat.mcpserver.ops.http.GatewaySessions());
             ApiInvokeResult result = service.invoke(config, Map.of());
 
             assertThat(result.success()).isFalse();
             assertThat(result.statusCode()).isEqualTo(200);
-            assertThat(result.errorMessage()).isEqualTo("API authentication failed");
+            assertThat(result.errorMessage()).contains("UNAUTHENTICATED");
         } finally {
             server.stop(0);
         }
     }
 
     @Test
-    void registeredLivedataGatewayRefreshesFixedSessionAfterInvalidSessionResponse() throws Exception {
+    void configuredGatewayRefreshesSessionAfterInvalidSessionResponse() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<String> retriedBody = new AtomicReference<>();
         AtomicReference<String> retriedSessionHeader = new AtomicReference<>();
@@ -219,15 +217,11 @@ class ApiInvokeServiceTest {
             gateway.setBodyTemplate("{\"sessionId\":\"expired-session\",\"namespace\":\"livedata\",\"head\":{\"x-ams-token\":\"token\"},\"data\":{}}");
             gateway.setTimeoutMs(5000);
             when(gatewayConfigService.getById("gateway-1")).thenReturn(gateway);
-            LivedataSessionService sessionService = mock(LivedataSessionService.class);
-            when(sessionService.refreshSessionId()).thenReturn("refreshed-session");
-            ObjectProvider<LivedataSessionService> provider = mock(ObjectProvider.class);
-            when(provider.getIfAvailable()).thenReturn(sessionService);
+            configureFlow(server, gateway);
             ApiInvokeService service = new ApiInvokeService(
                 objectMapper,
                 mock(InvocationAuditService.class),
                 cacheService,
-                provider,
                 new TemplateParameterValidator(objectMapper),
                 gatewayConfigService
             );
@@ -237,24 +231,19 @@ class ApiInvokeServiceTest {
             config.setGatewayId("gateway-1");
             config.setInputSchemaJson("{\"type\":\"object\",\"properties\":{}}");
 
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", new com.chatchat.mcpserver.ops.http.GatewaySessions());
             ApiInvokeResult result = service.invoke(config, Map.of());
 
             assertThat(result.success()).isTrue();
             assertThat(calls.get()).isEqualTo(2);
             assertThat(retriedBody.get()).contains("\"sessionId\":\"refreshed-session\"");
             assertThat(retriedSessionHeader.get()).isEqualTo("refreshed-session");
-            verify(sessionService).refreshSessionId();
+
         } finally {
             server.stop(0);
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private ObjectProvider<LivedataSessionService> mockObjectProvider() {
-        ObjectProvider<LivedataSessionService> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(null);
-        return provider;
-    }
 
     @Test
     void invokeUsesDeclaredSchemaDefaultWhenOptionalArgumentIsMissing() throws Exception {
@@ -285,7 +274,6 @@ class ApiInvokeServiceTest {
                 objectMapper,
                 mock(InvocationAuditService.class),
                 cacheService,
-                mockObjectProvider(),
                 new TemplateParameterValidator(objectMapper),
                 gatewayConfigService
             );
@@ -302,6 +290,7 @@ class ApiInvokeServiceTest {
                 }
                 """);
 
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", new com.chatchat.mcpserver.ops.http.GatewaySessions());
             ApiInvokeResult result = service.invoke(config, Map.of());
 
             assertThat(result.success()).isTrue();
@@ -312,7 +301,7 @@ class ApiInvokeServiceTest {
     }
 
     @Test
-    void registeredLivedataGatewayRefreshesFixedSessionAfterGenericBusinessFailure() throws Exception {
+    void configuredGatewayRefreshesSessionAfterGenericBusinessFailure() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<String> retriedBody = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
@@ -346,15 +335,11 @@ class ApiInvokeServiceTest {
             gateway.setBodyTemplate("{\"sessionId\":\"expired-session\",\"namespace\":\"livedata\",\"head\":{\"x-ams-token\":\"token\"},\"data\":{}}");
             gateway.setTimeoutMs(5000);
             when(gatewayConfigService.getById("gateway-1")).thenReturn(gateway);
-            LivedataSessionService sessionService = mock(LivedataSessionService.class);
-            when(sessionService.refreshSessionId()).thenReturn("refreshed-session");
-            ObjectProvider<LivedataSessionService> provider = mock(ObjectProvider.class);
-            when(provider.getIfAvailable()).thenReturn(sessionService);
+            configureFlow(server, gateway);
             ApiInvokeService service = new ApiInvokeService(
                 objectMapper,
                 mock(InvocationAuditService.class),
                 cacheService,
-                provider,
                 new TemplateParameterValidator(objectMapper),
                 gatewayConfigService
             );
@@ -364,12 +349,13 @@ class ApiInvokeServiceTest {
             config.setGatewayId("gateway-1");
             config.setInputSchemaJson("{\"type\":\"object\",\"properties\":{}}");
 
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", new com.chatchat.mcpserver.ops.http.GatewaySessions());
             ApiInvokeResult result = service.invoke(config, Map.of());
 
             assertThat(result.success()).isTrue();
             assertThat(calls.get()).isEqualTo(2);
             assertThat(retriedBody.get()).contains("\"sessionId\":\"refreshed-session\"");
-            verify(sessionService).refreshSessionId();
+
         } finally {
             server.stop(0);
         }
@@ -403,7 +389,6 @@ class ApiInvokeServiceTest {
                 objectMapper,
                 mock(InvocationAuditService.class),
                 cacheService,
-                mockObjectProvider(),
                 new TemplateParameterValidator(objectMapper),
                 gatewayConfigService
             );
@@ -413,6 +398,7 @@ class ApiInvokeServiceTest {
             config.setGatewayId("gateway-1");
             config.setInputSchemaJson("{\"type\":\"object\",\"properties\":{}}");
 
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", new com.chatchat.mcpserver.ops.http.GatewaySessions());
             ApiInvokeResult result = service.invoke(config, Map.of());
 
             assertThat(result.success()).isFalse();
@@ -450,7 +436,6 @@ class ApiInvokeServiceTest {
                 objectMapper,
                 mock(InvocationAuditService.class),
                 cacheService,
-                mockObjectProvider(),
                 new TemplateParameterValidator(objectMapper),
                 gatewayConfigService
             );
@@ -460,6 +445,7 @@ class ApiInvokeServiceTest {
             config.setGatewayId("gateway-1");
             config.setInputSchemaJson("{\"type\":\"object\",\"properties\":{}}");
 
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", new com.chatchat.mcpserver.ops.http.GatewaySessions());
             ApiInvokeResult result = service.invoke(config, Map.of());
 
             assertThat(result.success()).isFalse();
@@ -468,6 +454,20 @@ class ApiInvokeServiceTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    private void configureFlow(HttpServer server, HttpEndpointConfig gateway) {
+        server.createContext("/auth", exchange -> {
+            byte[] body = "{\"session\":\"refreshed-session\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        gateway.setSessionConfigJson("""
+            {"ttlSeconds":60,"retry":true,"flow":{"steps":[{"path":"/auth","method":"GET","outputs":[{"name":"id","source":"json","field":"session"}]}],
+            "bindings":[{"target":"header","name":"sessionId","value":"{{id}}"},{"target":"body","name":"sessionId","value":"{{id}}"}],
+            "invalidResponses":[{"field":"code","values":["-10002"]},{"field":"retu_code","values":["-1"]}]}}
+            """);
     }
 
     private void useDirectCacheLoader(ApiResponseCacheService cacheService) {

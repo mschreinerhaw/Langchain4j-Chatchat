@@ -47,12 +47,13 @@
 .gateway-request-tabs > .el-tabs__header { margin: 6px 0 10px; }
 .gateway-request-tabs > .el-tabs__content { min-height: 90px; }
 .gateway-request-tabs .el-tabs__item { height: 36px; font-size: 13px; }
-.gateway-kv-grid, .gateway-output-grid, .gateway-binding-grid {
+.gateway-kv-grid, .gateway-output-grid, .gateway-binding-grid, .gateway-invalidation-grid {
   display: grid;
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
 }
+.gateway-invalidation-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 52px; }
 .gateway-kv-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 52px; }
 .gateway-output-grid, .gateway-binding-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.7fr) 52px; }
 .gateway-kv-heading { color: var(--el-text-color-secondary); font-size: 12px; background: var(--el-fill-color-light); padding: 5px 8px; border-radius: 4px; }

@@ -8,7 +8,6 @@ import com.chatchat.mcpserver.ops.http.HttpEndpointTechnicalType;
 import com.chatchat.tools.livedata.LivedataApiDefinition;
 import com.chatchat.tools.livedata.LivedataAutoRegistrationProperties;
 import com.chatchat.tools.livedata.LivedataSettingsProvider;
-import com.chatchat.tools.livedata.LivedataSessionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -105,6 +104,7 @@ public class LivedataApiConfigMapper {
         putHeaderIfAbsent(headers, "Content-Type", "application/json;charset=UTF-8");
         config.setHeadersJson(writeJson(headers));
         config.setBodyTemplate(toBodyTemplate(params, namespace, sourceHeaders, properties));
+        config.setSessionConfigJson(sourceGateway == null ? null : sourceGateway.getSessionConfigJson());
         config.setInputSchemaJson(toInputSchema(params, properties));
         config.setTechnicalType(HttpEndpointTechnicalType.MICROSERVICE.name());
         config.setEnabled(true);
@@ -195,10 +195,6 @@ public class LivedataApiConfigMapper {
                                   Map<String, Object> gatewayHeaders,
                                   LivedataAutoRegistrationProperties properties) {
         Map<String, Object> body = new LinkedHashMap<>();
-        // A LiveData session is short lived. Never copy a concrete sessionId from
-        // the source gateway into a registered API, otherwise an imported API
-        // starts failing as soon as that captured session expires.
-        body.put("sessionId", sessionIdTemplate());
         body.put("namespace", firstNonBlank(namespace, properties.getDefaultNamespace()));
         Map<String, Object> head = new LinkedHashMap<>();
         String amsToken = firstNonBlank(
@@ -269,10 +265,6 @@ public class LivedataApiConfigMapper {
      *
      * @return the operation result
      */
-    private String sessionIdTemplate() {
-        return "{{" + LivedataSessionService.SESSION_ARGUMENT + "}}";
-    }
-
     /**
      * Converts the value to input schema.
      *

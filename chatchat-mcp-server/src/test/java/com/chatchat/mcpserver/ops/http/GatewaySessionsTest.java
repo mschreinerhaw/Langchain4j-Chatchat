@@ -63,15 +63,14 @@ class GatewaySessionsTest {
         gateway.setSessionConfigJson(policy(60,true,null));
         var validator = new com.chatchat.mcpserver.template.TemplateParameterValidator(json);
         var audit = org.mockito.Mockito.mock(com.chatchat.mcpserver.audit.InvocationAuditService.class);
-        var provider = org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
-        var direct = new HttpRequestToolService(json, audit, validator, provider);
+        var direct = new HttpRequestToolService(json, audit, validator);
         org.springframework.test.util.ReflectionTestUtils.setField(direct, "sessions", sessions);
         assertTrue(direct.execute(gateway, java.util.Map.of()).success());
         var gateways = org.mockito.Mockito.mock(HttpEndpointConfigService.class);
         org.mockito.Mockito.when(gateways.getById("gateway")).thenReturn(gateway);
         var api = new com.chatchat.mcpserver.api.invocation.ApiInvokeService(json, audit,
             org.mockito.Mockito.mock(com.chatchat.mcpserver.cache.api.ApiResponseCacheService.class),
-            provider,validator,gateways);
+            validator,gateways);
         org.springframework.test.util.ReflectionTestUtils.setField(api, "sessions", sessions);
         var config = new com.chatchat.mcpserver.api.registry.ApiServiceConfig();
         config.setGatewayId("gateway");
@@ -116,14 +115,14 @@ class GatewaySessionsTest {
             java.util.List.of(new GatewayAuthFlow.Output("access","json","access"),new GatewayAuthFlow.Output("session","json","session")));
         var flow = new GatewayAuthFlow.Flow(steps, java.util.List.of(refresh), java.util.List.of(
             new GatewayAuthFlow.Binding("header","Authorization","Bearer {{access}}"),
-            new GatewayAuthFlow.Binding("body","session","{{session}}")));
+            new GatewayAuthFlow.Binding("body","session","{{session}}")), null, "shared-test");
         String config = json.writeValueAsString(new GatewaySessions.Policy(null,null,1,false,null,null,null,flow));
         var request = HttpRequest.newBuilder(URI.create(endpoint)).POST(HttpRequest.BodyPublishers.noBody()).build();
         var first = sessions.send("flow", endpoint, config, request, "{}");
         assertEquals(200,first.status());
         assertFalse(first.body().contains("access-1"));
         assertFalse(first.body().contains("session-1"));
-        assertEquals(200,sessions.send("flow", endpoint, config,request,"{}").status());
+        assertEquals(200,sessions.send("second-gateway", endpoint, config,request,"{}").status());
         assertEquals(1,tokenCalls.get());
         Thread.sleep(1050);
         var renewed = sessions.send("flow",endpoint,config,request,"{}");

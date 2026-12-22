@@ -2,12 +2,10 @@ package com.chatchat.mcpserver.ops.http;
 
 import com.chatchat.mcpserver.audit.InvocationAuditService;
 import com.chatchat.mcpserver.template.TemplateParameterValidator;
-import com.chatchat.tools.livedata.LivedataSessionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -50,10 +48,8 @@ class HttpRequestToolServiceLivedataTest {
         server.start();
         try {
             InvocationAuditService auditService = mock(InvocationAuditService.class);
-            LivedataSessionService sessionService = mock(LivedataSessionService.class);
-            when(sessionService.currentSessionId()).thenReturn("expired-session");
-            when(sessionService.refreshSessionId()).thenReturn("fresh-session");
-            HttpRequestToolService service = service(objectMapper, auditService, sessionService);
+            configureLogin(server);
+            HttpRequestToolService service = service(objectMapper, auditService);
 
             HttpRequestToolResult result = service.execute(
                 endpoint(server.getAddress().getPort()), Map.of("sourceTaskId", "asset-center"));
@@ -63,7 +59,6 @@ class HttpRequestToolServiceLivedataTest {
             assertThat(result.errorMessage()).isNull();
             assertThat(calls.get()).isEqualTo(2);
             assertThat(retriedSession.get()).isEqualTo("fresh-session");
-            verify(sessionService).refreshSessionId();
             verify(auditService).recordOpsHttpCall(anyMap(), any(HttpRequestToolResult.class));
         } finally {
             server.stop(0);
@@ -87,11 +82,9 @@ class HttpRequestToolServiceLivedataTest {
         });
         server.start();
         try {
-            LivedataSessionService sessionService = mock(LivedataSessionService.class);
-            when(sessionService.currentSessionId()).thenReturn("expired-session");
-            when(sessionService.refreshSessionId()).thenReturn("also-invalid-session");
+            configureLogin(server);
             HttpRequestToolService service = service(
-                objectMapper, mock(InvocationAuditService.class), sessionService);
+                objectMapper, mock(InvocationAuditService.class));
 
             HttpRequestToolResult result = service.execute(
                 endpoint(server.getAddress().getPort()), Map.of("sourceTaskId", "asset-center"));
@@ -118,10 +111,11 @@ class HttpRequestToolServiceLivedataTest {
             exchange.getResponseBody().write(bytes);
             exchange.close();
         });
+        configureLogin(server);
         server.start();
         try {
             HttpRequestToolService service = service(
-                objectMapper, mock(InvocationAuditService.class), mock(LivedataSessionService.class));
+                objectMapper, mock(InvocationAuditService.class));
             HttpEndpointConfig endpoint = endpoint(server.getAddress().getPort());
             endpoint.setName("Generic business API");
             endpoint.setToolName("generic_business_api");
@@ -140,12 +134,20 @@ class HttpRequestToolServiceLivedataTest {
 
     @SuppressWarnings("unchecked")
     private HttpRequestToolService service(ObjectMapper objectMapper,
-                                           InvocationAuditService auditService,
-                                           LivedataSessionService sessionService) {
+                                           InvocationAuditService auditService) {
         TemplateParameterValidator validator = new TemplateParameterValidator(objectMapper);
-        ObjectProvider<LivedataSessionService> provider = mock(ObjectProvider.class);
-        when(provider.getIfAvailable()).thenReturn(sessionService);
-        return new HttpRequestToolService(objectMapper, auditService, validator, provider);
+        var service = new HttpRequestToolService(objectMapper, auditService, validator);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", new GatewaySessions());
+        return service;
+    }
+
+    private void configureLogin(HttpServer server) {
+        server.createContext("/auth", exchange -> {
+            byte[] bytes = "{\"id\":\"fresh-session\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
     }
 
     private HttpEndpointConfig endpoint(int port) {
@@ -156,6 +158,10 @@ class HttpRequestToolServiceLivedataTest {
         config.setMethod("POST");
         config.setUrlTemplate("http://127.0.0.1:" + port
             + "/service/com.apex.livedata.cx_ds_by_tab/call");
+        config.setSessionConfigJson("""
+            {"ttlSeconds":60,"retry":true,"flow":{"steps":[{"path":"/auth","method":"GET","outputs":[{"name":"id","source":"json","field":"id"}]}],
+            "bindings":[{"target":"body","name":"sessionId","value":"{{id}}"}],"invalidResponses":[{"field":"code","values":["-10002"]}]}}
+            """);
         config.setHeadersJson("{\"Content-Type\":\"application/json;charset=UTF-8\"}");
         config.setBodyTemplate("""
             {

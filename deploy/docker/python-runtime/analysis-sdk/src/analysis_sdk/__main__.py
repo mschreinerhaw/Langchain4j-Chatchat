@@ -262,12 +262,18 @@ def main():
                 else:
                     if not isinstance(options, dict) or set(options) - {"sheet", "headerRow", "allSheets"}:
                         raise AnalysisError("INVALID_REQUEST", "Expected sheet and headerRow options")
-                    op, summary = "workbook", workbook(name, sheet=options.get("sheet"),
-                                                       header_row=options.get("headerRow", 1), workspace=args.workspace,
-                                                       all_sheets=options.get("allSheets", False), inspect_keys=DIRECT)
+                    op = "workbook"
+                    if (DIRECT and options.get("sheet") is None and type(options.get("headerRow", 1)) is int
+                            and options.get("headerRow", 1) == 1 and options.get("allSheets", False) is False):
+                        summary = tables.workbook_index(name, args.workspace)
+                    else:
+                        summary = workbook(name, sheet=options.get("sheet"), header_row=options.get("headerRow", 1),
+                                           workspace=args.workspace, all_sheets=options.get("allSheets", False),
+                                           inspect_keys=DIRECT)
                     if DIRECT:
                         tables.attach_sheets(summary, args.workspace, options.get("headerRow", 1))
                     key = "columns" if "columns" in summary else "headerSamples"
+                    links = summary.pop("candidateLinks", [])
                     if "headerSamples" in summary and "keyCoverage" in summary:
                         if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
                             summary.pop("keyCoverage")
@@ -306,6 +312,10 @@ def main():
                         summary["detailsOmitted"] = True
                         while summary[key] and len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
                             summary[key].pop()
+                    while links and len(json.dumps(dict(summary, candidateLinks=links), ensure_ascii=False).encode()) > 6144:
+                        links.pop()
+                    if links:
+                        summary["candidateLinks"] = links
             elif args.content is not None:
                 from .files import file_content
                 op, summary = "content", file_content(args.content, workspace=args.workspace)
@@ -342,6 +352,22 @@ def main():
                 while len(json.dumps(page, ensure_ascii=False).encode()) > 6144:
                     page.pop()
                 result.update(tool="analysis.files", files=page, total=len(files), truncated=len(files) > len(page))
+                if DIRECT and os.getenv("SDK_FRAME_CHANNEL") == "3":
+                    # One small workbook only. Avoid opening unrelated inputs or dropping a file listing.
+                    books = [item for item in page if item["format"] in tables.BOOKS and item["path"] in refs]
+                    if len(books) == 1 and books[0]["bytes"] <= 128 * 1024:
+                        path = books[0]["path"]
+                        try:
+                            info = tables.workbook_index(path, args.workspace)
+                            tables.attach_sheets(info, args.workspace, 1)
+                            index = {k:info[k] for k in ("path", "headerSamples", "keyCoverage", "candidateLinks",
+                                                         "unsampledSheets", "indexReused") if k in info}
+                            for row in index["headerSamples"]:
+                                row.pop("tableRef", None)
+                            if len(json.dumps([page, index], ensure_ascii=False).encode()) <= 6100:
+                                result["tableIndex"] = index
+                        except AnalysisError:
+                            pass  # Keep the inventory usable even for a damaged workbook.
             else:
                 result.update(tool="analysis.preview", preview=preview_file(args.preview, workspace=args.workspace),
                               python="from analysis_sdk import read_file; import polars as pl; "

@@ -91,10 +91,14 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.match(String(manifest.error),/analysis_catalog/);
       const lines=await rpc('files',{operation:'content',name:snapshot.path});
       assert.match(String(lines.error),/preview/);
+      const inventory=await rpc('files');
+      assert.equal(inventory.tableIndex?.headerSamples.length,3,JSON.stringify(inventory).slice(-500));
       const catalog=await rpc('analysis_catalog');
       const sheets=catalog.tables.filter(t=>t.sheet);
       assert.equal(sheets.length,3);
       const book=await rpc('excel_inspect');
+      assert.equal(book.indexReused,true,JSON.stringify(book).slice(-350));
+      assert.deepEqual(inventory.tableIndex.headerSamples.map(t=>t.tableName),sheets.map(t=>t.tableName));
       assert.deepEqual(book.keyCoverage[0].right.matchedRowsPerKey,[2,2]);
       assert.deepEqual(book.headerSamples.map(s=>s.tableName),sheets.map(t=>t.tableName));
       const large=catalog.tables.find(t=>t.path.endsWith('/large.csv')).tableName;
@@ -114,6 +118,11 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.match(first.resultTable,/^r_[0-9a-f]{20}$/,JSON.stringify(first));
       assert.equal(second.resultTable,first.resultTable);
       assert.equal(first._registry,undefined);
+      for(const tool of ['files','excel_inspect']){
+        const refreshed=await rpc(tool);
+        assert.equal(refreshed.resultTables?.at(-1).resultTable,first.resultTable,JSON.stringify(refreshed).slice(-350));
+        assert.ok(!JSON.stringify(refreshed.resultTables).includes('registration'));
+      }
       const status=await rpc('status');
       assert.equal(status.pastQueryReceipts.at(-1).resultTable,first.resultTable);
       assert.ok(!JSON.stringify(status).includes('registration'));

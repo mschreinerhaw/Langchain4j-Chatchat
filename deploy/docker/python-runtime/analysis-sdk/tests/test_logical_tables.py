@@ -160,3 +160,22 @@ def test_observed_multiplicity_excludes_unmatched_keys(tmp_path):
     observed = catalog(workspace=tmp_path)["sharedColumns"][0]
     assert observed["matchedRowsPerKey"] == [[1, 1], [1, 3]]
     assert observed["unmatchedRows"] == [0, 4]
+
+
+def test_candidate_links_across_headers(tmp_path):
+    book = openpyxl.Workbook()
+    for idx, values in enumerate(([1, 2, 3, 4, 5], [1, 1, 2, 3, 4, 6], [1, 2], [1, 1, 2, 3, 4, 7])):
+        sheet = book.create_sheet() if idx else book.active
+        sheet.append([f"key{idx}"])
+        for value in values:
+            sheet.append([f"private-{value}"])
+    data = io.BytesIO()
+    book.save(data)
+    mount(tmp_path, {"input/data/0/book.xlsx": data.getvalue()})
+    result = catalog(workspace=tmp_path)
+    links = result["candidateLinks"]
+    assert [(r["left"], r["right"]) for r in links] == [("t1_s1", "t1_s2"), ("t1_s1", "t1_s4")]
+    assert links[0]["matchedDistinct"] == 4
+    assert links[0]["unmatchedRows"] == [1, 1]
+    assert links[0]["matchedRowsPerKey"] == [[1, 1], [1, 2]]
+    assert "private-" not in json.dumps(links)

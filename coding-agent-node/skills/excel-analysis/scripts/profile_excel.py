@@ -203,6 +203,37 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
     }
 
 
+def candidate_links(profiles, indexes):
+    """Bounded inclusion tests on already indexed complete columns, not foreign keys."""
+    ranked = []
+    remaining = 250_000
+    for i, left in enumerate(indexes):
+        for j in range(i + 1, len(indexes)):
+            for key, a in left.items():
+                for other, b in indexes[j].items():
+                    size = min(len(a), len(b))
+                    if key == other or size < 3 or next(iter(a))[0] != next(iter(b))[0]:
+                        continue
+                    if size > remaining:
+                        continue
+                    remaining -= size
+                    common = a.keys() & b.keys()
+                    if len(common) < 3 or len(common) * 5 < size * 4:
+                        continue
+                    remaining -= len(a) + len(b)
+                    if max(a.values()) > 1 and max(b.values()) > 1:
+                        continue
+                    def side(idx, name, counts):
+                        observed = [counts[v] for v in common]
+                        return dict(sheet=profiles[idx]["sheet"], column=name, distinct=len(counts),
+                                    unmatchedRows=sum(counts.values()) - sum(observed),
+                                    matchedRowsPerKey=[min(observed), max(observed)])
+                    link = dict(left=side(i, key, a), right=side(j, other, b), matchedDistinct=len(common))
+                    ranked.append((len(common) / size, len(common), link))
+    ranked.sort(key=lambda item: item[:2], reverse=True)
+    return [item[2] for item in ranked[:4]]
+
+
 def workbook_profile(book, sheets, args, row_reader, formula_policy):
     result = {"sheets": sheets, "formulaPolicy": formula_policy}
     if args.list_sheets:
@@ -230,6 +261,9 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
                 rows.close()
                 if row_reader is xls_rows:
                     book.unload_sheet(name)
+        links = candidate_links(headers, indexes)
+        if links:
+            result["candidateLinks"] = links
         checks = key_coverage(headers, indexes)
         if checks:
             result["keyCoverage"] = checks
@@ -245,6 +279,9 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
             if row_reader is xls_rows:
                 book.unload_sheet(name)
         partial = len(profiles) < len(sheets) or any(p["status"] != "SUCCESS" for p in profiles)
+        links = candidate_links(profiles, indexes)
+        if links:
+            result["candidateLinks"] = links
         checks = key_coverage(profiles, indexes)
         if checks:
             result["keyCoverage"] = checks

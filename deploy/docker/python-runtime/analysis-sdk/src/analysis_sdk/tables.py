@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import os
 import re
+from pathlib import Path
 import duckdb
 from hashlib import file_digest
 from .context import _safe_path, _verify
@@ -148,9 +149,25 @@ def alias(refs, path):
     return "t" + str(sorted(refs).index(path) + 1)
 
 
-def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks=None):
-    """Resolve only verified inputs. Sheet order comes from the original workbook."""
+def workbook_index(path, workspace, *, inspect_keys=True):
+    """Only a trusted SDK process may share this header receipt via the task channel."""
     from .excel import workbook
+    if os.getenv("SDK_FRAME_CHANNEL") != "3":
+        return workbook(path, workspace=workspace, inspect_keys=inspect_keys)
+    _, bound, _, _ = _resolve(path, workspace, False, documents=True)
+    scope = (Path(workspace) / "input/manifest.json").read_bytes()
+    key = sha256(b"sheet-index-v1:" + sha256(scope).digest() + bound.path.encode()).digest()
+    cached = receipt_bytes(key)
+    if cached:
+        return dict(json.loads(cached), indexReused=True)
+    result = workbook(path, workspace=workspace, inspect_keys=inspect_keys)
+    if inspect_keys:
+        receipt_bytes(key, json.dumps(result, ensure_ascii=False).encode())
+    return result
+
+
+def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks=None, links=None):
+    """Resolve only verified inputs. Sheet order comes from the original workbook."""
     paths = sorted(refs)
     for i, path in enumerate(paths, 1):
         prefix = f"t{i}"
@@ -163,7 +180,7 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
             yield dict(tableName=prefix, path=path, format=fmt, tableRef=refs[path])
             continue
         try:
-            info = workbook(path, workspace=workspace, inspect_keys=checks is not None)
+            info = workbook_index(path, workspace, inspect_keys=checks is not None)
         except AnalysisError as error:
             if wanted is not None:
                 raise
@@ -171,6 +188,14 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
             continue
         if checks is not None:
             labels = {s: f"{prefix}_s{i}" for i, s in enumerate(info["sheets"], 1)}
+            for link in info.get("candidateLinks", []):
+                left, right = link["left"], link["right"]
+                links.append(dict(left=labels[left["sheet"]], right=labels[right["sheet"]],
+                                  column=left["column"], rightColumn=right["column"],
+                                  matchedDistinct=link["matchedDistinct"],
+                                  distinct=[left["distinct"], right["distinct"]],
+                                  unmatchedRows=[left["unmatchedRows"], right["unmatchedRows"]],
+                                  matchedRowsPerKey=[left["matchedRowsPerKey"], right["matchedRowsPerKey"]]))
             for check in info.get("keyCoverage", []):
                 left, right = check["left"], check["right"]
                 checks[labels[left["sheet"]], labels[right["sheet"]], check["column"]] = dict(
@@ -195,8 +220,8 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
         raise AnalysisError("INVALID_REQUEST", "Expected a nonnegative file offset")
     ctx, files = _catalog(workspace, documents=True)
     refs = _refs(ctx, files)
-    checks = {}
-    items = list(_names(workspace, files, refs, offset=offset, sheet_offset=sheet_offset, checks=checks))
+    checks, links = {}, []
+    items = list(_names(workspace, files, refs, offset=offset, sheet_offset=sheet_offset, checks=checks, links=links))
     by_column, candidates = {}, []
     for item in items:
         if "tableName" not in item:
@@ -218,6 +243,10 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
             previous.append(item["tableName"])
     result = dict(tables=items, fileCount=len(refs), offset=offset,
                   sharedColumns=candidates, scope="Shared names are candidates. Optional multiplicity covers matched nonblank keys only. Sheet headers default to row 1.")
+    visible = {item.get("tableName") for item in items}
+    related = [link for link in links if link["left"] in visible and link["right"] in visible][:4]
+    if related:
+        result["candidateLinks"] = related
     recent = _results()
     if recent:
         result["resultTables"] = [dict(tableName=name, rows=item["rows"], fields=item["fields"])
@@ -234,7 +263,8 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
         popped = items.pop()
         result["nextOffset"] = paths.index(popped["path"])
         result["nextSheetOffset"] = int(popped["tableName"].split("_s")[1]) - 1 if "sheet" in popped else 0
-        candidates[:] = [c for c in candidates if popped.get("tableName") not in (c["left"], c["right"])]
+        for group in (related, candidates):
+            group[:] = [c for c in group if popped.get("tableName") not in (c["left"], c["right"])]
     if len(items) == 1 and len(json.dumps(result, ensure_ascii=False).encode()) > 5000:
         items[0].pop("columns", None)
         items[0].pop("sampleFields", None)

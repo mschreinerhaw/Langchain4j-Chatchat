@@ -87,7 +87,7 @@ const tool = {
   },
 };
 
-const tableHint=tableRefs?' runtime_python_analysis_catalog({}) lists logical tables. Query tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
+const tableHint=tableRefs?' runtime_python_analysis_catalog({}) lists ready tables, possible joins and recent result tables without reading raw rows into context. Query tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
 const excelTools=[];
@@ -172,17 +172,27 @@ async function recentFiles(receiptId){
   return receipts;
 }
 
+async function reusableResults(){
+  if(!tableRefs)return {};
+  const recent=await progress.recentQueries().catch(()=>[]);
+  const results=recent.filter(r=>r.resultTable).map(({resultTable,rows,fields,previewComplete})=>
+    ({resultTable,rows,fields:fields.slice(0,6),previewComplete}));
+  if(!results.length)return {};
+  if(Buffer.byteLength(JSON.stringify(results))>768)for(const r of results)delete r.fields;
+  return {resultTables:results,reuse:'Use resultTable directly in SQL. runtime_python_status has valid prior receipts and complete small previews.'};
+}
+
 async function inspectFiles(input={},excelOptions={}) {
   if(input && typeof input==='object' && Object.keys(input).length===1){
     if(input.operation==='recent'){
       const receipts=await recentFiles();
-      if(receipts.length)return resultContent({receipts});
+      if(receipts.length)return resultContent({receipts,...await reusableResults()});
       // A new task has no process-local receipts. Use the SDK's authorized inventory.
       const listing=await inspectFiles({});
       if(listing.isError)return resultContent({receipts,inventoryUnavailable:true});
-      const {files,total,comparison}=JSON.parse(listing.content[0].text);
+      const {files,total,comparison,tableIndex,resultTables,reuse}=JSON.parse(listing.content[0].text);
       const items=files.slice(0,4);
-      return resultContent({receipts,files:items,total,truncated:total>items.length,comparison});
+      return resultContent({receipts,files:items,total,truncated:total>items.length,comparison,tableIndex,resultTables,reuse});
     }
     if(typeof input.receiptId==='string' && /^[a-f0-9-]{36}$/.test(input.receiptId))return recentFiles(input.receiptId);
   }
@@ -233,7 +243,9 @@ async function inspectFiles(input={},excelOptions={}) {
   }
   if(operation==='workbook' && result.cached && !input.full){
     const {path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,tableName}=data.summary;
-    return resultContent({cached:true,receiptId,path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,tableName,details:'full:true replays workbook details.'});
+    const names=(data.summary.headerSamples??data.summary.profiles??[]).map(t=>t.tableName).filter(Boolean);
+    return resultContent({cached:true,receiptId,path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,tableName,
+      ...(names.length?{tableNames:names}:{}),...await reusableResults(),details:'full:true replays workbook details.'});
   }
   if(operation==='content' && result.cached && !input.full){
     const {path,bytes,sha256,format}=data.summary;
@@ -241,16 +253,17 @@ async function inspectFiles(input={},excelOptions={}) {
   }
   if(data.summary){
     const summary=data.summary;
-    const hints=summary.keyCoverage ? {
+    const hints=(summary.keyCoverage||summary.candidateLinks) ? {
       ...queryHint(summary.headerSamples??summary.profiles??[]),
       coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. Preserving row counts does not imply one-to-one. Check semantic fit and reuse applicable checks.',
       ...(tableRefs?{sqlHint:'Use tableName directly in runtime_python_analysis_query SQL, or bind tableRefs explicitly. Combine related totals in one SELECT when useful.'}:{})
     } : queryHint(summary.headerSamples??summary.profiles??[summary]);
-    return resultContent({cached:!!result.cached,receiptId,...summary,...hints});
+    return resultContent({cached:!!result.cached,receiptId,...summary,...hints,...(operation==='workbook'?await reusableResults():{})});
   }
   if(!preview){
     const receipts=await recentFiles();
-    return resultContent({cached:!!result.cached,files:data.files,...queryHint(data.files??[]),total:data.total,truncated:data.truncated,comparison:data.comparison,
+    return resultContent({cached:!!result.cached,files:data.files,tableIndex:data.tableIndex,...await reusableResults(),
+      ...(data.tableIndex?{sqlHint:'Query tableName directly. candidateLinks are value overlaps, not confirmed keys. Use matchedRowsPerKey for observed ranges.'}:queryHint(data.files??[])),total:data.total,truncated:data.truncated,comparison:data.comparison,
       ...(receipts.length?{receipts}:{})});
   }
   const {path,encoding,fields,sha256Prefix}=data.preview;
@@ -538,7 +551,8 @@ async function execute(input, render=false, sdk=null) {
   const relative = args[0].startsWith(workspace+'/') ? args[0].slice(workspace.length+1) : undefined;
   const sourceSha256 = relative && progress ? await progress.source(relative) : undefined;
   const pipe=render || sdk?.[0]?.endsWith('-stdin');
-  const exchange=tableRefs && sdk && ['--query-stdin','--explore-stdin','--dataset'].includes(sdk[0]);
+  const exchange=tableRefs && (sdk && ['--query-stdin','--explore-stdin','--dataset','--catalog-offset'].includes(sdk[0])
+    || !sdk && args[0]==='-m' && args[1]==='analysis_sdk' && ['--files','--workbook'].includes(args[2]));
   const registered=tableRefs && (sdk || relative) ? await progress.recentQueries().catch(()=>[]) : [];
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {

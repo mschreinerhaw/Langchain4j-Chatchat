@@ -26,7 +26,7 @@ function tool(name,description,properties={},required=[]){
   return {name:'analysis_'+name,description,inputSchema:{type:'object',additionalProperties:false,properties,required}};
 }
 export const analysisTools = enabled ? [
-  tool('catalog','Automatic SQL tableNames for each Excel sheet and flat file (JSONL, JSON, CSV, TSV, Parquet). Headers and possible shared columns, no data rows. Continue with nextOffset and nextSheetOffset as offset and sheetOffset.',{offset:{type:'integer',minimum:0},sheetOffset:{type:'integer',minimum:0}}),
+  tool('catalog','Automatic SQL tableNames for each Excel sheet and flat file (JSONL, JSON, CSV, TSV, Parquet). Use for first look or recovery: columns, key multiplicity, different-name candidateLinks and reusable resultTables. Check candidate semantics. No data rows. Continue with nextOffset and nextSheetOffset as offset and sheetOffset.',{offset:{type:'integer',minimum:0},sheetOffset:{type:'integer',minimum:0}}),
   tool('profile','Field types, row and null counts. Specify dataset or all:true.',
     {dataset:ref,all:{type:'boolean',const:true}}),
   tool('discover','Discover authorized analysis programs and their references.'),

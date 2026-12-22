@@ -32,6 +32,18 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
+    @Test void snapshotBindingsOnlyOfferNonemptyDeliveredTablesWithinToolLimits() {
+        var inventory = new ArrayList<Map<String,Object>>();
+        for (String ref : List.of("runtime-context:abc", "x".repeat(241), "first", "first", "second"))
+            inventory.add(Map.of("format","JSON_LINES","rowCount",2,"inputStatus","DELIVERED_SNAPSHOT","datasetReference",ref));
+        inventory.add(Map.of("format","JSON_LINES","rowCount",0,"inputStatus","DELIVERED_SNAPSHOT","datasetReference","empty"));
+        inventory.add(Map.of("format","JSON_LINES","rowCount",1,"inputStatus","SOURCE_INCOMPLETE","datasetReference","partial"));
+        assertThat(NativeAnalysisBridge.snapshotBindings(inventory)).isEqualTo(Map.of("s1","first","s2","second"));
+        for (int i=0;i<40;i++)
+            inventory.add(Map.of("format","JSON_LINES","rowCount",1,"inputStatus","DELIVERED_SNAPSHOT","datasetReference","extra"+i));
+        assertThat(NativeAnalysisBridge.snapshotBindings(inventory)).hasSize(32).containsEntry("s32","extra29");
+    }
+
     @Test void compactCatalogPreservesValuesAndFieldBreaks() throws Exception {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var catalog = Map.of("datasets",List.of(Map.of("reference","a,\\\"b","fields",List.of(1,2,3))));
@@ -204,7 +216,8 @@ class NativeAnalysisBridgeTest {
             bridge.analyzeJavaExecution(scope, "planning", "Analyze", presentation, metadata, () -> false,
                 ignored -> {}, execution, checkpoint));
         verify(coding).submit(eq(scope), eq("java-template-analysis-v1"), anyList(),
-            contains("/data-supply-manifest.json. Catalog file paths are relative to the workspace root."),
+            argThat((String prompt) -> prompt.contains("/data-supply-manifest.json. Catalog file paths are relative to the workspace root.")
+                && prompt.contains("runtime_python_analysis_query") && prompt.contains("queryBindings")),
             eq("test-model"), eq(List.of("REPORT")), eq(Map.of()), anyMap());
         verify(stage).publishQueryResult("template-supply-2-0",
             new com.chatchat.agents.runtime.stage.StageQueryResult("status", List.of("Status"),
@@ -215,6 +228,9 @@ class NativeAnalysisBridgeTest {
             "template-supply-5-unavailable", "「failed」未返回可用结果。");
         var manifest = json.readTree(transferred.get("data-supply-manifest.json"));
         assertThat(manifest.path("schemaVersionKind").asText()).isEqualTo("SCHEMA");
+        assertThat(manifest.path("queryBindings").size()).isEqualTo(2);
+        assertThat(manifest.at("/queryBindings/s1")).isEqualTo(manifest.at("/datasets/0/datasetReference"));
+        assertThat(manifest.at("/queryBindings/s2")).isEqualTo(manifest.at("/datasets/1/datasetReference"));
         var catalog = manifest.path("analysisCatalog");
         assertThat(json.readTree(transferred.get("source-1.jsonl")).path("stdout").asText()).isEqualTo(output);
         assertThat(catalog.path("execution_receipts").get(0).path("rowCount").asInt()).isEqualTo(1);

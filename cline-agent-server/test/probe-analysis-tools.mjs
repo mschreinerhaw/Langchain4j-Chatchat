@@ -18,7 +18,21 @@ function mount(path,content){
   files.push(file);
   return file;
 }
-const f=mount('input/data/0/a.csv','id,n\n01,3\n02,4\n');
+let f,snapshot;
+const snapshots=process.argv.includes('--snapshots');
+const bindings={s1:'source:a',s2:'source:b'};
+if(snapshots){
+  const datasets=Object.values(bindings).map((datasetReference,i)=>{
+    mkdirSync('input/data/'+(2*i+1),{recursive:true});
+    mkdirSync('input/data/'+(2*i),{recursive:true});
+    const file=mount('input/data/'+(2*i)+'/source-'+(i+1)+'.jsonl',i?'{"k":"a","w":2}\n':'{"k":"a","n":3}\n{"k":"b","n":4}\n');
+    const contextPath=mount('input/data/'+(2*i+1)+'/source-'+(i+1)+'-context.json','{}').path;
+    return {datasetReference,path:file.path,contextPath,format:'JSON_LINES',rowCount:i?1:2,bytes:file.size,
+      sha256:file.sha256,inputStatus:'DELIVERED_SNAPSHOT',observedFields:i?['k','w']:['k','n']};
+  });
+  mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',datasets,queryBindings:bindings}));
+}else{
+f=mount('input/data/0/a.csv','id,n\n01,3\n02,4\n');
 if(process.argv.includes('--enabled')){
   execFileSync('python3',['-I','-c',`
 import openpyxl, polars as pl
@@ -46,11 +60,12 @@ pl.DataFrame({'n':[3,4]}).write_parquet('/tmp/sample.parquet')
   for(const file of ['book.xlsx','sample.parquet'])mount('input/data/0/'+file,readFileSync('/tmp/'+file));
 }
 if(logical)mount('input/data/0/large.csv','n\n'+Array.from({length:100000},(_,i)=>i+'\n').join(''));
-const snapshot=mount('input/data/0/source.jsonl','{"n":3,"k":"a"}\n{"n":4,"k":"b"}\n');
+snapshot=mount('input/data/0/source.jsonl','{"n":3,"k":"a"}\n{"n":4,"k":"b"}\n');
 mount('input/data/0/lookup.json','[{"k":"a","weight":2},{"k":"b","weight":3}]');
 mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
   datasets:[{datasetReference:'stream',path:snapshot.path,format:'JSON_LINES',rowCount:2,bytes:snapshot.size,
     sha256:snapshot.sha256,inputStatus:'DELIVERED_SNAPSHOT',observedFields:['n','k']},{datasetReference:'sample',path:f.path,format:'CSV',rowCount:2,bytes:f.size,sha256:f.sha256,inputStatus:'DELIVERED_SNAPSHOT'}]}));
+}
 writeFileSync('input/manifest.json',JSON.stringify({schemaVersion:'coding_node_input.v1',inputSnapshotVersion:'s1',files}));
 const names=['analysis_catalog','analysis_profile','analysis_discover','analysis_explore','analysis_query'];
 const enabled=process.argv.includes('--enabled');
@@ -88,6 +103,16 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       continue;
     }
     for(const name of names)assert.ok(tools.some(t=>t.name===name));
+    if(snapshots){
+      assert.match(tools.find(t=>t.name==='analysis_query').description,/queryBindings/);
+      const q={tables:bindings,sql:'SELECT sum(n*w) AS total FROM s1 JOIN s2 USING(k)'};
+      const result=await rpc('analysis_query',q);
+      assert.equal(Number(result.preview?.[0]?.total),6,JSON.stringify(result));
+      assert.equal((await rpc('analysis_query',q)).computation,'reused');
+      assert.ok((await rpc('analysis_query',{...q,tables:{...bindings,s2:'unmounted'}})).error);
+      console.log('PASS snapshot discovery, join, reuse, unknown ref denial');
+      continue;
+    }
     if(largeExcel){
       const catalog=await rpc('analysis_catalog');
       const sheet=catalog.tables.find(t=>t.sheet==='third');

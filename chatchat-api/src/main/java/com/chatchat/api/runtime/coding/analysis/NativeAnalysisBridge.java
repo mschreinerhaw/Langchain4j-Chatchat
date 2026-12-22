@@ -189,7 +189,7 @@ public final class NativeAnalysisBridge {
             var context = new AnalysisCoverageCoordinator.Request(null, query, null, attributes, metadata, cancelled,
                 null, null, null);
             boolean visual = VisualReportMode.active(attributes);
-            String objective = query + "\nAnalyze the supplied data-supply-manifest.json and authorized JSONL snapshots. "
+            String objective = query + "\nAnalyze the authorized snapshot tables described by data-supply-manifest.json. "
                 + "Use the analysisCatalog execution receipts and the computed metrics relevant to the question. "
                 + "Explain failed acquisition, missing fields and sampling limits in the report. "
                 + "Cite the supplied sources for the findings they support.";
@@ -260,6 +260,21 @@ public final class NativeAnalysisBridge {
         var printer = new com.fasterxml.jackson.core.util.DefaultPrettyPrinter();
         printer.indentObjectsWith(new com.fasterxml.jackson.core.util.DefaultIndenter("", "\n"));
         return printer.withoutSpacesInObjectEntries();
+    }
+
+    // Explicit aliases are scoped to a query, independent of SDK catalog ordering.
+    static Map<String,String> snapshotBindings(List<Map<String,Object>> inventory) {
+        var bindings = new LinkedHashMap<String,String>();
+        for (var item : inventory) {
+            if ("JSON_LINES".equals(item.get("format")) && "DELIVERED_SNAPSHOT".equals(item.get("inputStatus"))
+                    && item.get("rowCount") instanceof Number rows && rows.longValue() > 0
+                    && item.get("datasetReference") instanceof String ref && !ref.isBlank() && ref.length() <= 240
+                    && !ref.startsWith("runtime-context:") && !bindings.containsValue(ref)) {
+                bindings.put("s" + (bindings.size() + 1), ref);
+                if (bindings.size() == 32) break; // analysis_query.tables.maxProperties
+            }
+        }
+        return bindings;
     }
 
     static String contextLocation(String runId, List<Map<String,Object>> inventory) {
@@ -506,6 +521,7 @@ public final class NativeAnalysisBridge {
                 : submittedSchema;
             var discovery=new LinkedHashMap<>(programs.discovery());
             Map<String,Object> programBinding = null;
+            var queryBindings = snapshotBindings(inventory);
             String metadataPath;
             try {
                 if(!programs.reusable().isEmpty()){
@@ -537,6 +553,7 @@ public final class NativeAnalysisBridge {
                         && context.result().metadata().get("runtimePlanCheckpoint") instanceof Map<?, ?> checkpoint) {
                     inventoryDocument.set("runtimePlanCheckpoint", json.valueToTree(checkpoint));
                 }
+                if (!queryBindings.isEmpty()) inventoryDocument.set("queryBindings",json.valueToTree(queryBindings));
                 inventoryDocument.set("datasets",json.valueToTree(inventory));
                 if (!attachments.isEmpty()) inventoryDocument.set("attachments", json.valueToTree(attachments));
                 inventoryDocument.set("analysisPrograms", json.valueToTree(discovery));
@@ -637,6 +654,14 @@ public final class NativeAnalysisBridge {
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
             if (openCode) {
                 instruction += contextLocation(scope.runId(), inventory);
+                if (!documentAnswer && programBinding == null && !queryBindings.isEmpty()) {
+                    instruction += "\nThe catalog's queryBindings maps " + queryBindings.size()
+                        + " JSONL snapshot(s) to SQL aliases (alias -> datasetReference). "
+                        + "For tabular analysis prefer runtime_python_analysis_query (DuckDB) with the relevant queryBindings entries as tables "
+                        + "and SQL over those aliases, e.g. SELECT * FROM s1 LIMIT 3. "
+                        + "Use observedFields or runtime_python_analysis_catalog for schema and reusable results. "
+                        + "For custom Python, analysis_sdk.read_table(datasetReference) returns Polars.";
+                }
                 if (attachments.stream().anyMatch(file -> "USER_ATTACHMENT".equals(file.get("source"))
                         && file.get("fileName") instanceof String name && name.toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx"))) {
                     instruction += "\nXLSX sheets may lack dimensions. Stream openpyxl read-only iter_rows(values_only=True) "

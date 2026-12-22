@@ -657,6 +657,11 @@ if (process.getuid?.() !== 10001) throw Error('Python tool requires the isolated
 // Generated aliases and counts only. Never put uploaded labels or cell values into tool instructions.
 let warming;
 async function startupTools(){
+  // Snapshot bindings need no Python scan. Publish MCP tools immediately, even for large inputs.
+  if (/^JSONL x[0-9]+$/.test(formats)) {
+    const hint=' JSONL snapshots: pass relevant supply manifest queryBindings as tables (alias to dataset ID), or use catalog tableNames directly.';
+    return sdkTools.map(t=>['analysis_catalog','analysis_query'].includes(t.name)?{...t,description:t.description+hint}:t);
+  }
   if(!tableRefs || !/\b(?:XLSX?|CSV|TSV|PARQUET|JSONL?|NDJSON) x/.test(formats)
       || !await helpers.smallTableInventory())return sdkTools;
   const key=await helpers.inventoryKey();

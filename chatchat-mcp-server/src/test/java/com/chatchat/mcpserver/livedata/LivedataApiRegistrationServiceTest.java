@@ -56,22 +56,26 @@ class LivedataApiRegistrationServiceTest {
         var source = gateway("source","base");
         source.setEnabled(true);
         source.setSessionConfigJson("{}");
+        source.setSharedGateway(true);
+        source.setUrlTemplate("https://example.test");
         when(configService.getConfig()).thenReturn(settings);
         when(gatewayConfigService.getById("source")).thenReturn(source);
         var generated = gateway("generated","gateway");
         generated.setEnabled(true);
+        generated.setUrlTemplate("https://example.test/orders");
         var api = apiService(null,"orders",null);
         when(mapper.toGatewayConfig(definition,source)).thenReturn(generated);
         when(mapper.toApiServiceConfig(definition)).thenReturn(api);
-        when(gatewayConfigService.findByToolName("gateway")).thenReturn(Optional.of(generated),Optional.empty());
-        when(gatewayConfigService.create(generated)).thenReturn(generated);
+        when(apiServiceConfigService.existsByToolName("orders")).thenReturn(true,false);
         service.register(List.of("source-1"),false);
         verify(gatewayConfigService,never()).create(generated);
         service.register(List.of("source-1"),false);
         verify(apiServiceConfigService).create(api);
         assertThat(api.isEnabled()).isFalse();
-        assertThat(generated.isEnabled()).isFalse();
-        assertThat(api.getGatewayId()).isEqualTo("generated");
+        assertThat(source.isEnabled()).isTrue();
+        assertThat(api.getGatewayId()).isEqualTo("source");
+        assertThat(api.getUrlTemplate()).isEqualTo("/orders");
+        verify(gatewayConfigService,never()).create(generated);
     }
 
     @Test

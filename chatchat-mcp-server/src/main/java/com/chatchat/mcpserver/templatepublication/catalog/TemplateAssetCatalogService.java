@@ -138,7 +138,7 @@ public class TemplateAssetCatalogService {
                         result.add(bound(asset,datasource.getId(),datasource.getName(),"sql_query_execute",binding,template,datasource));
                     }
                 }
-                case HTTP -> httpEndpointConfigService.listEnabled().stream()
+                case HTTP -> httpEndpointConfigService.listEnabled().stream().filter(endpoint -> !endpoint.isSharedGateway())
                     .filter(t -> asset.templateId().equals(t.getToolName()))
                     .filter(t -> management || authorizationService.callerAllowsOperation("http_request_execute", HTTP, t.getId(), httpLevel(t.getMethod())))
                     .forEach(t -> result.add(bound(asset, t.getId(), t.getName(), "http_request_execute",
@@ -247,7 +247,7 @@ public class TemplateAssetCatalogService {
                     .map(source -> targetContext(source.getId(), source.getName(), source.getEnvironment()))
                     .toList();
             }
-            case HTTP -> httpEndpointConfigService.listEnabled().stream()
+            case HTTP -> httpEndpointConfigService.listEnabled().stream().filter(endpoint -> !endpoint.isSharedGateway())
                 .filter(endpoint -> asset.templateId().equals(endpoint.getToolName()))
                 .filter(endpoint -> confirmedIds.contains(endpoint.getId()))
                 .filter(endpoint -> authorizationService.callerAllowsOperation(
@@ -262,7 +262,7 @@ public class TemplateAssetCatalogService {
 
     public List<Map<String, Object>> publishedHttpTargets(TemplateAsset asset) {
         if (!HTTP.equals(asset.assetType())) return List.of();
-        return httpEndpointConfigService.listEnabled().stream()
+        return httpEndpointConfigService.listEnabled().stream().filter(endpoint -> !endpoint.isSharedGateway())
             .filter(endpoint -> asset.templateId().equals(firstText(endpoint.getToolName(),
                 firstText(endpoint.getName(), endpoint.getId()))))
             .filter(endpoint -> authorizationService.callerAllowsOperation(
@@ -385,7 +385,7 @@ public class TemplateAssetCatalogService {
             .filter(item -> key.equals(SQL + ":" + item.getCode())).map(item -> java.util.Objects.toString(item.getSqlTemplate(), "")).findFirst().orElse("");
         if (key.startsWith(DATABASE_QUERY + ":")) return databaseQueryConfigService.listEnabled().stream()
             .filter(item -> key.equals(DATABASE_QUERY + ":" + item.getToolName())).map(item -> firstText(item.getSqlTemplate(), java.util.Objects.toString(item.getSqlStepsJson(), ""))).findFirst().orElse("");
-        if (key.startsWith(HTTP + ":")) return httpEndpointConfigService.listEnabled().stream()
+        if (key.startsWith(HTTP + ":")) return httpEndpointConfigService.listEnabled().stream().filter(endpoint -> !endpoint.isSharedGateway()).filter(endpoint -> !endpoint.isSharedGateway())
             .filter(item -> key.equals(HTTP + ":" + firstText(item.getToolName(), firstText(item.getName(), item.getId()))))
             .map(item -> java.util.Objects.toString(item.getBodyTemplate(), "")).findFirst().orElse("");
         if (key.startsWith(API + ":")) return apiServiceConfigService.listEnabled().stream()
@@ -500,7 +500,7 @@ public class TemplateAssetCatalogService {
             }
             result.add(entry(template, refsForSqlTemplate(item.getCode(), datasources), item.getAuthorTenantId()));
         });
-        httpEndpointConfigService.listEnabled().forEach(item -> {
+        httpEndpointConfigService.listEnabled().stream().filter(item -> !item.isSharedGateway()).forEach(item -> {
             String templateId = firstText(item.getToolName(), firstText(item.getName(), item.getId()));
             result.add(entry(asset(HTTP, templateId, firstText(item.getTitle(), item.getName()),
                 item.getDescription(), item.getCategory(), category(categoriesById, categoriesByCode,

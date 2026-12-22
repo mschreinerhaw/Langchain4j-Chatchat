@@ -42,6 +42,7 @@ export default {
         categoryId: ''
       },
       enabledListFilters: [
+        { key: 'gatewayId', label: '网关', placeholder: '全部网关', options: () => this.gatewayOptions.filter(option=>this.isSharedGateway(option.value)) },
         {
           key: 'enabled',
           label: '启用状态',
@@ -54,7 +55,8 @@ export default {
         { key: 'toolName', label: '工具名称', type: 'code' },
         { key: 'title', label: '显示名称' },
         { key: 'businessGroupName', label: '业务分类' },
-        { key: 'gatewayId', label: '网关资产', formatter: value => value || '-' },
+        { key: 'gatewayId', label: '网关资产', formatter: value => this.gatewayAssets.find(asset=>asset.id===value)?.name || '未关联网关' },
+        { key: 'urlTemplate', label: '服务路径', formatter: value => value || '-' },
         { key: 'enabled', label: '状态', type: 'badge', formatter: value => value === false ? '停用' : '启用' }
       ]
     };
@@ -86,11 +88,15 @@ export default {
           type: 'select',
           required: true,
           span: 'col-12',
-          options: this.gatewayOptions,
+          options: form => this.gatewayOptions.filter(option => this.isSharedGateway(option.value) || option.value === form.gatewayId),
           placeholder: '选择已维护并测试通过的 API 网关资产',
-          help: 'HTTP 方法、URL、Header 和 Body 模板在网关资产中维护；这里只关联已有网关资产。',
+          help: '共享网关提供基础地址和认证，接口配置具体服务路径。',
           section: 'basic'
         },
+        { key: 'method', label: '请求方法', type: 'select', options: ['GET','POST','PUT','PATCH','DELETE'].map(value=>({value,label:value})), visible: form=>this.isSharedGateway(form.gatewayId) },
+        { key: 'urlTemplate', label: '服务路径', required: true, span: 'col-12', placeholder: '/service/your-api', visible: form=>this.isSharedGateway(form.gatewayId) },
+        { key: 'headers', label: '接口请求头', type: 'jsonObject', visible: form=>this.isSharedGateway(form.gatewayId) },
+        { key: 'bodyTemplate', label: '请求体模板', type: 'textarea', span: 'col-12', rows: 4, visible: form=>this.isSharedGateway(form.gatewayId) && form.method !== 'GET' },
         {
           key: 'description',
           label: '工具描述',
@@ -147,6 +153,7 @@ export default {
     this.loadCategories();
   },
   methods: {
+    isSharedGateway(id) { return this.gatewayAssets.some(asset=>asset.id===id && asset.sharedGateway); },
     async loadCategories() {
       try {
         this.categories = await api.listCategories() || [];

@@ -169,15 +169,22 @@
         <el-form v-if="canRegister" label-position="top">
           <el-form-item label="平台英文名称"><el-input v-model.trim="review.toolName" /></el-form-item>
           <el-form-item label="绑定已审核的接口网关">
-            <el-select v-model="review.gatewayId" filterable>
-              <el-option v-for="g in gateways" :key="g.id" :label="(g.name||g.toolName)+' · '+g.method" :value="g.id" />
+            <el-select v-model="review.gatewayId" filterable @change="selectGateway">
+              <el-option v-for="g in gateways" :key="g.id" :label="(g.name||g.toolName)+' · '+g.urlTemplate" :value="g.id" />
             </el-select>
+          </el-form-item>
+          <div v-if="review.gatewayId" class="row g-2">
+            <div class="col-md-3"><el-form-item label="请求方法"><el-select v-model="review.method"><el-option label="GET" value="GET"/><el-option label="POST" value="POST"/></el-select></el-form-item></div>
+            <div class="col-md-9"><el-form-item label="服务路径"><el-input v-model.trim="review.servicePath" placeholder="/service/your-api" /></el-form-item></div>
+          </div>
+          <el-form-item v-if="review.gatewayId && review.method === 'POST'" label="请求体模板">
+            <el-input v-model="review.bodyTemplate" type="textarea" :rows="3" placeholder="JSON 请求体，可引用入参" />
           </el-form-item>
           <el-checkbox v-model="review.readOnlyVerified">已核对网关路由、只读语义、参数和下游行列权限</el-checkbox>
         </el-form>
       </template>
       <template #footer><el-button @click="reviewing=false">关闭</el-button>
-        <el-button v-if="canRegister" type="primary" :loading="busy" :disabled="!review.readOnlyVerified || !review.gatewayId || !review.toolName" @click="register">{{ queue.length?'注册并审核下一项（剩余 '+queue.length+'）':'注册为停用模板' }}</el-button>
+        <el-button v-if="canRegister" type="primary" :loading="busy" :disabled="!review.readOnlyVerified || !review.gatewayId || !review.toolName || !review.servicePath" @click="register">{{ queue.length?'注册并审核下一项（剩余 '+queue.length+'）':'注册为停用模板' }}</el-button>
       </template>
     </el-dialog>
   </section>

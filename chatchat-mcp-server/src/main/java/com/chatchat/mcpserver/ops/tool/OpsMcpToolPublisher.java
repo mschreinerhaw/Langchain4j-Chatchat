@@ -391,7 +391,7 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
         meta.put("forbiddenTargetFields", List.of("endpointId", "url", "uri", "host", "hostname", "ip", "ipAddress", "address"));
         meta.put("assetMetadata", assetMetadataFactory.gateway(
             "http_endpoint",
-            httpEndpointConfigService.listEnabled().stream().map(assetMetadataFactory::httpEndpoint).toList(),
+            httpEndpointConfigService.listEnabled().stream().filter(endpoint -> !endpoint.isSharedGateway()).map(assetMetadataFactory::httpEndpoint).toList(),
             List.of("endpointId", "url", "uri", "host", "hostname", "ip", "ipAddress", "address")
         ));
         meta.put("mcp_tool_limit", concurrencyManager.limitMeta("http_request_execute", "http"));

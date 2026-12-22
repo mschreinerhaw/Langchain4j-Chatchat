@@ -73,6 +73,9 @@ public class HttpEndpointConfig {
     @Column(length = 32)
     private String technicalType = HttpEndpointTechnicalType.HTTP.name();
 
+    @Column(nullable = false)
+    private boolean sharedGateway = false;
+
     @Column(length = 80)
     private String category = "business_api";
 

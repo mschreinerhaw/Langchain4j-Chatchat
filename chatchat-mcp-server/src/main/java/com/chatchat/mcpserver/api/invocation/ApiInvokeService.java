@@ -362,6 +362,14 @@ public class ApiInvokeService {
                             config.getId(),reviewed ? "read" : "write").allowed())
                     throw new SecurityException("API execution scope denied");
             }
+            if (gateway.isSharedGateway()) {
+                String method = firstText(config.getMethod(), gateway.getMethod());
+                String url = com.chatchat.mcpserver.ops.http.GatewayServiceRoute.resolve(gateway.getUrlTemplate(), config.getUrlTemplate());
+                return new ApiHttpTransport(gateway.getId(), gateway.getName(), method, url,
+                    com.chatchat.mcpserver.ops.http.GatewayServiceRoute.headers(objectMapper, gateway.getHeadersJson(), config.getHeadersJson()),
+                    config.getBodyTemplate() == null ? gateway.getBodyTemplate() : config.getBodyTemplate(),
+                    gateway.getSessionConfigJson(), gateway.getTimeoutMs());
+            }
             return transport(gateway);
         }
         if (reviews!=null) reviews.reviewed(config,null);

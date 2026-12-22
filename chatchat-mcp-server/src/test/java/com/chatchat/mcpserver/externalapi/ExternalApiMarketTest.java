@@ -124,20 +124,23 @@ class ExternalApiMarketTest {
             new ExternalApiMarket.Review(old.revision(),"g","tool",true),"admin"));
         var item=market.list(id,"",1).items().get(0);
         var gateway=new HttpEndpointConfig();
-        gateway.setId("g"); gateway.setEnabled(true);
+        gateway.setId("g"); gateway.setEnabled(true); gateway.setSharedGateway(true);
         when(gateways.getById("g")).thenReturn(gateway);
         when(services.createExternalDraft(any())).thenAnswer(i->{
             ApiServiceConfig draft=i.getArgument(0);
             assertFalse(draft.isEnabled());assertEquals("g",draft.getGatewayId());
-            assertNull(draft.getUrlTemplate());assertNull(draft.getHeadersJson());
+            assertEquals("/tool",draft.getUrlTemplate());assertEquals("POST",draft.getMethod());assertNull(draft.getHeadersJson());
             draft.setId("new");return draft;
         });
-        var review=new ExternalApiMarket.Review(item.revision(),"g","tool",true);
+        var review=new ExternalApiMarket.Review(item.revision(),"g","tool",true,"POST","/tool","{}");
         assertEquals("new",market.register(id,item.id(),review,"admin"));
         var captured=org.mockito.ArgumentCaptor.forClass(ApiServiceConfig.class);
         verify(services).createExternalDraft(captured.capture());
         var guard=new ExternalApiReview(db);
         assertTrue(guard.reviewed(captured.getValue(),gateway));
+        captured.getValue().setUrlTemplate("/other");
+        assertThrows(SecurityException.class,()->guard.reviewed(captured.getValue(),gateway));
+        captured.getValue().setUrlTemplate("/tool");
         gateway.setUrlTemplate("https://changed.invalid");
         assertThrows(SecurityException.class,()->guard.reviewed(captured.getValue(),gateway));
         assertThrows(SecurityException.class,()->guard.reviewed(captured.getValue(),null));

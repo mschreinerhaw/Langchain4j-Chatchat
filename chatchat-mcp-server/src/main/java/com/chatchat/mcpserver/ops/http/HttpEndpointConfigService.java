@@ -97,6 +97,9 @@ public class HttpEndpointConfigService {
         config.setEnabled(request.isEnabled());
         config.setEnvironment(firstText(request.getEnvironment(), config.getEnvironment()));
         config.setTechnicalType(firstText(request.getTechnicalType(), config.getTechnicalType()));
+        if (config.isSharedGateway() && !request.isSharedGateway() && !apiServiceRepository.findByGatewayId(id).isEmpty())
+            throw new IllegalArgumentException("该共享网关仍有关联服务");
+        config.setSharedGateway(request.isSharedGateway());
         config.setCategory(firstText(request.getCategory(), config.getCategory()));
         config.setTags(request.getTags());
         config.setRoutingLabelsJson(request.getRoutingLabelsJson());
@@ -141,6 +144,8 @@ public class HttpEndpointConfigService {
     @Transactional
     public void delete(String id) {
         HttpEndpointConfig config = getById(id);
+        if (config.isSharedGateway() && !apiServiceRepository.findByGatewayId(id).isEmpty())
+            throw new IllegalStateException("该网关仍有关联服务，请先解除绑定");
         if (capabilityReferences != null) capabilityReferences.assertUnused(id, false);
         repository.delete(config);
     }
@@ -159,6 +164,9 @@ public class HttpEndpointConfigService {
         config.setDescription(firstText(config.getDescription(), "用途：调用 " + config.getName() + " HTTP 接口。"));
         config.setMethod(normalizeMethod(config.getMethod()));
         config.setUrlTemplate(requireHttpUrl(config.getUrlTemplate()));
+        if (config.isSharedGateway()) {
+            com.chatchat.mcpserver.ops.http.GatewayServiceRoute.validateBase(config.getUrlTemplate());
+        }
         GatewaySessions.validate(config.getSessionConfigJson(), config.getUrlTemplate(), config.getMethod());
         config.setHeadersJson(normalizeJsonObject(config.getHeadersJson(), "headers"));
         config.setInputSchemaJson(normalizeJsonObject(config.getInputSchemaJson(), "inputSchema"));
@@ -188,7 +196,7 @@ public class HttpEndpointConfigService {
     }
 
     private void synchronizeLinkedApiServiceCategories(HttpEndpointConfig gateway) {
-        if (gateway == null || gateway.getId() == null || gateway.getId().isBlank()) {
+        if (gateway == null || gateway.isSharedGateway() || gateway.getId() == null || gateway.getId().isBlank()) {
             return;
         }
         BusinessCategory category = categoryService.resolveOrDefault(gateway.getCategoryId());

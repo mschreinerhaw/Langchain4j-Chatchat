@@ -139,6 +139,7 @@ public class HttpRequestToolService {
     }
 
     public HttpRequestToolResult execute(HttpEndpointConfig config, Map<String, Object> arguments) {
+        if (config.isSharedGateway()) throw new IllegalArgumentException("请选择网关下的服务接口进行测试或调用");
         assertExecutionCapability(config);
         Map<String, Object> safeArguments = validatedTemplateArguments(config, arguments == null ? Map.of() : arguments);
         boolean dynamic = config.getSessionConfigJson() != null && !config.getSessionConfigJson().isBlank();

@@ -107,7 +107,7 @@ public class ApiServiceConfigService {
             throw new IllegalArgumentException("Enabled gateway required");
         HttpEndpointConfig gateway = gatewayConfigService.getById(draft.getGatewayId());
         if (!gateway.isEnabled()) throw new IllegalArgumentException("Enabled gateway required");
-        if (!hasDeclaredParameters(draft.getInputSchemaJson()) && hasDeclaredParameters(gateway.getInputSchemaJson()))
+        if (!gateway.isSharedGateway() && !hasDeclaredParameters(draft.getInputSchemaJson()) && hasDeclaredParameters(gateway.getInputSchemaJson()))
             throw new IllegalArgumentException("Review the missing input contract before binding this gateway");
         draft.setEnabled(false);
         validate(draft, null);
@@ -296,7 +296,7 @@ public class ApiServiceConfigService {
         boolean usesGateway = config.getGatewayId() != null;
         HttpEndpointConfig gateway = usesGateway ? gatewayConfigService.getById(config.getGatewayId()) : null;
 
-        if (usesGateway) {
+        if (usesGateway && !gateway.isSharedGateway()) {
             config.setMethod(null);
             config.setUrlTemplate(null);
             config.setHeadersJson(null);
@@ -311,7 +311,10 @@ public class ApiServiceConfigService {
             if (config.getUrlTemplate() == null) {
                 throw new IllegalArgumentException("gatewayId or urlTemplate is required");
             }
-            validateUrlTemplate(config.getUrlTemplate());
+            if (usesGateway) {
+                com.chatchat.mcpserver.ops.http.GatewayServiceRoute.resolve(gateway.getUrlTemplate(), config.getUrlTemplate());
+                com.chatchat.mcpserver.ops.http.GatewaySessions.validate(gateway.getSessionConfigJson(), gateway.getUrlTemplate(), method);
+            } else validateUrlTemplate(config.getUrlTemplate());
             config.setHeadersJson(normalizeJsonObject(config.getHeadersJson(), "headers"));
             config.setBodyTemplate(blankToNull(config.getBodyTemplate()));
         }
@@ -325,7 +328,7 @@ public class ApiServiceConfigService {
             config.setCategoryId(gateway.getCategoryId());
         }
         categoryService.assign(config);
-        if (!hasDeclaredParameters(config.getInputSchemaJson()) && gateway != null
+        if (!hasDeclaredParameters(config.getInputSchemaJson()) && gateway != null && !gateway.isSharedGateway()
             && hasDeclaredParameters(gateway.getInputSchemaJson())) {
             config.setInputSchemaJson(gateway.getInputSchemaJson());
         }
@@ -385,11 +388,11 @@ public class ApiServiceConfigService {
         }
         try {
             HttpEndpointConfig gateway = gatewayConfigService.getById(config.getGatewayId());
-            if (!hasDeclaredParameters(config.getInputSchemaJson())
+            if (!gateway.isSharedGateway() && !hasDeclaredParameters(config.getInputSchemaJson())
                 && hasDeclaredParameters(gateway.getInputSchemaJson())) {
                 config.setInputSchemaJson(gateway.getInputSchemaJson());
             }
-            if ((config.getCategoryId() == null || config.getCategoryId().isBlank()
+            if (!gateway.isSharedGateway() && (config.getCategoryId() == null || config.getCategoryId().isBlank()
                 || "default".equalsIgnoreCase(config.getBusinessGroup()))
                 && gateway.getCategoryId() != null && !gateway.getCategoryId().isBlank()) {
                 categoryService.applyExplicit(config, gateway.getCategoryId());
@@ -422,7 +425,7 @@ public class ApiServiceConfigService {
     private void inheritGatewayParameterContract(ApiServiceConfig config,
                                                  HttpEndpointConfig gateway,
                                                  Map<String, BusinessCategory> categories) {
-        if (config == null || gateway == null) {
+        if (config == null || gateway == null || gateway.isSharedGateway()) {
             return;
         }
         if (!hasDeclaredParameters(config.getInputSchemaJson())
@@ -443,7 +446,8 @@ public class ApiServiceConfigService {
         if (config.getGatewayId() == null || config.getGatewayId().isBlank()) {
             return;
         }
-        gatewayConfigService.updateBusinessCategory(config.getGatewayId(), config.getCategoryId());
+        if (!gatewayConfigService.getById(config.getGatewayId()).isSharedGateway())
+            gatewayConfigService.updateBusinessCategory(config.getGatewayId(), config.getCategoryId());
     }
 
     private boolean hasDeclaredParameters(String schemaJson) {

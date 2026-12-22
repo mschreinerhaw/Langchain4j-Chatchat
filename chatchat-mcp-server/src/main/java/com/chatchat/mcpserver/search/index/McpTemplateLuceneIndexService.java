@@ -132,6 +132,7 @@ public class McpTemplateLuceneIndexService {
             .map(this::jmxTemplateDoc)
             .forEach(docs::add);
         safe(httpEndpointConfigService.listEnabled()).stream()
+            .filter(endpoint -> !endpoint.isSharedGateway())
             .map(this::httpTemplateDoc)
             .forEach(docs::add);
         if (pythonTemplateSearchService != null) {

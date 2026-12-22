@@ -89,15 +89,14 @@ public class LivedataApiRegistrationService {
             }
             HttpEndpointConfig gateway = mapper.toGatewayConfig(definition, sourceGateway);
             ApiServiceConfig config = mapper.toApiServiceConfig(definition);
-            if (apiServiceConfigService.existsByToolName(config.getToolName())
-                    || gatewayConfigService.findByToolName(gateway.getToolName()).isPresent()) {
+            if (apiServiceConfigService.existsByToolName(config.getToolName())) {
                 skipped++;
                 continue;
             }
-            // The administrator must review both generated assets before either becomes callable.
-            gateway.setEnabled(false);
+            if (!sourceGateway.isSharedGateway()) throw new IllegalStateException("请选择实际维护的共享网关");
+            // The administrator reviews each service before it becomes callable.
             config.setEnabled(false);
-            config.setGatewayId(gatewayConfigService.create(gateway).getId());
+            applySharedTransport(config, gateway, sourceGateway);
             apiServiceConfigService.create(config);
             registered++;
         }
@@ -155,6 +154,19 @@ public class LivedataApiRegistrationService {
                     continue;
                 }
                 HttpEndpointConfig mappedGateway = mapper.toGatewayConfig(definition, sourceGateway, settings);
+                if (gateway.isSharedGateway()) {
+                    if (!gateway.getId().equals(sourceGateway.getId())) { skipped++; continue; }
+                    ApiServiceConfig expected = new ApiServiceConfig();
+                    applySharedTransport(expected, mappedGateway, gateway);
+                    if (!same(existing.getUrlTemplate(), expected.getUrlTemplate())) { skipped++; continue; }
+                    String output = mapped.getOutputSchemaJson() == null || mapped.getOutputSchemaJson().isBlank()
+                        ? existing.getOutputSchemaJson() : mapped.getOutputSchemaJson();
+                    if (same(existing.getInputSchemaJson(), mapped.getInputSchemaJson()) &&
+                        same(existing.getOutputSchemaJson(), output)) { unchanged++; continue; }
+                    updatedServices.add(apiServiceConfigService.updateDataContract(existing.getId(), mapped.getInputSchemaJson(), output));
+                    updated++;
+                    continue;
+                }
                 if (!isLivedataGateway(gateway)
                     || gateway.getToolName() == null
                     || mappedGateway.getToolName() == null
@@ -217,6 +229,17 @@ public class LivedataApiRegistrationService {
         return apiInvokeService.invoke(mapped, arguments == null ? Map.of() : arguments, transientGateway);
     }
 
+    private void applySharedTransport(ApiServiceConfig target, HttpEndpointConfig transport, HttpEndpointConfig gateway) {
+        String base = gateway.getUrlTemplate().replaceAll("/+$", "");
+        String url = transport.getUrlTemplate();
+        if (!url.startsWith(base + "/")) throw new IllegalArgumentException("服务地址不属于所选共享网关");
+        target.setGatewayId(gateway.getId());
+        target.setMethod(transport.getMethod());
+        target.setUrlTemplate(url.substring(base.length()));
+        target.setHeadersJson(transport.getHeadersJson());
+        target.setBodyTemplate(transport.getBodyTemplate());
+    }
+
     private void applyTransientTransport(ApiServiceConfig target, HttpEndpointConfig transport) {
         target.setGatewayId(null);
         target.setMethod(transport.getMethod());
@@ -241,7 +264,7 @@ public class LivedataApiRegistrationService {
         } catch (IllegalArgumentException ex) {
             return Optional.empty();
         }
-        if (!isLivedataGateway(gateway)) {
+        if (gateway.isSharedGateway() || !isLivedataGateway(gateway)) {
             return Optional.empty();
         }
         boolean gatewayShared = apiServiceConfigService.listAll().stream()
@@ -265,6 +288,18 @@ public class LivedataApiRegistrationService {
         ApiServiceConfig mapped = mapper.toApiServiceConfig(definition);
         ApiServiceConfig registered = apiServiceConfigService.findByToolName(mapped.getToolName())
             .orElseThrow(() -> new IllegalStateException("LiveData API is not registered: " + displayName(definition)));
+
+        HttpEndpointConfig bound = gatewayConfigService.getById(registered.getGatewayId());
+        if (bound != null && bound.isSharedGateway()) {
+            HttpEndpointConfig source = configuredGateway();
+            ApiServiceConfig expected = new ApiServiceConfig();
+            applySharedTransport(expected, mapper.toGatewayConfig(definition, source), source);
+            if (!bound.getId().equals(source.getId()) || !same(registered.getUrlTemplate(), expected.getUrlTemplate()))
+                throw new IllegalStateException("该接口不是当前来源注册的服务");
+            apiServiceConfigService.delete(registered.getId());
+            publisher.refresh();
+            return new LivedataDeletionResult(id, registered.getId(), bound.getId(), false);
+        }
 
         HttpEndpointConfig generatedGateway = gatewayConfigService.findByToolName(
                 mapper.toGatewayConfig(definition).getToolName())

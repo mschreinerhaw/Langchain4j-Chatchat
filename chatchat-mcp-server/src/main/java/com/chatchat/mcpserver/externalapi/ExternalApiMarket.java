@@ -34,7 +34,12 @@ public class ExternalApiMarket {
     public record Source(String id,ExternalApiSource config,long lastAttempt,String result) {}
     public record Item(String id,String name,String title,String status,String serviceId,String revision,boolean changed,String version) {}
     public record Page(List<Item> items,long total) {}
-    public record Review(String revision,String gatewayId,String toolName,boolean readOnlyVerified) {}
+    public record Review(String revision,String gatewayId,String toolName,boolean readOnlyVerified,
+                         String method,String servicePath,String bodyTemplate) {
+        public Review(String revision,String gatewayId,String toolName,boolean readOnlyVerified) {
+            this(revision,gatewayId,toolName,readOnlyVerified,null,null,null);
+        }
+    }
     public record Stats(int received,int changed,int missing,int invalid) {}
 
     @PostConstruct
@@ -292,11 +297,14 @@ public class ExternalApiMarket {
                     || db.queryForObject("select count(*) from mcp_external_candidate where id=? and service_id is not null",
                         Integer.class,key)!=0) throw new IllegalArgumentException("Not eligible for registration");
             var gateway=gateways.getById(review.gatewayId());
-            if (!gateway.isEnabled() || !Set.of("GET","POST").contains(gateway.getMethod()))
+            if (!gateway.isEnabled() || !gateway.isSharedGateway() || review.method() == null || !Set.of("GET","POST").contains(review.method()))
                 throw new IllegalArgumentException("Only reviewed query gateways can be bound");
             var draft=new ApiServiceConfig();
             draft.setToolName(review.toolName());
             draft.setGatewayId(gateway.getId());
+            draft.setMethod(review.method());
+            draft.setUrlTemplate(review.servicePath());
+            draft.setBodyTemplate(review.bodyTemplate());
             draft.setEnabled(false);
             draft.setTitle(definition.title());
             draft.setDescription(definition.description());

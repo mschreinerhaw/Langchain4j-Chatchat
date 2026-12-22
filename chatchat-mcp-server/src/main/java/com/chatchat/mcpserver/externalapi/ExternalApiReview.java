@@ -43,6 +43,13 @@ public class ExternalApiReview {
                 digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.length).array());
                 digest.update(bytes);
             }
+            if (gateway.isSharedGateway()) {
+                for (Object field : new Object[]{service.getMethod(),service.getUrlTemplate(),service.getHeadersJson(),service.getBodyTemplate()}) {
+                    byte[] bytes = Objects.toString(field,"").getBytes(StandardCharsets.UTF_8);
+                    digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.length).array());
+                    digest.update(bytes);
+                }
+            }
             if (gateway.getSessionConfigJson() != null && !gateway.getSessionConfigJson().isBlank())
                 digest.update(gateway.getSessionConfigJson().getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest.digest());

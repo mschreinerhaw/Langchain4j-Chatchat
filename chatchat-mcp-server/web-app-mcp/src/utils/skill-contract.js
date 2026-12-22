@@ -11,7 +11,7 @@ const inputs = {
   ssh: ['hostname', 'port', 'username', 'authType', 'password', 'privateKey', 'passphrase', 'hostKeyFingerprint'],
   sql: ['databaseType', 'driverClass', 'jdbcUrl', 'username', 'password', 'metadataScopeValue'],
   http: ['technicalType', 'method', 'urlTemplate', 'headersJson', 'bodyTemplate', 'sessionConfigJson', 'inputSchemaJson'],
-  api: ['gatewayId', 'inputSchema'],
+  api: ['gatewayId', 'method', 'urlTemplate', 'headers', 'bodyTemplate', 'inputSchema'],
   query: ['datasourceId', 'sqlTemplate', 'sqlSteps', 'queryParameters'],
 };
 

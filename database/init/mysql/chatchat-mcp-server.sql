@@ -438,6 +438,7 @@
         tags varchar(1000),
         description varchar(1200),
         url_template varchar(2000) not null,
+        shared_gateway bit default false not null,
         session_config_json longtext,
         body_template longtext,
         capabilities_json longtext,

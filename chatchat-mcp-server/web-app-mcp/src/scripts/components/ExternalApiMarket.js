@@ -169,9 +169,15 @@ export default {
     async openReview(row){
         this.row=row;
         this.detail=await apiFetch(root+'/'+this.selected+'/items/'+row.id+'?revision='+row.revision);
-        this.review={revision:row.revision,toolName:this.detail.name,gatewayId:'',readOnlyVerified:false};
-        if(this.canRegister)this.gateways=(await assetsApi.listHttp()).filter(a=>a.enabled && ['GET','POST'].includes(a.method));
+        this.review={revision:row.revision,toolName:this.detail.name,gatewayId:'',method:'POST',servicePath:'',bodyTemplate:'',readOnlyVerified:false};
+        if(this.canRegister)this.gateways=(await assetsApi.listHttp()).filter(a=>a.enabled && a.sharedGateway);
         this.reviewing=true;
+    },
+    selectGateway(id){
+      const gateway=this.gateways.find(g=>g.id===id);
+      this.review.method=gateway?.method==='GET'?'GET':'POST';
+      this.review.bodyTemplate=gateway?.bodyTemplate || '';
+      this.review.readOnlyVerified=false;
     },
     register(){
       this.run(async()=>{

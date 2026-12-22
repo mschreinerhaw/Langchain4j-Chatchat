@@ -71,6 +71,46 @@ class ApiInvokeServiceTest {
     }
 
     @Test
+    void twoServicesUseDistinctPathsOnOneSharedGateway() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        AtomicReference<String> path = new AtomicReference<>();
+        server.createContext("/", exchange -> {
+            path.set(exchange.getRequestURI().getPath());
+            byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var mapper = new ObjectMapper();
+            var cache = mock(ApiResponseCacheService.class);
+            useDirectCacheLoader(cache);
+            var gateways = mock(HttpEndpointConfigService.class);
+            var gateway = new HttpEndpointConfig();
+            gateway.setId("shared");
+            gateway.setEnabled(true);
+            gateway.setSharedGateway(true);
+            gateway.setUrlTemplate("http://localhost:" + server.getAddress().getPort());
+            when(gateways.getById("shared")).thenReturn(gateway);
+            var service = new ApiInvokeService(mapper, mock(InvocationAuditService.class), cache,
+                new TemplateParameterValidator(mapper), gateways);
+            for (String route : java.util.List.of("/one", "/two")) {
+                var config = new ApiServiceConfig();
+                config.setGatewayId("shared");
+                config.setId(route);
+                config.setToolName("query");
+                config.setMethod("GET");
+                config.setUrlTemplate(route);
+                assertThat(service.invoke(config, Map.of()).success()).isTrue();
+                assertThat(path.get()).isEqualTo(route);
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> com.chatchat.mcpserver.ops.http.GatewayServiceRoute.resolve(gateway.getUrlTemplate(), "//other.test/path"));
+        } finally { server.stop(0); }
+    }
+
+    @Test
     void invokeUsesBoundApiGatewayAssetForHttpTransport() throws Exception {
         AtomicReference<String> requestedPath = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);

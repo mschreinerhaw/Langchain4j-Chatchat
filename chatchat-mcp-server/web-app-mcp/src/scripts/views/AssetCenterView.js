@@ -224,17 +224,21 @@ export default {
     httpCatalogs() {
       return [
         { tab: 'http', type: 'HTTP', title: 'HTTP / HTTPS 请求', subtitle: '维护 HTTP/HTTPS 接口、请求参数和认证配置。' },
-        { tab: 'microservice', type: 'MICROSERVICE', title: '微服务网关', subtitle: '维护微服务网关地址、接口参数和动态会话配置。' }
+        { tab: 'microservice', type: 'MICROSERVICE', title: '微服务网关', subtitle: '维护共享网关地址、公共请求头与动态认证。服务路径在 API 能力模板中配置。' }
       ].map(catalog => ({
         ...catalog,
-        defaults: { ...this.httpDefaults, technicalType: catalog.type },
-        fields: this.httpFields.filter(field => field.key !== 'technicalType'),
+        defaults: { ...this.httpDefaults, technicalType: catalog.type, sharedGateway: catalog.type === 'MICROSERVICE' },
+        fields: this.httpFields.filter(field => field.key !== 'technicalType' &&
+          (catalog.type !== 'MICROSERVICE' || field.key !== 'inputSchemaJson')).map(field =>
+          catalog.type === 'MICROSERVICE' && field.key === 'urlTemplate'
+            ? { ...field, label: '网关基础地址', placeholder: 'https://api.example.com', help: '服务的具体路径在 API 能力模板中维护。' }
+            : field),
         columns: this.httpColumns.filter(column => column.key !== 'technicalType'),
         filters: this.httpListFilters.map(filter => filter.key === 'gatewayAddress' && catalog.type === 'HTTP'
           ? { ...filter, label: '服务地址', placeholder: '全部服务地址' }
           : filter),
-        list: async () => (await api.listHttp() || []).filter(item => httpAssetType(item) === catalog.type),
-        save: asset => api.saveHttp({ ...asset, technicalType: catalog.type })
+        list: async () => (await api.listHttp() || []).filter(item => httpAssetType(item) === catalog.type && (catalog.type !== 'MICROSERVICE' || item.sharedGateway)),
+        save: asset => api.saveHttp({ ...asset, technicalType: catalog.type, sharedGateway: catalog.type === 'MICROSERVICE' })
       }));
     },
     httpListFilters() {

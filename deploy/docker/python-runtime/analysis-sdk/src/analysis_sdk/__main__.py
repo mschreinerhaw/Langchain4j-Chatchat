@@ -156,7 +156,14 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             if functions:
                 facts["aggregates"] = {rows.column_names[int(i)]: fn for i, fn in functions.items()
                                        if int(i) < rows.num_columns and len(rows.column_names[int(i)]) <= 48}
-            if len(json.dumps(facts).encode()) <= 512:
+            operands = facts.pop("operandsByIndex", {})
+            if operands:
+                facts["measureInputs"] = {rows.column_names[int(i)]: col for i, col in operands.items()
+                                          if int(i) < rows.num_columns and len(rows.column_names[int(i)]) <= 48}
+            for key in ("measureInputs", "groupKeys", "source"):
+                if len(json.dumps(facts, ensure_ascii=False).encode()) > 512:
+                    facts.pop(key, None)
+            if len(json.dumps(facts, ensure_ascii=False).encode()) <= 512:
                 extra["outerSelect"] = facts
         # Preview only the computed result, using the artifact's exact JSON conventions.
         # Keep wide values out of the model context and preserve the receipt envelope.

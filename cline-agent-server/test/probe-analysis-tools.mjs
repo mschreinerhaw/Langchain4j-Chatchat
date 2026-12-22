@@ -239,7 +239,7 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
     assert.equal(profile.profiles[0].tableRef,excel);
     assert.deepEqual(book.keyCoverage,profile.keyCoverage);
     assert.deepEqual(profile.keyCoverage,[{column:'id',matchedLeftToRight:'one-to-many',
-      join:{cardinality:'1:N',expectedJoinRows:2,coverage:[0.5,0.666667],expansion:[1,0.666667],risk:'FANOUT',semanticConfirmed:false},
+      join:{cardinality:'1:N',expectedJoinRows:2,uniqueNonblank:[true,false],matchesZeroOneMany:[[1,0,1],[1,2,0]],coverage:[0.5,0.666667],expansion:[1,0.666667],risk:'FANOUT',semanticConfirmed:false},
       left:{sheet:'Sheet',distinct:2,nonBlankRows:2,maxPerKey:1,matchedRowsPerKey:[1,1],unmatchedRows:1},
       right:{sheet:'more',distinct:2,nonBlankRows:3,maxPerKey:2,matchedRowsPerKey:[2,2],unmatchedRows:1}}]);
     for(const ref of [csv,parquet,excel])assert.match(ref,/^tbl:/);

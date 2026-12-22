@@ -152,7 +152,16 @@ def join_evidence(a, b, matched):
             distributions[side] = {str(n): histogram[n] for n in sorted(histogram)}
         elif len(histogram) > 5:
             distributions[side] = {"min": min(histogram), "max": max(histogram)}
+    # Per input row, count matches on the opposite side, including zero.
+    match_bins = []
+    for own, other in ((a, b), (b, a)):
+        bins = [0, 0, 0]
+        for key, n in own.items():
+            bins[min(other.get(key, 0), 2)] += n
+        match_bins.append(bins)
     return dict(cardinality=cardinality, expectedJoinRows=rows,
+                uniqueNonblank=[len(a) == counts[0], len(b) == counts[1]],
+                matchesZeroOneMany=match_bins,
                 **({"variableRowsPerKey": distributions} if distributions else {}),
                 coverage=[round(hit / n, 6) for hit, n in zip(hits, counts)],
                 expansion=[round(rows / n, 6) for n in counts],

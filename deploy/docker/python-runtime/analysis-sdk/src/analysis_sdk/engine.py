@@ -50,7 +50,17 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
                         facts["outerFilter"] = True
                 if any("LIMIT" in m["type"] for m in node.get("modifiers", [])):
                     facts["limited"] = True
+                # Descriptive only. These labels never decide equivalence or cache hits.
+                source = node.get("from_table") or {}
+                if source.get("type") == "BASE_TABLE" and source.get("table_name") in aliases:
+                    facts["source"] = source["table_name"]
+                elif source.get("type") == "JOIN":
+                    facts["joined"] = True
+                groups = node.get("group_expressions") or []
+                if groups and all(e.get("class") == "COLUMN_REF" for e in groups):
+                    facts["groupKeys"] = [".".join(e["column_names"]) for e in groups]
                 aggregates = {}
+                operands = {}
                 for i, expr in enumerate(node.get("select_list", [])[:12]):
                     fn = expr.get("function_name")
                     if fn in {"count", "count_star", "sum", "avg", "min", "max", "median", "stddev", "variance"}:
@@ -60,8 +70,14 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
                         if expr.get("filter"):
                             label += "_filtered"
                         aggregates[str(i)] = label
+                        children = expr.get("children") or [a.get("expression") or {}
+                                                            for a in expr.get("arguments") or []]
+                        if len(children) == 1 and children[0].get("class") == "COLUMN_REF":
+                            operands[str(i)] = ".".join(children[0]["column_names"])
                 if aggregates and not any(e.get("class") == "STAR" for e in node.get("select_list", [])):
                     facts["functionsByIndex"] = aggregates
+                    if operands:
+                        facts["operandsByIndex"] = operands
         if not stable(tree):
             return False
         if fingerprint is not None:
@@ -72,7 +88,7 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
                     return [without_locations(v) for v in node]
                 if isinstance(node, dict):
                     return {k: without_locations(v) for k, v in node.items()
-                            if not (k == "query_location" and type(v) is int)}
+                            if not (k in ("query_location", "query_location_length") and type(v) is int)}
                 return node
 
             # Preserve aliases, literal values, projection order, filters and parameter slots.

@@ -194,6 +194,7 @@ def test_exact_join_fanout_is_not_semantic_confirmation(tmp_path):
     links = catalog(workspace=tmp_path)["sharedColumns"]
     assert links[0]["column"] == "key"
     assert links[0]["join"] == dict(cardinality="N:N", risk="HIGH", expectedJoinRows=9,
+                                   uniqueNonblank=[False, False], matchesZeroOneMany=[[0, 0, 3], [0, 0, 3]],
                                    coverage=[1, 1], expansion=[3, 3], semanticConfirmed=False)
     assert links[1]["join"]["expectedJoinRows"] == 3
     assert links[1]["join"]["semanticConfirmed"] is False
@@ -308,6 +309,11 @@ def test_five_sheet_composite_price_and_multiple_refunds(tmp_path):
     assert price_key["join"]["expectedJoinRows"] == 144
     assert price_key["join"]["risk"] == "HIGH"
     lines = next(c for c in summary["sharedColumns"] if c["column"] == "订单编号")
+    from analysis_sdk.tables import relation
+    evidence = relation("t1_s5", "t1_s3", ["原订单号"], ["订单编号"], workspace=tmp_path)
+    assert evidence["join"]["uniqueNonblank"] == [False, False]
+    assert evidence["join"]["matchesZeroOneMany"][0] == [1, 0, 5]
+    assert evidence["numericSums"]["left"]["退款金额"] == ["47", "27", "73"]
     assert lines["join"]["variableRowsPerKey"] == {"right": {"1": 8, "2": 8, "3": 8}}
     statement = """
         WITH sales AS (

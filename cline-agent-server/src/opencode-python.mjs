@@ -102,7 +102,7 @@ if(excelAvailable){
     }}});
   add('excel_inspect','Headers and tableRefs. Small workbooks may include exact row and key checks. matchedRowsPerKey is [min,max] among matched keys only. variableRowsPerKey maps rows per key to key count (or min/max). Averages do not establish uniform counts. excel_profile({}) also gives statistics.'+tableHint,{headerRow});
   add('excel_profile','One workbook scan: headers, counts, types, missing, sums and candidate keyCoverage. Empty args: up to 16 sheets, 12 columns, 20000 rows/sheet. Specify sheet for details.'+tableHint,{sheet,headerRow});
-  add('excel_read','Read Excel cells by inclusive one-based row and column numbers. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.',
+  add('excel_read','Read Excel cells by inclusive one-based row and column numbers. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.'+(tableRefs?' For whole-table statistics or relationships, analysis_catalog({}) already has SQL aliases and join evidence. analysis_query aggregates across sheets without paging cells.':''),
     {sheet,startRow:integer(50000),endRow:integer(50000),startColumn:integer(256),endColumn:integer(256)},['sheet']);
   add('excel_search','Locate Excel cells by case-insensitive literal substring. First 20 matches in up to 16 sheets, 20000 rows and 256 columns each. Returns sheet and A1 addresses.',
     {sheet,query:{type:'string',minLength:1,maxLength:64}},['query']);
@@ -175,11 +175,12 @@ async function recentFiles(receiptId){
 async function reusableResults(){
   if(!tableRefs)return {};
   const recent=await progress.recentQueries().catch(()=>[]);
-  const results=recent.filter(r=>r.resultTable).map(({resultTable,rows,fields,previewComplete})=>
-    ({resultTable,rows,fields:fields.slice(0,6),previewComplete}));
+  const results=recent.filter(r=>r.resultTable).map(({resultTable,rows,fields,previewComplete,outerSelect})=>
+    ({resultTable,rows,fields:fields.slice(0,6),previewComplete,outerSelect}));
   if(!results.length)return {};
   if(Buffer.byteLength(JSON.stringify(results))>768)for(const r of results)delete r.fields;
-  return {resultTables:results,reuse:'Use resultTable directly in SQL. runtime_python_status has valid prior receipts and complete small previews.'};
+  if(Buffer.byteLength(JSON.stringify(results))>768)for(const r of results)delete r.outerSelect;
+  return {resultTables:results,reuse:'Use resultTable directly in SQL. Compare source, groupKeys, aggregates and measureInputs with the question. Check filters and limits in prior receipts before reusing. runtime_python_status has complete small previews.'};
 }
 
 async function inspectFiles(input={},excelOptions={}) {
@@ -256,8 +257,8 @@ async function inspectFiles(input={},excelOptions={}) {
     const summary=data.summary;
     const hints=(summary.keyCoverage||summary.candidateLinks) ? {
       ...queryHint(summary.headerSamples??summary.profiles??[]),
-      coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. join: inner equality, coverage and expansion use each nonblank input as denominator. HIGH: consider grain or composite keys. Preserving row counts does not imply one-to-one. Check semantic fit and reuse applicable checks.',
-      ...(tableRefs?{sqlHint:'Use tableName directly in runtime_python_analysis_query SQL, or bind tableRefs explicitly. Combine related totals in one SELECT when useful.'}:{})
+      coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. join: inner equality, coverage and expansion use each nonblank input as denominator. HIGH: consider grain or composite keys. uniqueNonblank checks all indexed keys. matchesZeroOneMany counts rows with 0/1/2+ matches per side. Row ratios cannot predict sums. analysis_catalog(relation) compares actual numeric sums.',
+      ...(tableRefs?{sqlHint:'Sheets are SQL-ready. runtime_python_analysis_query can JOIN and aggregate tableNames directly without excel_read. Reuse existing statistics when sufficient.'}:{})
     } : queryHint(summary.headerSamples??summary.profiles??[summary]);
     return resultContent({cached:!!result.cached,receiptId,...summary,...hints,...(operation==='workbook'?await reusableResults():{})});
   }
@@ -668,7 +669,7 @@ async function startupTools(){
     const hint=' Mounted aliases include '+tables.join(', ')+'.'+
       (flagged?' '+flagged+' sheets have layout or data warnings; inspect coordinates.':'')+(checks.length?
       ' '+checks.length+' key comparisons, '+risks+' many-to-many. Check grain before joining.':'');
-    return sdkTools.map(t=>t.name==='analysis_catalog'?{...t,description:t.description+hint}:t);
+    return sdkTools.map(t=>['analysis_catalog','analysis_query'].includes(t.name)?{...t,description:t.description+hint}:t);
   }finally{warming=undefined;}
 }
 let initialTools, initialVersion;

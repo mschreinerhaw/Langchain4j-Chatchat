@@ -237,7 +237,7 @@ def relation(left, right, left_keys, right_keys, *, workspace="."):
             raise AnalysisError("INVALID_REQUEST", "Specify one or two distinct keys per table")
     if len(left_keys) != len(right_keys):
         raise AnalysisError("INVALID_REQUEST", "Key counts must match")
-    counts, excluded, types = [], [], None
+    counts, excluded, types, measures = [], [], None, []
     for name, keys in ((left, left_keys), (right, right_keys)):
         lazy = scan(name, workspace=workspace)
         schema = lazy.collect_schema()
@@ -247,10 +247,14 @@ def relation(left, right, left_keys, right_keys, *, workspace="."):
         if any(t.is_nested() or t == pl.Object for t in current) or (types is not None and current != types):
             raise AnalysisError("SCHEMA_MISMATCH", "Use SQL for nested or differently typed keys")
         types = current
-        frame = lazy.select(keys).limit(100001).collect()
+        # Bounded diagnostics for physical numeric fields only, never infer a measure.
+        fields = [k for k, dtype in schema.items() if k not in keys and len(k) <= 48
+                  and (dtype.is_integer() or dtype.is_float() or dtype.is_decimal())][:3]
+        frame = lazy.select(keys + fields).limit(100001).collect()
         if frame.height > 100000 or frame.estimated_size() > 8388608:
             raise AnalysisError("RESOURCE_LIMIT", "Use aggregate SQL for larger key sets")
-        index = Counter(row for row in frame.iter_rows()
+        measures.append((frame, keys, fields))
+        index = Counter(row for row in frame.select(keys).iter_rows()
                         if all(v is not None and v != "" and v == v for v in row))
         excluded.append(frame.height - sum(index.values()))
         if not index:
@@ -258,7 +262,39 @@ def relation(left, right, left_keys, right_keys, *, workspace="."):
         counts.append(index)
     from .excel import _reader
     common = counts[0].keys() & counts[1].keys()
+    # Each value contributes once per opposite match. Decimal strings preserve large totals.
+    from decimal import Decimal, localcontext
+    totals = {}
+    for i, (frame, keys, fields) in enumerate(measures):
+        if not fields:
+            continue
+        weights = [counts[1-i].get(row, 0) for row in frame.select(keys).iter_rows()]
+        side = {}
+        with localcontext() as context:
+            context.prec = 700
+            for field in fields:
+                before = matched = after = Decimal(0)
+                seen = hits = 0
+                for value, weight in zip(frame[field], weights):
+                    if value is None:
+                        continue
+                    number = Decimal(str(value))
+                    if not number.is_finite():
+                        break
+                    seen += 1
+                    before += number
+                    if weight:
+                        hits += 1
+                        matched += number
+                        after += number * weight
+                else:
+                    if seen:
+                        side[field] = [str(before), str(matched) if hits else None,
+                                       str(after) if hits else None]
+        if side:
+            totals["right" if i else "left"] = side
     return dict(left=left, right=right, leftKeys=left_keys, rightKeys=right_keys,
+                numericSums=totals, sumOrder=["allInput", "matchedInputOnce", "innerJoin"],
                 excludedRows=excluded, matchedDistinct=len(common),
                 join=_reader().join_evidence(*counts, common))
 

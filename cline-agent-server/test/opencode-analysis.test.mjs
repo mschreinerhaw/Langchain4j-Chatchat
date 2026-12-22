@@ -227,3 +227,26 @@ test('recovery includes executed script, computed data and checked page despite 
   hooks.after(event);
   assert.deepEqual(event.result.content,[{type:'text',text}]);
 });
+
+test('mutable result receipts only compact consecutive identical successful default reads per session/path',async()=>{
+  const emit=await observer();
+  const path='output/result/report.txt';
+  const text='data'.repeat(2048);
+  const read=(value=text,input={path},session='main',status='completed')=>emit(session,'',value,{tool:'read',input,status});
+  assert.equal(read(),text);
+  assert.equal(read(text,{path},'child'),text);
+  assert.equal(read(text,{path},'main','failed'),text);
+  assert.equal(JSON.parse(read(text,{path:process.cwd()+'/'+path})).count,2);
+  for (const input of [{path,limit:20},{path,offset:1},{path:'output/result/../report.txt'},{path:'work/test.txt'}]) {
+    assert.equal(read(text,input),text);
+    assert.equal(read(text,input),text);
+  }
+  assert.equal(read(text+'!'),text+'!');
+  assert.equal(read(),text);
+  assert.equal(read('small'),'small');
+  assert.equal(read(),text);
+  const result=JSON.parse(read());
+  assert.equal(result.type,'result_repeat');
+  assert.equal(result.partial,true);
+  assert.ok(JSON.stringify(result).length<1200);
+});

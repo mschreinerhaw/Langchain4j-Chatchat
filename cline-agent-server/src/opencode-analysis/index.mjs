@@ -102,6 +102,30 @@ function fixedSnapshot(input) {
 }
 
 // Only after native authorization and execution. Retain digests, never page data.
+// Mutable results must be read natively every time. Remember only the last
+// returned digest per path, never file contents or a prior authorization.
+export function resultHistory(root) {
+  const seen = new Map();
+  return (sessionID,input,text) => {
+    if (!sessionID || typeof input?.path !== 'string' || Object.keys(input).length !== 1) return;
+    const path = input.path.startsWith(root+'/') ? input.path.slice(root.length+1) : input.path.replace(/^\.\//,'');
+    if (!/^output\/result\/[^./\\\x00-\x1f][^/\\\x00-\x1f]*\.(?:txt|jsonl?|csv|tsv)$/i.test(path) || path.length > 512) return;
+    const key = hash([sessionID,path]);
+    const last = seen.get(key);
+    seen.delete(key);
+    const bytes = Buffer.byteLength(text);
+    if (bytes < 2048) return;
+    const digest = hash(text);
+    const count = last?.digest === digest ? last.count+1 : 1;
+    if (seen.size >= 128) seen.delete(seen.keys().next().value);
+    seen.set(key,{digest,count});
+    if (count === 1) return;
+    return JSON.stringify({type:'result_repeat',path,count,partial:true,nativeResultBytes:bytes,
+      nativeResultSha256:digest, note:'Identical default read response. Reuse prior evidence if sufficient. For details request offset and limit or process the file directly.',
+      page:{path,offset:1,limit:20},nativeReadPrefix:Buffer.from(text).subarray(0,512).toString('utf8').replace(/\uFFFD$/,'')});
+  };
+}
+
 export function snapshotHistory(root) {
   const pages = new Map();
   return (sessionID,input,text) => {
@@ -171,6 +195,7 @@ export default {
     const root = process.cwd();
     const previous = new Map();
     const repeat = snapshotHistory(root);
+    const resultRepeat = resultHistory(root);
     // A second successful execution is an independent check. A third
     // identical query on the same immutable input cannot add evidence.
     await tool.hook('execute.before', event => {
@@ -206,7 +231,9 @@ export default {
       if (event.status !== 'completed' || result?.content?.length !== 1 ||
           result.content[0].type !== 'text' || typeof result.content[0].text !== 'string') return;
       if (name === 'read') {
-        const index = repeat(sessionID,input,result.content[0].text) ?? snapshotPreview(root, input, result.content[0].text) ?? inventoryPreview(root, input);
+        if (result.isError) return;
+        const index = resultRepeat(sessionID,input,result.content[0].text) ??
+          repeat(sessionID,input,result.content[0].text) ?? snapshotPreview(root, input, result.content[0].text) ?? inventoryPreview(root, input);
         if (index) result.content = [{type:'text', text:index}];
         return;
       }

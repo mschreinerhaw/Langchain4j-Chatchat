@@ -1,11 +1,11 @@
 'use strict';
 
-window.createAgentWorkbench = function ({request, route, notice, loadOlder, download}) {
+window.createAgentWorkbench = function ({request, route, notice, loadOlder, download, agentLabel=value=>value}) {
  const byId = id => document.getElementById('wb-' + id);
  const host = document.getElementById('workbench');
  const el = (tag, value, cls) => {
   const node = document.createElement(tag);
-  if (value !== undefined && value !== null) node.textContent = value;
+  if (value !== undefined && value !== null) node.textContent = agentLabel(value);
   if (cls) node.className = cls;
   return node;
  };
@@ -250,7 +250,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   const started = detail?.outcome?.startedAt && Date.parse(detail.outcome.startedAt);
   const end = detail?.outcome?.endedAt && Date.parse(detail.outcome.endedAt);
   const items = [
-   ['Agent', detail?.engineType], ['模型', last?.providerModel || last?.model || configured?.model],
+   ['执行引擎', detail?.engineType?'Agent':'未记录'], ['模型', last?.providerModel || last?.model || configured?.model],
    ['归档格式', archivedFormats()], ['配置偏好', ({MARKDOWN_PNG:'Markdown + PNG',HTML_PNG:'HTML + PNG',HTML_JS:'HTML + JS'})[detail?.chartOutputMode]],
    ['报告归档', detail?.formalArtifactDeliveryStatus], ['离线渲染',renderCheck(events)],
    ['已校验 PNG', count(detail?.reportValidation?.pngCount)], ['数据分析耗时', null], ['绘图耗时', null], ['报告编写耗时', null],
@@ -368,7 +368,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     card.append(el('p', metrics.filter(Boolean).join(' · '), 'wb-muted'));
    } else if (view.text && (label === 'native.event' || label === 'turn.completed' && !repeatedAnswer)) {
     card = el('article', undefined, 'wb-message');
-    const engine=detail?.engineType==='CLINE'?'Cline':'Agent';
+    const engine='Agent';
     card.append(el('strong', label==='turn.completed'?engine+' · 原生回合完成':engine), renderAnswer(view.text));
    } else if (label === 'agent.child.session' && view.nativeSessionId) {
     card = el('article', undefined, 'wb-card');
@@ -378,7 +378,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    } else {
     const browser = (row.tool || row.summary)==='runtime_browser_test';
     const toolTitle = browser ? (row.toolCallId?.startsWith('delivery-browser-')?'交付前离线渲染':'浏览器验收') : row.tool==='runtime_browser_chunk' ? '分段写入' : row.tool || (row.toolCallId ? '工具' : undefined);
-    const title = ({'session.created':'OpenCode 会话已创建','worker.ready':'执行环境已就绪','task.accepted':'任务已接收',
+    const title = ({'session.created':'Agent 会话已创建','worker.ready':'执行环境已就绪','task.accepted':'任务已接收',
       'runtime.tool.catalog':'工具目录已加载','runtime.tool.completed':'运行时工具已返回'})[label] ||
      (label === 'turn.completed' ? '原生回合完成' :
      label?.startsWith('skill.') ? 'Skill · ' + (row.name || row.skillId || label) :
@@ -758,7 +758,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
    const root=byId('events'),follow=scrollFollowing(root);
    target.replaceChildren(el('strong',key),content,actions);
    if(follow)root.scrollTop=root.scrollHeight;
-  } catch(error) {if(scope===generation&&card.isConnected)target.textContent=error.message;}
+  } catch(error) {if(scope===generation&&card.isConnected)target.textContent=agentLabel(error.message);}
  }
  function terminal(events) {
   const root=byId('events');

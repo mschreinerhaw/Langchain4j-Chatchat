@@ -84,7 +84,7 @@ public final class LightCodingMonitorController {
             @RequestParam(name="metric",defaultValue="")String metric,@RequestParam(name="model",defaultValue="")String model,
             @RequestParam(name="runtime",defaultValue="")String runtime,@RequestParam(name="skill",defaultValue="")String skill,
             @RequestParam(name="studio",defaultValue="")String studio){
-        if(!Set.of("","sql","python").contains(studio))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        if(!Set.of("","sql","python","text").contains(studio))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         if(name.length()>256||from<0||to<from||page<0||page>100000)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         if(!status.isEmpty()&&!Set.of("ACTIVE","STOPPING").contains(status))
             try{CodingTaskOutcome.Status.valueOf(status);}catch(IllegalArgumentException invalid){throw new ResponseStatusException(HttpStatus.BAD_REQUEST);}

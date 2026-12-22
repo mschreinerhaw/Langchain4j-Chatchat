@@ -7,8 +7,8 @@ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'C:
 try{
  const page=await browser.newPage(),errors=[],calls=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>sessionStorage.setItem('runtime-coding-monitor-session','fixture-token'));
- const rows=['sql-generation-a','python-studio-b','python-context-c','python-reuse-d','ordinary'].map((runId,i)=>({
-  runId,taskId:'native-'+i,name:'Python',status:'RUNNING',engineType:'OPENCODE',createdAt:new Date().toISOString()
+ const rows=['sql-generation-a','python-studio-b','python-context-c','python-reuse-d','ordinary','text-turn'].map((runId,i)=>({
+  runId,taskId:'native-'+i,name:i===5?'OpenCode 文本回合':'Python',deliveryMode:i===5?'TEXT':undefined,lastError:'OPENCODE_TIMEOUT',failureSummary:'OpenCode 连接超时',status:'RUNNING',engineType:'OPENCODE',createdAt:new Date().toISOString()
  }));
  await page.route('http://monitor.test/**',async route=>{
   const url=new URL(route.request().url());
@@ -27,15 +27,19 @@ try{
    const studio=url.searchParams.get('studio');
    calls.push(studio);
    // New server handles SQL. Old server ignores the Python filter.
-   data=studio==='sql'?{studio,items:rows.slice(0,1),total:1}:{items:rows,total:rows.length};
+   data=!studio?{studio:'',items:[rows[4]],total:1}:studio==='text'?{studio,items:[rows[5]],total:1}:studio==='sql'?{studio,items:rows.slice(0,1),total:1}:{items:rows,total:rows.length};
   }
   await route.fulfill({json:{code:200,data}});
  });
  page.setDefaultTimeout(5000);
  await page.goto('http://monitor.test/monitor/');
- for(const [source,count] of [['sql',1],['python',3],['coding',5]]){
+ for(const [source,count] of [['sql',1],['python',3],['text',1],['coding',1]]){
   await page.click('#view-'+source+'-tasks');
   await page.waitForFunction(n=>document.querySelectorAll('#rows tr').length===n,count);
+  await page.waitForFunction(source=>document.querySelector('#rows')?.textContent.includes('native-'+({sql:0,python:1,coding:4,text:5})[source]),source);
+  assert.doesNotMatch(await page.locator('#rows').innerText(),/opencode/i);
+  assert.match(await page.locator('#rows').innerText(),/Agent 连接超时/);
+  assert.equal(await page.locator('#rows .action-preview').first().getAttribute('title'),'Agent_TIMEOUT');
   assert.equal(await page.locator('#task-metrics').isVisible(),source==='coding');
   assert.equal(await page.locator('#rows input:checked').count(),0);
   assert.equal(await page.locator('#view-'+source+'-tasks').getAttribute('aria-pressed'),'true');

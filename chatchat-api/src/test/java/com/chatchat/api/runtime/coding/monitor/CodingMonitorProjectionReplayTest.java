@@ -87,7 +87,7 @@ class CodingMonitorProjectionReplayTest {
         for(String run:List.of("python-studio-x","python-reuse-x","python-context-x","sql-generation-x","ordinary","sql-generation-other")){
             i++;
             f.jdbc.update("insert into runtime_coding_task_view(id,tenant_id,user_id,run_id,task_id,task_name,status,created_at,updated_at,revision,summary_json) values(?,?,?,?,?,?,?,?,?,?,?)",
-                "id"+i,"tenant",i==6?"other":"owner",run,"native-"+i,"Python","RUNNING",i,i,1,"{\"runId\":\""+run+"\"}");
+                "id"+i,"tenant",i==6?"other":"owner",run,"native-"+i,"Python","RUNNING",i,i,1,"{\"status\":\"RUNNING\",\"runId\":\""+run+"\"}");
         }
         var python=f.projection.list("tenant","owner","alice","","RUNNING",0,10,1,1,"","","","","python",row->Map.of());
         assertThat(python).containsEntry("total",3L).containsEntry("studio","python");
@@ -95,6 +95,23 @@ class CodingMonitorProjectionReplayTest {
         var sql=f.projection.list("tenant","owner","alice","","",0,10,0,20,"","","","","sql",row->Map.of());
         assertThat(sql).containsEntry("total",1L);
         assertThat(sql.get("items").toString()).contains("sql-generation-x");
+        for (int n : List.of(1, 4, 7, 8)) {
+            String run = n==1 ? "python-studio-x" : n==4 ? "sql-generation-x" : "turn-"+n;
+            String summary = "{\"deliveryMode\":\"TEXT\",\"status\":\"RUNNING\",\"runId\":\""+run+"\"}";
+            if(n<7) f.jdbc.update("update runtime_coding_task_view set summary_json=? where id=?",summary,"id"+n);
+            else f.jdbc.update("insert into runtime_coding_task_view(id,tenant_id,user_id,run_id,task_id,task_name,status,created_at,updated_at,revision,summary_json) values(?,?,?,?,?,?,?,?,?,?,?)",
+                "id"+n,"tenant",n==8?"other":"owner",run,"native-"+n,"text","RUNNING",n,n,1,summary);
+        }
+        var coding=f.projection.list("tenant","owner","alice","","",0,10,0,1);
+        assertThat(coding).containsEntry("total",1L);
+        assertThat(coding.get("items").toString()).contains("ordinary");
+        var text=f.projection.list("tenant","owner","alice","","",0,10,0,20,"","","","","text",row->Map.of());
+        assertThat(text).containsEntry("total",1L);
+        assertThat(text.get("items").toString()).contains("turn-7").doesNotContain("turn-8");
+        var admin=f.projection.list("tenant","admin","admin","","",0,10,0,20,"","","","","text",true,row->Map.of());
+        assertThat(admin).containsEntry("total",2L);
+        assertThat(admin.get("items").toString()).contains("Agent 文本回合","readOnly=true");
+        assertThat(f.projection.overview("tenant","owner",0,10,"","","",row->Map.of()).get("running").toString()).isEqualTo("1");
     }
 
     @Test void tenantObserverSeesScopedMetricsAndSanitizedTimelineOnly(){

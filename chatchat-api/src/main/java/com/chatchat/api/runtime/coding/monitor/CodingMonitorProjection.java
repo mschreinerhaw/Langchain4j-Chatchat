@@ -171,9 +171,10 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         String where=" where tenant_id=? and (?=1 or user_id=?) and (lower(task_name) like ? or lower(run_id) like ? or lower(task_id) like ?) and (?='' or status=?) and "+timeColumn+">=? and "+timeColumn+"<=?";
         // Studio owns these run namespaces across legacy and OpenCode task IDs.
         where+=switch(studio){
-            case "" -> "";
-            case "sql" -> " and run_id like 'sql-generation-%'";
-            case "python" -> " and (run_id like 'python-studio-%' or run_id like 'python-reuse-%' or run_id like 'python-context-%')";
+            case "" -> CODING_ONLY;
+            case "text" -> OUTSIDE_STUDIO + " and " + TEXT_MODE;
+            case "sql" -> " and " + SQL_STUDIO;
+            case "python" -> " and " + PYTHON_STUDIO;
             default -> throw new IllegalArgumentException("Unknown Studio");
         };
         String filter=Objects.toString(status,"");
@@ -185,7 +186,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             where+=" and status in ('CREATED','RUNNING') and summary_json like '%\"stopPending\":true%'";
         }
         String term="%"+Objects.toString(query,"").toLowerCase(Locale.ROOT)+"%";
-        Object[] args={tenant,tenantWide&&studio.isEmpty()?1:0,user,term,term,term,filter,filter,from,to};
+        Object[] args={tenant,tenantWide&&(studio.isEmpty()||"text".equals(studio))?1:0,user,term,term,term,filter,filter,from,to};
         if(!metric.isBlank()||!model.isBlank()||!runtime.isBlank()||!skill.isBlank()){
             var items=new ArrayList<Map<String,Object>>();
             long[] total={0};
@@ -230,7 +231,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             if(observed.containsKey(key))counts.put(key,observed.get(key));
         item.put("observed",counts);
         item.put("submitterUserId",owner);
-        if("TEXT".equals(row.get("deliveryMode")))item.put("name","OpenCode 文本回合");
+        if("TEXT".equals(row.get("deliveryMode")))item.put("name","Agent 文本回合");
         item.put("readOnly",true);
         item.put("canStop",false);
         return item;
@@ -255,6 +256,13 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     // The keys are obtained only from an authorized page or an owner-checked contract.
     private static final List<String> INPUT_METRICS = List.of("arrowInputs","compatInputs","excelStreams",
         "textStreams","parquetScans","cachedInputs");
+
+    private static final String SQL_STUDIO = "run_id like 'sql-generation-%'";
+    private static final String PYTHON_STUDIO = "(run_id like 'python-studio-%' or run_id like 'python-reuse-%' or run_id like 'python-context-%')";
+    private static final String OUTSIDE_STUDIO = " and not (" + SQL_STUDIO + " or " + PYTHON_STUDIO + ")";
+    // summary_json is written by the compact projection serializer, including for historical turns.
+    private static final String TEXT_MODE = "summary_json like '%\"deliveryMode\":\"TEXT\"%'";
+    private static final String CODING_ONLY = OUTSIDE_STUDIO + " and not (" + TEXT_MODE + ")";
 
     private record RunKey(String owner,String run){}
     private static RunKey runKey(Map<String,Object> item){
@@ -414,7 +422,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         var counts=new long[13];var independent=new long[4];
         var models=new TreeSet<String>();var runtimes=new TreeSet<String>();var skills=new TreeSet<String>();
         jdbc.query("select created_at,ended_at,summary_json from runtime_coding_task_view where tenant_id=? and (?=1 or user_id=?) "+
-                "and ((created_at between ? and ?) or (ended_at between ? and ?) or status='RUNNING')",
+                "and ((created_at between ? and ?) or (ended_at between ? and ?) or status='RUNNING')" + CODING_ONLY,
             (org.springframework.jdbc.core.RowCallbackHandler) raw->{
                 var row=decode(raw.getString("summary_json"));var observed=CodingMonitorMetrics.map(row.get("observed"));
                 collect(models,observed.get("models"));collect(runtimes,observed.get("runtimeVersions"));

@@ -10,7 +10,15 @@ for(const [content,id,title] of [['timeline','timeline-panel','执行时间线']
 }
 function textHeading(title){const summary=document.createElement('summary');summary.textContent=title;return summary;}
 const terminalStatuses=new Set(['COMPLETED','PARTIAL','FAILED','CANCELLED','BUDGET_EXCEEDED']);
-const engineName=engine=>({OPENCODE:'Agent',CLINE:'Cline'})[engine]||'未记录';
+const engineName=engine=>engine?'Agent':'未记录';
+// Keep protocol values, authorization checks and downloadable evidence intact.
+const agentLabel=value=>typeof value==='string'?value.replace(/(?<![a-z0-9])(?:open[-_ ]?code|cline)(?![a-z0-9])/gi,'Agent'):value;
+const taskViews={text:'Agent 文本回合',sql:'SQL Studio',python:'Python Studio'};
+if(!$('view-text-tasks')){
+ const button=$('view-coding-tasks').cloneNode(false);
+ button.id='view-text-tasks';button.textContent=taskViews.text;
+ $('view-coding-tasks').after(button);
+}
 const taskKey=row=>row.runId+'\0'+row.taskId;
 const newRequestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
 const canStop=row=>!row.readOnly&&!candidate&&!terminalStatuses.has(row.status)&&!confirmedStops.has(taskKey(row));
@@ -47,13 +55,13 @@ function compressionLabel(row){
 const progressLabels={MODEL_REQUEST_STARTED:'已发出模型请求，等待响应',MODEL_REQUEST_COMPLETED:'已收到模型响应',TOOL_STARTED:'工具执行中',TOOL_COMPLETED:'已收到工具结果',COMMAND_STARTED:'命令执行中',COMMAND_COMPLETED:'已收到命令回执',ARTIFACT_UPLOADED:'已上传产物，等待归档',DELIVERY_VALIDATED:'技术交付完成'};
 Object.assign(labels,{PAUSED_BUDGET:'等待授权继续',RECOVERING_MODEL:'正在接续任务',WAITING_MODEL:'等待模型恢复'});
 let token=sessionStorage.getItem(storage)||'',page=0,total=0,selected=null,events=new Map(),cursor=0,stream=null,refreshTimer=null,objectUrl=null;
-const text=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value??'—';if(cls)n.className=cls;return n;};
+const text=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=agentLabel(value)??'—';if(cls)n.className=cls;return n;};
 const date=value=>{const t=typeof value==='number'?value:Date.parse(value);return Number.isFinite(t)?new Date(t).toLocaleString('zh-CN',{hour12:false}):'—';};
 const number=value=>typeof value==='number'&&Number.isFinite(value)?value.toLocaleString('zh-CN'):'—';
 const duration=ms=>typeof ms==='number'&&Number.isFinite(ms)?ms>=60000?`${Math.floor(ms/60000)} 分 ${Math.floor(ms%60000/1000)} 秒`:`${(ms/1000).toFixed(1)} 秒`:'未提供';
 const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 毫秒':duration(ms);
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
-const notice=message=>{$('notice').textContent=message||'';};
+const notice=message=>{$('notice').textContent=agentLabel(message)||'';};
 function signOut(message){
  studio='';legacyStudioCache=null;platformMode=!candidate;page=0;++listGeneration;
  pageGroup='all';platformPage=1;
@@ -75,7 +83,8 @@ const nativeStopUnknown='Native transport outcome unknown; stop must be reconcil
 const taskTitle=value=>value&& !internalTaskTitle.test(value)?value:'\u5bf9\u8bdd\u4efb\u52a1';
 const taskAction=row=>row.currentAction===nativeStopUnknown
  ?(stopPending(row)?'\u505c\u6b62\u8bf7\u6c42\u5df2\u8bb0\u5f55\uff0c\u7b49\u5f85\u6267\u884c\u8282\u70b9\u786e\u8ba4':'\u6267\u884c\u4e2d\u65ad\uff0c\u7b49\u5f85\u8282\u70b9\u786e\u8ba4')
- :row.currentAction;
+ :({'Native text turn completed':'文本回合已完成','Runtime cancellation requested':'已请求停止任务',
+   'Studio source proposals parsed and staged for review':'已生成草稿，等待审核'})[row.currentAction]||row.currentAction;
 function badge(value,pending,reconciling,reason){
  if(!terminalStatuses.has(value)&&pending)return text('span','\u505c\u6b62\u5f85\u786e\u8ba4','badge STOPPING');
  if(value==='RUNNING'&&reconciling)return text('span','\u6267\u884c\u5f85\u5bf9\u8d26','badge STOPPING');
@@ -110,7 +119,7 @@ $('new-task').onclick=async()=>{
    files.add(new Option(file.fileName,file.id));
   status.textContent=models.length?'':'当前账户没有可用模型。';
   submit.disabled=!models.length;
- }catch(error){status.textContent=error.message;}
+ }catch(error){status.textContent=agentLabel(error.message);}
 };
 $('close-task-submit').onclick=()=>$('task-submit').close();
 taskForm.onsubmit=async event=>{
@@ -130,7 +139,7 @@ taskForm.onsubmit=async event=>{
   $('task-submit').close();
   await openTask(task.runId,task.taskId);
  }catch(error){
-  if($('task-submit').open)status.textContent=error.message;
+  if($('task-submit').open)status.textContent=agentLabel(error.message);
   else notice(error.message);
  }finally{submit.disabled=false;}
 };
@@ -139,7 +148,7 @@ $('next').onclick=()=>{page++;checkedTasks.clear();loadList().catch(error=>notic
 async function loadNodes(){
  if(!$('nodes-panel'))return;
  try{const value=await request(root+'/scheduler/nodes');$('nodes-panel').hidden=!!studio||value.engine!=='temporal';$('nodes').replaceChildren();
-  for(const node of value.nodes||[])$('nodes').append(facts([['Node',node.nodeId],['Status',node.online?'ONLINE':'OFFLINE'],['Native slots',`${node.activeWorkers??'--'} / ${node.maxWorkers??'--'}`],['Cline memory',node.workerMemoryBytes==null?'--':`${(node.workerMemoryBytes/1048576).toFixed(1)} MiB`],['Cline CPU time',node.workerCpuTimeNanos==null?'--':`${(node.workerCpuTimeNanos/1e9).toFixed(1)} s`]]));
+  for(const node of value.nodes||[])$('nodes').append(facts([['Node',node.nodeId],['Status',node.online?'ONLINE':'OFFLINE'],['Native slots',`${node.activeWorkers??'--'} / ${node.maxWorkers??'--'}`],['Agent 内存',node.workerMemoryBytes==null?'--':`${(node.workerMemoryBytes/1048576).toFixed(1)} MiB`],['Agent CPU 时间',node.workerCpuTimeNanos==null?'--':`${(node.workerCpuTimeNanos/1e9).toFixed(1)} s`]]));
  }catch{ $('nodes-panel').hidden=true; }
 }
 function resetList(){page=0;checkedTasks.clear();loadList().catch(error=>notice(error.message));}
@@ -228,7 +237,7 @@ async function codingPage(params,generation){
    query.set('page',String(i));
    const batch=i===0?first:await request(root+'/tasks?'+query);
    if(generation!==listGeneration)return result;
-   const rows=batch.items.filter(row=>studioSource(row.runId)===source);
+   const rows=batch.items.filter(row=>(studioSource(row.runId)||(row.deliveryMode==='TEXT'?'text':''))===source);
    if(batch.items.every(row=>terminalStatuses.has(row.status)))cache.set(i,rows);
    items.push(...rows);
   }
@@ -242,10 +251,10 @@ async function loadList(){
  $('coding-task-list').hidden=platformMode;
  $('view-platform-tasks').setAttribute('aria-pressed',String(platformMode));
  $('view-coding-tasks').setAttribute('aria-pressed',String(!platformMode&&!studio));
- for(const source of ['sql','python'])$('view-'+source+'-tasks').setAttribute('aria-pressed',String(studio===source));
+ for(const source of Object.keys(taskViews))$('view-'+source+'-tasks').setAttribute('aria-pressed',String(studio===source));
  $('task-metrics').hidden=candidate||!!studio;
  if(studio){$('nodes-panel').hidden=true;$('interaction-routing').hidden=true;}
- $('view-summary').textContent=studio?(studio==='sql'?'SQL Studio':'Python Studio')+' · 查看当前账号的智能助手执行记录、模型用量与工具调用':platformMode?'跟踪平台任务的执行进度与交付结果':'查看执行节点、模型用量与工具调用情况';
+ $('view-summary').textContent=studio?taskViews[studio]+' · 查看当前账号的智能助手执行记录、模型用量与工具调用':platformMode?'跟踪平台任务的执行进度与交付结果':'查看执行节点、模型用量与工具调用情况';
  $('updated').textContent='正在更新…';
  if(platformMode)return loadPlatformList();
  if(!studio)void loadNodes();
@@ -374,7 +383,7 @@ function changeTaskView(platform,source=''){
 }
 $('view-platform-tasks').onclick=()=>changeTaskView(true);
 $('view-coding-tasks').onclick=()=>changeTaskView(false);
-for(const source of ['sql','python'])$('view-'+source+'-tasks').onclick=()=>changeTaskView(false,source);
+for(const source of Object.keys(taskViews))$('view-'+source+'-tasks').onclick=()=>changeTaskView(false,source);
 $('platform-task-filter').onreset=event=>{
  event.preventDefault();
  event.currentTarget.elements.keyword.value='';
@@ -587,8 +596,8 @@ function renderListRows(){
   }
   const failure=document.createElement('td');
   if(row.failureSummary||row.lastError){
-   const note=text('span',row.failureSummary||row.lastError,'action-preview');
-   note.title=row.lastError||note.textContent;failure.append(note);
+   const note=text('span',row.failureSummary||(row.lastError==='CANCEL_REQUESTED'?'已请求停止任务':row.lastError),'action-preview');
+   note.title=agentLabel(row.lastError)||note.textContent;failure.append(note);
   }else failure.append(text('span','—','muted'));
   tr.append(state,failure,text('td',number(row.modelRequests)),text('td',row.tokens==null&&row.confirmedTokenLowerBound>0?'≥ '+number(row.confirmedTokenLowerBound):number(row.tokens)),text('td',elapsed(row)));const controls=document.createElement('td');if(row.readOnly){
    const inspect=text('button','只读详情','link');
@@ -692,7 +701,7 @@ function renderRunMetrics(panel,row){
 const detailTabs=['process','run','model','diagnosis','workbench'];
 if(candidate&&$('tab-run'))$('tab-run').hidden=true;
 const workbench=window.createAgentWorkbench?.({
- request,route,notice,loadOlder:()=> $('history').click(),download:downloadFile
+ request,route,notice,agentLabel,loadOlder:()=> $('history').click(),download:downloadFile
 });
 function selectDetailTab(name,focus=false){
  workbench?.visible(name==='workbench');
@@ -846,7 +855,7 @@ followForm.onsubmit=async event=>{
   turn=await request(endpoint,{body:{requestId,instruction:followQuestion.value,
    ...(delivery==='inherit'?{}:{artifactTypes:[delivery]})}});
  }catch(error){
-  $('follow-up-status').textContent=error.message;
+  $('follow-up-status').textContent=agentLabel(error.message);
   return;
  }finally{setBusy(false);}
  followDialog.close();
@@ -1262,7 +1271,7 @@ function renderDiagnosis(){
  const receipts=native&&!incomplete?metrics.evidence:[];
  const changes=rows.filter(event=>event.type==='FILE_CHANGED');
  for(const row of [...evidence,...receipts]){
-  if(evidence.length&&row===receipts[0])host.append(text('h3','OpenCode 工具回执'));
+  if(evidence.length&&row===receipts[0])host.append(text('h3','Agent 工具回执'));
   const later=row.observedAt?changes.filter(event=>event.sessionId===row.sessionId
    &&Date.parse(event.occurredAt)>Date.parse(row.observedAt)):null;
   const box=document.createElement('details');
@@ -1288,7 +1297,7 @@ function renderRepairs(){
   const box=document.createElement('article');
   box.append(text('p',`模型调用失败 · ${row.providerModel||row.model||row.selectedModel||'未提供'} · ${modelErrorDetail(row)}`,'error'));
   box.append(facts([['发生时间',date(row.finishedAt||row.startedAt)],['请求 ID',row.requestId||row.operationId],
-   ['上游请求 ID',row.providerRequestId],['Gateway 请求 ID',row.gatewayRequestId],['Cline Session',row.sessionId]]));
+   ['上游请求 ID',row.providerRequestId],['Gateway 请求 ID',row.gatewayRequestId],['Agent 会话',row.sessionId]]));
   appendError(box,row,row.requestId||row.operationId,openErrors);
   $('repairs').append(box);
  }
@@ -1296,7 +1305,7 @@ function renderRepairs(){
  for(const row of clineErrors){
   const box=document.createElement('article');
   appendError(box,row,`event:${row.sequence}`,openErrors);
-  box.append(facts([['原始错误码',row.code],['发生时间',date(row.occurredAt)],['Cline Session',row.sessionId],['事件序号',row.sequence]]));
+  box.append(facts([['原始错误码',row.code],['发生时间',date(row.occurredAt)],['Agent 会话',row.sessionId],['事件序号',row.sequence]]));
   $('repairs').append(box);
  }
  const history=diagnosisHistory?.generation===detailGeneration?diagnosisHistory:null;

@@ -197,3 +197,23 @@ def test_exact_join_fanout_is_not_semantic_confirmation(tmp_path):
                                    coverage=[1, 1], expansion=[3, 3], semanticConfirmed=False)
     assert links[1]["join"]["expectedJoinRows"] == 3
     assert links[1]["join"]["semanticConfirmed"] is False
+
+
+def test_structure_warnings_use_original_rows_and_preserve_totals(tmp_path):
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["ID", "value"])
+    sheet.append(["00001", 12])
+    sheet.append([None, None])
+    sheet.append(["ID", "value"])
+    sheet.append(["Total", "=SUM(B2:B2)"])
+    data = io.BytesIO()
+    book.save(data)
+    mount(tmp_path, {"input/data/0/book.xlsx": data.getvalue()})
+    row = catalog(workspace=tmp_path)["tables"][0]
+    findings = row["structureWarnings"]
+    assert findings["possibleSummary"]["rows"] == [5]
+    assert findings["formulaExcluded"]["rows"] == [5]
+    assert findings["repeatedHeader"]["rows"] == [4]
+    assert findings["sectionAfterBlank"]["rows"] == [4]
+    assert row["columns"] == ["ID", "value"]

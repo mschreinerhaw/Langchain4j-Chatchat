@@ -156,7 +156,7 @@ def workbook_index(path, workspace, *, inspect_keys=True):
         return workbook(path, workspace=workspace, inspect_keys=inspect_keys)
     _, bound, _, _ = _resolve(path, workspace, False, documents=True)
     scope = (Path(workspace) / "input/manifest.json").read_bytes()
-    key = sha256(b"sheet-index-v2:" + sha256(scope).digest() + bound.path.encode()).digest()
+    key = sha256(b"sheet-index-v3:" + sha256(scope).digest() + bound.path.encode()).digest()
     cached = receipt_bytes(key)
     if cached:
         return dict(json.loads(cached), indexReused=True)
@@ -202,14 +202,18 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
                     matchedLeftToRight=check["matchedLeftToRight"], join=check["join"],
                     unmatchedRows=[left["unmatchedRows"], right["unmatchedRows"]],
                     matchedRowsPerKey=[left.get("matchedRowsPerKey"), right.get("matchedRowsPerKey")])
-        headers = {h["sheet"]: h["cells"] for h in info["headerSamples"]}
+        headers = {h["sheet"]: h for h in info["headerSamples"]}
         for idx, sheet in enumerate(info["sheets"], 1):
             if i == offset + 1 and idx <= sheet_offset:
                 continue
             row = dict(tableName=f"{prefix}_s{idx}", path=path, sheet=sheet, format=fmt,
                        tableRef=f"{refs[path]}:1:{sheet}")
             if sheet in headers:
-                row["columns"] = headers[sheet][:16]
+                row["columns"] = headers[sheet]["cells"][:16]
+                if "candidateHeaderRow" in headers[sheet]:
+                    row["candidateHeaderRow"] = headers[sheet]["candidateHeaderRow"]
+                if "structureWarnings" in headers[sheet]:
+                    row["structureWarnings"] = headers[sheet]["structureWarnings"]
             yield row
 
 

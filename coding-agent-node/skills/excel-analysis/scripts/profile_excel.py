@@ -184,6 +184,18 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
     columns = []
     data_rows = scanned_rows = 0
     truncated_columns = False
+    flags = {}
+    def flag(kind, row):
+        entry = flags.setdefault(kind, {"count": 0, "rows": []})
+        entry["count"] += 1
+        if len(entry["rows"]) < 4:
+            entry["rows"].append(row)
+    headings = [header_text(c) for c in header]
+    width = max((i for i, h in enumerate(headings, 1) if h is not None), default=0)
+    if not width or None in headings[:width] or len(set(headings[:width])) != width:
+        flag("ambiguousHeader", header_row)
+    gap = False
+    header_candidate = None
 
     def include_columns(row, headings=False):
         nonlocal truncated_columns
@@ -200,7 +212,26 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
     for row in islice(rows, max_rows):
         scanned_rows += 1
         if all(kind == "blank" or value == "" for kind, value in row):
+            gap = data_rows > 0
             continue
+        position = header_row + scanned_rows
+        if scanned_rows <= 12 and header_candidate is None:
+            labels = [header_text(c) for c in row]
+            if (len(labels) > width and len(labels) >= 2 and all(labels)
+                    and all(kind == "text" for kind, _ in row) and len(labels) == len(set(labels))):
+                header_candidate = position
+        if gap:
+            flag("sectionAfterBlank", position)
+            gap = False
+        if any(kind != "blank" for kind, value in row[width:]):
+            flag("dataBeyondHeader", position)
+        if width and [header_text(c) for c in row[:width]] == headings[:width]:
+            flag("repeatedHeader", position)
+        if any(kind == "formula" for kind, _ in row):
+            flag("formulaExcluded", position)
+        if any(kind == "text" and str(v).strip().casefold() in
+               ("total", "subtotal", "grand total", "合计", "小计", "总计") for kind, v in row[:3]):
+            flag("possibleSummary", position)
         data_rows += 1
         include_columns(row)
         for column, cell in zip(columns, row):
@@ -211,6 +242,8 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
     truncated_rows = next(rows, None) is not None
     return {
         "status": "PARTIAL_SUCCESS" if truncated_rows or truncated_columns else "SUCCESS",
+        **({"candidateHeaderRow": header_candidate} if header_candidate is not None else {}),
+        **({"structureWarnings": flags} if flags else {}),
         "headerRow": header_row, "scannedRows": scanned_rows, "nonEmptyRows": data_rows,
         "rowLimitReached": truncated_rows, "columnLimitReached": truncated_columns,
         "columns": [column.result(data_rows) for column in columns],
@@ -228,13 +261,13 @@ def candidate_links(profiles, indexes):
                     size = min(len(a), len(b))
                     if key == other or size < 3 or next(iter(a))[0] != next(iter(b))[0]:
                         continue
-                    if size > remaining:
+                    cost = size + len(a) + len(b)
+                    if cost > remaining:
                         continue
-                    remaining -= size
+                    remaining -= cost
                     common = a.keys() & b.keys()
                     if len(common) < 3 or len(common) * 5 < size * 4:
                         continue
-                    remaining -= len(a) + len(b)
                     def side(idx, name, counts):
                         observed = [counts[v] for v in common]
                         return dict(sheet=profiles[idx]["sheet"], column=name, distinct=len(counts),
@@ -253,7 +286,7 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
         # Sample the selected row directly; read-only XLSX may have no dimensions.
         headers, indexes = [], []
         # Small workbooks only: share the header iterator, never reopen a sheet.
-        quick = (getattr(args, "inspect_keys", False) and 1 < len(sheets) <= 8
+        quick = (getattr(args, "inspect_keys", False) and 1 <= len(sheets) <= 8
                  and args.file.stat().st_size <= 128 * 1024)
         coverage = KeyCoverage() if quick else None
         for name in sheets[:16]:
@@ -267,6 +300,12 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
                     if 0 < len(row) <= 32:
                         profile = profile_sheet(chain([row], rows), args.header_row, 512, coverage)
                         counts = coverage.finish(profile)
+                        if "candidateHeaderRow" in profile:
+                            headers[-1]["candidateHeaderRow"] = profile["candidateHeaderRow"]
+                        warnings = profile.get("structureWarnings")
+                        if warnings:
+                            headers[-1]["structureWarnings"] = warnings
+                            counts = {}
                         if profile["status"] == "SUCCESS":
                             headers[-1]["nonEmptyRows"] = profile["nonEmptyRows"]
                             indexes[-1] = counts
@@ -287,7 +326,8 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
         coverage = KeyCoverage()
         for name in sheets[:16]:
             profile = profile_sheet(row_reader(book, name, args.header_row), args.header_row, args.max_rows, coverage)
-            indexes.append(coverage.finish(profile))
+            counts = coverage.finish(profile)
+            indexes.append({} if profile.get("structureWarnings") else counts)
             profiles.append(dict(profile, sheet=name))
             if row_reader is xls_rows:
                 book.unload_sheet(name)

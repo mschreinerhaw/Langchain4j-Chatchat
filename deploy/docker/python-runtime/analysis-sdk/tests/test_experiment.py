@@ -81,3 +81,18 @@ def test_direct_replay_and_concurrent_publish(tmp_path):
     with pytest.raises(AnalysisError):
         ctx.write_result([2], exclusive=True)
     ctx.write_result([2])  # The legacy SDK keeps its replacement semantics.
+
+
+@pytest.mark.parametrize("count", [1_000_000, 10_000_000])
+def test_large_parquet_lazy_aggregate(tmp_path, count):
+    from analysis_sdk import tables
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    buf = BytesIO()
+    batch = pa.table({"seq": pa.array(range(10000), type=pa.int32())})
+    with pq.ParquetWriter(buf, batch.schema) as writer:
+        for _ in range(count // 10000):
+            writer.write_table(batch)
+    mount(tmp_path, {"input/data/0/sample.parquet": buf.getvalue()})
+    plan = tables.scan("t1", workspace=tmp_path)
+    assert plan.filter(pl.col("seq") == 9876).select(pl.len()).collect().item() == count // 10000

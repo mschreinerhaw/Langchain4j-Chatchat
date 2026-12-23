@@ -38,10 +38,30 @@ class NativeAnalysisBridgeTest {
             inventory.add(Map.of("format","JSON_LINES","rowCount",2,"inputStatus","DELIVERED_SNAPSHOT","datasetReference",ref));
         inventory.add(Map.of("format","JSON_LINES","rowCount",0,"inputStatus","DELIVERED_SNAPSHOT","datasetReference","empty"));
         inventory.add(Map.of("format","JSON_LINES","rowCount",1,"inputStatus","SOURCE_INCOMPLETE","datasetReference","partial"));
+        inventory.add(Map.of("format","JSON_LINES","rowCount",1,"inputStatus","DELIVERED_SNAPSHOT",
+            "datasetReference","user-asset:id:digest","representation","NATIVE_ATTACHMENT"));
         assertThat(NativeAnalysisBridge.snapshotBindings(inventory)).isEqualTo(Map.of("s1","first","s2","second"));
         for (int i=0;i<40;i++)
             inventory.add(Map.of("format","JSON_LINES","rowCount",1,"inputStatus","DELIVERED_SNAPSHOT","datasetReference","extra"+i));
         assertThat(NativeAnalysisBridge.snapshotBindings(inventory)).hasSize(32).containsEntry("s32","extra29");
+    }
+
+    @Test void smallReportBudgetHonorsExplicitPreferenceAndPublishedSwitch() {
+        var snapshot = new LinkedHashMap<String,Object>();
+        var explicit = Map.of("requested","high","parameter","qwen-thinking","effective","high");
+        snapshot.put("reasoning", explicit);
+        NativeAnalysisBridge.applyReportDefault(snapshot, 20, 100);
+        assertThat(snapshot.get("reasoning")).isEqualTo(explicit);
+        var standard = Map.of("requested","low","source","model-default","parameter","standard");
+        snapshot.put("reasoning", standard);
+        NativeAnalysisBridge.applyReportDefault(snapshot, 20, 100);
+        assertThat(snapshot.get("reasoning")).isEqualTo(standard);
+        var published = Map.of("requested","low","source","model-default","parameter","qwen-thinking","effective","low");
+        snapshot.put("reasoning", published);
+        NativeAnalysisBridge.applyReportDefault(snapshot, 101, 100);
+        assertThat(snapshot.get("reasoning")).isEqualTo(published);
+        NativeAnalysisBridge.applyReportDefault(snapshot, 20, 100);
+        assertThat(snapshot.get("reasoning")).isEqualTo(Map.of("requested","off"));
     }
 
     @Test void compactCatalogPreservesValuesAndFieldBreaks() throws Exception {

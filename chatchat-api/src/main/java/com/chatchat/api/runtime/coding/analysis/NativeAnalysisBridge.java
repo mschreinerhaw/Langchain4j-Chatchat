@@ -263,13 +263,25 @@ public final class NativeAnalysisBridge {
     }
 
     // Explicit aliases are scoped to a query, independent of SDK catalog ordering.
+    @org.springframework.beans.factory.annotation.Value("${runtime.analysis.quick-report-max-bytes:131072}")
+    private long quickReportMaxBytes = 131072;
+
+    // Only a published, switchable default can be reduced. Never override a submitted preference.
+    static void applyReportDefault(Map<String,Object> snapshot, long bytes, long maxBytes) {
+        if (bytes <= 0 || bytes > maxBytes || !(snapshot.get("reasoning") instanceof Map<?,?> setting)
+                || !"model-default".equals(setting.get("source"))
+                || !"qwen-thinking".equals(setting.get("parameter"))) return;
+        snapshot.put("reasoning", Map.of("requested", "off"));
+    }
+
     static Map<String,String> snapshotBindings(List<Map<String,Object>> inventory) {
         var bindings = new LinkedHashMap<String,String>();
         for (var item : inventory) {
             if ("JSON_LINES".equals(item.get("format")) && "DELIVERED_SNAPSHOT".equals(item.get("inputStatus"))
                     && item.get("rowCount") instanceof Number rows && rows.longValue() > 0
                     && item.get("datasetReference") instanceof String ref && !ref.isBlank() && ref.length() <= 240
-                    && !ref.startsWith("runtime-context:") && !bindings.containsValue(ref)) {
+                    && !ref.startsWith("runtime-context:") && !"NATIVE_ATTACHMENT".equals(item.get("representation"))
+                    && !bindings.containsValue(ref)) {
                 bindings.put("s" + (bindings.size() + 1), ref);
                 if (bindings.size() == 32) break; // analysis_query.tables.maxProperties
             }
@@ -471,6 +483,8 @@ public final class NativeAnalysisBridge {
 
                         Map.entry("path", "input/data/" + fileIndex + "/" + file.fileName()),
                         Map.entry("contextPath", "input/data/" + (fileIndex + 1) + "/" + meta.fileName())));
+                    if ("NATIVE_ATTACHMENT".equals(source.analysisContext().get("representation")))
+                        entry.put("representation", "NATIVE_ATTACHMENT");
                     entry.put("semantics", semantics);
                     if (!provenance.isEmpty()) entry.put("sourceDescription", provenance);
                     String citationContent = "";
@@ -522,6 +536,8 @@ public final class NativeAnalysisBridge {
             var discovery=new LinkedHashMap<>(programs.discovery());
             Map<String,Object> programBinding = null;
             var queryBindings = snapshotBindings(inventory);
+            boolean flatAttachment = attachments.stream().anyMatch(file -> "USER_ATTACHMENT".equals(file.get("source"))
+                && file.get("fileName") instanceof String name && name.toLowerCase(java.util.Locale.ROOT).matches(".*[.](csv|tsv)"));
             String metadataPath;
             try {
                 if(!programs.reusable().isEmpty()){
@@ -654,6 +670,10 @@ public final class NativeAnalysisBridge {
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
             if (openCode) {
                 instruction += contextLocation(scope.runId(), inventory);
+                if (!documentAnswer && programBinding == null && flatAttachment) {
+                    instruction += "\nCSV/TSV: runtime_python_analysis_catalog({}) gives original file paths, tableName and sampleFields. "
+                        + "Query the matching tableName directly. NATIVE_ATTACHMENT rows describe files only.";
+                }
                 if (!documentAnswer && programBinding == null && !queryBindings.isEmpty()) {
                     instruction += "\nThe catalog's queryBindings maps " + queryBindings.size()
                         + " JSONL snapshot(s) to SQL aliases (alias -> datasetReference). "
@@ -675,6 +695,11 @@ public final class NativeAnalysisBridge {
             if(!visual&&!nativeText)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
+            if (openCode && visual && !documentAnswer && programBinding == null && !inventory.isEmpty()
+                    && attachments.size() <= 1 && (attachments.isEmpty() || flatAttachment)
+                    && (flatAttachment || !queryBindings.isEmpty()) && sources.size() <= 3 && rows <= 1000
+                    && !context.runtimeAttributes().containsKey(com.chatchat.common.runtime.coding.CodingReasoning.REQUEST_KEY))
+                applyReportDefault(capabilitySnapshot, bytes, quickReportMaxBytes);
             if (openCode && !inventory.isEmpty()) org.slf4j.LoggerFactory.getLogger(NativeAnalysisBridge.class)
                 .info("Workflow input task={} sources={} reusable={}",snapshotTask,inventory.size(),workflowSnapshots.size());
             if(openCode && programBinding==null && capabilitySnapshot.containsKey("businessResources")

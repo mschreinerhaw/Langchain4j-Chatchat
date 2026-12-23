@@ -105,6 +105,14 @@ def test_bound_metrics(tmp_path, monkeypatch):
     html = Path(result["path"]).read_text(encoding="utf8")
     assert "Gross 1,234.565" in html and "Difference 759.00" in html
     assert reads == ["result:" + name]
+    ratio = dict(gap, percentOf={"where":{"key":"b"}}, decimals=1)
+    linked = reports.generate(dict(spec, summary="Cell {{cell:"+name+":2:2}} / {{metric:ratio}}",
+                                   metrics=dict(delta=gap, ratio=ratio)))
+    assert "Cell 475.565 / 159.6%" in Path(linked["path"]).read_text(encoding="utf8")
+    assert linked["metrics"] == 3
+    for coordinates in [":3:2", ":1:1", ":0:2", ":1:99", ":3"]:
+        with pytest.raises(ValueError):
+            reports.generate(dict(spec, summary="{{cell:"+name+coordinates+"}}"))
     assert result["browserSteps"][-2]["selector"] == "#values-0 summary"
     assert result["browserSteps"][-1]["selector"].startswith("#rows-0 table")
     for bad in [dict(amount, field="bad"), dict(amount, where={}), dict(amount, where={"key":"missing"}),

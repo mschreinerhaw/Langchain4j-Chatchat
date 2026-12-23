@@ -81,6 +81,7 @@ const grants=(agent,permissions,studio=false)=>openCodeWorkerPermissions({
 const full=['editor','python_execute','read_files'];
 for(const name of names.map(n=>'runtime_python_'+n)){
   assert.equal(grants('runtime-analysis',full).includes(name),enabled);
+  assert.equal(grants('runtime-attachments',full).includes(name),enabled);
   for(const p of full)assert.ok(!grants('runtime-analysis',full.filter(x=>x!==p)).includes(name));
   assert.ok(!grants('runtime-analysis',full,true).includes(name));
   assert.ok(!grants('runtime-planning',full).includes(name));
@@ -113,6 +114,7 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       const result=await rpc('analysis_query',{sql:'SELECT k,n FROM a ORDER BY k',tables:{a:'stream'},resultPath:'output/result/plot.json'});
       assert.ok(result.resultTable,JSON.stringify(result).slice(0,250));
       assert.equal(result.reportBinding.tableRef,result.resultTable);
+      assert.equal(result.reportBinding.numericCell,'{{cell:'+result.resultTable+':1:2}}');
       const spec={chartType:'line',data:{tableRef:result.resultTable,x:'k',y:['n']}};
       const receipt=await rpc(name,spec);
       assert.ok(receipt.report,JSON.stringify(receipt).slice(0,250));
@@ -130,10 +132,14 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         assert.ok(other.resultTable);
       }
       assert.equal((await rpc('status')).pastQueryReceipts.length,3);
-      const repeated=await rpc('analysis_query',{sql:' SELECT k, n FROM a ORDER BY k ',tables:{a:'stream'},resultPath:'output/result/another.json'});
+      const repeated=await rpc('analysis_query',{sql:' SELECT k, n FROM a ORDER BY k ',tables:{a:'stream'},title:'Renamed',resultPath:'output/result/another.json'});
       assert.equal(repeated.computation,'reused',JSON.stringify(repeated).slice(0,250));
       assert.equal(repeated.resultRef.path,'output/result/another.json');
       assert.deepEqual(readFileSync(repeated.resultRef.path),readFileSync(result.resultRef.path));
+      const arrays=await rpc('analysis_query',{sql:'SELECT k,n FROM a ORDER BY k',tables:{a:'stream'},
+        resultFormat:'arrays',resultPath:'output/result/arrays.json'});
+      assert.equal(arrays.computation,'reused');
+      assert.ok(Array.isArray(arrays.preview[0]));
       const request={title:'Multi',summary:'Delta {{metric:gap}}',tableRef:result.resultTable,
         metrics:{gap:{field:'n',where:{k:'b'},minusWhere:{k:'a'},decimals:2}},sections:[
         {title:'A',conclusion:'Comparison',charts:[chart,{...chart,chartType:'line'}]},
@@ -472,7 +478,11 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
     assert.equal(preview.tableRef,stream);
     const tableName=catalog.tables.find(t=>t.tableRef===stream).tableName;
     assert.ok(tableName);
-    assert.equal(preview.queryExample.arguments.sql,'SELECT count(*) AS rows_total FROM '+tableName);
+    assert.ok(preview.queryExample.arguments.sql.includes(' FROM '+tableName));
+    const viaName=await rpc('analysis_query',{tables:{src:tableName},sql:'SELECT sum(n) AS s FROM src'});
+    assert.equal(viaName.preview[0].s,'7');
+    assert.match((await rpc('analysis_query',{tables:{src:stream},sql:'SELECT absent FROM src'})).error,/Input fields/);
+    assert.match((await rpc('analysis_query',{sql:'SELECT * FROM '+stream})).error,/tableName/);
     assert.equal((await rpc('files',{name:'source.jsonl'})).tableRef,stream);
     const join={tables:{a:stream,b:lookup,c:excel},
       sql:'SELECT CAST(sum(c.n*b.weight) AS BIGINT) AS weighted FROM a JOIN b USING(k) JOIN c USING(n)'};

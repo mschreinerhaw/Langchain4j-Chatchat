@@ -31,6 +31,15 @@ def search(operation, engine, query):
             key = key.removeprefix(engine.replace("-", "_") + ".")
         key = re.sub(r"^(?:pl\.)?df\.", "dataframe.", key)
         kind = KINDS[operation]
+        if engine == "analysis-sdk" and kind == "api" and (" " in key or key.startswith("runtime_python_")):
+            # Match MCP identifiers across separators and word order; require
+            # every name component so broad queries cannot invent an API hit.
+            parts = set(re.findall(r"[a-z0-9]+", key.removeprefix("runtime_python_")))
+            candidates = [name for (name,) in db.execute(
+                "SELECT name FROM docs WHERE engine=? AND kind='api' AND instr(name,'_')>0", (engine,))
+                if set(re.findall(r"[a-z0-9]+", name.lower())) <= parts]
+            if len(candidates) == 1:
+                key = candidates[0].lower()
         terms = re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]+", key)
         aliases = {v for k, v in TERMS.items() if k in key}
         if engine in (None, "analysis-sdk"):

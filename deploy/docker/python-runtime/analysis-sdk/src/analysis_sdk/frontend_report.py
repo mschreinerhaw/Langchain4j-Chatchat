@@ -24,7 +24,7 @@ def metric_values(spec, read, bindings):
     values = {}
     for name, item in metrics.items():
         require(re.fullmatch(r"[\w-]{1,48}", name) and isinstance(item, dict)
-                and not set(item) - {"tableRef", "field", "where", "minusWhere", "decimals"},
+                and not set(item) - {"tableRef", "field", "where", "minusWhere", "decimals", "percentOf"},
                 "Use named metrics with field, tableRef, optional where, minusWhere and decimals")
         ref = item.get("tableRef", spec.get("tableRef"))
         require(isinstance(ref, str) and re.fullmatch(r"(?:result:)?r_[a-f0-9]{20}", ref),
@@ -38,7 +38,7 @@ def metric_values(spec, read, bindings):
         require(decimals is None or type(decimals) is int and 0 <= decimals <= 12,
                 f"Metric {name}: decimals must be 0–12")
 
-        def cell(where):
+        def cell(where, column=field):
             require(isinstance(where, dict) and len(where) <= 8 and all(
                 k in frame.columns and type(v) in (str, int, float, bool) for k,v in where.items()),
                 f"Metric {name}: use exact key/value filters")
@@ -50,7 +50,7 @@ def metric_values(spec, read, bindings):
                         if len(indices) > 1:
                             break
             require(len(indices) == 1, f"Metric {name}: where must match exactly one row")
-            value = frame[field][indices[0]]
+            value = frame[column][indices[0]]
             require(type(value) in (int, float, Decimal) and Decimal(str(value)).is_finite(),
                     f"Metric {name}: expected a finite number")
             return Decimal(str(value))
@@ -60,7 +60,21 @@ def metric_values(spec, read, bindings):
             with localcontext() as ctx:
                 ctx.prec = 768
                 value -= cell(item["minusWhere"])
+        if "percentOf" in item:
+            denominator = item["percentOf"]
+            require(isinstance(denominator, dict) and set(denominator) <= {"field", "where"}
+                    and label(denominator.get("field", field)) and denominator.get("field", field) in frame.columns,
+                    f"Metric {name}: percentOf needs a numeric field and optional where")
+            divisor = cell(denominator.get("where", item.get("where", {})), denominator.get("field", field))
+            require(divisor != 0, f"Metric {name}: zero percentage denominator")
+            with localcontext() as ctx:
+                ctx.prec = 768
+                value = value * 100 / divisor
+            if decimals is None:
+                decimals = 2
         text = format(value, ",f" if decimals is None else f",.{decimals}f")
+        if "percentOf" in item:
+            text += "%"
         values[name] = text
         bindings.append(dict(mode="metric", name=name, **item, resultTable=ref, displayed=text))
     return values
@@ -136,6 +150,7 @@ def generate(spec):
         return frame
 
     values = metric_values(spec, read, bindings)
+    cells = {}
 
     def narrative(value):
         require(isinstance(value, str), "Expected narrative text")
@@ -143,6 +158,23 @@ def generate(spec):
             name = match[1]
             require(name in values, f"Unknown metric {name}")
             return values[name]
+        def exact_cell(match):
+            ref, row, column = match.groups()
+            row, column = int(row), int(column)
+            require(len(values) + len(cells) < 48 or match[0] in cells, "Use at most 48 report metrics")
+            if match[0] not in cells:
+                frame = read("result:" + ref)
+                require(1 <= row <= frame.height <= 2000 and 1 <= column <= frame.width,
+                        "Cell outside registered result")
+                number = frame[row-1, column-1]
+                require(type(number) in (int, float, Decimal) and Decimal(str(number)).is_finite(),
+                        "Cell must contain a finite number")
+                cells[match[0]] = format(Decimal(str(number)), ",f")
+                bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column-1],
+                                     displayed=cells[match[0]]))
+            return cells[match[0]]
+        value = re.sub(r"\{\{cell:(r_[a-f0-9]{20}):(\d{1,4}):(\d{1,4})\}\}", exact_cell, value)
+        require("{{cell:" not in value, "Malformed cell placeholder")
         text = re.sub(r"\{\{metric:([\w-]+)\}\}", substitute, value)
         require("{{metric:" not in text, "Malformed metric placeholder")
         return prose(text)
@@ -222,7 +254,7 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
     manifest = publish("work","bindings-"+hashlib.sha256(index).hexdigest()[:20]+".json",index)
     publish("work", "report-" + key + ".json", recipe)
     path = publish("output",name,page)
-    return dict(revision=key,metrics=len(values),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
+    return dict(revision=key,metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
                 chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)
 

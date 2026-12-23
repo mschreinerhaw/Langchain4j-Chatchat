@@ -51,6 +51,7 @@ def reference(tmp_path_factory):
     ("search_error", "duckdb", "Binder Error: invalid field", "binder error"),
     ("get_api", "pyarrow", "Table.cast", "Table.cast"),
     ("get_api", "analysis-sdk", "Report.save", "Report.save"),
+    ("get_api", "analysis-sdk", "frontend_report generate sections charts tableRef metrics", "frontend_generate_report"),
     ("get_examples", "duckdb", "窗口函数", "window"),
     ("get_examples", "analysis-sdk", "query", "query"),
     ("get_examples", "analysis-sdk", "frontend_generate_report donut pie section charts", "frontend_generate_report"),

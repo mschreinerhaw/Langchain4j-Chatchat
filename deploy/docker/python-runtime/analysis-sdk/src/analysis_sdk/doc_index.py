@@ -82,6 +82,14 @@ def build(dest=ROOT / "index.sqlite"):
                 db.execute("INSERT INTO docs VALUES(?,?,?,?,?,?)",(name,params,tags,body,engine,kind))
             for name,params,body in members(engine,lib,spec):
                 add(name,params,"",body,"api")
+            if engine == "analysis-sdk":
+                add("frontend_generate_report", "(title, sections, summary?, metrics?, theme?, fileName?)",
+                    "frontend_report sections charts tableRef metrics",
+                    "MCP tool. sections: [{title, conclusion, charts:[{chartType,tableRef,x,y}]}]. "
+                    "Use a registered resultTable, x:1 and y:[2]. Narrative: {{cell:r_...:1:2}} "
+                    "(1-based row and column) or {{metric:id}} with metrics:{id:{tableRef,field,where}}. "
+                    "Optional minusWhere subtracts a cell; percentOf:{field,where} divides and formats %. "
+                    "Updates use base + changes. Returns report and browserBatch.", "api")
             if engine == "duckdb":
                 with lib.connect(":memory:",config={"threads":"1","enable_external_access":"false"}) as conn:
                     for name,params,body in conn.execute("""

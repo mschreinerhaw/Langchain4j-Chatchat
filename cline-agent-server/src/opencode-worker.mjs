@@ -236,7 +236,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
   const codeMode = agent === 'runtime-analysis' && config.openCodeQuestions === true && resources.length > 0;
   const browser = config.openCodeOciShell===true && agent!=='runtime-planning' && !config.openCodeStudio
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
-  const progress = agent==='runtime-analysis' && !config.openCodeStudio &&
+  const progress = ['runtime-analysis','runtime-attachments'].includes(agent) && !config.openCodeStudio &&
     ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
   const fileInspection = progress || (['runtime-coding','runtime-attachments'].includes(agent)
     && !config.openCodeStudio && ['read_files','python_execute'].every(p=>config.toolPermissions.includes(p)));
@@ -330,7 +330,8 @@ export async function openCodeWorker(config, session) {
       throw Error('Invalid progress store');
     await chown(progressDir,coreUid,coreUid);
   }
-  const draftDir=agent==='runtime-analysis' && sections ? join(session.dir,'section-store') : undefined;
+  const sdkProfile=agent==='runtime-analysis'||progress;
+  const draftDir=sdkProfile && sections ? join(session.dir,'section-store') : undefined;
   if(draftDir){
     await mkdir(draftDir,{mode:0o700,recursive:true});
     if(!(await lstat(draftDir)).isDirectory()||await realpath(draftDir)!==draftDir)
@@ -370,7 +371,7 @@ export async function openCodeWorker(config, session) {
       },
       ...(sections||browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
-          ...(agent === 'runtime-analysis' ? ['--output-tokens',String(maxOutputTokens),
+          ...(sdkProfile ? ['--output-tokens',String(maxOutputTokens),
             ...(config.toolPermissions.includes('python_execute') ? ['--work-scripts'] : []),
             ...(browser ? [] : ['--sections-only']),
             ...(sections ? [] : ['--browser-only']),
@@ -389,9 +390,9 @@ export async function openCodeWorker(config, session) {
           ...(progressDir && config.nativeAnalysisText === true ? ['--text-analysis'] : []),
           ...(progressDir && draftDir ? ['--draft-dir',draftDir] : []),
           ...(dashboard ? ['--dashboard',...reportArgs] : []),
-          ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('editor')
+          ...(sdkProfile && !config.openCodeStudio && config.toolPermissions.includes('editor')
             ? ['--create-source','--output-tokens',String(maxOutputTokens)] : []),
-          ...(agent === 'runtime-analysis' && !config.openCodeStudio && config.toolPermissions.includes('read_files')
+          ...(sdkProfile && !config.openCodeStudio && config.toolPermissions.includes('read_files')
             ? ['--dataset-profile'] : [])], cwd: '/workspace', codemode: false,
         protocol: 'legacy', timeout: { execution: 130000 },
       } } : {}),

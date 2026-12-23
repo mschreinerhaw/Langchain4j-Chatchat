@@ -65,9 +65,9 @@ const chartTool={
 };
 const reportTool={
   name:'frontend_generate_report',
-  description:'Build a complete standalone interactive HTML with chapters, charts and data tables in one call. Use title + sections:[{title,conclusion,charts:[{chartType:"line",tableRef:resultTable,x:1,y:[2]}]}]. Bind exact field names or 1-based column positions, no HTML or data rewriting. Edit via base + changes. Reuse browserBatch.',
+  description:'Build a complete standalone interactive HTML with chapters, charts and data tables in one call. Use title + sections:[{title,conclusion,charts:[{chartType:"line",tableRef:resultTable,x:1,y:[2]}]}]. Bind exact field names or 1-based column positions, no HTML or data rewriting. Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
-    metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value.'},
+    metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value. Optional percentOf:{field,where} divides the value or difference by that cell and formats as %.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
     changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',required:['set'],properties:{
       section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
@@ -298,7 +298,7 @@ async function inspectFiles(input={},excelOptions={}) {
     const hints=(summary.keyCoverage||summary.candidateLinks) ? {
       ...queryHint(summary.headerSamples??summary.profiles??[]),
       coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. join: inner equality, coverage and expansion use each nonblank input as denominator. HIGH: consider grain or composite keys. uniqueNonblank checks all indexed keys. matchesZeroOneMany counts rows with 0/1/2+ matches per side. Row ratios cannot predict sums. analysis_catalog(relation) compares actual numeric sums.',
-      ...(tableRefs?{sqlHint:'Sheets are SQL-ready. runtime_python_analysis_query can JOIN and aggregate tableNames directly without excel_read. Reuse existing statistics when sufficient.'}:{})
+      ...(tableRefs?{sqlHint:'Use tableName in FROM/JOIN and exact quoted headers from cells. tbl: refs belong only in tables values. Reuse sufficient statistics.'}:{})
     } : queryHint(summary.headerSamples??summary.profiles??[summary]);
     return resultContent({cached:!!result.cached,receiptId,...summary,...hints,...(operation==='workbook'?await reusableResults():{})});
   }
@@ -528,8 +528,12 @@ function queryHint(items){
   if(!ref || hintedRefs.has(ref))return {};
   if(hintedRefs.size>=64)hintedRefs.delete(hintedRefs.values().next().value);
   hintedRefs.add(ref);
+  const headers=first.cells??first.columns;
+  const field=Array.isArray(headers) && headers.find(v=>typeof v==='string' && v && v.length<=80);
+  const sql=field ? 'SELECT "'+field.replaceAll('"','""')+'" FROM '+first.tableName+' LIMIT 3'
+    : 'SELECT count(*) AS rows_total FROM '+first.tableName;
   return {queryExample:{tool:'runtime_python_analysis_query',
-    arguments:first.tableName ? {sql:'SELECT count(*) AS rows_total FROM '+first.tableName} :
+    arguments:first.tableName ? {sql} :
       {tables:{t:ref},sql:'SELECT * FROM t LIMIT 5'}},
     sqlHint:'JOIN by mapping another alias to a tableRef or dataset ID. For custom Python use analysis_sdk.read_table(ref) for a verified Polars DataFrame.'};
 }
@@ -580,6 +584,8 @@ async function sdkCall(name,input={}){
       if(receipt.tables.some(t=>t.state==='FAILED'||t.state==='PARTIAL'))receipt.status='PARTIAL_SUCCESS';
     }
     const registration=receipt._registry;
+    const numericColumn=receipt._numericColumn;
+    delete receipt._numericColumn;
     delete receipt._registry;
     if(receipt.computation && receipt.status==='SUCCEEDED' && receipt.resultRef){
       const {computation,resultRef,rows,fields,preview,previewComplete,resultFormat}=receipt;
@@ -601,6 +607,7 @@ async function sdkCall(name,input={}){
       }else delete receipt.resultTable;
       if(dashboard && receipt.resultTable && rows>0 && rows<=2000){
         receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
+        if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         delete receipt.dashboardHint;
       }
       // Preserve the authoritative result locator and all multi-file deliveries.

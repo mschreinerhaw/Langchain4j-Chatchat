@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {analysisTools} from '../src/analysis-tools.mjs';
 import test from 'node:test';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
 import analysis from '../src/opencode-analysis/write-policy/index.mjs';
@@ -123,6 +124,21 @@ test('no policy keeps the native profile, opting out of sections leaves browser 
   assert.equal(explicit.browser,true);
   assert(!explicit.permissions.some(p=>p.action==='runtime_browser_chunk'));
   assert(explicit.permissions.some(p=>p.action==='edit'&&p.effect==='allow'));
+});
+
+test('authorized attachment SDK uses the same grants and HTML delivery boundary',()=>{
+  const cfg={...contract,toolPermissions:['editor','read_files','python_execute'],chartOutputMode:'HTML_JS',
+    deliveryRules:[{type:'REPORT',directory:'output',formats:['html']}]};
+  const tools=(overrides={},agent='runtime-attachments')=>openCodeWorkerPermissions({...cfg,...overrides},agent)
+    .permissions.filter(p=>p.effect==='allow' && p.action.startsWith('runtime_python_')).map(p=>p.action);
+  assert.deepEqual(tools(),tools({},'runtime-analysis'));
+  assert.equal(tools().includes('runtime_python_analysis_query'),analysisTools.length>0);
+  assert.ok(tools().includes('runtime_python_frontend_generate_report'));
+  assert.ok(!tools({deliveryRules:[]}).includes('runtime_python_frontend_generate_report'));
+  for(const absent of cfg.toolPermissions)
+    assert.ok(!tools({toolPermissions:cfg.toolPermissions.filter(t=>t!==absent)}).includes('runtime_python_analysis_query'));
+  assert.ok(!tools({openCodeStudio:true}).includes('runtime_python_analysis_query'));
+  assert.ok(!tools({},'runtime-coding').includes('runtime_python_analysis_query'));
 });
 
 test('file inspection for standalone work inherits read and Python without progress or editing',()=>{

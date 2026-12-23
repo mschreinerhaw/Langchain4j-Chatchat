@@ -119,6 +119,9 @@ def diagnostic(error):
     if "scalar subquer" in detail.lower():
         return "Scalar subquery returned multiple rows. Check grouping and join keys. Use an aggregate for one value or IN/EXISTS for a set."
     hint = ""
+    if "tbl:" in detail and isinstance(error, (duckdb.ParserException, duckdb.CatalogException)):
+        return ('Use tableName in FROM. For an opaque tableRef pass tables={"src":"<tableRef>"} '
+                'and SQL SELECT * FROM src LIMIT 1. Do not paste tbl: into SQL.')
     if isinstance(error, duckdb.BinderException):
         hint = "Check the named column against input fields and qualify ambiguous names with table aliases."
     elif isinstance(error, duckdb.ParserException):
@@ -287,4 +290,14 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
     except (duckdb.OutOfMemoryException, MemoryError) as error:
         raise AnalysisError("RESOURCE_LIMIT", str(error)) from error
     except duckdb.Error as error:
-        raise AnalysisError("SQL_EXECUTION_ERROR", diagnostic(error)) from error
+        detail = diagnostic(error)
+        if isinstance(error, duckdb.BinderException) and "column" in str(error).lower():
+            import json
+            # Show only schema from already authorized frames. Never re-read a dataset.
+            schemas = {}
+            for alias, frame in list(tables.items())[:6]:
+                columns = (frame.dataset.schema.names if isinstance(frame, _ParquetScan)
+                           else frame.column_names if isinstance(frame, pa.Table) else frame.columns)
+                schemas[alias] = columns[:12]
+            detail = detail[:400] + " Input fields: " + json.dumps(schemas, ensure_ascii=False)[:480]
+        raise AnalysisError("SQL_EXECUTION_ERROR", detail) from error

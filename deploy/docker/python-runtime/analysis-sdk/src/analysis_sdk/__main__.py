@@ -77,6 +77,14 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         raise AnalysisError("INVALID_REQUEST", "Exploration uses a fixed scratch result path")
     # Partial coverage is a property of the upstream source, never permission to
     # skip snapshot verification or publish a population result.
+    if direct and DIRECT:
+        # A dataset ID wins collisions. Logical identifiers are resolved only
+        # against the current mount and the task's live result registry.
+        dataset_ids = {e.id for e in ctx.list_datasets()}
+        names = {v for v in request.tables.values() if v not in dataset_ids and tables._valid_name(v)}
+        if names:
+            resolved = tables._resolve_names(ctx.workspace, names)
+            request.tables = {k: resolved.get(v, v) for k, v in request.tables.items()}
     sample_ids = {e.id for e in ctx.list_datasets() if tables.sample_only(e)} if direct and DIRECT else set()
     sampled = {alias for alias, ref in request.tables.items() if ref in sample_ids}
     withheld = bool(sampled) and (request.resultPath is not None or request.reportPath is not None)
@@ -116,17 +124,22 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         from .engine import reusable_select
         fingerprint = {}
         if reusable_select(request.sql, request.tables, facts, fingerprint=fingerprint) and request.reportPath is None:
-            options = request.model_dump(exclude={"sql", "tables", "resultPath"})
+            options = request.model_dump(exclude={"sql", "tables", "resultPath", "title"})
             bindings = sorted((alias, ref, loaded[ref][1]["sha256"]) for alias, ref in request.tables.items())
             identity = [fingerprint, options, bindings, ctx.snapshot_id]
             scope = sha256((ctx.workspace / "input/manifest.json").read_bytes()).digest()
-            base = tables.CACHE_VERSION + b"parsed-query-v2:" + scope + json.dumps(identity).encode()
+            # Title is only rendered for reportPath (excluded above). The typed
+            # rows are format-independent, but a delivered receipt is not.
+            prefix = tables.CACHE_VERSION + b"parsed-query-v3:" + scope
+            base = prefix + json.dumps(identity).encode()
             scratch_key = sha256(base + b":scratch").digest()
             cache_key = scratch_key if scratch else sha256(base + b":output").digest()
             # A named destination must still be written exclusively. Never replay a
             # different path as its receipt. Only share verified Parquet rows.
             if not scratch and not sampled:
-                delivery_key = sha256(base + b":typed-delivery").digest()
+                typed = [fingerprint, {k:v for k,v in options.items() if k != "resultFormat"},
+                         bindings, ctx.snapshot_id]
+                delivery_key = sha256(prefix + b":typed-delivery:" + json.dumps(typed).encode()).digest()
             if request.resultPath is not None:
                 cache_key = None
             saved = tables.receipt_bytes(cache_key) if cache_key else None
@@ -243,6 +256,15 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 item = tables.register_result(ctx, rows, refs, outputs[0])
                 if item and len(json.dumps([receipt, item, [loaded[r][1] for r in refs]]).encode()) < 7000:
                     receipt.update(resultTable=item["name"], _registry=item)
+                    # Decimal aggregates may serialize as strings in the JSON preview.
+                    # Select a real numeric cell from Arrow before that conversion.
+                    if rows.num_rows:
+                        import pyarrow.types as types
+                        for i, column in enumerate(rows.columns[:32], 1):
+                            if (types.is_integer(column.type) or types.is_decimal(column.type)
+                                    or types.is_floating(column.type)) and column[0].is_valid:
+                                receipt["_numericColumn"] = i
+                                break
             except (AnalysisError, OSError, ValueError, TypeError, OverflowError, NotImplementedError):
                 # An optional cache must not invalidate an already written artifact.
                 pass

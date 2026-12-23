@@ -18,7 +18,7 @@ const ref = {description:'Use tableRef from files or excel_inspect/profile, or a
 const query = {
   sql:{type:'string',minLength:1,maxLength:16384,
     description:'One DuckDB SELECT. For independent counts use SELECT (SELECT count(*) FROM a) AS na, (SELECT count(*) FROM b) AS nb without an outer FROM. Comma joins multiply rows.'},
-  tables:{type:'object',minProperties:1,maxProperties:32,propertyNames:{pattern:'^[A-Za-z][A-Za-z0-9_]{0,62}$'},additionalProperties:ref},
+  tables:{type:'object',description:'Optional {"src":"<tableRef>"} binds FROM src. Never paste tbl: into SQL. Use exact quoted field names.',minProperties:1,maxProperties:32,propertyNames:{pattern:'^[A-Za-z][A-Za-z0-9_]{0,62}$'},additionalProperties:ref},
   parameters:{anyOf:[{type:'array'},{type:'object'}]},
   maxRows:{type:'integer',minimum:1,maximum:10000,description:'Default 1000. Excess rows fail the query, no silent truncation.'}
 };

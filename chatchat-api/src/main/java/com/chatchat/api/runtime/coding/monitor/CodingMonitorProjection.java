@@ -153,6 +153,14 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                 id,scope.tenantId(),scope.userId(),scope.runId(),contract.taskId(),name,outcome.status().name(),outcome.createdAt().toEpochMilli(),outcome.updatedAt().toEpochMilli(),outcome.revision(),encode(summary),ended);}
             catch(org.springframework.dao.DuplicateKeyException concurrent){/* A newer journal projection won. */}
     }
+    /** Only tenant-scoped identifiers and display fields, never the full execution payload. */
+    public List<Map<String,Object>> workerCandidates(String tenant,boolean finished){
+        String filter=finished?"ended_at is not null order by ended_at desc limit 10":
+            "ended_at is null order by updated_at desc limit 501";
+        return jdbc.queryForList("select user_id,run_id,task_id,task_name,status,created_at,ended_at "+
+            "from runtime_coding_task_view where tenant_id=? and task_id like 'temporal-native-%' and "+filter,tenant);
+    }
+
     public Map<String,Object> list(String tenant,String user,String username,String query,String status,long from,long to,int page,int size){
         return list(tenant,user,username,query,status,from,to,page,size,"","","","",row->Map.of());
     }

@@ -23,6 +23,8 @@ final class NativeSchedulerSnapshot {
         describe(queues,client,properties.getNamespace(),name,TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW,
             TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY);
         describe(queues,client,properties.getNamespace(),name+".control",TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY);
+        describe(queues,client,properties.getNamespace(),NativeMcpTemporalDispatch.queue(properties),
+            TaskQueueType.TASK_QUEUE_TYPE_WORKFLOW,TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY);
         cached=Map.of("engine","temporal","namespace",properties.getNamespace(),"queues",queues,
             "nodes",nodes.get(),"observedAt",System.currentTimeMillis(),
             "network",NativeNetworkSnapshot.read(java.nio.file.Path.of(
@@ -56,6 +58,10 @@ final class NativeSchedulerSnapshot {
             .map(v->v.getTypesInfoMap().get(type.getNumber())).filter(Objects::nonNull).toList();
         if(entries.isEmpty())return row;
         row.put("pollers",entries.stream().mapToInt(v->v.getPollersCount()).sum());
+        row.put("workers",entries.stream().flatMap(v->v.getPollersList().stream())
+            .filter(p->!p.getIdentity().isBlank())
+            .map(p->Map.of("id",NativeWorkerSnapshot.alias(p.getIdentity()),
+                "lastAccess",p.getLastAccessTime().getSeconds()*1000L)).toList());
         if(entries.stream().anyMatch(v->!v.hasStats()))return row;
         long backlog=0,oldest=0;
         double added=0,dispatched=0;

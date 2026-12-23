@@ -9,6 +9,36 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NativeSchedulerSnapshotTest {
+    @Test void workerActivityUsesCurrentAttemptAndExcludesPrivateFields(){
+        var converter=io.temporal.common.converter.DataConverter.getDefaultInstance();
+        var progress=new com.chatchat.runtime.temporal.contract.nativecoding.NativeAnalysisProgress(
+            "WAITING_MODEL","primary","hidden-session","hidden-epoch",2);
+        var info=io.temporal.api.workflow.v1.PendingActivityInfo.newBuilder()
+            .setState(io.temporal.api.enums.v1.PendingActivityState.PENDING_ACTIVITY_STATE_STARTED)
+            .setAttempt(2).setLastWorkerIdentity("hidden-worker")
+            .setLastHeartbeatTime(com.google.protobuf.Timestamp.newBuilder().setSeconds(5))
+            .setHeartbeatDetails(converter.toPayloads(progress).orElseThrow());
+        var row=new LinkedHashMap<String,Object>();
+        NativeWorkerSnapshot.activity(row,info.build(),converter);
+        assertEquals("WAITING_MODEL",row.get("phase"));
+        assertEquals("primary",row.get("node"));
+        assertEquals(5000L,row.get("heartbeatAt"));
+        assertEquals(NativeWorkerSnapshot.alias("hidden-worker"),row.get("worker"));
+        assertFalse(row.toString().contains("hidden"));
+        row.clear();
+        NativeWorkerSnapshot.activity(row,info.setAttempt(3).build(),converter);
+        assertFalse(row.containsKey("node"));
+        row.clear();
+        NativeWorkerSnapshot.activity(row,info.setState(
+            io.temporal.api.enums.v1.PendingActivityState.PENDING_ACTIVITY_STATE_SCHEDULED).build(),converter);
+        assertFalse(row.containsKey("worker"));
+        assertFalse(row.containsKey("heartbeatAt"));
+    }
+    @Test void unfinishedProjectionIsNotReportedAsLive(){
+        var row=NativeWorkerSnapshot.task(java.util.Map.of("task_id","task","status","RUNNING","user_id","internal"));
+        assertFalse(row.containsKey("status"));
+        assertFalse(row.containsValue("internal"));
+    }
     @Test void networkSnapshotIsBoundedAndExpires(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         var file=dir.resolve("network-monitor.json");
         assertEquals("MISSING",NativeNetworkSnapshot.read(file,1000).get("status"));

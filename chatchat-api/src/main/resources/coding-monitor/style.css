@@ -505,7 +505,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .scheduler-alerts{flex:1 0 100%;display:grid;gap:5px;overflow-wrap:anywhere}
 .scheduler-alerts>div{border-radius:6px;padding:9px 12px;line-height:1.6}
 #nodes{padding:0 18px 14px;border-top:1px solid var(--line)}
-#nodes .network-grid :is(th,td){text-align:left;white-space:normal}
+#nodes .network-grid :is(th,td),#nodes .worker-grid :is(th,td){text-align:left;white-space:normal}
+#nodes .worker-tasks td:first-child{width:35%;overflow-wrap:anywhere}
+#nodes .worker-tasks button{display:block;max-width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nodes details{margin:14px 0}
+#nodes details summary{cursor:pointer;font-weight:600;color:#2454a6}
 .network-grid td:first-child{width:28%;overflow-wrap:anywhere}
 .network-grid td:nth-child(2){width:16%}
 .network-grid small{display:block;margin-top:4px}

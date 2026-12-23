@@ -36,6 +36,10 @@ public final class NativeTemporalDispatcher implements NativeTaskDispatch {
         }catch(RuntimeException unavailable){result.put("availability","UNAVAILABLE");}
         return result;
     }
+    @Override public Map<String,Object> workerTasks(String tenant,List<Map<String,Object>> candidates,
+            List<Map<String,Object>> recent){
+        return NativeWorkerSnapshot.read(client,properties,tenant,candidates,recent);
+    }
     private final NativeSchedulerSnapshot monitor=new NativeSchedulerSnapshot();
     @Override public Map<String,Object> monitoring(){
         return monitor.read(client,properties,()->nodes(true));
@@ -46,14 +50,20 @@ public final class NativeTemporalDispatcher implements NativeTaskDispatch {
         var result=new ArrayList<Map<String,Object>>();for(String node:settings.nodeIds()){
             if(detailed&&!seen.add(settings.client(node).monitoringEndpoint()))continue;
             var row=new LinkedHashMap<String,Object>();row.put("nodeId",node);
-            if(detailed&&settings.elasticNode(node))row.put("elastic",true);
+            if(detailed){
+                var endpoint=settings.client(node).monitoringEndpoint();
+                var aliases=settings.nodeIds().stream().filter(id->settings.client(id).monitoringEndpoint().equals(endpoint))
+                    .sorted().toList();
+                row.put("aliases",aliases);
+                if(aliases.stream().allMatch(settings::elasticNode))row.put("elastic",true);
+            }
             try{
                 var health=settings.client(node).health();
                 row.put("online",true);
                 for(String field:List.of("workerMemoryBytes","workerCpuTimeNanos","gatewayMemoryBytes"))
                     row.put(field,health.path(field).isNumber()?health.path(field).longValue():null);
                 var capacity=health.path("capacity");
-                for(String field:List.of("activeWorkers","maxWorkers"))
+                for(String field:List.of("activeWorkers","maxWorkers","settling"))
                     row.put(field,capacity.path(field).isNumber()?capacity.path(field).intValue():null);
                 if(detailed)NativeSchedulerSnapshot.admission(row,capacity);
             }

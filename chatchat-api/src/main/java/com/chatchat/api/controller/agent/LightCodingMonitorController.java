@@ -128,6 +128,15 @@ public final class LightCodingMonitorController {
         if(from<0||to<from||to-from>32L*86400000L)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         return ApiResponse.success(projection.overview(tenant,user,from,to,model,runtime,skill,tenantMonitor(request),row->Map.of()));
     }
+    @GetMapping("/scheduler/workers") public ApiResponse<?> workers(HttpServletRequest request){
+        String tenant=attribute(request,ApiAuthenticationFilter.CURRENT_TENANT_ID);
+        attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
+        if(!tenantMonitor(request))throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        if(scheduler==null)return ApiResponse.success(Map.of("engine","local"));
+        return ApiResponse.success(scheduler.workerTasks(tenant,projection.workerCandidates(tenant,false),
+            projection.workerCandidates(tenant,true)));
+    }
+
     @GetMapping("/scheduler/nodes") public ApiResponse<?> nodes(HttpServletRequest request){
         attribute(request,ApiAuthenticationFilter.CURRENT_TENANT_ID);attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
         if(scheduler==null)return ApiResponse.success(Map.of("engine","local","nodes",List.of()));

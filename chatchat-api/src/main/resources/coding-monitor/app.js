@@ -151,11 +151,16 @@ $('next').onclick=()=>{page++;checkedTasks.clear();loadList().catch(error=>notic
 let schedulerRequest,schedulerMode=false;
 async function loadNodes(){
  const panel=$('nodes-panel'),session=token;
- if(!panel||candidate||schedulerRequest===session)return;
- schedulerRequest=session;
+ const detail=schedulerMode;
+ if(!panel||candidate||(schedulerRequest?.session===session&&schedulerRequest.detail===detail))return;
+ const current=schedulerRequest={session,detail};
  try{
   const value=await request(root+'/scheduler/nodes');
-  if(session!==token)return;
+  if(detail&&value.queues&&current===schedulerRequest&&session===token){
+   try{value.workerTasks=await request(root+'/scheduler/workers');}
+   catch{value.workerTasks={available:false};}
+  }
+  if(session!==token||current!==schedulerRequest)return;
   $('view-scheduler').hidden=value.engine!=='temporal';
   if($('view-scheduler').hidden){
    if(schedulerMode)changeTaskView(true);
@@ -164,11 +169,11 @@ async function loadNodes(){
   renderScheduler(panel,value);
   if(schedulerMode)markUpdated();
  }catch{
-  if(session!==token)return;
+  if(session!==token||current!==schedulerRequest)return;
   $('view-scheduler').hidden=false;
   renderScheduler(panel,{error:true});
   if(schedulerMode)$('updated').textContent='更新失败';
- }finally{if(schedulerRequest===session)schedulerRequest=null;}
+ }finally{if(current===schedulerRequest)schedulerRequest=null;}
 }
 function networkTable(network,issues){
  const section=document.createElement('section');
@@ -207,6 +212,73 @@ function networkTable(network,issues){
  wrap.append(table);section.append(wrap);
  return section;
 }
+function workerTables(data,queues,label,issues){
+ const section=document.createElement('section'),workers=new Map();
+ const tasks=data.active||[],now=data.sampledAt||Date.now();
+ const ago=t=>t?duration(Math.max(0,now-t))+'前':'—';
+ function table(headers,cls){
+  const wrap=text('div','','scheduler-scroll'),table=document.createElement('table');
+  table.className=cls;
+  const head=table.createTHead().insertRow();
+  for(const name of headers)head.append(text('th',name));
+  wrap.append(table);section.append(wrap);
+  return table.createTBody();
+ }
+ function worker(id){
+  if(!workers.has(id))workers.set(id,{queues:new Set(),tasks:[],last:0});
+  return workers.get(id);
+ }
+ for(const q of queues)for(const p of q.workers||[]){
+  const w=worker(p.id);w.queues.add(label(q));w.last=Math.max(w.last,p.lastAccess);
+ }
+ for(const task of tasks)if(task.worker)worker(task.worker).tasks.push(task);
+ section.append(text('h3','Worker 节点 · '+workers.size));
+ const nodes=table(['Worker 标识','轮询类型','最近轮询','本租户执行中','最近活动心跳'],'worker-grid');
+ for(const [id,w] of workers){
+  const tr=nodes.insertRow();
+  for(const v of [id,[...w.queues].join('、')||'未观测到轮询',ago(w.last),data.available&&!data.partial?w.tasks.length:'—',
+    ago(Math.max(0,...w.tasks.map(t=>t.heartbeatAt||0)))])tr.append(text('td',v));
+ }
+ if(!workers.size)section.append(text('p','暂无 Worker 轮询或活动记录。','muted'));
+ section.append(text('p','按 Temporal Worker 身份汇总，多个进程可能共用同一标识。轮询时间与任务心跳分别记录。','muted'));
+ if(!data.available)issues('Worker 在途任务暂不可用，请检查 Temporal 查询服务。');
+ if(data.partial)issues('本次任务采样不完整，部分任务或心跳可能未显示。');
+ section.append(text('h3','Worker 在途任务 · '+(data.available?tasks.length:'—')));
+ const phase={SCHEDULED:'等待调度',WORKFLOW:'工作流处理中',STARTED:'执行中',CANCEL_REQUESTED:'取消中',RUNNING:'执行中',DISPATCHED:'已分配',WAITING_MODEL:'等待模型',UNKNOWN:'暂未获取',QUEUED:'排队中'};
+ function title(tr,t){
+  const cell=tr.insertCell(),button=text('button',codingTitle(t.runId,t.name)||t.taskId,'link');
+  button.onclick=()=>openObservation(t).catch(error=>notice(error.message));
+  cell.append(button,taskIdControl(t.taskId));
+ }
+ if(tasks.length){
+  const body=table(['任务 / ID','Worker','执行节点','当前阶段','尝试次数','最近心跳','累计用时'],'worker-grid worker-tasks');
+  for(const t of tasks){
+   const tr=body.insertRow();title(tr,t);
+   const last=t.heartbeatAt||t.startedAt;
+   const late=t.state==='STARTED'&&last&&now-last>30000;
+   if(late)issues((t.worker||'Worker')+' · '+t.taskId+' 超过 30 秒未收到活动心跳。');
+   for(const v of [t.worker||'—',t.node||'—',phase[t.phase]||phase[t.state]||t.state,t.attempt,ago(t.heartbeatAt),duration(now-t.createdAt)])tr.append(text('td',v));
+   if(late)tr.cells[5].className='network-bad';
+  }
+ }else section.append(text('p',data.available?'当前租户暂无匹配的在途分析任务。':'暂时无法获取任务状态。','muted'));
+ const recent=data.recent||[];
+ if(recent.length){
+  const details=document.createElement('details');
+  details.open=workerHistoryOpen;
+  details.ontoggle=()=>{if(details.isConnected)workerHistoryOpen=details.open;};
+  details.append(text('summary','最近结束的分析回合 · '+recent.length));
+  section.append(details);
+  const body=table(['任务 / ID','结果','结束时间','用时'],'worker-grid worker-tasks');
+  details.append(section.lastChild);
+  for(const t of recent){
+   const tr=body.insertRow();title(tr,t);
+   const status={COMPLETED:'已完成',CANCELLED:'已停止',FAILED:'失败',PARTIAL:'部分成功',BUDGET_EXCEEDED:'超出预算'};
+   for(const v of [status[t.status]||t.status,date(t.endedAt),duration(t.endedAt-t.createdAt)])tr.append(text('td',v));
+  }
+ }
+ return section;
+}
+let workerHistoryOpen=false;
 function renderScheduler(panel,value){
  const nodes=value.nodes||[],queues=value.queues||[],alerts=[];
  const online=nodes.filter(n=>n.online);
@@ -215,7 +287,8 @@ function renderScheduler(panel,value){
  const size=n=>Number.isFinite(n)?(n/1073741824).toFixed(2)+' GiB':'—';
  const total=(items,key)=>items.length&&items.every(x=>Number.isFinite(x[key]))?items.reduce((s,x)=>s+x[key],0):'—';
  const rate=n=>Number.isFinite(n)?n.toFixed(2):'—';
- const label=q=>q.type==='workflow'?'工作流':q.queue.endsWith('.control')?'控制活动':'执行活动';
+ const label=q=>q.queue.endsWith('.mcp')?(q.type==='workflow'?'MCP 工作流':'MCP 活动'):
+  q.type==='workflow'?'工作流':q.queue.endsWith('.control')?'控制活动':'执行活动';
  box.replaceChildren();
  summary.replaceChildren(text('strong',value.queues?'Temporal 调度':'执行节点'));
  if(value.error)issues('调度状态暂不可用，请刷新重试。',true);
@@ -239,6 +312,7 @@ function renderScheduler(panel,value){
   else if(!q.pollers)issues(label(q)+'队列未检测到轮询器，请检查调度服务。',true);
   else if(q.backlog>0&&q.oldestSeconds>=60)issues(label(q)+'队列积压约 '+q.backlog+' 项，最早已等待 '+duration(q.oldestSeconds*1000)+'。');
  }
+ const workerPanel=value.workerTasks?workerTables(value.workerTasks,queues,label,issues):null;
  const network=value.queues?networkTable(value.network,issues):null;
  const critical=alerts.some(a=>a.className==='scheduler-danger');
  panel.dataset.level=critical?'danger':alerts.length?'warning':'ok';
@@ -270,12 +344,14 @@ function renderScheduler(panel,value){
   }
   wrap.append(table);box.append(wrap,text('p','采样于 '+new Date(value.observedAt).toLocaleTimeString()+'。队列积压按调度任务估算，等待分配按执行节点统计。两者不可相加。','muted'));
  }
- if(network)box.append(network);
+ if(workerPanel)box.append(workerPanel);
  if(nodes.length)box.append(text('h3','执行节点'));
- for(const n of nodes)box.append(facts([['节点',n.nodeId.replace(/opencode/ig,'agent')],['状态',!n.online?(n.elastic?'弹性节点未在线':'无响应'):n.draining?'排空中':n.pressure?'暂停分配':'在线'],
+ for(const n of nodes)box.append(facts([['节点',(n.aliases||[n.nodeId]).join(' / ').replace(/opencode/ig,'agent')],['状态',!n.online?(n.elastic?'弹性节点未在线':'无响应'):n.draining?'排空中':n.pressure?'暂停分配':'在线'],
   ['已用 / 总槽位',(n.activeWorkers??'—')+' / '+(n.maxWorkers??'—')],['等待分配',n.queued],['最长等待',n.queued?duration(n.oldestWaitMs):'—'],
   ['磁盘可用 / 准入要求',size(n.diskAvailableBytes)+' / '+size(n.diskRequiredBytes)],['内存可用 / 准入要求',size(n.memoryAvailableBytes)+' / '+size(n.memoryRequiredBytes)],
-  ['Agent 内存',n.workerMemoryBytes==null?'—':(n.workerMemoryBytes/1048576).toFixed(1)+' MiB'],['Agent CPU 时间',n.workerCpuTimeNanos==null?'—':(n.workerCpuTimeNanos/1e9).toFixed(1)+' s']]));
+  ['Agent 内存',n.workerMemoryBytes==null?'—':(n.workerMemoryBytes/1048576).toFixed(1)+' MiB'],['Agent CPU 时间',n.workerCpuTimeNanos==null?'—':(n.workerCpuTimeNanos/1e9).toFixed(1)+' s'],
+  ['收尾中',n.settling],['网关内存',n.gatewayMemoryBytes==null?'—':(n.gatewayMemoryBytes/1048576).toFixed(1)+' MiB']]));
+ if(network)box.append(network);
 }
 function resetList(){page=0;checkedTasks.clear();loadList().catch(error=>notice(error.message));}
 function rangeForCards(){

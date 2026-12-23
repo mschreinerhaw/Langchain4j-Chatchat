@@ -17,6 +17,11 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class LightCodingMonitorControlTest {
+    @Test void workerInventoryRequiresTaskManager(){
+        assertThatThrownBy(()->controller.workers(request("tenant","owner")))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                ex->assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
     final DurableCodingTaskService tasks=mock(DurableCodingTaskService.class);
     final CodingAgentSPI coding=mock(CodingAgentSPI.class);
     final CodingInvocationContext identity=new CodingInvocationContext();

@@ -143,10 +143,10 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           const receipt=await rpc('analysis_query',{sql:'SELECT month,equity_million,bond_million,cash_million,equity_million+bond_million+cash_million AS total,net_flow_million FROM '+csv.tableName+' ORDER BY month'});
           assert.equal(receipt.rows,6,JSON.stringify(receipt).slice(0,220));
           const tableRef=receipt.resultTable;
-          const result=await rpc(report,{title:'Portfolio',sections:[
-            {title:'Assets',tableRef,x:'month',y:['total'],intent:'trend'},
-            {title:'Mix',tableRef,row:6,columns:['equity_million','bond_million','cash_million'],intent:'composition'},
-            {title:'Flows',tableRef,x:'month',y:['net_flow_million'],intent:'change'}]});
+          const result=await rpc(report,{title:'Portfolio',tableRef,sections:[
+            {title:'Assets',x:'month',y:['total'],intent:'trend'},
+            {title:'Mix',row:6,columns:['equity_million','bond_million','cash_million'],intent:'composition'},
+            {title:'Flows',x:'month',y:['net_flow_million'],intent:'change'}]});
           assert.deepEqual(result.report?.chartTypes,['line','donut','bar'],JSON.stringify(result).slice(0,240));
           const models=JSON.parse(readFileSync(result.report.path,'utf8').split('id="models">')[1].split('</script>')[0]);
           assert.deepEqual(models.map(m=>m.values[0]),[[100,98,108,100,112,115],[42,53,20],[5,-2,10,-8,12,3]]);

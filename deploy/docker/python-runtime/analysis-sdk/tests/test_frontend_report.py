@@ -243,6 +243,11 @@ def test_one_ordered_result_for_series_snapshot_and_changes(tmp_path,monkeypatch
     page = Path(result["path"]).read_text(encoding="utf8")
     models = json.loads(page.split('id="models">')[1].split("</script>")[0])
     assert models[1]["values"]==[[4,5]]
+    shared = dict(spec,tableRef=ref,sections=[{k:v for k,v in s.items() if k!="tableRef"} for s in spec["sections"]])
+    assert reports.generate(shared)["chartTypes"] == result["chartTypes"]
+    shared["sections"][1] = dict(title="Mix", intent="composition", x="month",y=["a","b"])
+    with pytest.raises(ValueError,match="replace x,y with row"):
+        reports.generate(shared)
     for bad in [0,3,True,None,1.5]:
         snapshot["row"]=bad
         with pytest.raises(ValueError,match="1-based"):

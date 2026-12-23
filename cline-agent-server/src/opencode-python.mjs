@@ -653,7 +653,8 @@ async function sdkCall(name,input={}){
           if(columns.length)receipt.reportBinding.chartExample={title:'Metrics',tableRef:receipt.resultTable,columns};
         }
         if(rows>1 && kind==='DELIVERY' && !receipt.sampleScope && fields.length>=3){
-          receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,tableRef,row:1,columns:["fieldA","fieldB"]} with the correct 1-based row and numeric fields. For series use x,y. No separate SQL per chart.';
+          receipt.reportBinding.rowRange=[1,rows];
+          receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,intent:"composition",row:1,columns:["fieldA","fieldB"]} with actual 1-based row and numeric names, no x/y. For series use x,y. Set tableRef once on report. No separate SQL per chart.';
         }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         delete receipt.dashboardHint;
@@ -705,6 +706,7 @@ function bindReport(input,registered){
     }
   }
   if(!input?.base && Array.isArray(input?.sections)){
+    normalize(input);
     for(const section of input.sections){
       normalize(section);
       if(Array.isArray(section?.charts))for(const chart of section.charts)normalize(chart);

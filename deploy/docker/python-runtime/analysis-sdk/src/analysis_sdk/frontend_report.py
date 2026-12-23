@@ -206,6 +206,10 @@ def generate(spec):
     # Expand shorthand before saving, so a later chart edit has a concrete target.
     expanded = []
     for section in sections:
+        # Shorthand and nested charts share the report-level default. Do not bind narrative sections.
+        if (isinstance(section,dict) and "tableRef" not in section and "tableRef" in spec
+                and "charts" not in section and {"x","y","chartType","columns","intent"}.intersection(section)):
+            section = dict(section, tableRef=spec["tableRef"])
         if isinstance(section,dict) and "columns" in section:
             require(not set(section)-{"title","conclusion","tableRef","columns","row","chartType","intent","options"},
                     "Use columns without x, y or charts for a one-row result")
@@ -220,6 +224,10 @@ def generate(spec):
                     "Short sections need a registered resultTable")
             if "title" in section:
                 require(label(section["title"]), "Invalid section title")
+            if (section.get("intent")=="composition" and section.get("chartType") in (None,"auto")
+                    and isinstance(section.get("y"), list) and len(section["y"])>1):
+                raise ValueError("For one snapshot replace x,y with row (1-based) and columns (numeric field names). "
+                                 "For category weights use x and a single y.")
             section = suggested_section(read("result:" + ref), ref, section.get("title"), section.get("chartType"),
                                         section.get("x"), section.get("y"),section.get("intent","auto"))
             for key in ("options","intent"):

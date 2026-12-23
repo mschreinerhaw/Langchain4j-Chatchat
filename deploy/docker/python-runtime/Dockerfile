@@ -59,6 +59,7 @@ RUN python -m pip install \
     && python -m pip check
 
 COPY analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
+RUN MPLBACKEND=Agg POLARS_MAX_THREADS=2 python3 -I -B -m analysis_sdk.doc_index
 RUN chmod a+r /usr/local/lib/python3.11/site-packages/analysis_sdk/*.py \
  && python -c "import analysis_sdk; print(analysis_sdk.__version__)"
 

@@ -7,6 +7,9 @@ LABEL org.opencontainers.image.revision="${GIT_COMMIT}" runtime-os.profile="temp
 COPY cline-agent-server/src/node-admission.mjs cline-agent-server/src/task-contract.mjs cline-agent-server/src/governance-server.mjs cline-agent-server/src/worker-executor.mjs cline-agent-server/src/worker-executor-client.mjs cline-agent-server/src/worker-executor-policy.mjs cline-agent-server/src/recovery-server.mjs /opt/runtime-os/coding-node/service/src/
 COPY coding-agent-node/src/skill-distribution.js /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
+USER root
+RUN MPLBACKEND=Agg POLARS_MAX_THREADS=2 python3 -I -B -m analysis_sdk.doc_index
+USER 10001:10001
 COPY coding-agent-node/skills/ /opt/runtime-os/coding-node/coding-agent-node/skills/
 COPY cline-agent-server/scripts/verify-bundled-skills.mjs /opt/runtime-os/coding-node/service/scripts/
 COPY cline-agent-server/src/analysis-tools.mjs cline-agent-server/src/analysis-progress.mjs cline-agent-server/src/opencode-python.mjs cline-agent-server/src/markdown-companion.py cline-agent-server/src/delivery-browser.mjs cline-agent-server/src/opencode-browser.mjs cline-agent-server/src/opencode-python-entry.py cline-agent-server/src/delivery-manifest.mjs cline-agent-server/src/workflow-approval.mjs cline-agent-server/src/opencode-worker.mjs cline-agent-server/src/opencode-discovery.mjs cline-agent-server/src/opencode-report.py cline-agent-server/src/server.mjs /opt/runtime-os/coding-node/service/src/

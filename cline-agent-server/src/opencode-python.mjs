@@ -292,10 +292,10 @@ async function inspectFiles(input={},excelOptions={}) {
 
 async function readDiagnostic(stderr) {
   const polars=polarsDiagnostic(stderr);
-  if(polars)return tableRefs?{...polars,docs:{tool:'runtime_python_analysis_docs',engine:'polars',
+  if(polars)return tableRefs?{...polars,docs:{tool:'runtime_python_analysis_search_error',engine:'polars',
     query:polars.kind==='TypeError'?'DataFrame.select':polars.kind}}:polars;
   if(tableRefs&&/^polars\.exceptions\.SchemaError:/m.test(stderr))
-    return {kind:'SchemaError',docs:{tool:'runtime_python_analysis_docs',engine:'polars',query:'SchemaError'}};
+    return {kind:'SchemaError',docs:{tool:'runtime_python_analysis_search_error',engine:'polars',query:'SchemaError'}};
   const kind=/^(KeyError|UnicodeDecodeError|FileNotFoundError|JSONDecodeError|ParserError):/m
     .exec(stderr.trimEnd().split('\n').at(-1))?.[1];
   if (!kind) return;
@@ -512,9 +512,10 @@ const docsCache=new Map();
 async function sdkCall(name,input={}){
   let argv;
   try { argv=sdkArgs(name,input); } catch(error){return fileError('INVALID_REQUEST: '+error.message);}
-  const docKey=name==='analysis_docs'?input.engine+':'+input.query.trim().toLowerCase():null;
+  const operation=argv[0]==='--docs-stdin'?name.slice('analysis_'.length):null;
+  const docKey=operation?createHash('sha256').update(JSON.stringify([operation,input.engine,input.query.trim().toLowerCase()])).digest('hex'):null;
   if(docKey&&docsCache.has(docKey))return resultContent({...docsCache.get(docKey),cached:true});
-  const response=await execute(input,false,argv);
+  const response=await execute(operation?{...input,operation}:input,false,argv);
   const run=JSON.parse(response.content[0].text);
   if(run.stdoutFile){
     if(run.exitCode!==0)return fileError(run.error || 'SDK failed. Diagnostic receipt: '+run.stdoutFile);
@@ -526,8 +527,8 @@ async function sdkCall(name,input={}){
       if(name==='analysis_query'||name==='analysis_explore'){
         const error=JSON.stringify(receipt);
         const topic=/binder/i.test(error)?'Binder Error':/parser|syntax/i.test(error)?'Parser Error':
-          /conversion|cast/i.test(error)?'try_cast':null;
-        if(topic)receipt.docs={tool:'runtime_python_analysis_docs',engine:'duckdb',query:topic};
+          /conversion|cast/i.test(error)?'Conversion Error':null;
+        if(topic)receipt.docs={tool:'runtime_python_analysis_search_error',engine:'duckdb',query:topic};
       }
       return fileError(JSON.stringify(receipt));
     }

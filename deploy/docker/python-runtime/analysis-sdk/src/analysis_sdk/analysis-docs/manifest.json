@@ -1,0 +1,10 @@
+{
+  "analysis-sdk": {"module":"analysis_sdk","scopes":["","AnalysisContext","Report","charts","tables"]},
+  "polars": {"scopes":["","DataFrame","LazyFrame","Expr","Series","exceptions"]},
+  "duckdb": {"scopes":[]},
+  "openpyxl": {"scopes":["","Workbook","worksheet.worksheet.Worksheet"]},
+  "xlsxwriter": {"scopes":["","Workbook","worksheet.Worksheet"]},
+  "fastexcel": {"scopes":["","ExcelReader","ExcelSheet"]},
+  "matplotlib": {"scopes":["pyplot","axes.Axes","figure.Figure"]},
+  "pyarrow": {"scopes":["","Table","Schema","compute","parquet"]}
+}

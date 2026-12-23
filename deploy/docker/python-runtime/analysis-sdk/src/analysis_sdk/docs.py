@@ -127,11 +127,22 @@ def duckdb_ref(duckdb, key):
 
 
 def lookup(request):
-    if not isinstance(request, dict) or set(request) != {"engine","query"}:
+    from .doc_search import KINDS, search
+    if not isinstance(request, dict) or set(request) - {"engine", "query", "operation"}:
         raise ValueError()
-    engine, query = request["engine"], request["query"]
-    if engine not in ("duckdb","polars") or not isinstance(query,str) or not 1 <= len(query) <= 96:
+    operation = request.get("operation", "get_api")
+    engine, query = request.get("engine"), request.get("query")
+    if engine == "sdk":
+        engine = "analysis-sdk"
+    limit = {"get_api": 96, "search_error": 512}.get(operation, 192)
+    if operation not in KINDS or not isinstance(query, str) or not query.strip() or len(query) > limit:
         raise ValueError()
+    if operation != "get_api":
+        return search(operation, engine, query)
+    if not engine or not re.fullmatch(r"[\w. ]+(?:\(\))?", query.strip()):
+        raise ValueError()
+    if engine not in ("duckdb", "polars"):
+        return search(operation, engine, query)
     key = query.strip().lower().removesuffix("()")
     if not key or not re.fullmatch(r"[\w. ]+", key):
         raise ValueError()

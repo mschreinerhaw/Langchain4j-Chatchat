@@ -236,7 +236,18 @@ OpenCode exposes four tools via the existing runtime_python MCP server for autho
 
 ## 离线查阅引擎用法
 
-有分析工具权限时，可按需调用 `runtime_python_analysis_docs`。传入引擎和简短的函数名、主题或错误类别。无需传递数据、文件路径或完整脚本。
+分析任务可按需调用以下四个 MCP 工具。原来的 `runtime_python_analysis_docs` 名称已更新。查询只需关键词，避免传入数据、凭据、文件路径或完整脚本。
+
+| 工具 | 用途 | query 示例 |
+| --- | --- | --- |
+| runtime_python_analysis_search_docs | 检索 SDK 用法、函数和参数 | tableRef、快照、DataFrame.join how |
+| runtime_python_analysis_get_api | 查询安装版本的函数签名，必填 engine | read_table、df.join、date_trunc |
+| runtime_python_analysis_get_examples | 获取在构建环境运行通过的示例 | 分组、窗口函数 |
+| runtime_python_analysis_search_error | 按异常类或脱敏错误摘要查修复建议 | ColumnNotFoundError、Binder Error |
+
+未指定 engine 时，搜索工具跨组件检索。可选 analysis-sdk、polars、duckdb、openpyxl、xlsxwriter、fastexcel、matplotlib、pyarrow。未安装的组件返回 NOT_INSTALLED。
+
+构建镜像时执行 `python3 -I -B -m analysis_sdk.doc_index`，按 analysis-docs/manifest.json 指定的模块与公开作用域，从实际安装包、DuckDB 函数目录和同名 Markdown 生成 SQLite FTS5 索引。Markdown 每节使用 `## guide | 名称 | 关键词` 或 `## error | 错误类型 | 关键词`。新增示例在 doc_examples.py 注册，使用合成输入和断言。构建失败时不替换旧索引。运行时只读，未构建时返回 INDEX_UNAVAILABLE。
 
 ```jsonl
 {"engine":"duckdb","query":"date_trunc"}

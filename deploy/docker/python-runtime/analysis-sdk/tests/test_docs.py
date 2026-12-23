@@ -29,3 +29,46 @@ def test_topics_and_lookup_are_separate():
     assert lookup({"engine":"duckdb","query":"关联"})["source"] == "sdk-guide"
     assert lookup({"engine":"duckdb","query":"日期截断"})["api"] == "date_trunc"
     assert "api" not in lookup({"engine":"polars","query":"__class__"})
+
+
+@pytest.fixture(scope="module")
+def reference(tmp_path_factory):
+    from analysis_sdk import doc_index, doc_search
+    with pytest.MonkeyPatch.context() as patch:
+        if not doc_search.INDEX.is_file():
+            path = tmp_path_factory.mktemp("reference") / "index.sqlite"
+            doc_index.build(path)
+            patch.setattr(doc_search, "INDEX", path)
+        yield lookup
+
+
+@pytest.mark.parametrize("operation,engine,query,expected", [
+    ("search_docs", "analysis-sdk", "tableRef", "read_table"),
+    ("search_docs", "analysis-sdk", "快照", "AnalysisContext.load_dataset"),
+    ("search_docs", "polars", "DataFrame.join how", "DataFrame.join"),
+    ("search_error", "polars", "polars.exceptions.ColumnNotFoundError: missing", "columnnotfounderror"),
+    ("search_error", "analysis-sdk", "DATASET_NOT_FOUND", "DATASET_NOT_FOUND"),
+    ("search_error", "duckdb", "Binder Error: invalid field", "binder error"),
+    ("get_api", "pyarrow", "Table.cast", "Table.cast"),
+    ("get_api", "analysis-sdk", "Report.save", "Report.save"),
+    ("get_examples", "duckdb", "窗口函数", "window"),
+    ("get_examples", "analysis-sdk", "query", "query"),
+    ("get_examples", "polars", "join", "DataFrame.join"),
+])
+def test_reference(reference, operation, engine, query, expected):
+    result = reference(dict(operation=operation, engine=engine, query=query))
+    hit = result["matches"][0]
+    assert hit["name"] == expected and hit["version"]
+    if operation == "get_examples":
+        assert hit["verified"]
+        ast.parse(hit["code"])
+    assert len(json.dumps(result, ensure_ascii=False).encode()) < 4096
+
+
+def test_search_bounds(reference):
+    assert reference(dict(operation="search_error", query="UnknownError: check the table"))["status"] == "NO_MATCH"
+    assert reference(dict(operation="search_docs", query='"*()'))["matches"] == []
+    with pytest.raises(ValueError):
+        reference(dict(operation="search_docs", query="a"*193))
+    with pytest.raises(ValueError):
+        reference(dict(operation="execute", query="join"))

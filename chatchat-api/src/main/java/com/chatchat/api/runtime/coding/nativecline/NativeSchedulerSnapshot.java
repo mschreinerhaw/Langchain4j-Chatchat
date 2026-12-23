@@ -24,7 +24,9 @@ final class NativeSchedulerSnapshot {
             TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY);
         describe(queues,client,properties.getNamespace(),name+".control",TaskQueueType.TASK_QUEUE_TYPE_ACTIVITY);
         cached=Map.of("engine","temporal","namespace",properties.getNamespace(),"queues",queues,
-            "nodes",nodes.get(),"observedAt",System.currentTimeMillis());
+            "nodes",nodes.get(),"observedAt",System.currentTimeMillis(),
+            "network",NativeNetworkSnapshot.read(java.nio.file.Path.of(
+                "/run/ros-runtime-switches/network-monitor.json"),System.currentTimeMillis()));
         sampled=System.nanoTime();
         return cached;
     }

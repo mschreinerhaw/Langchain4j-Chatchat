@@ -1,5 +1,30 @@
 # ROS21 单机离线部署
 
+### 可选的容器网络监控
+
+任务监控的 Temporal 调度页读取宿主机的只读快照。此定时器独立于自动修复服务，只做检测。先确认 API 将宿主机目录 `/opt/ros21/config/api/runtime-switches` 只读挂载到 `/run/ros-runtime-switches`，并确认目标容器支持 `getent ahostsv4`、宿主机有 Python 3 和 nsenter。使用 root 在包目录执行以下命令。
+
+```sh
+install -D -m644 network_monitor.py /usr/local/lib/ros21-ops/network_monitor.py
+install -m644 ros21-network-monitor.service ros21-network-monitor.timer /etc/systemd/system/
+install -d /etc/ros21
+test -e /etc/ros21/network-monitor.json || echo '{}' > /etc/ros21/network-monitor.json
+systemctl daemon-reload
+systemctl enable --now ros21-network-monitor.timer
+```
+
+默认从标准 Compose 读取共享 API 网络的容器，并从 API 和两个 Worker 检查 Temporal。非标准站点在开启前填写独立配置，例如
+
+```json
+{"containers":{"api":"api-1","temporal":"temporal-1","worker":"worker-1"},
+ "shared":["worker"],
+ "checks":{"api":[["Temporal","temporal",7233,"temporal"]],"worker":[["Temporal","temporal",7233,"temporal"]]}}
+```
+
+仅将应共享 API 网络的角色列入 shared。每条检测依次指定显示名称、主机名或 IPv4、端口和可选的目标容器角色。填写目标角色时会比对解析地址。只填写获准检测的端点，不填凭据。Local TCP 表示该容器内的回环端口，不证明其他容器可访问。网络变更时需同步修改清单。采样周期约 30 秒，超过 90 秒的记录标记为历史状态。停用用 `systemctl disable --now ros21-network-monitor.timer`。
+
+### 共享网络修复
+
 部署完成后自动启用 ros21-network.timer，约每 30 秒核对实际共享网络。巡检、维护暂停和恢复步骤见包内 NETWORK.md。
 
 适用于新装 Linux amd64。默认安装目录为 `/opt/ros21`，项目名为 `runtime-manual-21`。已有站点使用与安装基线匹配的增量包。不要用全量包覆盖现有目录。

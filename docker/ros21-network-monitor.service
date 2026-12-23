@@ -1,0 +1,13 @@
+[Unit]
+Description=Read-only ROS21 container network observations
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/ros21-ops/network_monitor.py /etc/ros21/network-monitor.json /opt/ros21/config/api/runtime-switches/network-monitor.json
+TimeoutStartSec=28
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/ros21/config/api/runtime-switches

@@ -9,6 +9,22 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NativeSchedulerSnapshotTest {
+    @Test void networkSnapshotIsBoundedAndExpires(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file=dir.resolve("network-monitor.json");
+        assertEquals("MISSING",NativeNetworkSnapshot.read(file,1000).get("status"));
+        var json="""
+            {"sampledAt":1000,"containers":[{"name":"api","container":"api-1","state":"ATTACHED",
+              "checks":[{"label":"Temporal","port":7233,"status":"REFUSED","error":"secret"}]}]}
+            """;
+        java.nio.file.Files.writeString(file,json);
+        var result=NativeNetworkSnapshot.read(file,1000);
+        assertEquals("OK",result.get("status"));
+        assertTrue(result.toString().contains("REFUSED"));
+        assertFalse(result.toString().contains("secret"));
+        assertEquals("STALE",NativeNetworkSnapshot.read(file,92000).get("status"));
+        java.nio.file.Files.writeString(file,json.replace("REFUSED","raw error"));
+        assertEquals("INVALID",NativeNetworkSnapshot.read(file,1000).get("status"));
+    }
     @Test void reportsResourceGateWithoutLeakingPayload(){
         var json=new ObjectMapper();
         var capacity=json.createObjectNode();

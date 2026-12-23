@@ -146,6 +146,9 @@ def assemble(prepared, root, version, gateway_image):
     include(prepared / plugin, root / plugin)
     for src, name in [(HERE / "install.sh", "install.sh"), (HERE / "ops.sh", "ops.sh"),
                       (HERE / "README.md", "README.md"), (HERE / "scheduler.py", "scheduler.py"),
+                      (HERE / "network_monitor.py", "network_monitor.py"),
+                      (HERE / "ros21-network-monitor.service", "ros21-network-monitor.service"),
+                      (HERE / "ros21-network-monitor.timer", "ros21-network-monitor.timer"),
                       (SOURCE / "portable-package/install.sh", "install-config/install.sh"),
                       (REPO / "deployment-ops/deploy/ros21/ros21.py", "ros21.py")]:
         write(root / name, src.read_text(encoding="utf-8"))

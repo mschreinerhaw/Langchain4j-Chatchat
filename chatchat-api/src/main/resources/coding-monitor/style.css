@@ -505,6 +505,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .scheduler-alerts{flex:1 0 100%;display:grid;gap:5px;overflow-wrap:anywhere}
 .scheduler-alerts>div{border-radius:6px;padding:9px 12px;line-height:1.6}
 #nodes{padding:0 18px 14px;border-top:1px solid var(--line)}
+#nodes .network-grid :is(th,td){text-align:left;white-space:normal}
+.network-grid td:first-child{width:28%;overflow-wrap:anywhere}
+.network-grid td:nth-child(2){width:16%}
+.network-grid small{display:block;margin-top:4px}
+.network-grid span{display:inline-block;margin:3px 6px 3px 0;padding:3px 8px;border-radius:5px;font-size:13px}
+.network-ok{background:#eaf7f2;color:#13624b}
+.network-bad{color:#ae2231;background:#fff0ef}
 #nodes h3{font-size:15px;margin:15px 0 8px}
 #nodes .facts{border-top:1px solid var(--line);padding-top:12px;grid-template-columns:repeat(auto-fit,minmax(155px,1fr))}
 .scheduler-scroll{overflow:auto}

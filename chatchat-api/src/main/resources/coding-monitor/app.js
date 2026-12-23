@@ -170,6 +170,43 @@ async function loadNodes(){
   if(schedulerMode)$('updated').textContent='更新失败';
  }finally{if(schedulerRequest===session)schedulerRequest=null;}
 }
+function networkTable(network,issues){
+ const section=document.createElement('section');
+ section.append(text('h3','容器网络'));
+ if(!network?.containers){
+  section.append(text('p',network?.status==='INVALID'?'网络采样格式异常，请检查采集服务。':'未收到网络采样，请检查宿主机采集服务与只读挂载。','muted'));
+  if(network?.status==='INVALID')issues('网络采样格式异常。');
+  return section;
+ }
+ const stale=network.status!=='OK';
+ if(stale)issues('网络采样已超过 90 秒，以下为历史状态，请检查宿主机采集服务。');
+ const states={SHARED:'与 API 共享',ATTACHED:'独立网络',HOST:'宿主机网络',ISOLATED:'网络隔离',UNKNOWN:'状态无法读取',STOPPED:'已停止',MISMATCH:'与 API 网络不一致'};
+ const results={OK:'连通',DNS:'解析失败',WRONG_IP:'解析目标不符',TIMEOUT:'连接超时',REFUSED:'拒绝连接',UNREACHABLE:'网络不可达',UNKNOWN:'检测失败',CHANGED:'网络已变更',TARGET_DOWN:'目标未运行'};
+ const rows=network.containers.map(n=>({...n,failed:n.checks.filter(c=>c.status!=='OK'),bad:['UNKNOWN','STOPPED','MISMATCH'].includes(n.state)}));
+ const abnormal=n=>n.bad||n.failed.length>0;
+ rows.sort((a,b)=>Number(abnormal(b))-Number(abnormal(a)));
+ const checks=rows.flatMap(n=>n.checks);
+ section.append(text('p',new Date(network.sampledAt).toLocaleString()+' · '+rows.length+' 个容器 · '+checks.filter(c=>c.status==='OK').length+' / '+checks.length+' 条链路连通。仅检测配置的网络路径和 TCP 端口，不验证业务登录。','muted'));
+ const wrap=text('div','','scheduler-scroll'),table=document.createElement('table');
+ table.className='network-grid';
+ const head=table.createTHead().insertRow();
+ for(const label of ['容器','网络状态','目标与端口'])head.append(text('th',label));
+ const body=table.createTBody();
+ for(const n of rows){
+  const name=n.name.replace(/opencode/ig,'agent');
+  const link=c=>c.label+' :'+c.port+' · '+results[c.status];
+  if(!stale&&abnormal(n))issues(name+' · '+(n.bad?states[n.state]:n.failed.map(link).join('，')),true);
+  const tr=body.insertRow(),identity=tr.insertCell();
+  identity.append(text('strong',name),text('small',n.container.replace(/opencode/ig,'agent'),'muted'));
+  tr.append(text('td',states[n.state],n.bad?'network-bad':''));
+  const cell=tr.insertCell();
+  for(const c of [...n.failed,...n.checks.filter(c=>c.status==='OK')])
+   cell.append(text('span',link(c),c.status==='OK'?'network-ok':'network-bad'));
+  if(!n.checks.length)cell.textContent=n.state==='ISOLATED'?'按配置隔离，未探测':n.bad?'未探测':'未配置出站检测';
+ }
+ wrap.append(table);section.append(wrap);
+ return section;
+}
 function renderScheduler(panel,value){
  const nodes=value.nodes||[],queues=value.queues||[],alerts=[];
  const online=nodes.filter(n=>n.online);
@@ -202,6 +239,7 @@ function renderScheduler(panel,value){
   else if(!q.pollers)issues(label(q)+'队列未检测到轮询器，请检查调度服务。',true);
   else if(q.backlog>0&&q.oldestSeconds>=60)issues(label(q)+'队列积压约 '+q.backlog+' 项，最早已等待 '+duration(q.oldestSeconds*1000)+'。');
  }
+ const network=value.queues?networkTable(value.network,issues):null;
  const critical=alerts.some(a=>a.className==='scheduler-danger');
  panel.dataset.level=critical?'danger':alerts.length?'warning':'ok';
  if(alerts.length||value.queues)summary.append(text('span',alerts.length?alerts.length+' 条告警':'正常','scheduler-state'));
@@ -232,6 +270,7 @@ function renderScheduler(panel,value){
   }
   wrap.append(table);box.append(wrap,text('p','采样于 '+new Date(value.observedAt).toLocaleTimeString()+'。队列积压按调度任务估算，等待分配按执行节点统计。两者不可相加。','muted'));
  }
+ if(network)box.append(network);
  if(nodes.length)box.append(text('h3','执行节点'));
  for(const n of nodes)box.append(facts([['节点',n.nodeId.replace(/opencode/ig,'agent')],['状态',!n.online?(n.elastic?'弹性节点未在线':'无响应'):n.draining?'排空中':n.pressure?'暂停分配':'在线'],
   ['已用 / 总槽位',(n.activeWorkers??'—')+' / '+(n.maxWorkers??'—')],['等待分配',n.queued],['最长等待',n.queued?duration(n.oldestWaitMs):'—'],

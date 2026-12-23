@@ -1,0 +1,10 @@
+[Unit]
+Description=Sample ROS21 container networks every 30 seconds
+
+[Timer]
+OnActiveSec=2s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

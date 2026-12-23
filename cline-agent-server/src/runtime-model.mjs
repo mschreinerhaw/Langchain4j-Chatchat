@@ -9,7 +9,8 @@ export async function resolveRuntimeModel(contract,authority,grant,{fetchImpl=fe
  const chunks=[];let size=0;
  for await(const chunk of response.body){size+=chunk.length;if(size>32768)throw Error('Model connection byte budget exceeded');chunks.push(Buffer.from(chunk));}
  let value;try{value=JSON.parse(Buffer.concat(chunks).toString());}catch{throw Error('Invalid model authority response');}
- if(!value||Object.keys(value).some(k=>!['apiKey','baseUrl','model','maxTokens','openCodeRegularTokens','openCodeCompactionTokens','contextWindow','imageInput','requestedReasoningEffort','reasoningEffort','reasoningParameter'].includes(k))||!['model','baseUrl','apiKey'].every(k=>typeof value[k]==='string'&&value[k].length>0)||value.model!==contract.runtimeModel.providerModel)throw Error('Runtime model binding differs');
+ if(!value||Object.keys(value).some(k=>!['apiKey','baseUrl','model','routeOnly','maxTokens','openCodeRegularTokens','openCodeCompactionTokens','contextWindow','imageInput','requestedReasoningEffort','reasoningEffort','reasoningParameter'].includes(k))||!['model','baseUrl','apiKey'].every(k=>typeof value[k]==='string'&&value[k].length>0)||value.model!==contract.runtimeModel.providerModel)throw Error('Runtime model binding differs');
+ if(value.routeOnly!==undefined && (value.routeOnly!==true || contract.engineType!=='OPENCODE'))throw Error('Invalid routing mode');
  if(value.imageInput!==undefined&&(value.imageInput!==true||contract.engineType!=='OPENCODE'))throw Error('Invalid published image capability');
  if(value.maxTokens!==undefined&&(!Number.isSafeInteger(value.maxTokens)||value.maxTokens!==-1&&value.maxTokens<1))throw Error('Invalid published model token limit');
  for(const cap of [value.openCodeRegularTokens,value.openCodeCompactionTokens]){
@@ -114,6 +115,12 @@ function boundAnalysisWrites(tools, limit, policy) {
 }
 
 export function prepareRuntimeModelRequest(body,profile,responses,engine,headers,policy){
+ // The classification turn returns text only. Leave tools on subsequent execution turns.
+ if(engine==='OPENCODE' && profile.routeOnly===true){
+  delete body.tools;
+  delete body.tool_choice;
+  delete body.parallel_tool_calls;
+ }
  const nativeLimit=[body.max_tokens,body.max_completion_tokens,body.max_output_tokens]
   .filter(n=>Number.isSafeInteger(n)&&n>0).sort((a,b)=>a-b)[0];
  const stageLimit=engine==='OPENCODE'

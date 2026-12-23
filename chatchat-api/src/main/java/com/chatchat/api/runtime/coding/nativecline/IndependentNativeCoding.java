@@ -58,15 +58,6 @@ public class IndependentNativeCoding implements IndependentCodingPort {
         this.reasoning = reasoning;
     }
 
-    @org.springframework.beans.factory.annotation.Value("${runtime.analysis.quick-report-max-bytes:131072}")
-    private long quickReportMaxBytes = 131072;
-
-    boolean smallTable(Map<String,Object> settings, String name, long bytes) {
-        return VisualReportMode.active(settings) && ReportPresentation.outputMode(settings)==ReportPresentation.OutputMode.HTML_JS
-            && bytes > 0 && bytes <= quickReportMaxBytes && name != null
-            && name.toLowerCase(java.util.Locale.ROOT).matches(".*[.](csv|tsv)");
-    }
-
     // Carry explicit preferences through the independent coding route. Never
     // forward arbitrary tool input or switch a coding task to a report builder.
     Map<String,Object> preferences(InteractionRequest request, String model, int files) {
@@ -89,12 +80,10 @@ public class IndependentNativeCoding implements IndependentCodingPort {
     public InteractionResponse execute(InteractionRequest request, InteractionContext context, SkillDefinition skill) {
         InteractionExecution.checkCancellation(request);
         var ids = TaskRouter.currentAttachments(request);
-        UserAssetService.File single = null;
         if (!ids.isEmpty()) {
             var files = attachments.getIfAvailable();
             if (files == null) throw new IllegalStateException("附件分析暂不可用。");
-            var checked = files.validate(new UserAssetService.Owner(request.getTenantId(), request.getUserId()), ids);
-            if (checked.size()==1) single = checked.get(0);
+            files.validate(new UserAssetService.Owner(request.getTenantId(), request.getUserId()), ids);
         }
         var refs = request.getSessionArtifactRefs();
         var inputs = refs == null || refs.isEmpty() ? ids : history.getObject().resolve(request, context, skill, refs);
@@ -104,22 +93,14 @@ public class IndependentNativeCoding implements IndependentCodingPort {
         String model = skill != null && skill.modelName() != null && !skill.modelName().isBlank()
             ? skill.modelName() : request.getModelName();
         var settings = preferences(request, model, inputs.size());
-        boolean quick = single != null && (refs == null || refs.isEmpty())
-            && smallTable(settings, single.fileName(), single.size());
-        if (quick) reasoning.applyStructuredDefault(settings, coding.resolveModel(model));
         String instruction = request.getQuery() + "\nPerform requested coding work inside the authorized workspace. "
             + (coding.usesOpenCode(model)
                 ? "Deliver the file formats the user requests. Use Markdown for a written report when no format is specified."
                 : "Save a Markdown report of the result and its limitations. Include any source files you create in delivery.");
-        if (quick) instruction += "\nFor this small table, inspect analysis_catalog once. Prefer one DuckDB SELECT at the requested grain "
-            + "with all needed columns, calculated fields and ordering. Reuse that resultTable across frontend_generate_report sections. "
-            + "Use x,y for series and row (1-based) with columns for a single observation. Do not query separately per chart. "
-            + "Use the returned browserBatch on desktop. Avoid duplicate summaries and unrequested calculations.";
-        final String objective = instruction;
         var progress = InteractionExecution.modelProgress(request);
         progress.accept(Map.of("phase", "NATIVE_PREPARING"));
         return identity.as(scope, Set.of(READ, SUBMIT, STOP), () -> {
-            var task = coding.submit(scope, "conversation-coding-v1", inputs, objective, model, List.of("REPORT"),
+            var task = coding.submit(scope, "conversation-coding-v1", inputs, instruction, model, List.of("REPORT"),
                 Map.of(), settings);
             var codingTask = Map.of("runId", run, "taskId", task.taskId());
             progress.accept(Map.of("phase", "NATIVE_PREPARING", "codingRunId", run, "codingTaskId", task.taskId()));

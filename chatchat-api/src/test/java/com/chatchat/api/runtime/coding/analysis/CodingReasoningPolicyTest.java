@@ -68,6 +68,16 @@ class CodingReasoningPolicyTest {
         org.springframework.test.util.ReflectionTestUtils.setField(policy,"catalog",catalog);
         when(catalog.publishedReasoning("model")).thenReturn(new com.chatchat.api.model.ModelReasoningConfig(
             true,"qwen-thinking",Map.of("low","low","medium","medium")));
+        var report = new java.util.LinkedHashMap<String,Object>();
+        policy.applyReportDefault(report,"model");
+        assertThat(report).isEmpty();
+        org.springframework.test.util.ReflectionTestUtils.setField(policy,"reportThinkingOff",true);
+        report.put("reasoning",policy.freeze(null,"model",10,1000000));
+        policy.applyReportDefault(report,"model");
+        assertThat(CodingReasoning.submittedFromContext(report)).isEqualTo("off");
+        report.put("reasoning",policy.freeze("medium","model",1,1));
+        policy.applyReportDefault(report,"model");
+        assertThat(CodingReasoning.submittedFromContext(report)).isEqualTo("medium");
         var structured = new java.util.LinkedHashMap<String,Object>();
         policy.applyStructuredDefault(structured, "model");
         assertThat(CodingReasoning.submittedFromContext(structured)).isEqualTo("off");

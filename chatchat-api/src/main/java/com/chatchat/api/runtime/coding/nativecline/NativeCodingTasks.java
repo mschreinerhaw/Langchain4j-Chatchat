@@ -131,6 +131,9 @@ public final class NativeCodingTasks {
         if(VisualReportMode.active(runtimeContext))
             runtimeContext.put("reportPresentation",ReportPresentation.read(runtimeContext));
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(runtimeContext);
+        if (openCode && !validationBaseline && frozen.isEmpty() && (analysis || userAttachmentTask)
+                && VisualReportMode.active(runtimeContext))
+            reasoningPolicy.applyReportDefault(runtimeContext, selected);
         if (openCode && analysis && artifactTypes != null && artifactTypes.contains("REPORT")
                 && List.of("REPORT","RESULT").containsAll(artifactTypes)
                 && !runtimeContext.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)

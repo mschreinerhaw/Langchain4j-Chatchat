@@ -896,9 +896,9 @@ async function fullTools(){
   return [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[reportTool,helpers.dashboardTool,chartTool]:[])];
 }
 const shortDescriptions={
- execute:'Execute custom Python or analysis_sdk CLI. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
+ execute:'Use custom Python for needs outside SQL and SDK operations or explicit code requests. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'DuckDB SELECT on analysis_catalog tableName or explicit tables. GROUP BY and JOIN supported. For HTML pass edited reportBinding.draft directly to runtime_python_frontend_generate_report. Check scope first.',
+ analysis_query:'Prefer DuckDB SQL for structured analysis. Use catalog tableName or explicit tables. Group same-grain measures in one ordered SELECT. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:'Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
  analysis_explore:'Scratch SELECT. Same bindings as analysis_query. No report.',

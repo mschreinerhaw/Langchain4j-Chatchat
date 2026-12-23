@@ -1,13 +1,18 @@
 ---
 name: python-data-analysis
-description: Use the Analysis SDK, DuckDB SQL and Polars DataFrames for verified files, joins, statistics, charts and offline reports.
+description: Prefer DuckDB SQL for structured data. Use SDK tools for schema, verified results and charts. Use custom code for remaining requirements.
 metadata:
-  version: 1.5.8
+  version: 1.5.9
 ---
 
-# Python data analysis in Runtime OS
+# Structured analysis and custom computation
 
-Use this capability when the objective requires dataset exploration, calculations or charts. Prefer verified results and existing SDK operations when they cover the question. For relational analysis, runtime_python_analysis_query (when listed) accepts DuckDB SQL over tableRefs or dataset IDs. For custom calculations, analysis_sdk.read_table(ref) returns a Polars DataFrame and analysis_sdk.query(sql, tables={"t": df}) returns Arrow. Reuse complete query results for reports. Write custom code for remaining needs and choose methods appropriate to the evidence. For reusable program design and tests, also consider `python-code-development`.
+For structured data, prefer DuckDB SQL whenever the requested operation is supported. Choose by the operations and available tools, independent of file size, extension, table count and output format.
+
+- Inspect the authorized schema and existing resultTables. Use runtime_python_analysis_catalog for missing metadata. Reuse already verified results that cover the request.
+- Use runtime_python_analysis_query for projections, filters, joins, aggregates, windows, ratios and sorting. Prefer one ordered SELECT with the needed fields when views share a grain. Use CTEs as needed. Split queries only for distinct scopes, incompatible grains, validation needs or engine constraints. Avoid unrequested measures.
+- SDK operations complement SQL. Use them directly for input discovery, validation, references, charts and delivery. Pass the same resultTable to frontend_generate_report. Use x,y for series and row (1-based in the ordered result) with columns for a snapshot. Never rerun SQL just to change the presentation.
+- When a query fails, check the observed schema, bindings and error before changing approaches. For needs outside SQL and built-in operations, such as a specialized estimator or unstructured parsing, use custom code only for the uncovered part. Reuse verified inputs through analysis_sdk.read_table(ref). Honor explicit language or implementation requests.
 
 For authorized interactive HTML reports, the optional offline ECharts components in `analysis_sdk` provide `Report` and `charts`. See [the SDK reference](references/analysis-sdk.md) or run module `analysis_sdk` with `--report-help` for signatures. Static report modes keep their existing format.
 
@@ -19,7 +24,7 @@ Derive inclusion and exclusion criteria from the current request. Check source b
 
 Read the task's input manifest and schema before interpreting storage columns. Runtime OS supplies immutable authorized files; Skills provide methodology only. Use the delivered paths, mappings, presence markers, exact decimal scales and dataset reference IDs. Do not query another database, install packages or infer authorization from examples. Use the execution capability actually advertised by the task: Native Cline tasks run Python through native Shell in their local workspace; managed tasks may advertise `python_execute` for the existing Sandbox. Public supplementary files may be obtained through an authorized `web_download` tool and its verified local path. This Skill itself grants no tool or network authority.
 
-For native JSONL snapshots start with `data-supply-manifest.json` and the source context. Use the SDK below for integrity checks and compact field profiles. The companion `data-acquisition` Skill's helper also supports older images. If the field inventory is incomplete, discover fields in Python. Keep full results and long diagnostic logs in files. See the JSONL example in [data methods](references/data-methods.md).
+For native JSONL snapshots start with `data-supply-manifest.json` and the source context. Use the SDK below for integrity checks and compact field profiles. The companion `data-acquisition` Skill's helper also supports older images. For incomplete field inventories inspect catalog metadata and queryable schema before considering a custom parser. Keep full results and long diagnostic logs in files. See the JSONL example in [data methods](references/data-methods.md).
 
 When analyzing an InnoDB diagnostic, scheduler incident or Java stack trace, use [log-analysis guidance](references/log-analysis.md). Choose parsers and diagnostic sections to fit the available evidence. Keep the complete record available to Python and attach source positions to summaries.
 

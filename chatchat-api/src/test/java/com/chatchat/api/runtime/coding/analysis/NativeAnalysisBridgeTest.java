@@ -46,24 +46,6 @@ class NativeAnalysisBridgeTest {
         assertThat(NativeAnalysisBridge.snapshotBindings(inventory)).hasSize(32).containsEntry("s32","extra29");
     }
 
-    @Test void smallReportBudgetHonorsExplicitPreferenceAndPublishedSwitch() {
-        var snapshot = new LinkedHashMap<String,Object>();
-        var explicit = Map.of("requested","high","parameter","qwen-thinking","effective","high");
-        snapshot.put("reasoning", explicit);
-        NativeAnalysisBridge.applyReportDefault(snapshot, 20, 100);
-        assertThat(snapshot.get("reasoning")).isEqualTo(explicit);
-        var standard = Map.of("requested","low","source","model-default","parameter","standard");
-        snapshot.put("reasoning", standard);
-        NativeAnalysisBridge.applyReportDefault(snapshot, 20, 100);
-        assertThat(snapshot.get("reasoning")).isEqualTo(standard);
-        var published = Map.of("requested","low","source","model-default","parameter","qwen-thinking","effective","low");
-        snapshot.put("reasoning", published);
-        NativeAnalysisBridge.applyReportDefault(snapshot, 101, 100);
-        assertThat(snapshot.get("reasoning")).isEqualTo(published);
-        NativeAnalysisBridge.applyReportDefault(snapshot, 20, 100);
-        assertThat(snapshot.get("reasoning")).isEqualTo(Map.of("requested","off"));
-    }
-
     @Test void compactCatalogPreservesValuesAndFieldBreaks() throws Exception {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var catalog = Map.of("datasets",List.of(Map.of("reference","a,\\\"b","fields",List.of(1,2,3))));

@@ -49,6 +49,16 @@ public class CodingReasoningPolicy implements com.chatchat.chat.interaction.serv
         return CodingReasoning.LEVELS.stream().filter(profile.levels()::containsKey).toList();
     }
 
+    @org.springframework.beans.factory.annotation.Value("${runtime.analysis.report-thinking-off:false}")
+    private boolean reportThinkingOff;
+
+    /** Deployment preference only. Input shape and SQL eligibility are independent of model reasoning. */
+    public void applyReportDefault(Map<String,Object> context, String model) {
+        if (!reportThinkingOff || CodingReasoning.submittedFromContext(context) != null) return;
+        if ("qwen-thinking".equals(profile(model).parameter()))
+            context.put(CodingReasoning.CONTEXT_KEY, Map.of("requested", CodingReasoning.OFF));
+    }
+
     /** Schema-bound OpenCode steps otherwise inherit the provider's unbounded thinking default. */
     public void applyStructuredDefault(Map<String,Object> context, String model) {
         if (context.containsKey(CodingReasoning.CONTEXT_KEY)) return;

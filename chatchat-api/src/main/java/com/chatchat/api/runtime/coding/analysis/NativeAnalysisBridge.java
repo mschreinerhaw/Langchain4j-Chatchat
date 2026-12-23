@@ -263,17 +263,6 @@ public final class NativeAnalysisBridge {
     }
 
     // Explicit aliases are scoped to a query, independent of SDK catalog ordering.
-    @org.springframework.beans.factory.annotation.Value("${runtime.analysis.quick-report-max-bytes:131072}")
-    private long quickReportMaxBytes = 131072;
-
-    // Only a published, switchable default can be reduced. Never override a submitted preference.
-    static void applyReportDefault(Map<String,Object> snapshot, long bytes, long maxBytes) {
-        if (bytes <= 0 || bytes > maxBytes || !(snapshot.get("reasoning") instanceof Map<?,?> setting)
-                || !"model-default".equals(setting.get("source"))
-                || !"qwen-thinking".equals(setting.get("parameter"))) return;
-        snapshot.put("reasoning", Map.of("requested", "off"));
-    }
-
     static Map<String,String> snapshotBindings(List<Map<String,Object>> inventory) {
         var bindings = new LinkedHashMap<String,String>();
         for (var item : inventory) {
@@ -678,7 +667,7 @@ public final class NativeAnalysisBridge {
                     instruction += "\nThe catalog's queryBindings maps " + queryBindings.size()
                         + " JSONL snapshot(s) to SQL aliases (alias -> datasetReference). "
                         + "For tabular analysis prefer runtime_python_analysis_query (DuckDB) with the relevant queryBindings entries as tables "
-                        + "and SQL over those aliases, e.g. SELECT * FROM s1 LIMIT 3. "
+                        + "and SQL over those aliases. Reuse an ordered result across views when the grain matches. "
                         + "Use observedFields or runtime_python_analysis_catalog for schema and reusable results. "
                         + "For custom Python, analysis_sdk.read_table(datasetReference) returns Polars.";
                 }
@@ -695,11 +684,6 @@ public final class NativeAnalysisBridge {
             if(!visual&&!nativeText)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";
             var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
                 context.metadata(), sources.size(), rows));
-            if (openCode && visual && !documentAnswer && programBinding == null && !inventory.isEmpty()
-                    && attachments.size() <= 1 && (attachments.isEmpty() || flatAttachment)
-                    && (flatAttachment || !queryBindings.isEmpty()) && sources.size() <= 3 && rows <= 1000
-                    && !context.runtimeAttributes().containsKey(com.chatchat.common.runtime.coding.CodingReasoning.REQUEST_KEY))
-                applyReportDefault(capabilitySnapshot, bytes, quickReportMaxBytes);
             if (openCode && !inventory.isEmpty()) org.slf4j.LoggerFactory.getLogger(NativeAnalysisBridge.class)
                 .info("Workflow input task={} sources={} reusable={}",snapshotTask,inventory.size(),workflowSnapshots.size());
             if(openCode && programBinding==null && capabilitySnapshot.containsKey("businessResources")

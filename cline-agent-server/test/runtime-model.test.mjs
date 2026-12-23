@@ -269,3 +269,12 @@ test('a signed chunk target only lowers the generation hint and never raises out
  assert.equal(content.maxLength,1800);
  assert.equal(body.max_output_tokens,4096);
 });
+
+test('only classification omits tool definitions, including calendar tools',()=>{
+ const body={tools:[{type:'function',function:{name:'system_calendar_get_workdays'}}],tool_choice:'auto',parallel_tool_calls:true};
+ const route=structuredClone(body);
+ prepareRuntimeModelRequest(route,{routeOnly:true},false,'OPENCODE',{});
+ for(const k of ['tools','tool_choice','parallel_tool_calls'])assert.equal(k in route,false);
+ prepareRuntimeModelRequest(body,{},false,'OPENCODE',{});
+ assert.equal(body.tools.length,1);
+});

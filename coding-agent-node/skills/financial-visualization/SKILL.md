@@ -7,6 +7,8 @@ metadata:
 
 # Financial visualization
 
+Reuse verified results first. For structured inputs prefer DuckDB analysis_query for the requested calculations and SDK tools for verification and rendering. One ordered result can serve several charts. Set tableRef once on the report, use x,y for series and row (1-based) plus columns for a snapshot. Write code only where SQL and available components cannot meet the request or the user explicitly requests it.
+
 For an offline HTML report with SQL results, use the advertised `runtime_python_frontend_generate_report` first. It embeds the data, charts, navigation and expandable values. Keep the output small by sending the report spec directly. Avoid hand-written HTML, JS, Python or browser chunks for supported charts.
 
 - Copy exact `resultTable` IDs from query receipts. Adapt `reportBinding.draft` with a title, summary, and one section per comparison. Reuse IDs across sections.

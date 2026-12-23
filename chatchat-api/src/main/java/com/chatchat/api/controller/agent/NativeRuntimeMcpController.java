@@ -370,6 +370,11 @@ public class NativeRuntimeMcpController {
             if(!connection.get("model").equals(descriptor.get("providerModel")))
                 throw new ResponseStatusException(HttpStatus.CONFLICT,"Model publication changed during allocation");
             boundModelOutput(c, connection, validationBaseline);
+            if (engine == CodingEngineType.OPENCODE
+                    && c.runtimeContext().containsKey(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)
+                    && c.runtimeContext().get("model") instanceof Map<?,?> dialogModel
+                    && Boolean.TRUE.equals(dialogModel.get("routeOnly")))
+                connection.put("routeOnly", true);
             if (c.runtimeContext().get(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT)
                     instanceof Integer limit && limit > 0 && connection.get("maxTokens") instanceof Number ceiling) {
                 connection.put("maxTokens", Math.min(limit, ceiling.intValue()));

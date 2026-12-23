@@ -371,7 +371,7 @@ export async function openCodeWorker(config, session) {
       },
       ...(sections||browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
-          ...(sdkProfile ? ['--output-tokens',String(maxOutputTokens),
+          ...(sdkProfile ? ['--desktop-only','--output-tokens',String(maxOutputTokens),
             ...(config.toolPermissions.includes('python_execute') ? ['--work-scripts'] : []),
             ...(browser ? [] : ['--sections-only']),
             ...(sections ? [] : ['--browser-only']),

@@ -13,17 +13,17 @@ export function applyReportChecks(project,args,progress){
   if(checks){
    project.steps=checks;
    project.dashboardChecks=true;
-   if(implicit && args.viewport===undefined && args.viewports===undefined)project.viewport=['desktop','phone'];
+   if(implicit && args.viewport===undefined && args.viewports===undefined)project.viewport=['desktop'];
   }
 }
 
 export function browserBatch(path) {
-  return {path,viewports:['desktop','phone'],dashboardChecks:true};
+  return {path,viewports:['desktop'],dashboardChecks:true};
 }
 
 export const dashboardTool = {
   name:'dashboard',
-  description:'One call builds an offline HTML report with ECharts, CSS, filters, tabs and narrative sections. Supply title, x, charts:[{type:"bar",y:"amount"}] and rows or spread dashboardInputs from SQL/Python. All main fields displayed. Add independent charts and tables via sections. Pass returned browserBatch to runtime_browser_test once for desktop + phone.',
+  description:'One call builds an offline HTML report with ECharts, CSS, filters, tabs and narrative sections. Supply title, x, charts:[{type:"bar",y:"amount"}] and rows or spread dashboardInputs from SQL/Python. All main fields displayed. Add independent charts and tables via sections. Pass returned browserBatch to runtime_browser_test once for desktop.',
   inputSchema:{type:'object',additionalProperties:false,required:['title','x','charts'],properties:{
     title:text,subtitle:text,summary:text,theme:{type:'string',enum:['professional','financial','dashboard','minimal','presentation','print']},
     fileName:{type:'string',maxLength:96,description:'Final .html filename without directories. Existing files never overwritten.'},

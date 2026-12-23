@@ -37,7 +37,8 @@ const server=createServer({allowHalfOpen:true},async socket=>{
 });
 server.listen('/run/runtime-os/oci-shell/execution.sock');
 await once(server,'listening');
-const child=spawn(process.execPath,[script('opencode-browser'),'--browser-only',...flags]);
+const desktopOnly=process.argv.includes('--desktop-only');
+const child=spawn(process.execPath,[script('opencode-browser'),'--browser-only',...flags,...(desktopOnly?['--desktop-only']:[])]);
 const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
 let id=0;
 async function check(overrides={}){
@@ -55,6 +56,14 @@ try {
   assert.equal(initial.outputSnapshot.observed[0].browserHistory.desktop,'succeeded');
   assert.equal((await check()).reused,true);
   assert.equal(launches,1);
+  if(desktopOnly){
+    const legacy=await check({viewports:['desktop','phone'],dashboardChecks:false,
+      steps:[{viewport:'phone',action:'text',selector:'body',value:'never-match'}]});
+    assert.deepEqual(legacy.reports.map(r=>r.viewport),['desktop']);
+    assert.equal((await check({viewport:'phone',fresh:true})).viewport,'desktop');
+    assert.deepEqual(Object.keys(legacy.outputSnapshot.observed[0].browserHistory),['desktop']);
+    console.log('PASS desktop-only report and legacy mobile requests');
+  }else{
   const hooks={};
   const bus={hook(name,fn){hooks[name]=fn;}};
   await plugin.setup({session:bus,tool:bus});
@@ -76,7 +85,7 @@ try {
   const cold=await check({fresh:true,viewports:['desktop','phone','tablet']});
   assert.equal(cold.reports.length,3);
   console.log({sdkBatchMs:cold.elapsedMs,sdkWarmMs:warm.elapsedMs});
-  assert.deepEqual(browserBatch,{path:report.path,viewports:['desktop','phone'],dashboardChecks:true});
+  assert.deepEqual(browserBatch,{path:report.path,viewports:['desktop'],dashboardChecks:true});
   const {copyFileSync}=await import('node:fs');
   copyFileSync(report.path,'work/copied.html');
   const copy=await check({...browserBatch,path:'work/copied.html'});
@@ -105,6 +114,7 @@ try {
   appendFileSync(report.path,' ');
   assert.match((await check()).message,/No matching dashboard/);
   console.log('PASS: compact discovery, reuse, fresh, viewport, explicit steps and changed revision');
+  }
 } finally {
   child.stdin.end();
   server.close();

@@ -216,7 +216,7 @@ const progressIndex = process.argv.indexOf('--progress-dir');
 let progress, verifyBrowser;
 if(progressIndex>0) {
  chunkTool.description='For SQL charts, runtime_python_frontend_generate_report accepts reportBinding.draft and embeds data and JS in one file. Use chunks for custom code. '+chunkTool.description;
- tool.description=tool.description.replace('Fresh browser per call.', 'Path alone checks registered SDK reports on desktop and phone. Explicit steps or dashboardChecks:false override defaults. Successful checks reusable for 5 min per viewport and loaded assets.');
+ tool.description=tool.description.replace('Fresh browser per call.', 'Path alone checks registered SDK reports on desktop. Explicit steps or dashboardChecks:false override defaults. Successful checks reusable for 5 min per viewport and loaded assets.');
  tool.inputSchema.properties.steps.items.properties.viewport={
   ...tool.inputSchema.properties.viewport,description:'Optional for batches. Run this step only on the specified viewport.'};
  tool.inputSchema.properties.viewports={type:'array',items:tool.inputSchema.properties.viewport,
@@ -225,6 +225,16 @@ if(progressIndex>0) {
  tool.inputSchema.properties.dashboardChecks={type:'boolean',
   description:'Run the matching SDK dashboard filter, tab, range and reset checks together. Alternative to steps.'};
 }
+const desktopOnly=process.argv.includes('--desktop-only');
+if(desktopOnly){
+ const props=tool.inputSchema.properties;
+ props.viewport.enum=['desktop'];
+ if(props.viewports){
+  props.viewports.maxItems=1;
+  props.viewports.description='Desktop report preview only.';
+  delete props.steps.items.properties.viewport;
+ }
+}
 async function run(args){
  const started=Date.now();
  const views=args.viewports??[args.viewport??'desktop'];
@@ -232,9 +242,13 @@ async function run(args){
     views.some(v=>!['desktop','tablet','phone'].includes(v))||
     (args.viewports!==undefined&&(progressIndex<1||args.viewport!==undefined||!Array.isArray(args.viewports))))
    throw Error('Use viewport or 1-3 distinct viewports');
- const project=await bundle({...args,viewport:args.viewports??views[0]});
+ // Older sessions can replay a saved desktop + phone batch. Never run
+ // mobile-only assertions on desktop or claim a mobile check passed.
+ const requested=desktopOnly?['desktop']:views;
+ const project=await bundle({...args,viewport:args.viewports?requested:requested[0]});
  if(project.steps.some(step=>step.viewport!==undefined&&(!args.viewports||!views.includes(step.viewport))))
   throw Error('Step viewport must belong to the batch');
+ if(desktopOnly)project.steps=project.steps.filter(step=>!step.viewport||step.viewport==='desktop');
  const implicit=progressIndex>0 && args.dashboardChecks===undefined && args.steps===undefined;
  if(args.dashboardChecks===true || implicit){
   if(progressIndex<1 || args.steps?.length)throw Error('Use dashboardChecks alone on an authorized dashboard');
@@ -271,9 +285,7 @@ async function run(args){
    }
   }
  }
- if(verifyBrowser&&!Array.isArray(project.viewport)&&!receipt.reused){
-  receipt.batchOption={viewports:['desktop','phone'],insteadOf:'viewport'};
- }
+
  if(progressIndex>0 && receipt.status==='PASSED'){
   const {reportRule,outputSummary}=await import('./analysis-progress.mjs');
   receipt.outputSnapshot=await outputSummary(progress,reportRule(process.argv));

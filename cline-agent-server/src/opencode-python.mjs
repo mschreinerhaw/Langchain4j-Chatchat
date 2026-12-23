@@ -754,8 +754,8 @@ async function execute(input, render=false, sdk=null, candidates=null) {
         // Keep per-chart steps in the progress store, out of the model context.
         if(render==='report'){
           delete receipt.report.browserSteps;
-          receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on both sizes.':
-            'runtime_browser_test({path}) defaults to both sizes, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
+          receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on desktop.':
+            'runtime_browser_test({path}) checks desktop layout, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
         }
         return resultContent({...receipt,outputSnapshot:await outputSnapshot(),browserBatch:helpers.browserBatch(receipt.report.path)});
       }

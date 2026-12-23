@@ -128,7 +128,7 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           const project={entrySha256:narrative.report.sha256,viewport:'desktop',steps:[]};
           applyReportChecks(project,{},await progressStore('/tmp/state'));
           const path=narrative.report.path;
-          assert.deepEqual(project.viewport,['desktop','phone']);
+          assert.deepEqual(project.viewport,['desktop']);
           assert.equal(project.steps.length,2);
           const rendered=JSON.parse(execFileSync(process.execPath,['/opt/runtime-os/coding-node/service/src/browser-preview.mjs'],{
             input:JSON.stringify({path,files:{[path]:readFileSync(path,'utf8')},viewport:project.viewport,steps:project.steps}),timeout:30000
@@ -214,7 +214,7 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         assert.equal(other.dashboardChecks,undefined);
         assert.throws(()=>applyReportChecks(other,{dashboardChecks:true},store));
         applyReportChecks(project,{},store);
-        assert.deepEqual(project.viewport,['desktop','phone']);
+        assert.deepEqual(project.viewport,['desktop']);
         const steps=project.steps;
         assert.equal(steps.length,12);
         const path=multi.report.path;
@@ -222,7 +222,7 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           input:JSON.stringify({path,files:{[path]:html},viewport:project.viewport,steps}),timeout:30000
         }));
         assert.equal(rendered.status,'PASSED',JSON.stringify(rendered.reports?.map(r=>r.errors)??rendered.error));
-        console.log('PASS expanded tables on desktop and phone');
+        console.log('PASS expanded tables on desktop');
       }
       const models=JSON.parse(html.split('id="models">')[1].split('</script>')[0]);
       assert.deepEqual(models.map(m=>m.values),[[[3,4]],[[3,4]],[[3,4]]]);

@@ -42,5 +42,5 @@ const steps=[...report.browserSteps,{action:'text',selector:'main > article',val
 const input=JSON.stringify({path:report.path,files:{[report.path]:html},viewport:receipt.browserBatch.viewports,steps});
 const result=JSON.parse(execFileSync(process.execPath,[root+'browser-preview.mjs'],{input,timeout:30000}));
 assert.equal(result.status,'PASSED',JSON.stringify(result).slice(-800));
-assert.equal(result.reports.length,2);
+assert.deepEqual(result.reports.map(r=>r.viewport),['desktop']);
 console.log(JSON.stringify({bytes:report.bytes,specBytes:JSON.stringify(spec).length,checks:steps.length,views:result.reports.map(r=>r.viewport)}));

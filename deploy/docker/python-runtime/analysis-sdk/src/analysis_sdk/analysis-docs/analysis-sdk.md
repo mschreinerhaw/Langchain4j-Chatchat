@@ -3,7 +3,7 @@ frontend_generate_report 的 metrics 可写 {"delta":{"tableRef":"结果表名",
 ## guide | report_interaction | 金融图表 交互验收 browserBatch hover
 将返回的 browserBatch 原样交给 runtime_browser_test，批量检查桌面、手机、图表与展开明细。手动检查第 1 张图先点击 #values-0 summary，再读 #rows-0 table。时间轴按时间升序，金额注明币种和量级，百分比和百分点分开。仅在明确市场约定后使用涨跌色，否则用中性配色。明细展示原始数值。
 ## guide | frontend_generate_report | 多图报告 交互式报告 章节 计算成果
-runtime_python_frontend_generate_report({title:"报告",summary:"结论",tableRef:resultTable,sections:[{title:"趋势",conclusion:"分析结论",charts:[{chartType:"line",x:"date",y:["value"]}]}]})。可在章节或图表覆盖表引用。x:1,y:[2,3] 按结果列顺序绑定。修改时发送 {base:revision,changes:[{section:1,chart:1,set:{y:[3]}}]}，序号从 1 起，使用新路径。最多 12 张图。纯文字或已核验的空快照可直接传 {title,summary,sections:[{title,conclusion}]}，无需图表。空快照不代表没有业务发生。使用返回的 browserBatch 一次验证桌面与手机。图表字段、单位和口径需自行确认。
+runtime_python_frontend_generate_report({title:"报告",summary:"结论",tableRef:resultTable,sections:[{title:"趋势",conclusion:"分析结论",charts:[{chartType:"line",x:"date",y:["value"]}]}]})。可在章节或图表覆盖表引用。x:1,y:[2,3] 按结果列顺序绑定。修改时发送 {base:revision,changes:[{section:1,chart:1,set:{y:[3]}}]}，序号从 1 起，使用新路径。最多 12 张图。纯文字或已核验的空快照可直接传 {title,summary,sections:[{title,conclusion}]}，无需图表。空快照不代表没有业务发生。使用返回的 browserBatch 验证桌面版。图表字段、单位和口径需自行确认。
 
 ## guide | frontend_generate_chart | ECharts 图表 绑定 数据可视化 CHART_BINDING_MISMATCH
 runtime_python_frontend_generate_chart({chartType:"line",data:{tableRef:resultTable,x:"date",y:["value"]}})。也可传 categories 和 series 数组。只展示已算好的值。options.format 的 fraction 表示 0.15 为 15%，percent 表示 15 为 15%。返回独立 HTML 和 work 下可编辑 JS、数据副本，修改副本不会更新已内嵌的 HTML。用 browserBatch 检查生成的原版。

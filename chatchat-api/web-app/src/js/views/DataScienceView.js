@@ -925,8 +925,8 @@ export default {
       this.catalogError = "";
       try {
         this.environmentCatalog = await fetchMcpPythonEnvironments() || [];
-        if (!this.editingAsset && !this.environmentCatalog.some(env => env.id === this.assetForm.environmentId && env.status === "PUBLISHED" && (!env.availability || env.availability === "READY")))
-          this.assetForm.environmentId = this.firstAvailableEnvironment?.id || "";
+        if (!this.editingAsset && this.assetForm.environmentId && !this.selectedEnvironment)
+          this.assetForm.environmentId = "";
       } catch {
         this.catalogError = "无法获取 MCP 环境列表，请重新检测或联系管理员。";
       } finally {

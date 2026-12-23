@@ -965,10 +965,10 @@
         ><label>环境描述<textarea v-model="assetForm.description" maxlength="2000"></textarea></label
         ><label
           >MCP 已发布环境 *<select v-model="assetForm.environmentId" required
-            ><option disabled value="">请选择环境</option
+            ><option value="">请选择环境</option
             ><option v-if="editingAsset && !environmentCatalog.some(e => e.id === editingAsset.mcpEnvironmentId)" :value="editingAsset.mcpEnvironmentId">当前绑定不可用 · 仅保留原配置</option>
             <option v-for="env in environmentCatalog" :key="env.id" :value="env.id"
-                :disabled="env.status !== 'PUBLISHED' || (env.availability && env.availability !== 'READY')"
+                :disabled="env.status !== 'PUBLISHED'"
               >{{ env.name }}{{ env.availability === 'UNAVAILABLE' ? '（不可用）' : '' }} · Python {{ env.pythonVersion }} · v{{ env.versionNumber }}</option
             ></select
           ></label
@@ -982,8 +982,8 @@
           <p v-if="catalogError" class="ds-alert error">{{ catalogError }}</p>
           <template v-else-if="!checkingCatalog">
             <p v-if="!environmentCatalog.length" class="ds-alert">暂无已发布环境，请联系管理员发布。</p>
-            <p v-for="env in environmentCatalog.filter(item => item.availability === 'UNAVAILABLE')" :key="env.id" class="ds-alert error">
-              {{ env.name }} · {{ env.dockerImage }} — {{ env.availabilityMessage || "运行环境不可用" }}
+            <p v-else-if="selectedEnvironment?.availability === 'UNAVAILABLE'" class="ds-alert error" role="alert">
+              {{ selectedEnvironment.availabilityMessage || "当前环境不可用，请重新检测或选择其他环境。" }}
             </p>
           </template>
         </div>

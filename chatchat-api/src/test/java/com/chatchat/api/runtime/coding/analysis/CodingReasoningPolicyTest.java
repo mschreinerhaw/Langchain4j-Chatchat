@@ -68,6 +68,13 @@ class CodingReasoningPolicyTest {
         org.springframework.test.util.ReflectionTestUtils.setField(policy,"catalog",catalog);
         when(catalog.publishedReasoning("model")).thenReturn(new com.chatchat.api.model.ModelReasoningConfig(
             true,"qwen-thinking",Map.of("low","low","medium","medium")));
+        var structured = new java.util.LinkedHashMap<String,Object>();
+        policy.applyStructuredDefault(structured, "model");
+        assertThat(CodingReasoning.submittedFromContext(structured)).isEqualTo("off");
+        structured.put(CodingReasoning.CONTEXT_KEY, policy.freezeCoding("medium","model",0));
+        policy.applyStructuredDefault(structured, "model");
+        assertThat(CodingReasoning.submittedFromContext(structured)).isEqualTo("medium");
+        structured.clear();
         assertThat(policy.freezeCoding(null,"model",0)).isEmpty();
         assertThat(policy.freezeCoding("off","model",0)).isEqualTo(Map.of("requested","off"));
         assertThat(policy.options("model","off")).containsEntry("enable_thinking",false);
@@ -84,6 +91,8 @@ class CodingReasoningPolicyTest {
         assertThat(CodingReasoning.requestedFromContext(context)).isEqualTo("low");
         assertThat(CodingReasoning.submittedFromContext(context)).isNull();
         assertThat(CodingReasoning.effective(context)).isEqualTo("low");
+        policy.applyStructuredDefault(structured, "model");
+        assertThat(structured).isEmpty();
         var planning = policy.freezePlanningDefault("model");
         assertThat(planning).containsExactlyInAnyOrderEntriesOf(Map.of("requested", "low", "effective", "low",
             "parameter", "deepseek-thinking", "source", "model-default"));
@@ -91,6 +100,8 @@ class CodingReasoningPolicyTest {
             "consistency", "TASK_SNAPSHOT", CodingReasoning.CONTEXT_KEY, planning));
         when(catalog.publishedReasoning("model")).thenReturn(new com.chatchat.api.model.ModelReasoningConfig(false,null,null));
         assertThat(policy.options("model")).isEmpty();
+        policy.applyStructuredDefault(structured, "model");
+        assertThat(structured).isEmpty();
         assertThat(policy.freezePlanningDefault("model")).isEmpty();
         assertThat(policy.freeze(null,"model",1,0)).isEqualTo(Map.of("requested","off","source","model-default"));
         assertThat(policy.compatibleEffort("model",CodingReasoning.effective(context),CodingReasoning.parameter(context))).isNull();

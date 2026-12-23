@@ -49,6 +49,13 @@ public class CodingReasoningPolicy implements com.chatchat.chat.interaction.serv
         return CodingReasoning.LEVELS.stream().filter(profile.levels()::containsKey).toList();
     }
 
+    /** Schema-bound OpenCode steps otherwise inherit the provider's unbounded thinking default. */
+    public void applyStructuredDefault(Map<String,Object> context, String model) {
+        if (context.containsKey(CodingReasoning.CONTEXT_KEY)) return;
+        if ("qwen-thinking".equals(profile(model).parameter()))
+            context.put(CodingReasoning.CONTEXT_KEY, Map.of("requested", CodingReasoning.OFF));
+    }
+
     /** Plan output is validated against a schema. Use the lowest published effort for this stage. */
     public Map<String, String> freezePlanningDefault(String model) {
         var profile = profile(model);

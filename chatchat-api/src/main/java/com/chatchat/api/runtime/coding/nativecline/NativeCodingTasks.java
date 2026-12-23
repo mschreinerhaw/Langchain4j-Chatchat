@@ -117,6 +117,9 @@ public final class NativeCodingTasks {
             ? inherited : null;
         runtimeContext.putIfAbsent(CodingRuntimeContext.NATIVE_TASK_KIND,"GENERIC");
         boolean openCode = CodingEngineType.fromContext(runtimeContext) == CodingEngineType.OPENCODE || usesOpenCode(selected);
+        if (openCode && frozen.isEmpty() && runtimeContext.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE)
+                && runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT))
+            reasoningPolicy.applyStructuredDefault(runtimeContext, selected);
         boolean userAttachmentTask = files != null && !files.isEmpty() && frozen.isEmpty() && openCode
             && CodingRuntimeContext.supportsUserAttachmentMarker(runtimeContext);
         if (userAttachmentTask)
@@ -250,7 +253,9 @@ public final class NativeCodingTasks {
             + (settings.codingEngine(model)==CodingEngineType.OPENCODE
                 ? "End the turn after saving the JSON."
                 : "Call submit_and_exit after saving. If validation rejects a field, correct that field and submit again.");
-        if (!validationBaseline && settings.codingEngine(model)!=CodingEngineType.OPENCODE) {
+        if (!validationBaseline && settings.codingEngine(model)==CodingEngineType.OPENCODE) {
+            reasoningPolicy.applyStructuredDefault(capabilities, model);
+        } else if (!validationBaseline) {
             var reasoning = reasoningPolicy.freezePlanningDefault(model);
             if (!reasoning.isEmpty()) capabilities.put(CodingReasoning.CONTEXT_KEY, reasoning);
         }

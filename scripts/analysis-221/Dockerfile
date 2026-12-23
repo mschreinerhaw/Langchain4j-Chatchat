@@ -11,8 +11,8 @@ RUN --mount=type=bind,target=/src set -eu; cd /src; \
     cp cline-agent-server/src/browser-preview.mjs cline-agent-server/src/server.mjs cline-agent-server/src/opencode-browser.mjs cline-agent-server/src/runtime-model.mjs cline-agent-server/src/analysis-progress.mjs cline-agent-server/src/analysis-tools.mjs cline-agent-server/src/opencode-worker.mjs cline-agent-server/src/opencode-python.mjs /opt/runtime-os/coding-node/service/src/; \
     cd deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk; cp __init__.py __main__.py dashboard.py engine.py files.py context.py excel.py sheet_cache.py tables.py /usr/local/lib/python3.11/site-packages/analysis_sdk/; \
     cp -r docs.py doc_index.py doc_examples.py doc_search.py analysis-docs /usr/local/lib/python3.11/site-packages/analysis_sdk/; \
-    cp frontend_chart.py /usr/local/lib/python3.11/site-packages/analysis_sdk/; \
-    cp visual/generate.js /usr/local/lib/python3.11/site-packages/analysis_sdk/visual/; \
+    cp frontend_chart.py frontend_report.py /usr/local/lib/python3.11/site-packages/analysis_sdk/; \
+    cp visual/generate.js visual/multi-report.css /usr/local/lib/python3.11/site-packages/analysis_sdk/visual/; \
     MPLBACKEND=Agg POLARS_MAX_THREADS=2 python3 -I -B -m analysis_sdk.doc_index; \
     cp /src/coding-agent-node/skills/excel-analysis/scripts/profile_excel.py /opt/runtime-os/coding-node/coding-agent-node/skills/excel-analysis/scripts/; \
     node -e 'const fs=require("node:fs"),root="/opt/runtime-os/coding-node/coding-agent-node/skills/",file=root+"catalog.json",catalog=require(file); const resource=list=>list.find(s=>s.name==="excel-analysis").resources.find(r=>r.path==="scripts/profile_excel.py"); const expected=resource(require("/src/coding-agent-node/skills/catalog.json")),data=fs.readFileSync(root+"excel-analysis/"+expected.path); if(data.length!==expected.size||require("node:crypto").createHash("sha256").update(data).digest("hex")!==expected.sha256)throw Error("Excel skill resource mismatch"); Object.assign(resource(catalog),expected); fs.writeFileSync(file,JSON.stringify(catalog))'; \

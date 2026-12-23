@@ -1,3 +1,6 @@
+## guide | frontend_generate_report | 多图报告 交互式报告 章节 计算成果
+runtime_python_frontend_generate_report({title:"报告",summary:"结论",tableRef:resultTable,sections:[{title:"趋势",conclusion:"分析结论",charts:[{chartType:"line",x:"date",y:["value"]}]}]})。可在章节或图表覆盖表引用。最多 12 张图。使用返回的 browserBatch 一次验证桌面与手机。图表字段、单位和口径需自行确认。
+
 ## guide | frontend_generate_chart | ECharts 图表 绑定 数据可视化 CHART_BINDING_MISMATCH
 runtime_python_frontend_generate_chart({chartType:"line",data:{tableRef:resultTable,x:"date",y:["value"]}})。也可传 categories 和 series 数组。只展示已算好的值。options.format 的 fraction 表示 0.15 为 15%，percent 表示 15 为 15%。返回独立 HTML 和 work 下可编辑 JS、数据副本，修改副本不会更新已内嵌的 HTML。用 browserBatch 检查生成的原版。
 

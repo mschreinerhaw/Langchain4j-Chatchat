@@ -38,7 +38,7 @@ def numeric(value):
     return value
 
 
-def resolve(data, kind):
+def resolve(data, kind, reader=read_table):
     require(isinstance(data, dict), "Expected data object")
     if "tableRef" not in data:
         require(set(data) == {"categories", "series"}, "Supply categories and series or tableRef, x, y")
@@ -50,7 +50,7 @@ def resolve(data, kind):
     from .tables import _results
     if isinstance(ref, str) and ref in _results():
         ref = "result:" + ref
-    frame = read_table(ref)
+    frame = reader(ref)
     require(frame.height <= 2000, "Over 2000 rows. Select an explicit scope with analysis_query")
     require(all(k in frame.columns for k in [x, *ys]), "Missing field. Check analysis_catalog or result fields")
     if kind in ("candlestick", "waterfall"):
@@ -62,7 +62,7 @@ def resolve(data, kind):
     return dict(categories=frame[x].to_list(), series=series), dict(mode="table", tableRef=ref, x=x, y=ys)
 
 
-def prepare(spec):
+def prepare(spec, reader=read_table):
     require(isinstance(spec, dict) and not set(spec)-{"chartType", "title", "data", "options", "theme", "fileName"},
             "Use chartType, data, title, theme, options or fileName")
     kind = spec.get("chartType")
@@ -75,7 +75,7 @@ def prepare(spec):
             and isinstance(opts.get("labels", False), bool), "Use number, fraction (0.15 → 15%) or percent (15 → 15%)")
     if "unit" in opts:
         require(label(opts["unit"]) and opts.get("format", "number") == "number", "Do not mix unit with percentage format")
-    raw, source = resolve(spec.get("data"), kind)
+    raw, source = resolve(spec.get("data"), kind, reader)
     cats, series = raw["categories"], raw["series"]
     require(isinstance(cats, list) and 1 <= len(cats) <= 2000, "Expected 1–2000 categories, no automatic sampling")
     if kind == "scatter":

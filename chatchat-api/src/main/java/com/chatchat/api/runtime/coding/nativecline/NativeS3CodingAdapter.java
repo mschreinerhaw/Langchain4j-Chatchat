@@ -1,6 +1,7 @@
 package com.chatchat.api.runtime.coding.nativecline;
 
 import com.chatchat.agents.runtime.coding.*;
+import com.chatchat.api.runtime.coding.monitor.AnalysisUsage;
 import com.chatchat.api.assets.*;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.evidence.CodingSchemaResultVerifier;
@@ -1636,6 +1637,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             metered=complete;
             actual=new Counters(0,0,1,0,0,0,0,"0");projected.put("toolCallId",p.path("toolCallId").asText());
             if(p.has("input"))projected.put("argumentSha256",evidence.hash(p.get("input")));
+            if ("tool.started".equals(type)) {
+                String target = AnalysisUsage.target(tool,p.path("input"));
+                if (!target.isBlank()) projected.put("retryTarget",evidence.hash(List.of(p.path("nativeSessionId").asText(),target)));
+            } else if ("tool.failed".equals(type) && !p.path("error").asText().isBlank()) {
+                projected.put("failureDigest",evidence.hash(List.of(p.path("error"),p.path("stderr"))));
+            } else if ("tool.completed".equals(type) && AnalysisUsage.document(tool)) {
+                projected.put("docLookup",AnalysisUsage.lookup(json,p.path("output").asText()));
+            }
             if(p.has("output")){
                 projected.put("resultSha256",evidence.hash(p.get("output")));
                 projected.put("resultBytes",evidence.bytes(p.get("output")).length);

@@ -106,6 +106,8 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
     console.log(authorized,createHash('sha256').update(JSON.stringify(tools)).digest('hex'));
     if(chartProbe){
       const name='frontend_generate_chart';
+      const report='frontend_generate_report';
+      assert.equal(tools.some(t=>t.name===report),authorized===true);
       assert.equal(tools.some(t=>t.name===name),authorized===true);
       if(authorized!==true){assert.ok((await rpc(name)).error);continue;}
       const result=await rpc('analysis_query',{sql:'SELECT k,n FROM a ORDER BY k',tables:{a:'stream'},resultPath:'output/result/plot.json'});
@@ -121,7 +123,21 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal((await rpc(name,spec)).report.sha256,receipt.report.sha256);
       assert.ok((await rpc(name,{...spec,data:{categories:['X'],series:[{name:'z',data:[1,2]}]}})).error);
       assert.ok((await rpc(name,{...spec,fileName:'../unsafe.html'})).error);
+      const chart={chartType:'bar',x:'k',y:['n']};
+      const request={title:'Multi',summary:'Summary',tableRef:result.resultTable,sections:[
+        {title:'A',conclusion:'Comparison',charts:[chart,{...chart,chartType:'line'}]},
+        {title:'B',charts:[{...chart,chartType:'donut',tableRef:'stream'}]}
+      ]};
+      const multi=await rpc(report,request);
+      assert.equal(multi.report?.charts,3,JSON.stringify(multi).slice(0,240));
+      assert.equal(multi.report.browserSteps,undefined);
+      assert.equal(multi.browserBatch.dashboardChecks,true);
+      const html=readFileSync(multi.report.path,'utf8');
+      const models=JSON.parse(html.split('id="models">')[1].split('</script>')[0]);
+      assert.deepEqual(models.map(m=>m.values),[[[3,4]],[[3,4]],[[3,4]]]);
+      console.log('PASS multi report',multi.report.sections,multi.report.charts,multi.report.bytes,JSON.stringify(multi).length);
       writeFileSync(snapshot.path,'changed');
+      assert.ok((await rpc(report,request)).error);
       assert.ok((await rpc(name,spec)).error);
       console.log('PASS: verified resultTable -> chart, repeat, invalid arrays, path and stale snapshot',JSON.stringify(spec).length,readFileSync(artifacts.javascript).length);
       continue;

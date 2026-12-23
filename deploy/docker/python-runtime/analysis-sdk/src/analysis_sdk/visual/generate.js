@@ -1,6 +1,6 @@
-(function renderChart({kind,categories:x,names,values,options:o,theme,color}) {
+(function renderChart({kind,categories:x,names,values,options:o,theme,color},suffix='') {
   // Build only declarative options from validated inputs.
-  const el=document.getElementById('chart'), status=document.getElementById('validation');
+  const el=document.getElementById('chart'+suffix), status=document.getElementById('validation'+suffix);
   const dark=theme==='dashboard-dark', ink=dark?'#e6edf3':'#182433';
   const chart=echarts.init(el,dark?'dark':null);
   const format=n=>n==null?'—':(Array.isArray(n)?n.map(format).join(' / '):

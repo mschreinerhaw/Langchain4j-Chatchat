@@ -899,8 +899,17 @@ function renderRunMetrics(panel,row){
  panel.append(text('h3','计算与上下文'),facts([
   ['SQL 实际计算',sqlCount(t.sqlComputed)],['重复请求复用',sqlCount(t.sqlReused)],
   ['输入 Token',t.inputReceipts?((t.inputReceipts<m.requests?'≥ ':'')+number(t.inputTokens)):'未记录'],
+  ['输出 Token',t.outputReceipts?((t.outputReceipts<m.requests?'≥ ':'')+number(t.outputTokens)):'未记录'],
   ['输入计量回执',number(t.inputReceipts||0)+' / '+number(m.requests)]]),
   text('p','仅统计查询和探索工具成功返回的计算。重复请求复用指核验后直接返回已有结果，不推断复核意图。≥ 表示记录不完整。','muted'));
+ const ratio=(n,total)=>total?((n||0)*100/total).toFixed(1)+'%（'+number(n||0)+' / '+number(total)+'）':'—';
+ const knownDocs=(t.docHits||0)+(t.docMisses||0);
+ panel.append(text('h3','文档与异常修复'),facts([
+  ['文档命中率',ratio(t.docHits,knownDocs)],['查询次数',number(t.docCalls||0)],
+  ['失败 / 未知',number(t.docErrors||0)+' / '+number(t.docUnknown||0)],
+  ['同目标重试成功率',ratio(t.repairSucceeded,t.repairAttempts)],
+  ['重复失败',number(t.repeatFailures||0)],['多图报告生成',number(t.reportsBuilt||0)]]),
+  text('p','命中率按可判定的文档查询统计，含缓存命中，拼写建议不算命中。修复按同一回合、同一工具和可识别目标在失败后的重试计量；相邻重试错误摘要相同计为重复失败。并发调用不算重试。Token 为整次运行用量。','muted'));
  const readers=[['内存 Arrow','arrowInputs'],['Excel 流式','excelStreams'],['文本分批','textStreams'],
   ['Parquet 扫描','parquetScans'],['兼容读取','compatInputs']];
  const reads=readers.reduce((n,[,key])=>n+(t[key]||0),0);

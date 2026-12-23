@@ -1,0 +1,45 @@
+import json
+from pathlib import Path
+
+import polars as pl
+import pytest
+from analysis_sdk import frontend_report as reports
+
+
+def test_multi_chart_bindings(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    reads = []
+
+    def frame(ref):
+        reads.append(ref)
+        return pl.DataFrame({"x":["a", "b"], "v":[1, 2 if ref=="first" else 4]})
+
+    monkeypatch.setattr(reports, "read_table", frame)
+    chart = dict(chartType="line", x="x", y=["v"])
+    title = "<script>throw 1</script>"
+    spec = dict(title=title, summary=title, tableRef="first", sections=[
+        dict(title="Overview", conclusion=title, charts=[chart, dict(chart, chartType="bar")]),
+        dict(title="Details", tableRef="second", charts=[chart, dict(chart, tableRef="first")])])
+    receipt = reports.generate(spec)
+    assert reads == ["first", "second"]
+    assert len(receipt["browserSteps"]) == 8
+    assert receipt["validation"]["render"] == "pending"
+    page = Path(receipt["path"]).read_text(encoding="utf-8")
+    assert title not in page
+    models = json.loads(page.split('id="models">')[1].split("</script>")[0])
+    assert [m["values"][0][-1] for m in models] == [2,2,4,2]
+    assert page.count('id="echarts-license"') == 1
+    assert reports.generate(spec)["sha256"] == receipt["sha256"]
+    assert len(reads) == 4
+
+
+def test_bad_section_publishes_nothing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    chart = dict(chartType="bar", data=dict(categories=["a"],series=[dict(name="v",data=[4])]))
+    sections = [dict(title="A", charts=[chart]), dict(title="B",charts=[dict(chart,chartType="unknown")])]
+    with pytest.raises(ValueError,match="Section 2 chart 1"):
+        reports.generate(dict(title="Test", sections=sections))
+    assert not Path("output").exists()
+    with pytest.raises(ValueError, match="12 charts"):
+        reports.generate(dict(title="Test",sections=[dict(title="A",charts=[chart]*13)]))
+    assert not Path("output").exists()

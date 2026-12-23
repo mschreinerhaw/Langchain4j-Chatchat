@@ -63,6 +63,16 @@ const chartTool={
     options:{type:'object',description:'unit, labels, format (number, fraction 0.15→15%, percent 15→15%), min/max for gauge or radar'}
   }}
 };
+const reportTool={
+  name:'frontend_generate_report',
+  description:'One offline interactive multi-chart report. Supply conclusions and bind SQL resultTable or catalog tableRef once or per chart. Example sections:[{title:"Trend",conclusion:"...",charts:[{chartType:"line",x:"date",y:["value"]}]}]. Use chart types and options from frontend_generate_chart. Reuse returned browserBatch for one check.',
+  inputSchema:{type:'object',additionalProperties:false,required:['title','sections'],properties:{
+    title:{type:'string'},summary:{type:'string'},theme:chartTool.inputSchema.properties.theme,
+    fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,
+      items:{type:'object',required:['title'],properties:{title:{type:'string'},conclusion:{type:'string'},
+        tableRef:{type:'string'},charts:{type:'array',items:{type:'object'},description:'Up to 12 charts total. chartType, title, tableRef, x, y, options or inline data.'}}}}
+  }}
+};
 const tableRefs=Boolean(progress && analysisTools.length);
 const textAnalysis=tableRefs && process.argv.includes('--text-analysis');
 const sdkTools=textAnalysis ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,
@@ -605,7 +615,8 @@ async function sdkCall(name,input={}){
 async function execute(input, render=false, sdk=null) {
   let args;
   try {
-    args = render==='chart'?['-m','analysis_sdk.frontend_chart']:
+    args = render==='report'?['-m','analysis_sdk.frontend_report']:
+      render==='chart'?['-m','analysis_sdk.frontend_chart']:
       sdk?.[0]==='--docs-stdin'?['-m','analysis_sdk.docs']:
       sdk ? ['-m','analysis_sdk',...sdk] : render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
   } catch (error) {
@@ -628,13 +639,14 @@ async function execute(input, render=false, sdk=null) {
   const exchange=tableRefs && (sdk && ['--query-stdin','--explore-stdin','--dataset','--catalog-offset'].includes(sdk[0])
     || !sdk && args[0]==='-m' && args[1]==='analysis_sdk' && ['--files','--workbook'].includes(args[2]));
   const docs=args[1]==='analysis_sdk.docs';
-  const registered=!docs && tableRefs && (sdk || relative || render==='chart') ? await progress.recentQueries().catch(()=>[]) : [];
+  const needsTables=render==='chart'||render==='report';
+  const registered=!docs && tableRefs && (sdk || relative || needsTables) ? await progress.recentQueries().catch(()=>[]) : [];
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   // Enforce the wall clock outside the sandbox process even when no thread slots remain.
   const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
-        ...(tableRefs && (sdk || render==='chart' || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
+        ...(tableRefs && (sdk || needsTables || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
         ...(exchange ? {SDK_FRAME_CHANNEL:'3',SDK_REGISTER_RESULTS:'1'} : {}),
         ...(Object.keys(resultTables).length ? {SDK_RESULT_TABLES:JSON.stringify(resultTables)} : {}),
         ...(textAnalysis && sdk?.[0]==='--query-stdin' ? {SDK_TEXT_ANALYSIS:'1'} : {}),
@@ -671,6 +683,8 @@ async function execute(input, render=false, sdk=null) {
       try { progress.save(receipt); } catch { receipt.progressSaved=false; }
       if (render) {
         if (failure) return {isError:true,content:[{type:'text',text:stdout.text || failure}]};
+        // Keep per-chart steps in the progress store, out of the model context.
+        if(render==='report')delete receipt.report.browserSteps;
         return resultContent({...receipt,outputSnapshot:await outputSnapshot(),browserBatch:helpers.browserBatch(receipt.report.path)});
       }
     }
@@ -757,7 +771,7 @@ for await (const line of input) {
       case 'initialize': void discoveredTools().catch(()=>{}); result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool,chartTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool,chartTool,reportTool]:[])] }; break;
       case 'tools/call':
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);
@@ -771,6 +785,8 @@ for await (const line of input) {
           result = await inspectExcel(excelTools.find(t=>t.name===request.params.name),request.params.arguments);
         } else if (fileInspection && request.params?.name==='files') {
           result = await inspectFiles(request.params.arguments);
+        } else if (dashboard && request.params?.name===reportTool.name) {
+          result = await execute(request.params.arguments,'report');
         } else if (dashboard && request.params?.name===chartTool.name) {
           result = await execute(request.params.arguments, 'chart');
         } else if (dashboard && request.params?.name==='dashboard') {

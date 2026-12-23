@@ -161,6 +161,34 @@ class CodingMonitorProjectionReplayTest {
         assertThat(m.toString()).doesNotContain("digest","viewId");
     }
 
+    @Test void analysisMetricsSeparateSuggestionsAndMatchOnlySequentialRetries() throws Exception {
+        var mapper=new ObjectMapper();
+        assertThat(AnalysisUsage.lookup(mapper,"{\"matches\":[\"near\"],\"hint\":\"retry\"}")).isEqualTo("miss");
+        assertThat(AnalysisUsage.lookup(mapper,"{\"api\":\"join\"}")).isEqualTo("hit");
+        assertThat(AnalysisUsage.lookup(mapper,"{\"status\":\"OK\",\"matches\":[{}]}")).isEqualTo("hit");
+        assertThat(AnalysisUsage.lookup(mapper,"{")).isEqualTo("unknown");
+        Fixture f=new Fixture();
+        f.jdbc.update("insert into runtime_coding_task_view(id,tenant_id,user_id,run_id,task_id,task_name,status,created_at,updated_at,revision,summary_json,ended_at) values(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "v","tenant","owner","run","t","title","COMPLETED",10,20,1,"{\"runId\":\"run\",\"tokens\":12,\"modelRequests\":1}",20);
+        int i=0;
+        for(String s:List.of("started:a","started:b","failed:a","completed:b","started:c","failed:c","failed:c","started:d","completed:d")){
+            var event=Map.of("tool","runtime_python_execute","toolCallId",s.split(":")[1],"sessionId","session",
+                "retryTarget","same","failureDigest","digest");
+            f.jdbc.update("insert into runtime_coding_event_view values(?,?,?,?,?,?)","v",i++,15,"tool."+s.split(":")[0],"TOOL",mapper.writeValueAsString(event));
+        }
+        for(String outcome:List.of("hit","miss","unknown"))
+            f.jdbc.update("insert into runtime_coding_event_view values(?,?,?,?,?,?)","v",i++,15,"tool.completed","TOOL",
+                mapper.writeValueAsString(Map.of("tool","runtime_python_analysis_get_api","toolCallId",outcome,"docLookup",outcome)));
+        f.jdbc.update("insert into runtime_coding_event_view values(?,?,?,?,?,?)","v",i,15,"model.request.completed","MODEL",
+                "{\"usage\":{\"inputTokens\":8,\"outputTokens\":4}}");
+        var tools=(Map<?,?>)((Map<?,?>)f.projection.runMetrics(f.scope)).get("tools");
+        for(String key:List.of("docHits","docMisses","docUnknown","repairSucceeded","repeatFailures"))
+            assertThat(tools.get(key)).as(key).isEqualTo(1L);
+        assertThat(tools.get("repairAttempts")).isEqualTo(2L);
+        assertThat(tools.get("docCalls")).isEqualTo(3L);
+        assertThat(tools.get("outputTokens")).isEqualTo(4L);
+    }
+
     static class Fixture {
         final JdbcTemplate jdbc=spy(new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:"+UUID.randomUUID()+";DB_CLOSE_DELAY=-1")));
         final KernelDataScope scope=new KernelDataScope("tenant","owner",null,null,"run",null,Map.of());

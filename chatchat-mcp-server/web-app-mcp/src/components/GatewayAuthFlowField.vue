@@ -46,7 +46,7 @@
             </div>
           </div>
           <GatewayAuthStepEditor v-for="(step,index) in flow[group.key]" v-show="selected[group.key] === index"
-            :key="index" :step="step" :disabled="disabled" />
+            :key="stepKey(step)" :step="step" :disabled="disabled" />
         </el-tab-pane>
       </el-tabs>
     </div>

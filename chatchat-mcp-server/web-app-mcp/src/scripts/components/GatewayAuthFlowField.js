@@ -11,7 +11,7 @@ export default {
   data() {
     return {
       groups: [{ key: 'steps', label: '认证流程' }, { key: 'refreshSteps', label: '刷新流程' }],
-      activeFlow: 'steps',
+      activeFlow: 'steps', savedRefresh: [], stepKeys: new WeakMap(),
       testing: false, testResult: null, revision: 0,
       selected: { steps: 0, refreshSteps: 0 }
     };
@@ -47,6 +47,10 @@ export default {
       }
     },
     newBinding,
+    stepKey(step) {
+      if (!this.stepKeys.has(step)) this.stepKeys.set(step, Symbol());
+      return this.stepKeys.get(step);
+    },
     addInvalidation() {
       if (!this.flow.invalidResponses) this.flow.invalidResponses = [];
       this.flow.invalidResponses.push({ field: '', values: [] });
@@ -66,7 +70,8 @@ export default {
       this.selected[key] = index + delta;
     },
     changeRefresh(enabled) {
-      this.flow.refreshSteps = enabled ? [newStep()] : [];
+      if (!enabled) this.savedRefresh = this.flow.refreshSteps;
+      this.flow.refreshSteps = enabled ? (this.savedRefresh.length ? this.savedRefresh : [newStep()]) : [];
       this.selected.refreshSteps = 0;
       this.activeFlow = enabled ? 'refreshSteps' : 'steps';
     },

@@ -7,12 +7,14 @@ export default {
   components: { GatewayAuthFlowField },
   props: { modelValue: String, disabled: Boolean, gatewayDraft: Object },
   emits: ['update:modelValue'],
-  data() { return { policy: null }; },
+  data() { return { policy: null, savedPolicy: null }; },
   watch: {
     modelValue: {
       immediate: true,
       handler(value) {
-        if (value !== JSON.stringify(this.policy)) this.policy = value ? JSON.parse(value) : null;
+        if ((value || '') === (this.policy ? JSON.stringify(this.policy) : '')) return;
+        this.savedPolicy = null;
+        this.policy = value ? JSON.parse(value) : null;
       }
     },
     policy: {
@@ -25,7 +27,8 @@ export default {
   },
   methods: {
     toggle(enabled) {
-      this.policy = enabled ? { ttlSeconds: 1800, retry: false, flow: newFlow() } : null;
+      if (!enabled) this.savedPolicy = this.policy;
+      this.policy = enabled ? (this.savedPolicy || { ttlSeconds: 1800, retry: false, flow: newFlow() }) : null;
     },
     upgradeFlow() {
       const convert = step => ({ path: step.path, method: step.method, headers: step.headers, body: step.body,

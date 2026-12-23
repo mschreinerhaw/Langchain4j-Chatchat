@@ -164,11 +164,28 @@ final class GatewayAuthFlow {
             } catch (InterruptedException e) {
                 throw e;
             } catch (Exception e) {
-                String reason = e instanceof FlowException ? e.getMessage() : "请检查请求配置、接口连通性及响应格式";
+                String reason = failureReason(e);
                 throw new FlowException("认证步骤 " + (i+1) + " 失败：" + reason);
             }
         }
         return Map.copyOf(values);
+    }
+
+    // Never surface transport exception messages or authentication response contents.
+    static String failureReason(Exception error) {
+        if (error instanceof FlowException) return error.getMessage();
+        if (error instanceof HttpConnectTimeoutException) return "连接超时，请检查网关地址、路由和防火墙";
+        if (error instanceof HttpTimeoutException) return "等待认证响应超时，请检查接口耗时与超时设置";
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.nio.channels.UnresolvedAddressException || cause instanceof java.net.UnknownHostException)
+                return "认证主机名无法解析，请检查地址和 DNS";
+            if (cause instanceof java.net.NoRouteToHostException) return "无法到达认证主机，请检查网络路由";
+            if (cause instanceof javax.net.ssl.SSLException) return "TLS 连接失败，请检查证书和协议";
+        }
+        if (error instanceof java.net.ConnectException) return "无法连接认证接口，请检查网络路由、端口和服务状态";
+        if (error instanceof com.fasterxml.jackson.core.JsonProcessingException) return "认证响应不是有效 JSON，请检查响应格式和变量来源";
+        if (error instanceof IllegalArgumentException) return "请求配置无效，请检查地址及请求头";
+        return "认证请求失败，请检查接口连通性及响应格式";
     }
 
     boolean invalidated(Flow flow, HttpResponse<String> response) {

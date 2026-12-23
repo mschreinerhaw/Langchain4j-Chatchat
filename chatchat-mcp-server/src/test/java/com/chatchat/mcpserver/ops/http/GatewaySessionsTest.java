@@ -64,6 +64,26 @@ class GatewaySessionsTest {
         assertEquals(0, calls.get());
     }
 
+    @Test void authenticationDiagnosticsHideSensitiveValues() throws Exception {
+        assertTrue(GatewayAuthFlow.failureReason(new java.net.http.HttpConnectTimeoutException("secret")).startsWith("连接超时"));
+        assertTrue(GatewayAuthFlow.failureReason(new java.net.ConnectException("secret")).startsWith("无法连接"));
+        assertTrue(GatewayAuthFlow.failureReason(new java.net.NoRouteToHostException("secret")).contains("路由"));
+        server.createContext("/invalid-json", exchange -> {
+            byte[] body = "secret-login-response".getBytes();
+            exchange.sendResponseHeaders(200, body.length);
+            try (var stream = exchange.getResponseBody()) { stream.write(body); }
+        });
+        var step = new GatewayAuthFlow.Step("/invalid-json","GET","{}","","json",
+            java.util.List.of(new GatewayAuthFlow.Output("access","json","data.id")));
+        var flow = new GatewayAuthFlow.Flow(java.util.List.of(step),null,java.util.List.of(
+            new GatewayAuthFlow.Binding("header","Authorization","Bearer {{access}}")));
+        var auth = json.writeValueAsString(new GatewaySessions.Policy(null,null,300,false,null,null,null,flow));
+        var result = sessions.probe(url,"POST",auth,java.util.Map.of(),java.time.Duration.ofSeconds(3));
+        assertFalse(result.success());
+        assertTrue(result.message().contains("JSON"), result.message());
+        assertFalse(result.message().contains("secret"));
+    }
+
     @Test void probeUsesFreshLoginAndNeverCallsService() throws Exception {
         var timeout = java.time.Duration.ofSeconds(3);
         var config = policy(3600,false,null);

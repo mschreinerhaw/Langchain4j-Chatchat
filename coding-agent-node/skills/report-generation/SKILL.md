@@ -7,6 +7,8 @@ metadata:
 
 # Report generation
 
+When the contract requires one HTML report, include the findings and provenance in that file. Supply sourceNote with sources, scope, citations and limitations before browserBatch. After a successful desktop check of the complete report, finish with a brief answer. Produce additional formats only when explicitly requested or required by the contract. Preserve required RESULT schemas and attachments.
+
 Reuse verified results first. For structured inputs prefer DuckDB analysis_query for the requested calculations and SDK tools for verification and rendering. One ordered result can serve several charts. Set tableRef once on the report, use x,y for series and row (1-based) plus columns for a snapshot. Write code only where SQL and available components cannot meet the request or the user explicitly requests it.
 
 - Bind computed numbers in summary and conclusions with {{metric:id}} using the report metrics field. Match currency, scale and period. Distinguish percentages from percentage points. Use the stated market convention for price moves. The returned browserBatch opens detail tables before reading them.

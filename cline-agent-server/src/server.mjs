@@ -15,6 +15,7 @@ import {openCodePythonResult,openCodeToolFailure,toolFailed} from './tool-outcom
 import {validateRuntime} from './runtime-assets.mjs';
 import {nativeModelSettings} from './native-model-settings.mjs';
 import {forkNativeWorker} from './native-process.mjs';
+import {desktopProof,htmlReportOnly} from './delivery-browser.mjs';
 import {buildDeliveryManifest,writeDeliveryManifest,readDeliverySelection,discoverContractDelivery,deliveryRulesFor} from './delivery-manifest.mjs';
 import {commandEvidence,executionRecords,executionContent} from './command-evidence.mjs';
 import {nativeRecoveryTaskId,relocateCodingHistory} from './native-coding-recovery.mjs';
@@ -285,23 +286,24 @@ async function startWorker(s){
   hostCapabilities:{workspace:true,editorUI:false,diagnostics:false,backgroundShell:true}});
  emit(s,'context.configured',{model:config.model,contextWindow:config.modelOptions?.contextWindow??null,maxOutputTokens:config.modelOptions?.maxOutputTokens??null});
 }
-async function checkDeliveredPage(s){
+async function checkDeliveredPage(s,preview){
  if(!config.openCodeOciShell||config.openCodeStudio||!['runtime-analysis','runtime-coding'].includes(config.openCodeAgent)
     ||config.coreUid!==10001||!['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p)))return;
  const rule=deliveryRulesFor(config)?.find(r=>r.directory==='output'&&r.type==='REPORT');
  const companion=config.openCodeAgent==='runtime-analysis'&&rule?.formats.includes('html')&&rule.formats.includes('md')
    &&rule.maxCount>1&&rule.htmlCompanions?.CHART?.includes('png');
  const id='delivery-browser-'+randomUUID();
+ const proof=preview && Date.now()-preview.at<300000 ? preview.proof : undefined;
  let receipt;
  try{
-  const {stdout}=await promisify(execFile)(process.execPath,[fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),'--delivery-check',...(companion?['--allow-html-companion']:[])],
+  const {stdout}=await promisify(execFile)(process.execPath,[fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),'--delivery-check',...(proof?['--verified-desktop',proof]:[]),...(companion?['--allow-html-companion']:[])],
    {cwd:s.workspace,uid:config.coreUid,gid:config.coreGid,env:{PATH:'/usr/local/bin:/usr/bin:/bin',HOME:'/tmp'},
     timeout:40000,killSignal:'SIGKILL',maxBuffer:16384});
   receipt=JSON.parse(stdout);
  }catch{
   receipt={status:'UNAVAILABLE',errors:['Offline browser did not return a receipt'],results:[]};
  }
- if(!receipt||s.status!=='running')return;
+ if(!receipt||s.status!=='running'||receipt.reused===true)return;
  const passed=receipt.status==='PASSED'&&receipt.errors?.length===0;
  const value=redactDiagnosticText(JSON.stringify(receipt),[openCodeLocalCredential]);
  emit(s,passed?'tool.completed':'tool.failed',{toolName:'runtime_browser_test',toolCallId:id,
@@ -567,8 +569,12 @@ const server=http.createServer(async(req,res)=>{
    if(s.delivery){emit(s,'delivery.revision.started',{previousDeliveryVersion:s.delivery.deliveryVersion});s.delivery=null;}
    s.taskId=randomUUID();const response={taskId:s.taskId,status:'accepted'};Object.defineProperty(s.commands,key,{value:{hash:digest(b),response},enumerable:true});status(s,'running');emit(s,'task.accepted',{messageId:key});send(res,202,response);
    if(s.openCode){
+    let preview;
+    const singleReport=htmlReportOnly(config);
     const deliveryHint = s.openCode.reportSections
       ? '\nFor reportMarkdown delivery use runtime_report_section sequentially (one Markdown section per call, up to 1600 characters; final=true publishes result.json).'
+      : singleReport
+      ? '\nDeliver one self-contained HTML under output/ unless the user requests other files. The listed formats are alternatives. No separate Markdown, result row, JSON summary or manifest is required. Include sources, scope and limitations inside the report before preview (sourceNote). After a successful desktop check, if complete, finish with a brief answer.'
       : config.analysisMetadataPath && !config.nativeAnalysisText
       ? '\nPut requested analysis results under output/result and charts under output/chart.'
       : '';
@@ -622,6 +628,10 @@ const server=http.createServer(async(req,res)=>{
       const python=toolName==='runtime_python_execute', shell=['shell','bash'].includes(toolName);
       const result=python?openCodePythonResult(output):undefined;
       const failure=openCodeToolFailure(event,{python,shell,output,process:result});
+      if(singleReport && toolName==='runtime_browser_test' && sessionID===s.openCode.id){
+       const proof=!failure && event.type==='session.tool.success' && desktopProof(output);
+       preview=proof ? {proof,at:Date.now()} : undefined;
+      }
       const safeDiagnostic=value=>redactDiagnosticText(value,[openCodeLocalCredential]);
       emit(s,failure?'tool.failed':'tool.completed',{
        toolName,toolCallId:event.data.id,nativeSessionId:sessionID,
@@ -646,7 +656,7 @@ const server=http.createServer(async(req,res)=>{
       await writeStudioProposal(s.workspace,files,text,python?'python':'sql');
      }
      if(s.status!=='running')return;
-     await checkDeliveredPage(s);
+     await checkDeliveredPage(s,preview);
      if(s.status!=='running')return;
      status(s,'turn_completed');emit(s,'turn.completed',{reason:'completed',text,deliveryValidated:false});
     }).catch(error=>failure(s,error));

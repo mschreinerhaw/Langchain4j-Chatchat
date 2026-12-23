@@ -83,7 +83,7 @@ def build(dest=ROOT / "index.sqlite"):
             for name,params,body in members(engine,lib,spec):
                 add(name,params,"",body,"api")
             if engine == "analysis-sdk":
-                add("frontend_generate_report", "(title, sections, summary?, metrics?, theme?, fileName?)",
+                add("frontend_generate_report", "(title, sections, summary?, sourceNote?, metrics?, theme?, fileName?)",
                     "frontend_report sections charts tableRef metrics",
                     "MCP tool. Use SQL reportBinding.section directly or {tableRef,chartType,x,y} for automatic ranges. "
                     "One SELECT can serve series (x,y) and snapshots (row:1, columns:[fieldA,fieldB], 1-based row). Default financial-light. Replace chartType with intent: trend, comparison, ranking, composition (parts only), change, relationship (numeric x). Keep source order and set options.unit. Path alone runs registered checks via runtime_browser_test. Custom sections: [{title, conclusion, charts:[{chartType,tableRef,x,y}]}]. "

@@ -288,7 +288,11 @@ async function run(args){
 
  if(progressIndex>0 && receipt.status==='PASSED'){
   const {reportRule,outputSummary}=await import('./analysis-progress.mjs');
-  receipt.outputSnapshot=await outputSummary(progress,reportRule(process.argv));
+  const rule=reportRule(process.argv);
+  receipt.outputSnapshot=await outputSummary(progress,rule);
+  if(rule?.minimumReports===1 && project.path.startsWith('output/') && project.path.endsWith('.html')){
+    receipt.deliveryHint='Desktop check passed. If the requested report is complete, finish with a short answer now. No duplicate MD or JSON is required. Only create other files if requested. Recheck after any edit.';
+  }
  }
  if((receipt.reports??[receipt]).some(report=>report.errors?.some(error=>String(error).startsWith('Unavailable resource ')))){
   receipt.assetHint='Check relative URLs and pass local dependencies in assets, including nested resources. Files outside the bundle are unavailable.';
@@ -338,7 +342,8 @@ const availableTools=process.argv.includes('--sections-only')?[chunkTool]:proces
 if(process.getuid()!==10001)throw Error('Restricted Worker required');
 if(process.argv[2]==='--delivery-check'){
  const {deliveryCheck}=await import('./delivery-browser.mjs');
- console.log(JSON.stringify(await deliveryCheck(project=>execute(project,false),process.argv.includes('--allow-html-companion'))));
+ console.log(JSON.stringify(await deliveryCheck(project=>execute(project,false),process.argv.includes('--allow-html-companion'),
+   process.argv[3]==='--verified-desktop'?process.argv[4]:undefined)));
 }else for await(const line of createInterface({input:process.stdin})){
  let request;
  try{

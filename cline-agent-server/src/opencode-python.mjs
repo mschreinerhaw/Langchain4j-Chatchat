@@ -72,7 +72,7 @@ const reportTool={
     changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',required:['set'],properties:{
       section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
     }},description:'1-based. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
-    title:{type:'string'},summary:{type:'string'},theme:chartTool.inputSchema.properties.theme,
+    title:{type:'string'},summary:{type:'string'},sourceNote:{type:'string',description:'Sources, scope, citations and limitations inside the HTML before preview.'},theme:chartTool.inputSchema.properties.theme,
     fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,
       items:{type:'object',properties:{
         intent:{type:'string',enum:['auto','trend','comparison','ranking','composition','relationship','change']},
@@ -810,6 +810,7 @@ async function execute(input, render=false, sdk=null, candidates=null) {
         // Keep per-chart steps in the progress store, out of the model context.
         if(render==='report'){
           delete receipt.report.browserSteps;
+          if(rule?.minimumReports===1)receipt.next='Run browserBatch once. If passed and complete, give a brief final answer. No duplicate report files unless requested.';
           receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on desktop.':
             'runtime_browser_test({path}) checks desktop layout, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
         }
@@ -900,7 +901,7 @@ const shortDescriptions={
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
  analysis_query:'Prefer DuckDB SQL for structured analysis. Use catalog tableName or explicit tables. Group same-grain measures in one ordered SELECT. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
- frontend_generate_report:'Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
+ frontend_generate_report:'Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
  analysis_explore:'Scratch SELECT. Same bindings as analysis_query. No report.',
  files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
 };

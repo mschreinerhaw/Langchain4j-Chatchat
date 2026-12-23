@@ -112,7 +112,7 @@ def revision(request):
             target = items[pos-1]
         values = change["set"]
         if target is spec:
-            require(set(values) <= {"title", "summary", "theme", "tableRef", "metrics"}, "Select a section for this change")
+            require(set(values) <= {"title", "summary", "sourceNote", "theme", "tableRef", "metrics"}, "Select a section for this change")
         if "chart" in change:
             if "intent" in values and "chartType" not in values:
                 target.pop("chartType", None)
@@ -185,7 +185,7 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, 
 def generate(spec):
     if isinstance(spec, dict) and "base" in spec:
         spec = revision(spec)
-    require(isinstance(spec, dict) and not set(spec)-{"title","summary","sections","theme","tableRef","fileName","metrics"},
+    require(isinstance(spec, dict) and not set(spec)-{"title","summary","sourceNote","sections","theme","tableRef","fileName","metrics"},
             "Use title, summary, sections, theme, tableRef and fileName")
     sections, theme = spec.get("sections"), spec.get("theme", "financial-light")
     require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
@@ -345,6 +345,8 @@ def generate(spec):
                        dict(action="text", selector=f"#rows-{i} table tr:first-child", value="分类")])
     payload = json.dumps(models, ensure_ascii=False, allow_nan=False, separators=(",",":")).replace("<","\\u003c")
     require(len(payload.encode()) <= 512000, "Excess chart data. Select a smaller scope explicitly")
+    note = narrative(spec.get("sourceNote",""))
+    footer = f'<footer class="source-note"><strong>数据来源与局限性</strong>{note}</footer>' if note else ""
     title = escape(spec["title"])
     css = (VISUAL/"multi-report.css").read_text(encoding="utf-8")
     scripts = ""
@@ -368,7 +370,7 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
     page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
 <main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{narrative(spec.get("summary",""))}</header>
-<nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article></main>
+<nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article>{footer}</main>
 {scripts}</body></html>""".encode()
     require(len(page)<=2097152, "Report too large. Reduce text or chart data")
     digest = hashlib.sha256(page).hexdigest()

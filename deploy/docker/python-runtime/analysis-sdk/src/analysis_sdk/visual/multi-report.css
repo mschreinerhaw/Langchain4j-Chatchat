@@ -45,3 +45,5 @@ figcaption small:not(:empty){background:#e5f3f3;color:#12656b;border-radius:4px;
 .financial-light tr:nth-child(even){background:#f6f9fc}
 @media(max-width:1050px){.financial-light article{grid-template-columns:minmax(0,1fr)}}
 @media print{.financial-light{background:white}.financial-light header{background:white;color:var(--navy)}.financial-light header p,.financial-light .mast{color:var(--ink)}.financial-light section{break-inside:avoid}}
+
+.source-note{margin-top:22px;padding:16px 20px;border-top:1px solid var(--line);color:var(--sub);font-size:14px}.source-note strong{color:var(--ink)}

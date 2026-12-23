@@ -27,7 +27,27 @@ async function findEntry(root){
  return entries.sort((a,b)=>b.time-a.time||(a.name<b.name?-1:a.name>b.name?1:0)).map(entry=>entry.name);
 }
 
-export async function deliveryCheck(execute,allowCompanion=false){
+// A proof lives for this native turn only. Never accept a workspace-supplied receipt.
+export function desktopProof(output){
+ try{
+  const result=JSON.parse(output);
+  const desktop=(result.reports??[result]).find(r=>r.viewport==='desktop');
+  if(result.status!=='PASSED'||desktop?.status!=='PASSED'||desktop.reused||
+     desktop.width!==1200||desktop.height!==800||desktop.overflow!==0||
+     !Array.isArray(desktop.errors)||desktop.errors.length||
+     ![result.projectSha256,result.entrySha256].every(v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)))return;
+  return result.projectSha256+':'+result.entrySha256;
+ }catch{return;}
+}
+
+export function htmlReportOnly(config){
+ const rules=config.deliveryRules;
+ return config.chartOutputMode==='HTML_JS'&&!config.composableReport&&!config.nativeAnalysisText&&
+   rules?.length===1&&rules[0].type==='REPORT'&&rules[0].directory==='output'&&
+   rules[0].minCount===1&&rules[0].formats?.includes('html');
+}
+
+export async function deliveryCheck(execute,allowCompanion=false,verifiedDesktop){
  let path,entrySha256;
  try{
   let entries=await findEntry('output');
@@ -55,6 +75,11 @@ export async function deliveryCheck(execute,allowCompanion=false){
   }
   if(assets.size)project=await bundle({path,assets:[...assets]});
   if(project.entrySha256!==entrySha256)throw Error('Entry changed during preview');
+  // Rebuild the whole bundle even on a hit. An edited entry, renamed file, missing
+  // dependency, new companion or changed asset must still go through Chromium.
+  if(!derived && verifiedDesktop===project.projectSha256+':'+entrySha256)
+   return {entry:path,entrySha256,projectSha256:project.projectSha256,viewport:'desktop',
+    elapsedMs:0,status:'PASSED',width:1200,height:800,overflow:0,results:[],errors:[],reused:true};
   const started=Date.now();
   const result=await execute(project);
   return {entry:path,entrySha256,...(derived?{markdownSha256:derived.source}:{}),projectSha256:project.projectSha256,viewport:'desktop',

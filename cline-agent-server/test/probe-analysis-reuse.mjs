@@ -2,6 +2,7 @@
 // /run/runtime-os/oci-shell and a root-owned OPENCODE_CONFIG.progress fixture
 // containing {"id":"root","progressDir":"/tmp/state"}.
 import assert from 'node:assert/strict';
+import {desktopProof,deliveryCheck,htmlReportOnly} from '../src/delivery-browser.mjs';
 import {spawnSync,spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {once} from 'node:events';
@@ -62,6 +63,28 @@ try {
     assert.deepEqual(legacy.reports.map(r=>r.viewport),['desktop']);
     assert.equal((await check({viewport:'phone',fresh:true})).viewport,'desktop');
     assert.deepEqual(Object.keys(legacy.outputSnapshot.observed[0].browserHistory),['desktop']);
+    const rule={type:'REPORT',directory:'output',formats:['html','md'],minCount:1};
+    const cfg={chartOutputMode:'HTML_JS',deliveryRules:[rule]};
+    assert.ok(htmlReportOnly(cfg));
+    assert.ok(!htmlReportOnly({...cfg,deliveryRules:[rule,{type:'RESULT'}]}));
+    assert.ok(!htmlReportOnly({...cfg,chartOutputMode:'MARKDOWN_PNG'}));
+    assert.ok(!htmlReportOnly({...cfg,nativeAnalysisText:true}));
+    assert.ok(!htmlReportOnly({...cfg,deliveryRules:[{...rule,minCount:2}]}));
+    assert.match(initial.deliveryHint,/short answer/);
+    const proof=desktopProof(JSON.stringify(initial));
+    assert.ok(proof);
+    assert.equal(desktopProof(JSON.stringify({...initial,status:'FAILED'})),undefined);
+    assert.equal(desktopProof('truncated'),undefined);
+    let renders=0;
+    const verify=async()=>{renders++;return {status:'PASSED',errors:[]};};
+    const hit=await deliveryCheck(verify,false,proof);
+    assert.equal(hit.reused,true);
+    assert.equal(renders,0);
+    appendFileSync(report.path,'<!-- revision -->');
+    const changed=await deliveryCheck(verify,false,proof);
+    assert.equal(changed.reused,undefined);
+    assert.equal(renders,1);
+    console.log('PASS final desktop receipt reuse and changed-entry invalidation');
     console.log('PASS desktop-only report and legacy mobile requests');
   }else{
   const hooks={};

@@ -252,3 +252,13 @@ def test_one_ordered_result_for_series_snapshot_and_changes(tmp_path,monkeypatch
         snapshot["row"]=bad
         with pytest.raises(ValueError,match="1-based"):
             reports.generate(spec)
+
+
+def test_report_source_note_is_included_before_preview(tmp_path,monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    spec=dict(title="Survey",sections=[dict(title="Scope",conclusion="Sample")])
+    plain=reports.generate(spec)
+    assert 'class="source-note"' not in Path(plain["path"]).read_text(encoding="utf8")
+    revised=reports.generate(dict(base=plain["revision"],changes=[dict(set=dict(sourceNote="File <input>"))]))
+    page=Path(revised["path"]).read_text(encoding="utf8")
+    assert 'class="source-note"' in page and "File &lt;input&gt;" in page

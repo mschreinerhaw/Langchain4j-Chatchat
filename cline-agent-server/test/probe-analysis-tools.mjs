@@ -146,6 +146,12 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           assert.match(tools.find(t=>t.name===report).description,/stat:max/);
           assert.match(tools.find(t=>t.name===report).inputSchema.properties.metrics.description,/metric:id/);
           assert.match(receipt.reportBinding.narrative,/stat:min/);
+          assert.doesNotMatch(receipt.reportBinding.hint,/intent:"composition"/);
+          const sectionSchema=tools.find(t=>t.name===report).inputSchema.properties.sections.items;
+          assert.match(sectionSchema.properties.intent.description,/disjoint/);
+          const comparison=await rpc(report,{title:'Independent metrics',tableRef,
+            sections:[{title:'Snapshot',row:6,columns:['total','equity_million','bond_million']}]});
+          assert.ok(['bar','horizontal_bar'].includes(comparison.report?.chartTypes[0]));
           const result=await rpc(report,{title:'Portfolio',tableRef,
             summary:'Range {{stat:min:total}} to {{stat:max:5}} delta {{stat:delta:5}} net {{stat:sum:6}}',sections:[
             {title:'Assets',x:'month',y:['total'],intent:'trend'},

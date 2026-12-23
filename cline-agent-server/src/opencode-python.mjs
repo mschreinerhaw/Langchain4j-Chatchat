@@ -76,7 +76,7 @@ const reportTool={
     title:{type:'string'},summary:{type:'string'},sourceNote:{type:'string',description:'Sources, scope, citations and limitations inside the HTML before preview.'},theme:chartTool.inputSchema.properties.theme,
     fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,
       items:{type:'object',properties:{
-        intent:{type:'string',enum:['auto','trend','comparison','ranking','composition','relationship','change']},
+        intent:{type:'string',description:'Compare separate metrics. Composition requires disjoint parts of one whole. Exclude totals and subtotals.',enum:['auto','trend','comparison','ranking','composition','relationship','change']},
         options:{type:'object',description:'unit or format (fraction or percent), labels. Keep units separate.'},
         row:{type:'integer',minimum:1,description:'1-based result row for columns on multi-row tables'},columns:{type:'array',items:{type:'string'},minItems:1,maxItems:32,description:'Numeric fields of one observation instead of x,y'},chartType:{type:'string',description:'Explicit override, e.g. line, bar or donut. Omit for intent.'},x:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},
         y:{type:'array',items:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},minItems:1,maxItems:4,
@@ -657,13 +657,13 @@ async function sdkCall(name,input={}){
           }
         }
         if(rows===1 && kind==='DELIVERY' && !receipt.sampleScope && fields.length>1){
-          receipt.reportBinding.hint='Reuse this exact tableRef in every section. Group same-unit numeric field names in columns instead of x,y. No extra SQL or invented refs.';
+          receipt.reportBinding.hint='Reuse this exact tableRef in every section. Use columns by unit. Compare independent measures. Never plot a total and its parts as composition. No extra SQL or invented refs.';
           const columns=fields.filter(k=>typeof preview?.[0]?.[k]==='number' && k.length<=48).slice(0,2);
           if(columns.length)receipt.reportBinding.chartExample={title:'Metrics',tableRef:receipt.resultTable,columns};
         }
         if(rows>1 && kind==='DELIVERY' && !receipt.sampleScope && fields.length>=3){
           receipt.reportBinding.rowRange=[1,rows];
-          receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,intent:"composition",row:1,columns:["fieldA","fieldB"]} with actual 1-based row and numeric names, no x/y. For series use x,y. Set tableRef once on report. No separate SQL per chart.';
+          receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,row:1,columns:["fieldA","fieldB"]} with actual 1-based row and numeric names, no x/y. For series use x,y. Set tableRef once on report. No separate SQL per chart.';
         }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         if(numericColumn && rows>1 && !receipt.sampleScope)
@@ -931,7 +931,7 @@ const shortDescriptions={
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
  analysis_query:'Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Omit resultPath unless requested. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
- frontend_generate_report:narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
+ frontend_generate_report:narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
  analysis_explore:'Optional scratch check. Prefer analysis_query for reusable results. '+combineHint,
  files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
 };

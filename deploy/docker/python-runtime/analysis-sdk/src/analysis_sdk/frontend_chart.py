@@ -15,7 +15,7 @@ from .dashboard import read_regular
 
 TYPES = "line bar horizontal_bar stacked_bar pie donut area scatter heatmap radar mixed candlestick waterfall treemap gauge".split()
 SINGLE = {"pie", "donut", "treemap", "gauge"}
-THEMES = {"enterprise-blue": "#206bc4", "financial-light": "#087f5b", "dashboard-dark": "#60a5fa"}
+THEMES = {"enterprise-blue": "#206bc4", "financial-light": "#245A81", "dashboard-dark": "#60a5fa"}
 VISUAL = Path(__file__).with_name("visual")
 
 
@@ -70,11 +70,52 @@ def resolve(data, kind, reader=read_table):
     return dict(categories=frame[x].to_list(), series=series), dict(mode="table", tableRef=ref, x=x, y=ys)
 
 
-def prepare(spec, reader=read_table):
+REPORT_INTENTS = ("auto","comparison","trend","ranking","composition","relationship","change")
+
+
+def report_kind(raw, intent):
+    """Select presentation only. Never aggregate, reorder or infer that categories form a whole."""
+    from datetime import date
+    require(intent in REPORT_INTENTS,
+            "Use auto, comparison, trend, ranking, composition, relationship or change")
+    cats, series = raw["categories"], raw["series"]
+    require(isinstance(cats,list) and cats and isinstance(series,list) and series, "Provide categories and series")
+    def dated(value):
+        if isinstance(value, date):
+            return True
+        if isinstance(value,str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}(-[0-9]{2})?", value):
+            try:
+                date.fromisoformat(value if len(value)==10 else value+"-01")
+                return True
+            except ValueError:
+                pass
+        return False
+    if intent=="relationship":
+        return "scatter"
+    if intent=="ranking":
+        return "horizontal_bar"
+    if intent=="trend" and len(cats)>1:
+        return "line"
+    if intent=="auto" and len(cats)>1 and all(map(dated,cats)):
+        labels = list(map(str,cats))
+        if labels==sorted(labels):
+            return "line"
+    if intent=="composition" and len(series)==1 and 2<=len(cats)<=6 and isinstance(series[0],dict):
+        values = series[0].get("data")
+        if (isinstance(values,list) and len(values)==len(cats) and None not in values
+                and all(numeric(v)>=0 for v in values) and sum(v>0 for v in values)>=2):
+            return "donut"
+    if intent!="change" and (max(len(str(k)) for k in cats)>9 or 7<=len(cats)<=20):
+        return "horizontal_bar"
+    return "bar"
+
+
+def prepare(spec, reader=read_table, *, report_intent=None):
     require(isinstance(spec, dict) and not set(spec)-{"chartType", "title", "data", "options", "theme", "fileName"},
             "Use chartType, data, title, theme, options or fileName")
     kind = spec.get("chartType")
-    require(kind in TYPES, "Unsupported chartType")
+    auto = report_intent is not None and kind in (None,"auto")
+    require(auto or kind in TYPES, "Unsupported chartType")
     title, theme, opts = spec.get("title", ""), spec.get("theme", "enterprise-blue"), spec.get("options", {})
     require(isinstance(title, str) and len(title) <= 160 and theme in THEMES, "Invalid title or theme")
     require(isinstance(opts, dict) and not set(opts)-{"unit", "format", "labels", "min", "max"},
@@ -84,6 +125,8 @@ def prepare(spec, reader=read_table):
     if "unit" in opts:
         require(label(opts["unit"]) and opts.get("format", "number") == "number", "Do not mix unit with percentage format")
     raw, source = resolve(spec.get("data"), kind, reader)
+    if auto:
+        kind = report_kind(raw, report_intent)
     cats, series = raw["categories"], raw["series"]
     require(isinstance(cats, list) and 1 <= len(cats) <= 2000, "Expected 1–2000 categories, no automatic sampling")
     if kind == "scatter":

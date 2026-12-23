@@ -2,7 +2,7 @@
 name: financial-visualization
 description: Render financial analysis and exploratory reports with semantic colors, market-specific rise/fall conventions, stable comparison palettes, clear units and legible Chinese labels. Use for financial-auto, financial-cn and financial-international visualization style profiles, market movements, portfolio comparisons, allocation and financial report charts.
 metadata:
-  version: 1.0.2
+  version: 1.0.3
 ---
 
 # Financial visualization
@@ -11,7 +11,8 @@ For an offline HTML report with SQL results, use the advertised `runtime_python_
 
 - Copy exact `resultTable` IDs from query receipts. Adapt `reportBinding.draft` with a title, summary, and one section per comparison. Reuse IDs across sections.
 - One-row snapshot: use `{title,tableRef,columns:["fieldA","fieldB"],conclusion}` with real numeric fields of the same unit. Repeat for other groups using the same tableRef. This requires no extra SQL.
-- Multi-row comparison: use `{title,tableRef,chartType:"bar",x:"label",y:["measure"],conclusion}`. Include source coverage and units. Use text sections for empty evidence.
+- Multi-row comparison: use `{title,tableRef,intent:"comparison",x:"label",y:["measure"],conclusion}`. Include source coverage and units. Use text sections for empty evidence.
+- Use the default financial-light theme consistently. Replace draft chartType with intent per section: trend for ordered time, ranking for sorted categories, comparison for levels, change for signed changes, relationship for numeric pairs, composition only for disjoint parts of a whole. Never combine a total with its components in a donut. Use options.unit or options.format (fraction for 0.15, percent for 15). Explicit chartType overrides intent.
 - On binding failure, retry with the tool's recovery refs and actual fields. Check the output with browserBatch on desktop. Reserve custom code for requirements the tool cannot express.
 
 Use this Skill for financial charts and the `financial-*` presentation profiles. It governs presentation, not business definitions, investment decisions or data access. Choose chart types and project structure autonomously using actual task data. It does not grant tools, extra network access, new queries or permission to reinterpret fields.

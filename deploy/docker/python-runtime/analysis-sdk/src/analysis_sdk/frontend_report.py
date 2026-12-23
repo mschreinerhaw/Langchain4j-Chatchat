@@ -9,7 +9,7 @@ from html import escape
 
 from . import AnalysisError, charts, read_table
 from .dashboard import read_regular
-from .frontend_chart import THEMES, VISUAL, label, prepare, publish, require
+from .frontend_chart import REPORT_INTENTS, THEMES, VISUAL, label, prepare, publish, require
 
 
 def prose(value):
@@ -114,6 +114,8 @@ def revision(request):
         if target is spec:
             require(set(values) <= {"title", "summary", "theme", "tableRef", "metrics"}, "Select a section for this change")
         if "chart" in change:
+            if "intent" in values and "chartType" not in values:
+                target.pop("chartType", None)
             if "data" in values:
                 for field in ("tableRef", "x", "y"):
                     target.pop(field, None)
@@ -125,12 +127,12 @@ def revision(request):
     return spec
 
 
-def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None):
+def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, intent="auto"):
     """Produce an editable, bounded section only for unambiguous registered rows."""
     import polars as pl
     require(isinstance(name, str) and re.fullmatch(r"r_[a-f0-9]{20}", name)
             and 1 <= frame.height <= 2000, "Use a registered, nonempty result of up to 2000 rows")
-    require(chart_type in (None, "bar", "line", "area", "horizontal_bar", "pie", "donut"),
+    require(chart_type in (None, "auto", "scatter", "stacked_bar", "mixed", "bar", "line", "area", "horizontal_bar", "pie", "donut"),
             "Use explicit charts for custom bindings")
     columns = frame.columns
     measures = []
@@ -161,11 +163,9 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None):
         require(measures, "Choose a numeric series")
         y = [measures[0]+1]
     require(isinstance(y,list) and 1 <= len(y) <= 4, "Use explicit charts for more than four series")
-    kind = chart_type or "bar"
-    if not chart_type and len(dimensions)==1 and frame.dtypes[dimensions[0]] != pl.String and x == dimensions[0]+1:
-        kind = "line"
-    # Use the same safety, null, duplicate-label and precision checks as the renderer.
-    _, source = prepare(dict(chartType=kind, data=dict(tableRef="result:"+name,x=x,y=y)), reader=lambda _: frame)
+    model, source = prepare(dict(chartType=chart_type, data=dict(tableRef="result:"+name,x=x,y=y)),
+                            reader=lambda _: frame, report_intent=intent)
+    kind = model["kind"]
     require(source["x"] not in source["y"], "Select distinct category and measure fields")
     ranges = []
     for field in source["y"]:
@@ -187,7 +187,7 @@ def generate(spec):
         spec = revision(spec)
     require(isinstance(spec, dict) and not set(spec)-{"title","summary","sections","theme","tableRef","fileName","metrics"},
             "Use title, summary, sections, theme, tableRef and fileName")
-    sections, theme = spec.get("sections"), spec.get("theme", "enterprise-blue")
+    sections, theme = spec.get("sections"), spec.get("theme", "financial-light")
     require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
     require(isinstance(sections,list) and 1 <= len(sections) <= 20, "Provide 1–20 sections")
     models, blocks, links, checks, bindings = [], [], [], [], []
@@ -206,15 +206,14 @@ def generate(spec):
     # Expand shorthand before saving, so a later chart edit has a concrete target.
     expanded = []
     for section in sections:
-        if isinstance(section, dict) and "columns" in section:
-            require(not set(section) - {"title","conclusion","tableRef","columns","chartType"},
+        if isinstance(section,dict) and "columns" in section:
+            require(not set(section)-{"title","conclusion","tableRef","columns","chartType","intent","options"},
                     "Use columns without x, y or charts for a one-row result")
-            # Retain the binding in the revision. Re-read the original snapshot on every render.
             section = dict(section)
-            section["charts"] = [dict(chartType=section.pop("chartType","bar"), columns=section.pop("columns"))]
+            section["charts"] = [{k:section.pop(k) for k in ("columns","chartType","intent","options") if k in section}]
         if (isinstance(section, dict) and "tableRef" in section
-                and not set(section)-{"tableRef","title","chartType","x","y","conclusion"}
-                and ("conclusion" not in section or {"chartType","x","y"}.intersection(section))):
+                and not set(section)-{"tableRef","title","chartType","x","y","conclusion","intent","options"}
+                and ("conclusion" not in section or {"chartType","x","y","intent"}.intersection(section))):
             original = section
             ref = section["tableRef"]
             require(isinstance(ref, str) and re.fullmatch(r"r_[a-f0-9]{20}", ref),
@@ -222,7 +221,11 @@ def generate(spec):
             if "title" in section:
                 require(label(section["title"]), "Invalid section title")
             section = suggested_section(read("result:" + ref), ref, section.get("title"), section.get("chartType"),
-                                        section.get("x"), section.get("y"))
+                                        section.get("x"), section.get("y"),section.get("intent","auto"))
+            for key in ("options","intent"):
+                if key in original:
+                    require(section.get("charts"), "Choose columns to chart one row")
+                    section["charts"][0][key] = original[key]
             if "conclusion" in original:
                 section["conclusion"] = original["conclusion"]
         expanded.append(section)
@@ -272,9 +275,12 @@ def generate(spec):
         require(items or (isinstance(section.get("conclusion"),str) and section["conclusion"].strip()),
                 f"Empty section {pos}")
         for j, item in enumerate(items,1):
-            require(isinstance(item,dict) and not set(item)-{"chartType","title","x","y","tableRef","options","data","columns"},
+            require(isinstance(item,dict) and not set(item)-{"chartType","title","x","y","tableRef","options","data","columns","intent"},
                     f"Check section {pos} chart {j} keys")
             chart = dict(item,theme=theme)
+            intent = chart.pop("intent","auto")
+            require(intent in REPORT_INTENTS,
+                    "Invalid chart intent")
             projection = None
             if "columns" in chart:
                 ref = chart.pop("tableRef",section.get("tableRef",spec.get("tableRef")))
@@ -296,21 +302,26 @@ def generate(spec):
                 ref = chart.pop("tableRef",section.get("tableRef",spec.get("tableRef")))
                 chart["data"] = dict(tableRef=ref,x=chart.pop("x",None),y=chart.pop("y",None))
             try:
-                model, source = prepare(chart,reader=read)
+                model, source = prepare(chart,reader=read,report_intent=intent)
             except AnalysisError as exc:
                 raise ValueError(f"Section {pos} chart {j}: verify tableRef in analysis_catalog and source snapshot") from exc
             except ValueError as exc:
                 raise ValueError(f"Section {pos} chart {j}: {exc}") from exc
             i = len(models)
+            model["intent"] = intent
             models.append(model)
             bindings.append(projection or source)
             name = escape(model["title"] or " / ".join(model["names"]))
-            figures.append(f'<figure><figcaption>{name}</figcaption><div class="plot" id="chart-{i}"></div>'
+            unit = "%" if model["options"].get("format") in ("percent","fraction") else model["options"].get("unit","")
+            caption = escape(unit)
+            height = max(300, 85 + min(24,len(model["categories"]))*27) if model["kind"]=="horizontal_bar" else 300
+            figures.append(f'<figure class="kind-{model["kind"]}"><figcaption>{name}<small>{caption}</small></figcaption><div class="plot" style="height:{height}px" id="chart-{i}"></div>'
                            f'<footer><output id="validation-{i}">正在绘制</output> · {len(model["categories"])} 个观测</footer>'
                            f'<details id="values-{i}"><summary>查看原始数值</summary><div class="scroll" id="rows-{i}"></div></details></figure>')
             checks.extend([dict(action="chart",selector=f"#chart-{i} canvas"),
                            dict(action="text",selector=f"#validation-{i}",value="数据绑定已核对")])
-        blocks.append(f'<section id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
+        wide = len(figures)!=1 or (len(models[-1]["categories"])>12 or len(models[-1]["names"])>3)
+        blocks.append(f'<section class="{"wide" if wide else "compact"}" id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
                       + narrative(section.get("conclusion","")) + '<div class="grid">' + "".join(figures) + '</div></section>')
     if not models:
         checks.extend([dict(action="click", selector=f'nav a[href="#s{len(sections)}"]'),
@@ -345,8 +356,8 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
 }});</script><template id="echarts-license">{license_text}</template>"""
     page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
-<main><header><h1>{title}</h1>{narrative(spec.get("summary",""))}</header>
-<nav aria-label="章节">{"".join(links)}</nav>{"".join(blocks)}</main>
+<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{narrative(spec.get("summary",""))}</header>
+<nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article></main>
 {scripts}</body></html>""".encode()
     require(len(page)<=2097152, "Report too large. Reduce text or chart data")
     digest = hashlib.sha256(page).hexdigest()

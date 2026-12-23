@@ -177,3 +177,46 @@ def test_narrative_report_without_charts(tmp_path, monkeypatch):
         dict(section=1, set=dict(conclusion="Updated"))]))["sha256"] != result["sha256"]
     with pytest.raises(ValueError, match="Empty section"):
         reports.generate(dict(title="Scope", sections=[dict(title="Evidence")]))
+
+
+def test_financial_intent_and_safe_auto_selection(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    def chart(xs, ys, **kw):
+        return dict(data=dict(categories=xs, series=[dict(name="Value",data=ys)]), **kw)
+    cats = ["A","B","C"]
+    values = [3,2,1]
+    items = [
+        chart(["2026-01","2026-02","2026-03"],values),
+        chart(cats,values,intent="ranking"),
+        chart(cats,values,intent="composition"),
+        chart(cats,[3,-2,1],intent="composition"),
+        chart(cats,[0,0,0],intent="composition"),
+        chart([1,2,3],values,intent="relationship"),
+        chart(cats,values,intent="trend",chartType="area"),
+        chart(cats,values,options=dict(unit="万元")),
+        chart(["2026-02","2026-01"],[4,8]),
+    ]
+    spec = dict(title="Test", sections=[dict(title="Overview",charts=items)])
+    result = reports.generate(spec)
+    assert result["chartTypes"] == ["line","horizontal_bar","donut","bar","bar","scatter","area","bar","bar"]
+    page = Path(result["path"]).read_text(encoding="utf8")
+    assert 'class="financial-light"' in page and "<small>万元</small>" in page
+    assert reports.generate(dict(spec,theme="dashboard-dark"))["chartTypes"] == result["chartTypes"]
+    items[0]["intent"] = "unknown"
+    with pytest.raises(ValueError):
+        reports.generate(spec)
+
+
+def test_intent_on_bound_sections(tmp_path,monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scalar, series = ("r_"+c*20 for c in "cd")
+    frames = {"result:"+scalar:pl.DataFrame({"one":[4],"two":[6]}),
+              "result:"+series:pl.DataFrame({"date":["2026-01","2026-02"],"v":[2,9]})}
+    monkeypatch.setattr(reports,"read_table",frames.__getitem__)
+    monkeypatch.setattr("analysis_sdk.tables._results",lambda: {scalar:{},series:{}})
+    spec = dict(title="Test",sections=[dict(title="Weights",tableRef=scalar,columns=["one","two"],intent="composition"),
+        dict(title="Series",tableRef=series,x="date",y=["v"],options=dict(unit="USD"))])
+    result = reports.generate(spec)
+    assert result["chartTypes"] == ["donut","line"]
+    changed = reports.generate(dict(base=result["revision"],changes=[dict(section=2,chart=1,set=dict(intent="ranking"))]))
+    assert changed["chartTypes"] == ["donut","horizontal_bar"]

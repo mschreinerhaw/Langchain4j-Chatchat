@@ -17,3 +17,31 @@ footer,details{font-size:14px;color:var(--sub)}summary{cursor:pointer;padding-to
 td{padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:right}
 td:first-child{text-align:left}tr:first-child{font-weight:bold}
 @media print{figure{break-inside:avoid}nav,details{display:none}}
+
+/* Financial research reports. Neutral tones are independent of market direction. */
+.financial-light{--ink:#243746;--sub:#526779;--line:#dae3eb;--navy:#123451;--teal:#13797e;background:#eff3f7;font:15px/1.7 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+.financial-light main{max-width:1380px;padding:28px clamp(20px,3vw,52px) 52px}
+.financial-light header{background:var(--navy);color:white;border:0;border-left:6px solid #36b7af;border-radius:6px;padding:24px 34px 28px}
+.mast{display:flex;justify-content:space-between;gap:16px;font-size:12px;letter-spacing:.12em;font-weight:600}
+.financial-light .mast{color:#a8e0df}
+.financial-light h1{font-size:clamp(26px,2.5vw,36px);line-height:1.35;margin-top:14px;letter-spacing:.015em}
+.financial-light header p{color:#e1ebf2;max-width:100ch;line-height:1.85}
+.financial-light nav{gap:24px;padding:15px 2px;margin-bottom:20px;font-weight:600;font-size:14px}
+.financial-light article{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:stretch}
+.financial-light section{background:white;border:1px solid var(--line);border-radius:7px;padding:20px 24px;margin:0;min-width:0;box-shadow:0 3px 9px #14395306}
+.financial-light section:target{outline:2px solid var(--teal);outline-offset:2px}
+.financial-light .wide,.financial-light section:only-child{grid-column:1/-1}
+.financial-light h2{font-size:19px;line-height:1.45;color:var(--navy);display:flex;align-items:baseline;gap:12px}
+.financial-light h2 span{font:600 14px/1.4 Consolas,monospace;color:var(--teal);border-right:1px solid #bfcedb;padding-right:12px}
+.financial-light section p{font-size:14px;color:#43596a}
+.financial-light figure{border:0;padding:0;border-radius:0}
+.financial-light figcaption{font-size:14px;border-top:1px solid var(--line);padding-top:12px;display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+figcaption small:not(:empty){background:#e5f3f3;color:#12656b;border-radius:4px;font-size:12px;padding:2px 8px;white-space:nowrap}
+.financial-light .plot{margin:0}
+.financial-light footer{border-top:1px solid var(--line);padding-top:9px;font-size:12px}
+.financial-light output{color:var(--teal)}
+.financial-light summary{font-size:13px;font-weight:600}
+.financial-light tr:first-child{position:sticky;top:0;background:#e6eef5;color:var(--navy)}
+.financial-light tr:nth-child(even){background:#f6f9fc}
+@media(max-width:1050px){.financial-light article{grid-template-columns:minmax(0,1fr)}}
+@media print{.financial-light{background:white}.financial-light header{background:white;color:var(--navy)}.financial-light header p,.financial-light .mast{color:var(--ink)}.financial-light section{break-inside:avoid}}

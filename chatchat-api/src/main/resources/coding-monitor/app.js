@@ -246,9 +246,12 @@ function workerTables(data,queues,label,issues){
  section.append(text('h3','Worker 在途任务 · '+(data.available?tasks.length:'—')));
  const phase={SCHEDULED:'等待调度',WORKFLOW:'工作流处理中',STARTED:'执行中',CANCEL_REQUESTED:'取消中',RUNNING:'执行中',DISPATCHED:'已分配',WAITING_MODEL:'等待模型',UNKNOWN:'暂未获取',QUEUED:'排队中'};
  function title(tr,t){
-  const cell=tr.insertCell(),button=text('button',codingTitle(t.runId,t.name)||t.taskId,'link');
+  const name=/^Read input\/data\//i.test(t.name)?'Agent 规划回合':codingTitle(t.runId,t.name);
+  const cell=tr.insertCell(),button=text('button',name||t.taskId,'link');
+  button.title=button.textContent;
   button.onclick=()=>openObservation(t).catch(error=>notice(error.message));
-  cell.append(button,taskIdControl(t.taskId));
+  const shortId=t.taskId.length>24?t.taskId.slice(-16):t.taskId;
+  cell.append(button,taskIdControl(t.taskId,'ID · '+shortId));
  }
  if(tasks.length){
   const body=table(['任务 / ID','Worker','执行节点','当前阶段','尝试次数','最近心跳','累计用时'],'worker-grid worker-tasks');
@@ -257,7 +260,9 @@ function workerTables(data,queues,label,issues){
    const last=t.heartbeatAt||t.startedAt;
    const late=t.state==='STARTED'&&last&&now-last>30000;
    if(late)issues((t.worker||'Worker')+' · '+t.taskId+' 超过 30 秒未收到活动心跳。');
-   for(const v of [t.worker||'—',t.node||'—',phase[t.phase]||phase[t.state]||t.state,t.attempt,ago(t.heartbeatAt),duration(now-t.createdAt)])tr.append(text('td',v));
+   for(const v of [t.worker||'—',t.node||'—',phase[t.phase]||phase[t.state]||t.state,t.attempt,ago(t.heartbeatAt),duration(now-t.createdAt)]){
+    const cell=text('td',v);cell.title=cell.textContent;tr.append(cell);
+   }
    if(late)tr.cells[5].className='network-bad';
   }
  }else section.append(text('p',data.available?'当前租户暂无匹配的在途分析任务。':'暂时无法获取任务状态。','muted'));
@@ -268,12 +273,12 @@ function workerTables(data,queues,label,issues){
   details.ontoggle=()=>{if(details.isConnected)workerHistoryOpen=details.open;};
   details.append(text('summary','最近结束的分析回合 · '+recent.length));
   section.append(details);
-  const body=table(['任务 / ID','结果','结束时间','用时'],'worker-grid worker-tasks');
+  const body=table(['任务 / ID','结果','结束时间','用时'],'worker-grid worker-tasks worker-history');
   details.append(section.lastChild);
   for(const t of recent){
    const tr=body.insertRow();title(tr,t);
-   const status={COMPLETED:'已完成',CANCELLED:'已停止',FAILED:'失败',PARTIAL:'部分成功',BUDGET_EXCEEDED:'超出预算'};
-   for(const v of [status[t.status]||t.status,date(t.endedAt),duration(t.endedAt-t.createdAt)])tr.append(text('td',v));
+   tr.insertCell().append(badge(t.status));
+   tr.append(text('td',date(t.endedAt)),text('td',duration(t.endedAt-t.createdAt)));
   }
  }
  return section;
@@ -530,12 +535,12 @@ function taskGroup(task){
 function statusChip(task){
  return text('span',platformStatus(task),'badge state-'+taskGroup(task)+(['FAILED','REJECTED'].includes(task.canonicalState)?' failed':''));
 }
-function taskIdControl(id){
- const button=text('button',id,'copy-id');
+function taskIdControl(id,display=id){
+ const button=text('button',display,'copy-id');
  button.type='button';button.title='复制任务 ID · '+id;
  button.onclick=async()=>{
-  try{await navigator.clipboard.writeText(id);button.textContent='已复制';setTimeout(()=>{button.textContent=id;},1400);}
-  catch{window.getSelection()?.selectAllChildren(button);notice('已选中任务 ID，请手动复制。');}
+  try{await navigator.clipboard.writeText(id);button.textContent='已复制';setTimeout(()=>{button.textContent=display;},1400);}
+  catch{button.textContent=id;window.getSelection()?.selectAllChildren(button);notice('已选中任务 ID，请手动复制。');}
  };
  return button;
 }

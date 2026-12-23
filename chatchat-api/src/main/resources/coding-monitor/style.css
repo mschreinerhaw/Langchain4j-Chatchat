@@ -506,8 +506,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .scheduler-alerts>div{border-radius:6px;padding:9px 12px;line-height:1.6}
 #nodes{padding:0 18px 14px;border-top:1px solid var(--line)}
 #nodes .network-grid :is(th,td),#nodes .worker-grid :is(th,td){text-align:left;white-space:normal}
-#nodes .worker-tasks td:first-child{width:35%;overflow-wrap:anywhere}
-#nodes .worker-tasks button{display:block;max-width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nodes table.worker-tasks{table-layout:fixed;min-width:980px}
+#nodes .worker-tasks :is(th,td){vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#nodes .worker-tasks th:first-child{width:29%}
+#nodes .worker-tasks th:nth-child(2){width:18%}
+#nodes .worker-tasks th:nth-child(3){width:15%}
+#nodes .worker-tasks button{display:block;width:100%;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;line-height:1.5}
+#nodes .worker-tasks .copy-id{width:auto;max-width:100%;margin-top:3px}
+#nodes table.worker-history{min-width:640px;margin-top:10px}
+#nodes .worker-history th:first-child{width:auto}
+#nodes .worker-history th:nth-child(2){width:118px}
+#nodes .worker-history th:nth-child(3){width:198px}
+#nodes .worker-history th:last-child{width:112px}
+#nodes .worker-tasks :is(th,td):last-child{text-align:right}
+#nodes .worker-tasks tbody tr:hover{background:#f6f9ff}
 #nodes details{margin:14px 0}
 #nodes details summary{cursor:pointer;font-weight:600;color:#2454a6}
 .network-grid td:first-child{width:28%;overflow-wrap:anywhere}

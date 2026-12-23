@@ -215,7 +215,7 @@ async function chunk({path,content,sha256,part,final}){
 const progressIndex = process.argv.indexOf('--progress-dir');
 let progress, verifyBrowser;
 if(progressIndex>0) {
- chunkTool.description+=' When available, runtime_python_frontend_generate_report assembles a chaptered HTML directly from SQL results. runtime_python_dashboard supports linked filters.';
+ chunkTool.description='For SQL charts, runtime_python_frontend_generate_report accepts reportBinding.draft and embeds data and JS in one file. Use chunks for custom code. '+chunkTool.description;
  tool.description=tool.description.replace('Fresh browser per call.', 'Path alone checks registered SDK reports on desktop and phone. Explicit steps or dashboardChecks:false override defaults. Successful checks reusable for 5 min per viewport and loaded assets.');
  tool.inputSchema.properties.steps.items.properties.viewport={
   ...tool.inputSchema.properties.viewport,description:'Optional for batches. Run this step only on the specified viewport.'};

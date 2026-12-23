@@ -206,7 +206,10 @@ def generate(spec):
     # Expand shorthand before saving, so a later chart edit has a concrete target.
     expanded = []
     for section in sections:
-        if isinstance(section, dict) and "tableRef" in section and not set(section)-{"tableRef","title","chartType","x","y"}:
+        if (isinstance(section, dict) and "tableRef" in section
+                and not set(section)-{"tableRef","title","chartType","x","y","conclusion"}
+                and ("conclusion" not in section or {"chartType","x","y"}.intersection(section))):
+            original = section
             ref = section["tableRef"]
             require(isinstance(ref, str) and re.fullmatch(r"r_[a-f0-9]{20}", ref),
                     "Short sections need a registered resultTable")
@@ -214,6 +217,8 @@ def generate(spec):
                 require(label(section["title"]), "Invalid section title")
             section = suggested_section(read("result:" + ref), ref, section.get("title"), section.get("chartType"),
                                         section.get("x"), section.get("y"))
+            if "conclusion" in original:
+                section["conclusion"] = original["conclusion"]
         expanded.append(section)
     sections = expanded
     spec = dict(spec, sections=sections)

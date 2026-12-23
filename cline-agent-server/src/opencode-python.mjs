@@ -65,7 +65,7 @@ const chartTool={
 };
 const reportTool={
   name:'frontend_generate_report',
-  description:'One standalone HTML with navigation, charts and expandable tables. Pass title + sections:[...SQL reportBinding.section objects]. Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; scalar rows show up to four metrics. Include at least one chart. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
+  description:'Offline single-file HTML with embedded charts, navigation and expandable values. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (one section per result). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; scalar rows show up to four metrics. Include at least one chart. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value. Optional percentOf:{field,where} divides the value or difference by that cell and formats as %.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
@@ -82,13 +82,15 @@ const reportTool={
 };
 const tableRefs=Boolean(progress && analysisTools.length);
 const textAnalysis=tableRefs && process.argv.includes('--text-analysis');
-const sdkTools=textAnalysis ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,
+const sdkTools=dashboard ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,
+  description:'For interactive HTML, combine reportBinding sections via runtime_python_frontend_generate_report. It embeds charts and data offline without copying rows or writing HTML. '+t.description
+} : t) : textAnalysis ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,
   description:'Text answer: omit resultPath/reportPath for scratch results. Only set paths for requested files. Use complete previews directly. '+t.description
 } : t) : analysisTools;
 const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
-    + (dashboard ? 'Offline HTML: runtime_python_dashboard takes rows or SQL dashboardInputs plus narrative sections. For custom compositions: from analysis_sdk import Report, charts; r=Report(title); r.markdown(text); r.add(charts.bar(df,x,y)); r.table(df); r.save("output/report.html"). ' :
+    + (dashboard ? 'SQL chapters: runtime_python_frontend_generate_report accepts reportBinding.draft. Linked filters: runtime_python_dashboard. For custom Python, runtime_python_analysis_get_api({query:"Report"}) lists supported methods. from analysis_sdk import Report, charts; r=Report(title); r.markdown(text); r.add(charts.bar(df,x,y)); r.table(df); r.save("output/report.html"). ' :
        createSource ? 'runtime_python_analysis_get_api({query:"Report"}) lists installed methods. Offline ECharts 6.1: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + (fileInspection ? pairHint || 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
     + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. Python: from analysis_sdk import tables, sql; tables.get(tableName) or sql(statement) returns Polars. tables.scan(name) is lazy for Parquet and recent resultTable names. For explicit refs: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
@@ -546,7 +548,8 @@ async function sdkCall(name,input={}){
   const operation=argv[0]==='--docs-stdin'?name.slice('analysis_'.length):null;
   const docKey=operation?createHash('sha256').update(JSON.stringify([operation,input.engine,input.query.trim().toLowerCase()])).digest('hex'):null;
   if(docKey&&docsCache.has(docKey))return resultContent({...docsCache.get(docKey),cached:true});
-  const response=await execute(operation?{...input,operation}:input,false,argv);
+  const candidates=[];
+  const response=await execute(operation?{...input,operation}:input,false,argv,candidates);
   const run=JSON.parse(response.content[0].text);
   if(run.stdoutFile){
     if(run.exitCode!==0)return fileError(run.error || 'SDK failed. Diagnostic receipt: '+run.stdoutFile);
@@ -605,6 +608,10 @@ async function sdkCall(name,input={}){
         if(Buffer.byteLength(JSON.stringify(summary))>1536){delete summary.preview;summary.previewComplete=false;}
         summary.registration=registration;
         summary.resultTable=registration.name;
+        if(dashboard && section && !receipt.sampleScope){
+          const chart=section.charts?.[0];
+          summary.reportShape=chart?{chartType:chart.chartType,x:chart.x,y:chart.y}:{};
+        }
       }
       if(Buffer.byteLength(JSON.stringify(summary))<=6144){
         if(!await progress.rememberQuery(summary,dashboard).catch(()=>false))delete receipt.resultTable;
@@ -614,6 +621,15 @@ async function sdkCall(name,input={}){
         if(section){
           if(typeof input.title==='string' && input.title.trim() && input.title.length<=120)section.title=input.title;
           receipt.reportBinding.section=section;
+          // Offer a bounded, editable example. Results are revalidated when rendered.
+          if(summary.reportShape && kind==='DELIVERY'){
+            const previous=candidates.filter(c=>c.tableRef!==receipt.resultTable).slice(-2);
+            const sections=[...previous,{tableRef:receipt.resultTable,...summary.reportShape}];
+            if(previous.length && sections.some(s=>s.chartType)){
+              receipt.reportBinding.draft={title:'Report',sections};
+              receipt.reportBinding.hint='Recent candidates only. Select relevant sections, check scope and set titles, chartType, y and conclusions. One call embeds charts + values offline.';
+            }
+          }
         }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         delete receipt.dashboardHint;
@@ -647,7 +663,7 @@ async function sdkCall(name,input={}){
   }
 }
 
-async function execute(input, render=false, sdk=null) {
+async function execute(input, render=false, sdk=null, candidates=null) {
   let args;
   try {
     args = render==='report'?['-m','analysis_sdk.frontend_report']:
@@ -679,6 +695,12 @@ async function execute(input, render=false, sdk=null) {
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   // Enforce the wall clock outside the sandbox process even when no thread slots remain.
   const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
+  if(queryProcess && dashboard && candidates){
+    for(const r of registered){
+      if(r.registration && r.kind==='DELIVERY' && r.reportShape && !r.sampleScope)
+        candidates.push({tableRef:r.resultTable,...r.reportShape});
+    }
+  }
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
         ...(tableRefs && (sdk || needsTables || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),

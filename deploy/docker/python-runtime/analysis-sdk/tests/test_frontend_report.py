@@ -130,6 +130,13 @@ def test_sections_from_registered_results(tmp_path, monkeypatch):
               "result:"+series: pl.DataFrame({"group":["b","a"], "count":[5,3]})}
     monkeypatch.setattr(reports,"read_table",frames.__getitem__)
     monkeypatch.setattr("analysis_sdk.tables._results",lambda: {scalar:{},series:{}})
+    custom = dict(tableRef=series, chartType="line", x=1, y=[2],
+                  conclusion="First value {{cell:"+series+":1:2}}")
+    bound = reports.generate(dict(title="Custom",sections=[custom]))
+    assert bound["charts"] == 1
+    assert "First value 5" in Path(bound["path"]).read_text(encoding="utf8")
+    with pytest.raises(ValueError):
+        reports.generate(dict(title="Custom",sections=[dict(custom,y=[99])]))
     result = reports.generate(dict(title="Report",sections=[dict(tableRef=scalar),dict(tableRef=series)]))
     html = Path(result["path"]).read_text(encoding="utf8")
     assert "total 8" in html and "count 3 \u2013 5" in html and "{{cell:" not in html

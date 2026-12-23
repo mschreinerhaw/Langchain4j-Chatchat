@@ -83,3 +83,13 @@ def test_sdk_browse(reference):
         assert method in result["matches"][0]["methods"]
         assert method in reference(dict(query=method))["matches"][0]["signature"]
     assert reference(dict(query="__class__"))["status"] == "NO_MATCH"
+
+
+def test_sql_error_note(reference, monkeypatch, tmp_path):
+    from analysis_sdk import docs, doc_search
+    note = docs.sql_error_note("Binder Error: unknown private_column")
+    assert note["topic"] == "Binder Error" and 0 < len(note["tip"]) <= 240
+    assert "private_column" not in str(note)
+    assert docs.sql_error_note("unrelated") is None
+    monkeypatch.setattr(doc_search, "INDEX", tmp_path / "missing")
+    assert docs.sql_error_note("Binder Error") is None

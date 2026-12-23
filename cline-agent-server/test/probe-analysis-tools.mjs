@@ -136,7 +136,15 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.ok((await rpc(name,{...spec,data:{categories:['X'],series:[{name:'z',data:[1,2]}]}})).error);
       assert.ok((await rpc(name,{...spec,fileName:'../unsafe.html'})).error);
       const chart={chartType:'bar',x:'k',y:['n']};
-      for(let n=1;n<=3;n++){
+      const second=await rpc('analysis_query',{sql:'SELECT k,n+1 AS v FROM a ORDER BY k',tables:{a:'stream'},resultPath:'output/result/second.json'});
+      const draft=second.reportBinding.draft;
+      assert.deepEqual(draft.sections.map(s=>s.tableRef),[result.resultTable,second.resultTable]);
+      draft.sections[1].conclusion='First '+second.reportBinding.numericCell;
+      const combined=await rpc(report,draft);
+      assert.equal(combined.report?.charts,2,JSON.stringify(combined).slice(0,300));
+      const broken=await rpc('analysis_query',{sql:'SELECT missing_field FROM a',tables:{a:'stream'}});
+      assert.equal(JSON.parse(broken.error).reference?.topic,'Binder Error');
+      for(let n=2;n<=3;n++){
         const other=await rpc('analysis_query',{sql:'SELECT n+'+n+' AS v FROM a',tables:{a:'stream'}});
         assert.ok(other.resultTable);
       }

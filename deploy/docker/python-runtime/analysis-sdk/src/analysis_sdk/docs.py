@@ -126,6 +126,23 @@ def duckdb_ref(duckdb, key):
                 (ex for row in rows for ex in (row[4] or []) if ex and len(ex) <= 320), "")}
 
 
+def sql_error_note(detail):
+    """Only look up known error classes. Never send SQL or values to search."""
+    import sqlite3
+    topic = next((name for name in ("Binder Error", "Parser Error", "Conversion Error")
+                  if name.lower() in detail.lower()), None)
+    if not topic:
+        return None
+    try:
+        result = lookup(dict(operation="search_error", engine="duckdb", query=topic))
+        for match in result.get("matches", []):
+            if match["name"].lower() == topic.lower():
+                return dict(topic=topic, source="offline", tip=match["documentation"][:240])
+    except (OSError, ValueError, sqlite3.Error, KeyError, TypeError):
+        pass
+    return None
+
+
 def lookup(request):
     from .doc_search import KINDS, search
     if not isinstance(request, dict) or set(request) - {"engine", "query", "operation"}:

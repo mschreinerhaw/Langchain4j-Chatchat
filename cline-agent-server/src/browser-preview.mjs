@@ -99,6 +99,18 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   await call('Page.navigate',{url:origin+'/'+path.split('/').map(encodeURIComponent).join('/')});
   await ready;
   await wait(180);
+  const seenDiagnostics=new Set();
+  async function checkBindings(){
+   const diagnostic=await call('Runtime.evaluate',{returnByValue:true,timeout:500,
+    expression:'('+bindingDiagnostics.toString()+')()'}).catch(()=>null);
+   const warnings=diagnostic?.result?.value;
+   if(!Array.isArray(warnings))return;
+   for(const message of warnings){
+    if(seenDiagnostics.has(message))continue;
+    seenDiagnostics.add(message);
+    failure(short(message));
+   }
+  }
   for(const step of steps){
    if(batch&&step.viewport!==undefined&&step.viewport!==viewport)continue;
    const {action,selector='',value=''}=step;
@@ -150,7 +162,9 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    }else if(typeof actual!=='string'){failure('Invalid interaction result');break;}
    results.push({action,selector,actual:typeof actual==='string'?short(actual):'clicked'});
    if(['click','fill','press'].includes(action))await wait(90);
+   if(action==='click'||action==='press')await checkBindings();
   }
+  await checkBindings();
   const images=await call('Runtime.evaluate',{returnByValue:true,
    expression:'Array.from(document.images).filter(i=>i.currentSrc&&i.complete&&!i.naturalWidth).length'});
   if(images.result?.value>0)failure('Undecodable images: '+images.result.value);
@@ -177,6 +191,34 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
 }
 
 // Report geometry, never cell contents. Ignore overflow clipped inside scrollable panels.
+// Executed only inside the isolated preview. Return counts, never page data.
+function bindingDiagnostics(){
+ const warnings=[];
+ if(!document.querySelector('canvas,svg,[_echarts_instance_]'))return warnings;
+ const missing=v=>v==null || typeof v==='string' && /^(?:undefined|nan|[ ]*)$/i.test(v.trim());
+ let cells=0, labels=0, charts=0;
+ for(const cell of document.querySelectorAll('td,th')){
+  if(++cells>4000)break;
+  if(cell.getClientRects().length && /^(?:undefined|nan)$/i.test(cell.textContent.trim()))labels++;
+ }
+ if(labels)warnings.push('Invalid table values: '+labels+' (undefined/NaN). Check field names.');
+ for(const el of document.querySelectorAll('[_echarts_instance_]')){
+  if(++charts>24)break;
+  if(!el.clientWidth || !el.clientHeight)continue;
+  const option=window.echarts?.getInstanceByDom?.(el)?.getOption();
+  if(!option)continue;
+  for(const axis of [...(option.xAxis||[]),...(option.yAxis||[])]){
+   if(axis.type==='category' && Array.isArray(axis.data) &&
+      axis.data.some(item=>missing(item && typeof item==='object'?item.value:item))){
+    warnings.push('Chart '+charts+': missing category label. Check x binding.');
+    break;
+   }
+  }
+  if(warnings.length>=4)break;
+ }
+ return warnings;
+}
+
 function overflowSources(){
  const edge=document.documentElement.clientWidth-window.scrollX;
  const found=[];

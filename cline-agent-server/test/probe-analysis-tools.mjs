@@ -112,6 +112,7 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       if(authorized!==true){assert.ok((await rpc(name)).error);continue;}
       const result=await rpc('analysis_query',{sql:'SELECT k,n FROM a ORDER BY k',tables:{a:'stream'},resultPath:'output/result/plot.json'});
       assert.ok(result.resultTable,JSON.stringify(result).slice(0,250));
+      assert.equal(result.reportBinding.tableRef,result.resultTable);
       const spec={chartType:'line',data:{tableRef:result.resultTable,x:'k',y:['n']}};
       const receipt=await rpc(name,spec);
       assert.ok(receipt.report,JSON.stringify(receipt).slice(0,250));
@@ -135,8 +136,15 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       const html=readFileSync(multi.report.path,'utf8');
       const models=JSON.parse(html.split('id="models">')[1].split('</script>')[0]);
       assert.deepEqual(models.map(m=>m.values),[[[3,4]],[[3,4]],[[3,4]]]);
+      const update={base:multi.report.revision,changes:[
+        {section:1,set:{conclusion:'Revised'}},{section:1,chart:1,set:{x:1,y:[2],chartType:'line'}}]};
+      const changed=await rpc(report,update);
+      assert.notEqual(changed.report.path,multi.report.path);
+      assert.ok(readFileSync(changed.report.path,'utf8').includes('Revised'));
+      assert.equal(readFileSync(multi.report.path,'utf8'),html);
       console.log('PASS multi report',multi.report.sections,multi.report.charts,multi.report.bytes,JSON.stringify(multi).length);
       writeFileSync(snapshot.path,'changed');
+      assert.ok((await rpc(report,update)).error);
       assert.ok((await rpc(report,request)).error);
       assert.ok((await rpc(name,spec)).error);
       console.log('PASS: verified resultTable -> chart, repeat, invalid arrays, path and stale snapshot',JSON.stringify(spec).length,readFileSync(artifacts.javascript).length);

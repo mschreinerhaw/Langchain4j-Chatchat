@@ -45,14 +45,22 @@ def resolve(data, kind, reader=read_table):
         return data, {"mode": "inline"}
     require(set(data) == {"tableRef", "x", "y"}, "Use tableRef, x and y only")
     ref, x, ys = data["tableRef"], data["x"], data["y"]
-    require(label(x) and isinstance(ys, list) and 1 <= len(ys) <= 16 and all(map(label, ys))
-            and len(set(ys)) == len(ys), "Specify x and unique y field names")
+    require(isinstance(ref, str) and ref.strip(), "Provide a tableRef or SQL resultTable")
+    require(isinstance(ys, list) and 1 <= len(ys) <= 16, "Specify y as a list of fields")
     from .tables import _results
     if isinstance(ref, str) and ref in _results():
         ref = "result:" + ref
     frame = reader(ref)
     require(frame.height <= 2000, "Over 2000 rows. Select an explicit scope with analysis_query")
-    require(all(k in frame.columns for k in [x, *ys]), "Missing field. Check analysis_catalog or result fields")
+    columns = frame.columns
+    def field(k):
+        if type(k) is int and 1 <= k <= len(columns):
+            return columns[k-1]
+        require(label(k) and k in columns, "Missing field. Use exact names or 1-based positions: " +
+                ", ".join(str(i) + "=" + c[:32] for i, c in enumerate(columns[:8], 1)))
+        return k
+    x, ys = field(x), [field(k) for k in ys]
+    require(len(set(ys)) == len(ys), "Specify unique y fields")
     if kind in ("candlestick", "waterfall"):
         require(len(ys) == (4 if kind == "candlestick" else 2),
                 "Map y fields in [open,close,low,high] or [start,end] order")
@@ -84,7 +92,10 @@ def prepare(spec, reader=read_table):
         from datetime import date
         require(all(label(x) or isinstance(x, date) or type(x) in (int, float, Decimal) for x in cats),
                 "Missing or invalid category")
+        require(all(not isinstance(v, (float, Decimal)) or math.isfinite(v) for v in cats),
+                "Non-finite category")
         cats = list(map(str, cats))
+        require(all(c.strip().lower() not in ("undefined", "nan") for c in cats), "Invalid category label")
         require(len(set(cats)) == len(cats), "Duplicate categories. Choose an unambiguous x field")
     require(isinstance(series, list) and 1 <= len(series) <= 16 and len(series)*len(cats) <= 8000,
             "Use 1–16 series and at most 8000 values")

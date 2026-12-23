@@ -55,7 +55,7 @@ const pairHint=formats.includes('version pair candidate')
   : '';
 const chartTool={
   name:'frontend_generate_chart',
-  description:'Generate editable, offline ECharts HTML + JS from data:{tableRef:resultTable,x:"field",y:["value"]} or {categories:[...],series:[{name,data:[...]}]}. No aggregation. Use dashboard for multi-chart reports. See analysis_search_docs frontend_generate_chart.',
+  description:'Generate editable, offline ECharts HTML + JS from data:{tableRef:resultTable,x:"field",y:["value"]} or {categories:[...],series:[{name,data:[...]}]}. No aggregation. For multiple charts see frontend_generate_report. See analysis_search_docs frontend_generate_chart.',
   inputSchema:{type:'object',additionalProperties:false,required:['chartType','data'],properties:{
     chartType:{type:'string',enum:'line bar horizontal_bar stacked_bar pie donut area scatter heatmap radar mixed candlestick waterfall treemap gauge'.split(' ')},
     data:{type:'object'},title:{type:'string'},fileName:{type:'string'},
@@ -65,8 +65,12 @@ const chartTool={
 };
 const reportTool={
   name:'frontend_generate_report',
-  description:'One offline interactive multi-chart report. Supply conclusions and bind SQL resultTable or catalog tableRef once or per chart. Example sections:[{title:"Trend",conclusion:"...",charts:[{chartType:"line",x:"date",y:["value"]}]}]. Use chart types and options from frontend_generate_chart. Reuse returned browserBatch for one check.',
-  inputSchema:{type:'object',additionalProperties:false,required:['title','sections'],properties:{
+  description:'Build a complete standalone interactive HTML with chapters, charts and data tables in one call. Use title + sections:[{title,conclusion,charts:[{chartType:"line",tableRef:resultTable,x:1,y:[2]}]}]. Bind exact field names or 1-based column positions, no HTML or data rewriting. Edit via base + changes. Reuse browserBatch.',
+  inputSchema:{type:'object',additionalProperties:false,properties:{
+    base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
+    changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',required:['set'],properties:{
+      section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
+    }},description:'1-based. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
     title:{type:'string'},summary:{type:'string'},theme:chartTool.inputSchema.properties.theme,
     fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,
       items:{type:'object',required:['title'],properties:{title:{type:'string'},conclusion:{type:'string'},
@@ -594,8 +598,12 @@ async function sdkCall(name,input={}){
       if(Buffer.byteLength(JSON.stringify(summary))<=6144){
         if(!await progress.rememberQuery(summary).catch(()=>false))delete receipt.resultTable;
       }else delete receipt.resultTable;
+      if(dashboard && receipt.resultTable && rows>0 && rows<=2000 && fields.length>=2){
+        receipt.reportBinding={tableRef:receipt.resultTable,columns:'1-based in fields order',tool:'runtime_python_frontend_generate_report'};
+        delete receipt.dashboardHint;
+      }
       if(computation==='reused' && !receipt.reusedExploration){
-        return resultContent({...scope,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -603,7 +611,7 @@ async function sdkCall(name,input={}){
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({status,tool,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({status,tool,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);
@@ -771,7 +779,7 @@ for await (const line of input) {
       case 'initialize': void discoveredTools().catch(()=>{}); result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool,chartTool,reportTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[reportTool,helpers.dashboardTool,chartTool]:[])] }; break;
       case 'tools/call':
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);

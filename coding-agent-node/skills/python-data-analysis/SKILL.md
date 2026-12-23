@@ -11,7 +11,7 @@ Use this capability when the objective requires dataset exploration, calculation
 
 For authorized interactive HTML reports, the optional offline ECharts components in `analysis_sdk` provide `Report` and `charts`. See [the SDK reference](references/analysis-sdk.md) or run module `analysis_sdk` with `--report-help` for signatures. Static report modes keep their existing format.
 
-When available, `runtime_python_status` lists work scripts, revision-matched execution receipts, component references and outputs without rerunning anything. `runtime_python_dashboard` accepts inline rows or a flat JSON array from work/name.json plus column bindings for a complete interactive HTML.
+When available, `runtime_python_status` lists work scripts, revision-matched execution receipts, component references and outputs without rerunning anything. For a chaptered HTML with charts from different query results, `runtime_python_frontend_generate_report` binds resultTable directly as tableRef. `runtime_python_dashboard` accepts inline rows or a flat JSON array from work/name.json plus column bindings for a complete interactive HTML.
 
 ## Input and evidence
 

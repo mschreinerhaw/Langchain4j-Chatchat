@@ -215,7 +215,7 @@ async function chunk({path,content,sha256,part,final}){
 const progressIndex = process.argv.indexOf('--progress-dir');
 let progress, verifyBrowser;
 if(progressIndex>0) {
- chunkTool.description+=' For standard HTML reports runtime_python_dashboard renders ECharts, tables and Markdown sections without writing markup.';
+ chunkTool.description+=' When available, runtime_python_frontend_generate_report assembles a chaptered HTML directly from SQL results. runtime_python_dashboard supports linked filters.';
  tool.description=tool.description.replace('Fresh browser per call.', 'viewports:["desktop","phone"] runs both in one call without screenshots; accepts SDK browserBatch. Successful checks reusable for 5 min per viewport and loaded assets.');
  tool.inputSchema.properties.steps.items.properties.viewport={
   ...tool.inputSchema.properties.viewport,description:'Optional for batches. Run this step only on the specified viewport.'};

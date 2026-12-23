@@ -43,3 +43,42 @@ def test_bad_section_publishes_nothing(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="12 charts"):
         reports.generate(dict(title="Test",sections=[dict(title="A",charts=[chart]*13)]))
     assert not Path("output").exists()
+
+
+def test_revision_and_exact_field_bindings(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    frame = pl.DataFrame({"月份": ["01", "02"], "金额": [10, 20], "数量": [1, 2]})
+    monkeypatch.setattr(reports, "read_table", lambda ref: frame)
+    chart = dict(chartType="line", x=1, y=[2])
+    initial = reports.generate(dict(title="T", tableRef="r", fileName="main.html",
+        sections=[dict(title="A", charts=[chart, chart]), dict(title="B", conclusion="Keep")]))
+    original = Path(initial["path"]).read_bytes()
+    patch = dict(base=initial["revision"], changes=[
+        dict(section=1, set=dict(conclusion="Updated")),
+        dict(section=1, chart=2, set=dict(y=[3]))])
+    result = reports.generate(patch)
+    assert result == reports.generate(patch)
+    html = Path(result["path"]).read_text(encoding="utf8")
+    assert "Updated" in html and "Keep" in html
+    models = json.loads(html.split('id="models">')[1].split("</script>")[0])
+    assert models[0]["categories"] == ["01", "02"]
+    assert [m["values"] for m in models] == [[[10, 20]], [[1, 2]]]
+    for change in [dict(section=0, set=dict(title="bad")), dict(section=1, chart=3, set=dict(y=[1])),
+                   dict(section=1, chart=1, set=dict(x="month")), dict(section=1, chart=1, set=dict(x=0))]:
+        with pytest.raises(ValueError):
+            reports.generate(dict(patch, changes=[change]))
+    with pytest.raises(ValueError):
+        reports.generate(dict(patch, base="../bad"))
+    Path("work/report-" + patch["base"] + ".json").write_bytes(b"{}")
+    with pytest.raises(ValueError, match="changed"):
+        reports.generate(patch)
+    assert Path(initial["path"]).read_bytes() == original
+
+
+@pytest.mark.parametrize("label", [None, " ", "undefined", float("nan")])
+def test_missing_categories_do_not_publish(tmp_path, monkeypatch, label):
+    monkeypatch.chdir(tmp_path)
+    chart = dict(chartType="line", data=dict(categories=[label], series=[dict(name="y", data=[1])]))
+    with pytest.raises(ValueError):
+        reports.generate(dict(title="T", sections=[dict(title="A", charts=[chart])]))
+    assert not Path("output").exists()

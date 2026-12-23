@@ -643,13 +643,13 @@ export async function progressStore(directory,draftDir) {
           checks.push({path:r.entry,viewport:r.viewport,status:r.status,steps:r.steps,at:r.at});
           if(checks.length===3)break;
         }
-        dashboards.push({paths,checks,browserBatch:paths.length?browserBatch(paths[0]):undefined,sha256:report.sha256,chartTypes:report.chartTypes,source,sourceState,
+        dashboards.push({paths,checks,revision:report.revision,browserBatch:paths.length?browserBatch(paths[0]):undefined,sha256:report.sha256,chartTypes:report.chartTypes,source,sourceState,
           liveMetrics:report.liveMetrics,bindings:report.bindings,selectors:report.selectors,browserSteps:report.browserSteps,
           optionExamples:report.optionExamples,rangeValues:report.rangeValues});
         if (dashboards.length===3) break;
       }
       const recent = receipts.slice(0,8).map(r=>r.report
-        ? {...r,report:{path:r.report.path,sha256:r.report.sha256}} : r);
+        ? {...r,report:{path:r.report.path,sha256:r.report.sha256,revision:r.report.revision}} : r);
       return {drafts:await draftIndex(draftDir),inputs:await mountedInputs(),directories,files,receipts:recent,dashboards,partial};
     }
   };

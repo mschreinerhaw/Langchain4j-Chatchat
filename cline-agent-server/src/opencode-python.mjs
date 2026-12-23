@@ -558,8 +558,8 @@ async function sdkCall(name,input={}){
   const operation=argv[0]==='--docs-stdin'?name.slice('analysis_'.length):null;
   const docKey=operation?createHash('sha256').update(JSON.stringify([operation,input.engine,input.query.trim().toLowerCase()])).digest('hex'):null;
   if(docKey&&docsCache.has(docKey))return resultContent({...docsCache.get(docKey),cached:true});
-  const candidates=[];
-  const response=await execute(operation?{...input,operation}:input,false,argv,candidates);
+  const candidates=[],priorResults=[];
+  const response=await execute(operation?{...input,operation}:input,false,argv,candidates,priorResults);
   const run=JSON.parse(response.content[0].text);
   if(run.stdoutFile){
     if(run.exitCode!==0)return fileError(run.error || 'SDK failed. Diagnostic receipt: '+run.stdoutFile);
@@ -667,6 +667,15 @@ async function sdkCall(name,input={}){
           receipt.reportBinding.narrative='Bind numbers instead of estimating. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Adapt both columns. Use ordered evidence for trends. Do not infer causes from associations.';
         delete receipt.dashboardHint;
       }
+      // Equal bytes are evidence about output only, never equivalent source scope.
+      const same=priorResults.filter(r=>resultRef.sha256 && r.resultRef?.sha256===resultRef.sha256);
+      if(same.length && previewComplete && !receipt.sampleScope){
+        const guidance={identicalPriorOutputs:same.length,completeRows:rows,
+          next:'Full result shown. Renaming the file or changing maxRows does not extend this complete preview. Check scope, then move to remaining questions or assemble the requested report.',
+          ...(receipt.resultTable?{useInSQL:receipt.resultTable}:{})};
+        return resultContent({reuseFeedback:guidance,...receipt});
+
+      }
       // Preserve the authoritative result locator and all multi-file deliveries.
       // Only reduce the model-facing view, after evidence and registration are saved.
       if(dashboard && receipt.resultTable && !receipt.scratch && receipt.outputs?.length===1 &&
@@ -735,7 +744,7 @@ function reportFailure(text,results){
   return JSON.stringify({...issue,recovery});
 }
 
-async function execute(input, render=false, sdk=null, candidates=null) {
+async function execute(input, render=false, sdk=null, candidates=null, priorResults=null) {
   let args;
   try {
     args = render==='report'?['-m','analysis_sdk.frontend_report']:
@@ -768,6 +777,7 @@ async function execute(input, render=false, sdk=null, candidates=null) {
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   // Enforce the wall clock outside the sandbox process even when no thread slots remain.
   const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
+  if(queryProcess && priorResults)priorResults.push(...registered);
   if(queryProcess && dashboard && candidates){
     for(const r of registered){
       if(r.registration && r.kind==='DELIVERY' && r.reportShape && !r.sampleScope)
@@ -907,7 +917,7 @@ async function fullTools(){
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
+ analysis_query:'Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Omit resultPath unless a named file is required. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
  analysis_explore:'Scratch SELECT. Same bindings as analysis_query. No report.',

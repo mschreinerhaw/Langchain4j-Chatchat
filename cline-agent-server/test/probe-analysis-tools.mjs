@@ -163,6 +163,11 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         assert.equal(JSON.parse(bad.error).recovery.tool,'runtime_python_analysis_catalog');
         const receipt=await rpc('analysis_query',{sql:'SELECT category,sum(amount) AS total FROM '+csv.tableName+' GROUP BY 1 ORDER BY 1'});
         assert.deepEqual(receipt.preview.map(r=>Number(r.total)),[130,95]);
+        const repeat=await rpc('analysis_query',{sql:'SELECT category,sum(amount) AS total FROM '+csv.tableName+' GROUP BY 1 ORDER BY 1',resultPath:'output/result/another.json'});
+        assert.equal(repeat.reuseFeedback?.completeRows,2);
+        assert.equal(repeat.reuseFeedback?.useInSQL,repeat.resultTable);
+        assert.equal(repeat.resultRef.path,'output/result/another.json');
+        assert.deepEqual(repeat.preview,receipt.preview);
         const result=await rpc(report,receipt.reportBinding.draft);
         assert.equal(result.report?.charts,1,JSON.stringify(result).slice(0,300));
         assert.deepEqual(result.browserBatch.viewports,['desktop']);

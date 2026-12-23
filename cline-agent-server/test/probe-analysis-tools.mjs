@@ -23,7 +23,14 @@ let f,snapshot;
 const snapshots=process.argv.includes('--snapshots');
 const bindings={s1:'source:a',s2:'source:b'};
 const emptyProbe=process.argv.includes('--empty-report');
-if(emptyProbe){
+const csvProbe=process.argv.includes('--csv-report');
+if(csvProbe){
+  mount('input/data/0/flow.csv','category,amount\nA,100\nA,30\nB,70\nB,25\n');
+  const file=mount('input/data/0/descriptor.jsonl','{"role":"SOURCE_FILE","fileName":"flow.csv"}\n');
+  mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
+    datasets:[{datasetReference:'user-asset:fixture',representation:'NATIVE_ATTACHMENT',path:file.path,format:'JSON_LINES',
+      rowCount:1,bytes:file.size,sha256:file.sha256,inputStatus:'DELIVERED_SNAPSHOT'}]}));
+}else if(emptyProbe){
   const file=mount('input/data/0/empty.jsonl','');
   mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
     datasets:[{datasetReference:'empty',path:file.path,format:'JSON_LINES',rowCount:0,bytes:0,
@@ -117,6 +124,24 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(tools.some(t=>t.name===report),authorized===true);
       assert.equal(tools.some(t=>t.name===name),authorized===true);
       if(authorized!==true){assert.ok((await rpc(name)).error);continue;}
+      if(csvProbe){
+        const docs=await rpc('status',{describe:'runtime_python_dashboard'});
+        assert.equal(docs.name,'dashboard');
+        assert.ok(docs.description.length>tools.find(t=>t.name==='dashboard').description.length);
+        const catalog=await rpc('analysis_catalog');
+        assert.equal(catalog.tables.length,1,JSON.stringify(catalog).slice(0,350));
+        const [csv]=catalog.tables;
+        assert.deepEqual(csv.sampleFields.map(f=>f.name),['category','amount']);
+        const bad=await rpc('analysis_query',{sql:'SELECT * FROM s1'});
+        assert.equal(JSON.parse(bad.error).recovery.tool,'runtime_python_analysis_catalog');
+        const receipt=await rpc('analysis_query',{sql:'SELECT category,sum(amount) AS total FROM '+csv.tableName+' GROUP BY 1 ORDER BY 1'});
+        assert.deepEqual(receipt.preview.map(r=>Number(r.total)),[130,95]);
+        const result=await rpc(report,receipt.reportBinding.draft);
+        assert.equal(result.report?.charts,1,JSON.stringify(result).slice(0,300));
+        assert.deepEqual(result.browserBatch.viewports,['desktop']);
+        console.log('PASS original CSV headers, SQL totals, draft render and on-demand definitions');
+        continue;
+      }
       const profile=await rpc('analysis_profile',{all:true});
       if(emptyProbe){
         assert.equal(profile.reportBinding?.draft.sections.length,1,JSON.stringify(profile).slice(0,300));

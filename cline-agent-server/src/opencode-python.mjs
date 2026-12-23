@@ -527,12 +527,13 @@ function serveFrames(channel){
 const hintedRefs=new Set();
 function queryHint(items){
   if(!tableRefs) return {};
-  const first=items.find(item=>item?.tableRef);
+  const first=items.find(item=>item?.tableRef && ['CSV','TSV'].includes(item.format))
+    ?? items.find(item=>item?.tableRef);
   const ref=first?.tableRef;
   if(!ref || hintedRefs.has(ref))return {};
   if(hintedRefs.size>=64)hintedRefs.delete(hintedRefs.values().next().value);
   hintedRefs.add(ref);
-  const headers=first.cells??first.columns;
+  const headers=first.cells??first.columns??first.sampleFields?.map(f=>f.name);
   const field=Array.isArray(headers) && headers.find(v=>typeof v==='string' && v && v.length<=80);
   const sql=field ? 'SELECT "'+field.replaceAll('"','""')+'" FROM '+first.tableName+' LIMIT 3'
     : 'SELECT count(*) AS rows_total FROM '+first.tableName;
@@ -559,6 +560,8 @@ async function sdkCall(name,input={}){
     const receipt=JSON.parse(run.stdout);
     if(run.exitCode!==0){
       if(name==='analysis_query'||name==='analysis_explore'){
+        if(/\b(?:CSV|TSV) x/.test(formats) && ['INVALID_REQUEST','SQL_EXECUTION_ERROR','DATASET_NOT_FOUND'].includes(receipt.code))
+          receipt.recovery={tool:'runtime_python_analysis_catalog',arguments:{},use:'Match original CSV/TSV path. Use its tableName directly in FROM and sampleFields for columns. Attachment metadata rows are not CSV data.'};
         const error=JSON.stringify(receipt);
         const topic=/binder/i.test(error)?'Binder Error':/parser|syntax/i.test(error)?'Parser Error':
           /conversion|cast/i.test(error)?'Conversion Error':null;
@@ -809,10 +812,13 @@ async function startupTools(){
     const tables=rows.filter(r=>/^t[0-9]+(?:_s[0-9]+)?$/.test(r.tableName)).slice(0,10)
       .map(r=>r.tableName+(Number.isSafeInteger(r.nonEmptyRows)?'('+r.nonEmptyRows+' rows)':''));
     if(!tables.length)return sdkTools;
+    const flat=files.filter(r=>['CSV','TSV'].includes(r.format)&&/^t[0-9]+$/.test(r.tableName))
+      .slice(0,8).map(r=>r.format+'='+r.tableName);
     const flagged=(tableIndex?.headerSamples??[]).filter(row=>row.layout||row.structureWarnings).length;
     const checks=[...(tableIndex?.keyCoverage??[]),...(tableIndex?.candidateLinks??[])];
     const risks=checks.filter(c=>c.join?.risk==='HIGH').length;
     const hint=' Mounted aliases include '+tables.join(', ')+'.'+
+      (flat.length?' Original files: '+flat.join(', ')+'. Use these names in FROM without tables. analysis_catalog shows sampleFields.':'')+
       (flagged?' '+flagged+' sheets have layout or data warnings; inspect coordinates.':'')+(checks.length?
       ' '+checks.length+' key comparisons, '+risks+' many-to-many. Check grain before joining.':'');
     return sdkTools.map(t=>['analysis_catalog','analysis_query'].includes(t.name)?{...t,description:t.description+hint}:t);
@@ -832,6 +838,32 @@ async function discoveredTools(){
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
+// Keep the validated input schemas intact. Load extended guidance only on request.
+async function fullTools(){
+  return [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[reportTool,helpers.dashboardTool,chartTool]:[])];
+}
+const shortDescriptions={
+ execute:'Execute custom Python or analysis_sdk CLI. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
+ analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
+ analysis_query:'DuckDB SELECT on analysis_catalog tableName or explicit tables. GROUP BY and JOIN supported. For HTML pass edited reportBinding.draft directly to runtime_python_frontend_generate_report. Check scope first.',
+ dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
+ frontend_generate_report:'Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Pass {title,sections:[{tableRef,chartType,x:1,y:[2]}]} or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
+ analysis_explore:'Scratch SELECT. Same bindings as analysis_query. No report.',
+ files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
+};
+function advertise(t){
+  if(!dashboard||!tableRefs)return t;
+  if(t.name==='status')return {...t,description:'Progress, outputs and recent SQL. Pass describe for one full Python tool definition and usage.',
+    inputSchema:{...t.inputSchema,properties:{describe:{type:'string',maxLength:96,description:'Tool name e.g. dashboard or frontend_generate_report'}}}};
+  const short=shortDescriptions[t.name];
+  if(!short)return t;
+  const hint=t.description.match(/ (?:Mounted aliases include|JSONL snapshots:).*/)?.[0]??'';
+  // Documentation is optional metadata. Preserve all constraints and names.
+  const inputSchema=JSON.parse(JSON.stringify(t.inputSchema,(key,value)=>
+    key==='description' && typeof value==='string' && value.length>120 ? undefined : value));
+  return {...t,inputSchema,description:short+hint};
+}
+
 for await (const line of input) {
   let request;
   try {
@@ -843,11 +875,17 @@ for await (const line of input) {
       case 'initialize': void discoveredTools().catch(()=>{}); result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[reportTool,helpers.dashboardTool,chartTool]:[])] }; break;
+      case 'tools/list': result = { tools: (await fullTools()).map(advertise) }; break;
       case 'tools/call':
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);
         } else if (progress && request.params?.name==='status') {
+          if(dashboard && tableRefs && request.params.arguments?.describe!==undefined){
+            const name=String(request.params.arguments.describe).replace(/^runtime_python_/,'');
+            const definition=(await fullTools()).find(t=>t.name===name);
+            result=definition?resultContent(definition):fileError('Unknown Python tool');
+            break;
+          }
           const status=await progress.status();
           const receipts=await recentFiles();
           const pastQueryReceipts=tableRefs?(await progress.recentQueries().catch(()=>[])).slice(-3).map(({registration,...publicFields})=>publicFields):[];

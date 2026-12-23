@@ -27,6 +27,7 @@ class Dataset(BaseModel):
     size: int = Field(alias="bytes", ge=0)
     row_count: int = Field(alias="rowCount", ge=0)
     status: str = Field(alias="inputStatus")
+    representation: str | None = None
     fields: tuple[str, ...] = Field(default=(), alias="observedFields", strict=False)
     context_path: str | None = Field(default=None, alias="contextPath")
     citation: str | None = Field(default=None, alias="reportCitation")

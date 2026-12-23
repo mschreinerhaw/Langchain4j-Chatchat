@@ -35,7 +35,8 @@ def inventory(workspace):
 
 def _refs(ctx, files):
     return {path: _key(ctx, bound) for path, (bound, fmt, entry) in files.items()
-            if fmt in FORMATS and (not entry or entry.status not in
+            if fmt in FORMATS and (not entry or entry.representation != "NATIVE_ATTACHMENT")
+            and (not entry or entry.status not in
                                    {"FAILED", "MISSING", "UNAVAILABLE", "SOURCE_INCOMPLETE"})}
 
 

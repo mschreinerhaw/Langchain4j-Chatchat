@@ -30,8 +30,7 @@
   margin-bottom: 12px;
 }
 
-#nodes-panel > summary { font-size: 14px; }
-#nodes-panel[open] > summary { margin-bottom: 8px; }
+
 #nodes-panel .facts {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr));
   gap: 8px 12px;
@@ -497,10 +496,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
  .follow-actions button{flex:1}
 }
 #nodes-panel{margin:0 0 14px;padding:0;overflow:hidden}
-#nodes-panel summary{display:flex;align-items:center;flex-wrap:wrap;gap:10px 24px;padding:13px 18px;font-size:14px;font-weight:400;cursor:pointer;color:#445777}
-#nodes-panel summary strong{color:#132746;font-size:16px}
-#nodes-panel summary::after{display:none}
-.scheduler-more{margin-left:auto;color:#205bd4;font-size:14px}
+#scheduler-summary{display:flex;align-items:center;flex-wrap:wrap;gap:10px 24px;padding:13px 18px;font-size:14px;font-weight:400;color:#445777}
+#scheduler-summary strong{color:#132746;font-size:16px}
+#scheduler-count{margin-left:6px;border-radius:12px;padding:2px 7px;background:#b02231;color:white;font-size:12px}
 .scheduler-state{border-radius:20px;background:#e3f6ed;color:#096046;padding:3px 12px;font-weight:600}
 [data-level=warning] .scheduler-state,.scheduler-warning{background:#fff5dc;color:#875007}
 [data-level=danger] .scheduler-state,.scheduler-danger{background:#ffeded;color:#b02231}

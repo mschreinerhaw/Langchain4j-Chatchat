@@ -68,7 +68,9 @@ function signOut(message){
  $('page-stats').replaceChildren();$('result-count').textContent='';
  $('platform-task-filter').elements.keyword.value='';
  $('platform-task-page').textContent='';$('rows').replaceChildren();
- if($('nodes-panel')){$('nodes-panel').hidden=true;$('nodes').replaceChildren();$('nodes-panel').querySelector('summary').replaceChildren();}
+ schedulerMode=false;
+ $('nodes-panel').hidden=true;$('view-scheduler').hidden=true;$('scheduler-count').hidden=true;
+ $('nodes').replaceChildren();$('scheduler-summary').replaceChildren();
  diagnosisHistory=null;workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();historicalEngines.clear();stopBatch=null;visibleRows=[];token='';tenantId='';sessionStorage.removeItem(storage);selected=null;closePlatformTask();$('platform-task-rows').replaceChildren();stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
 async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
@@ -146,7 +148,7 @@ taskForm.onsubmit=async event=>{
 };
 $('previous').onclick=()=>{page=Math.max(0,page-1);checkedTasks.clear();loadList().catch(error=>notice(error.message));};
 $('next').onclick=()=>{page++;checkedTasks.clear();loadList().catch(error=>notice(error.message));};
-let schedulerRequest;
+let schedulerRequest,schedulerMode=false;
 async function loadNodes(){
  const panel=$('nodes-panel'),session=token;
  if(!panel||candidate||schedulerRequest===session)return;
@@ -154,18 +156,24 @@ async function loadNodes(){
  try{
   const value=await request(root+'/scheduler/nodes');
   if(session!==token)return;
-  panel.hidden=value.engine!=='temporal';
-  if(!panel.hidden)renderScheduler(panel,value);
+  $('view-scheduler').hidden=value.engine!=='temporal';
+  if($('view-scheduler').hidden){
+   if(schedulerMode)changeTaskView(true);
+   return;
+  }
+  renderScheduler(panel,value);
+  if(schedulerMode)markUpdated();
  }catch{
   if(session!==token)return;
-  panel.hidden=false;
+  $('view-scheduler').hidden=false;
   renderScheduler(panel,{error:true});
+  if(schedulerMode)$('updated').textContent='更新失败';
  }finally{if(schedulerRequest===session)schedulerRequest=null;}
 }
 function renderScheduler(panel,value){
  const nodes=value.nodes||[],queues=value.queues||[],alerts=[];
  const online=nodes.filter(n=>n.online);
- const box=$('nodes'),summary=panel.querySelector('summary');
+ const box=$('nodes'),summary=$('scheduler-summary');
  const issues=(msg,critical=false)=>alerts.push(text('div',msg,critical?'scheduler-danger':'scheduler-warning'));
  const size=n=>Number.isFinite(n)?(n/1073741824).toFixed(2)+' GiB':'—';
  const total=(items,key)=>items.length&&items.every(x=>Number.isFinite(x[key]))?items.reduce((s,x)=>s+x[key],0):'—';
@@ -202,8 +210,10 @@ function renderScheduler(panel,value){
    text('span','在线槽位 '+total(online,'activeWorkers')+' / '+total(online,'maxWorkers')));
   if(value.queues)summary.append(text('span','等待分配 '+total(online,'queued')),text('span','队列积压 '+total(queues,'backlog')));
  }
- summary.append(text('small',panel.open?'收起详情':'查看详情','scheduler-more'));
- panel.ontoggle=()=>summary.querySelector('.scheduler-more').textContent=panel.open?'收起详情':'查看详情';
+ const count=$('scheduler-count');
+ count.hidden=!alerts.length;
+ count.textContent=alerts.length?String(alerts.length):'';
+ count.setAttribute('aria-label',alerts.length+' 条告警');
  if(alerts.length){
   const warnings=document.createElement('div');
   warnings.className='scheduler-alerts';
@@ -325,16 +335,21 @@ async function loadList(){
  if(!token||selected||platformSelection)return;
  $('monitor-task-views').hidden=candidate;
  $('platform-task-list').hidden=!platformMode;
- $('coding-task-list').hidden=platformMode;
+ $('coding-task-list').hidden=platformMode||schedulerMode;
+ $('nodes-panel').hidden=!schedulerMode;
+ $('view-scheduler').setAttribute('aria-pressed',String(schedulerMode));
+ $('new-task').hidden=candidate||schedulerMode;
  $('view-platform-tasks').setAttribute('aria-pressed',String(platformMode));
- $('view-coding-tasks').setAttribute('aria-pressed',String(!platformMode&&!studio));
+ $('view-coding-tasks').setAttribute('aria-pressed',String(!platformMode&&!studio&&!schedulerMode));
  for(const source of Object.keys(taskViews))$('view-'+source+'-tasks').setAttribute('aria-pressed',String(studio===source));
  $('task-metrics').hidden=candidate||!!studio;
  if(studio)$('interaction-routing').hidden=true;
- if(!candidate&&$('nodes-panel')){
-  const panel=$('nodes-panel');
-  if(panel.previousElementSibling!==$('monitor-task-views'))$('monitor-task-views').after(panel);
-  void loadNodes();
+ if(!candidate)void loadNodes();
+ if(schedulerMode){
+  ++listGeneration;
+  $('view-summary').textContent='查看调度告警、队列积压和执行节点资源';
+  $('updated').textContent='正在更新…';
+  return;
  }
  $('view-summary').textContent=studio?taskViews[studio]+' · 查看当前账号的智能助手执行记录、模型用量与工具调用':platformMode?'跟踪平台任务的执行进度与交付结果':'查看执行节点、模型用量与工具调用情况';
  $('updated').textContent='正在更新…';
@@ -458,8 +473,9 @@ async function loadPlatformList(){
  $('platform-task-next').disabled=result.page>=result.totalPages;
  notice('');
 }
-function changeTaskView(platform,source=''){
- if(studio!==source||platformMode!==platform){
+function changeTaskView(platform,source='',scheduler=false){
+ if(studio!==source||platformMode!==platform||schedulerMode!==scheduler){
+  schedulerMode=scheduler;
   studio=source;legacyStudioCache=null;page=0;visibleRows=[];total=0;checkedTasks.clear();
   setMetric('','');$('filters').reset();$('rows').replaceChildren();$('page').textContent='';
   $('empty').hidden=true;$('previous').disabled=true;$('next').disabled=true;updateSelection();
@@ -468,6 +484,7 @@ function changeTaskView(platform,source=''){
  loadList().catch(error=>notice(error.message));
 }
 $('view-platform-tasks').onclick=()=>changeTaskView(true);
+$('view-scheduler').onclick=()=>changeTaskView(false,'',true);
 $('view-coding-tasks').onclick=()=>changeTaskView(false);
 for(const source of Object.keys(taskViews))$('view-'+source+'-tasks').onclick=()=>changeTaskView(false,source);
 $('platform-task-filter').onreset=event=>{

@@ -11,7 +11,9 @@
 <button id="view-text-tasks" type="button" aria-pressed="false" aria-controls="coding-task-list">Agent 文本回合</button>
 <button id="view-sql-tasks" type="button" aria-pressed="false" aria-controls="coding-task-list">SQL Studio</button>
 <button id="view-python-tasks" type="button" aria-pressed="false" aria-controls="coding-task-list">Python Studio</button>
+<button id="view-scheduler" type="button" aria-pressed="false" aria-controls="nodes-panel" hidden>Temporal 调度<span id="scheduler-count" hidden></span></button>
 </nav>
+<section id="nodes-panel" class="panel" aria-labelledby="view-scheduler" hidden><div id="scheduler-summary"></div><div id="nodes"></div></section>
 <section id="platform-task-list" hidden>
 <div id="page-stats" role="group" aria-label="按本页状态筛选"></div>
 <div class="panel platform-results">
@@ -42,7 +44,7 @@
 <th scope="col">类型 / 路由原因</th><th scope="col">路由耗时 / 模型请求</th>
 </tr></thead><tbody id="interaction-routing-rows"></tbody></table></div>
 </details>
-<details id="nodes-panel" class="panel fold" hidden><summary>执行节点</summary><div id="nodes"></div></details>
+
 <form id="filters" class="filters panel"><label>任务名称<input name="name" placeholder="搜索任务名称"></label><label>状态<select name="status"><option value="">全部</option><option value="CREATED">已创建</option><option value="RUNNING">执行中</option><option value="COMPLETED">已完成</option><option value="PARTIAL">部分成功</option><option value="FAILED">失败</option><option value="CANCELLED">已停止</option><option value="BUDGET_EXCEEDED">失败（超时或资源限制）</option></select></label><label>创建时间从<input type="datetime-local" name="from"></label><label>到<input type="datetime-local" name="to"></label><button>筛选</button></form>
 <div id="stop-toolbar" class="heading stop-toolbar"><div><button id="stop-selected" class="danger" disabled>停止所选任务</button> <button id="stop-page" class="danger" disabled>停止本页任务</button> <span id="selection-count" class="muted">未选择任务</span> <button id="clear-metric" hidden></button></div><span id="stop-result" role="status" aria-live="polite"></span></div>
 <div class="panel table-wrap"><table class="task-list-table"><thead><tr><th><input id="select-all" type="checkbox" aria-label="选择本页可停止任务"></th><th>任务 / Task ID</th><th class="submitter">提交用户</th><th>执行引擎</th><th>创建 / 开始时间</th><th>状态 / 当前动作</th><th>最近错误</th><th>模型请求</th><th>Token</th><th>时长</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table><p id="empty" hidden>当前筛选范围内没有任务。</p></div><nav class="pager"><button id="previous">上一页</button><span id="page"></span><button id="next">下一页</button></nav></div></section>

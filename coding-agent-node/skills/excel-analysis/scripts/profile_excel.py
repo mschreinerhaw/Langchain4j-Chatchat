@@ -241,6 +241,7 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
             if (len(labels) > width and len(labels) >= 2 and all(labels)
                     and all(kind == "text" for kind, _ in row) and len(labels) == len(set(labels))):
                 header_candidate = position
+                candidate_columns = labels[:16]
         if gap:
             flag("sectionAfterBlank", position)
             gap = False
@@ -263,7 +264,7 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
     truncated_rows = next(rows, None) is not None
     return {
         "status": "PARTIAL_SUCCESS" if truncated_rows or truncated_columns else "SUCCESS",
-        **({"candidateHeaderRow": header_candidate} if header_candidate is not None else {}),
+        **({"candidateHeaderRow": header_candidate, "candidateColumns": candidate_columns} if header_candidate is not None else {}),
         **({"structureWarnings": flags} if flags else {}),
         "headerRow": header_row, "scannedRows": scanned_rows, "nonEmptyRows": data_rows,
         "rowLimitReached": truncated_rows, "columnLimitReached": truncated_columns,
@@ -362,7 +363,8 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
                         profile = profile_sheet(chain([row], rows), args.header_row, 512, coverage)
                         counts = coverage.finish(profile)
                         if "candidateHeaderRow" in profile:
-                            headers[-1]["candidateHeaderRow"] = profile["candidateHeaderRow"]
+                            headers[-1].update(candidateHeaderRow=profile["candidateHeaderRow"],
+                                               candidateColumns=profile["candidateColumns"])
                         warnings = profile.get("structureWarnings")
                         if warnings:
                             headers[-1]["structureWarnings"] = warnings

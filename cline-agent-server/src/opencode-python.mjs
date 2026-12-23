@@ -127,6 +127,7 @@ const tool = {
 
 const tableHint=tableRefs?' runtime_python_analysis_catalog({}) lists ready tables, possible joins and recent result tables without reading raw rows into context. Query tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
+const sheetHint='Use exact aliases. Explicit tables aliases last only one query. When candidateColumns match, query candidateTableName directly. Plain sheet aliases use row 1. Combine related checks in one SELECT with CTEs or UNION ALL. Aggregate each grain before joining.';
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
 const excelTools=[];
 if(excelAvailable){
@@ -308,6 +309,8 @@ async function inspectFiles(input={},excelOptions={}) {
       coverageScope:'Observed nonblank keys, left sheet to right sheet, before filters. join: inner equality, coverage and expansion use each nonblank input as denominator. HIGH: consider grain or composite keys. uniqueNonblank checks all indexed keys. matchesZeroOneMany counts rows with 0/1/2+ matches per side. Row ratios cannot predict sums. analysis_catalog(relation) compares actual numeric sums.',
       ...(tableRefs?{sqlHint:'Use tableName in FROM/JOIN and exact quoted headers from cells. tbl: refs belong only in tables values. Reuse sufficient statistics.'}:{})
     } : queryHint(summary.headerSamples??summary.profiles??[summary]);
+    if(tableRefs && summary.headerSamples?.some(item=>item.candidateTableName))
+      hints.sqlHint=sheetHint;
     return resultContent({cached:!!result.cached,receiptId,...summary,...hints,...(operation==='workbook'?await reusableResults():{})});
   }
   if(!preview){
@@ -531,6 +534,8 @@ function serveFrames(channel){
 const hintedRefs=new Set();
 function queryHint(items){
   if(!tableRefs) return {};
+  const candidate=items.find(item=>item?.candidateTableName);
+  if(candidate)return {sqlHint:sheetHint};
   const first=items.find(item=>item?.tableRef && ['CSV','TSV'].includes(item.format))
     ?? items.find(item=>item?.tableRef);
   const ref=first?.tableRef;
@@ -659,7 +664,7 @@ async function sdkCall(name,input={}){
         }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         if(numericColumn && rows>1 && !receipt.sampleScope)
-          receipt.reportBinding.narrative='Bind numbers instead of estimating. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Adapt both columns. Avoid guessing dates, trends or units.';
+          receipt.reportBinding.narrative='Bind numbers instead of estimating. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Adapt both columns. Use ordered evidence for trends. Do not infer causes from associations.';
         delete receipt.dashboardHint;
       }
       // Preserve the authoritative result locator and all multi-file deliveries.
@@ -902,7 +907,7 @@ async function fullTools(){
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Use catalog tableName or explicit tables. Group same-grain measures in one ordered SELECT. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
+ analysis_query:'Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
  analysis_explore:'Scratch SELECT. Same bindings as analysis_query. No report.',

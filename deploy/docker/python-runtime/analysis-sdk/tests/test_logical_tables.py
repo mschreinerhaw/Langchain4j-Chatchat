@@ -237,6 +237,13 @@ def test_layout_and_state(tmp_path):
     assert item["layout"]["hiddenRows"] == ["3"]
     assert item["layout"]["hiddenColumns"] == [["2", "2"]]
     assert item["candidateHeaderRow"] == 2
+    assert item["candidateTableName"] == "t1_s1_h2"
+    assert item["candidateColumns"] == ["id", "value"]
+    assert sql("SELECT sum(value) FROM t1_s1_h2", workspace=tmp_path).item() == 10
+    assert tables.bindings(tmp_path, "SELECT * FROM t1_s1")["t1_s1"].endswith(":1:Sheet")
+    for alias in ("t1_s1_h0", "t1_s1_h50001", "t1_s2_h2"):
+        with pytest.raises(AnalysisError):
+            tables.bindings(tmp_path, "SELECT * FROM " + alias)
     assert item["state"] == "PARTIAL"
 
 

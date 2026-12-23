@@ -49,8 +49,11 @@ def attach_sheets(summary, workspace, header):
     sheets = summary.get("sheets", [])
     for item in summary.get("profiles", summary.get("headerSamples", [summary])):
         if "sheet" in item:
-            if header == 1 and item["sheet"] in sheets:
-                item["tableName"] = f"{prefix}_s{sheets.index(item['sheet']) + 1}"
+            if item["sheet"] in sheets:
+                alias_name = f"{prefix}_s{sheets.index(item['sheet']) + 1}"
+                item["tableName"] = alias_name if header == 1 else f"{alias_name}_h{header}"
+                if "candidateHeaderRow" in item:
+                    item["candidateTableName"] = f"{alias_name}_h{item['candidateHeaderRow']}"
             item["tableRef"] = f"{base}:{header}:{item['sheet']}"
 
 
@@ -219,7 +222,7 @@ def workbook_index(path, workspace, *, inspect_keys=True):
         return workbook(path, workspace=workspace, inspect_keys=inspect_keys)
     _, bound, _, _ = _resolve(path, workspace, False, documents=True)
     scope = (Path(workspace) / "input/manifest.json").read_bytes()
-    key = sha256(CACHE_VERSION + b"index:" + sha256(scope).digest() + bound.path.encode()).digest()
+    key = sha256(CACHE_VERSION + b"index-v2:" + sha256(scope).digest() + bound.path.encode()).digest()
     cached = receipt_bytes(key)
     if cached:
         return dict(json.loads(cached), indexReused=True)
@@ -278,6 +281,8 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
                         row[key] = headers[sheet][key]
                 if "candidateHeaderRow" in headers[sheet]:
                     row["candidateHeaderRow"] = headers[sheet]["candidateHeaderRow"]
+                    row["candidateTableName"] = f"{prefix}_s{idx}_h{row['candidateHeaderRow']}"
+                    row["candidateColumns"] = headers[sheet].get("candidateColumns", [])
                 if "structureWarnings" in headers[sheet]:
                     row["structureWarnings"] = headers[sheet]["structureWarnings"]
             limits = {k: info[k] for k in ("comparisonBudgetReached", "comparisonLimitReached", "omittedCandidates") if k in info}
@@ -398,7 +403,7 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
     omitted = max(0, len(candidates) - 8)
     del candidates[8:]
     result = dict(tables=items, fileCount=len(refs), offset=offset,
-                  sharedColumns=candidates, scope="Candidates only. join: inner equality on nonblank keys; coverage=matched rows/input, expansion=joined rows/input [left,right]. variableRowsPerKey maps rows per matched key to key count (or min/max). HIGH: check grain or composite keys. Header row 1.")
+                  sharedColumns=candidates, scope="Candidates only. join: inner equality on nonblank keys; coverage=matched rows/input, expansion=joined rows/input [left,right]. variableRowsPerKey maps rows per matched key to key count (or min/max). HIGH: check grain or composite keys. Default header row 1. Check candidateColumns before using candidateTableName.")
     if omitted:
         result["omittedSharedColumns"] = omitted
     visible = {item.get("tableName") for item in items}
@@ -487,6 +492,12 @@ def _resolve_names(workspace, names):
     wanted = {n.split("_")[0] for n in names}
     ctx, files = _catalog(workspace, documents=True)
     refs = {r["tableName"]: r["tableRef"] for r in _names(workspace, files, _refs(ctx, files), wanted)}
+    # Header-qualified aliases keep the verified workbook, sheet and original alias intact.
+    for name in names:
+        match = re.fullmatch(r"(t[1-9][0-9]*_s[1-9][0-9]*)_h([1-9][0-9]{0,4})", name)
+        if match and match[1] in refs and int(match[2]) <= 50000:
+            base, _, sheet = refs[match[1]].rsplit(":", 2)
+            refs[name] = f"{base}:{match[2]}:{sheet}"
     refs.update({n: "result:" + n for n in _results()})
     if not all(n in refs for n in names):
         raise AnalysisError("DATASET_NOT_FOUND", "Unknown tableName in this snapshot. Check analysis_catalog")
@@ -511,7 +522,7 @@ def sql(statement, *, workspace=".", parameters=None, max_rows=1000):
 
 
 def _valid_name(name):
-    return re.fullmatch(r"t[1-9][0-9]*(?:_s[1-9][0-9]*)?|r_[0-9a-f]{20}", name)
+    return re.fullmatch(r"t[1-9][0-9]*(?:_s[1-9][0-9]*(?:_h[1-9][0-9]{0,4})?)?|r_[0-9a-f]{20}", name)
 
 
 def _results():

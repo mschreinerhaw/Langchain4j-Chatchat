@@ -22,7 +22,13 @@ function mount(path,content){
 let f,snapshot;
 const snapshots=process.argv.includes('--snapshots');
 const bindings={s1:'source:a',s2:'source:b'};
-if(snapshots){
+const emptyProbe=process.argv.includes('--empty-report');
+if(emptyProbe){
+  const file=mount('input/data/0/empty.jsonl','');
+  mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
+    datasets:[{datasetReference:'empty',path:file.path,format:'JSON_LINES',rowCount:0,bytes:0,
+      sha256:file.sha256,inputStatus:'VERIFIED_EMPTY_SNAPSHOT',observedFields:['k']}]}));
+}else if(snapshots){
   const datasets=Object.values(bindings).map((datasetReference,i)=>{
     mkdirSync('input/data/'+(2*i+1),{recursive:true});
     mkdirSync('input/data/'+(2*i),{recursive:true});
@@ -111,6 +117,28 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(tools.some(t=>t.name===report),authorized===true);
       assert.equal(tools.some(t=>t.name===name),authorized===true);
       if(authorized!==true){assert.ok((await rpc(name)).error);continue;}
+      const profile=await rpc('analysis_profile',{all:true});
+      if(emptyProbe){
+        assert.equal(profile.reportBinding?.draft.sections.length,1,JSON.stringify(profile).slice(0,300));
+        const narrative=await rpc(report,profile.reportBinding.draft);
+        assert.equal(narrative.report?.charts,0,JSON.stringify(narrative).slice(0,250));
+        assert.ok(readFileSync(narrative.report.path,'utf8').includes('empty'));
+        if(process.argv.includes('--preview-report')){
+          const {progressStore,applyReportChecks}=await import('../src/analysis-progress.mjs');
+          const project={entrySha256:narrative.report.sha256,viewport:'desktop',steps:[]};
+          applyReportChecks(project,{},await progressStore('/tmp/state'));
+          const path=narrative.report.path;
+          assert.deepEqual(project.viewport,['desktop','phone']);
+          assert.equal(project.steps.length,2);
+          const rendered=JSON.parse(execFileSync(process.execPath,['/opt/runtime-os/coding-node/service/src/browser-preview.mjs'],{
+            input:JSON.stringify({path,files:{[path]:readFileSync(path,'utf8')},viewport:project.viewport,steps:project.steps}),timeout:30000
+          }));
+          assert.equal(rendered.status,'PASSED',JSON.stringify(rendered.reports?.map(r=>r.errors)??rendered.error));
+        }
+        console.log('PASS verified empty profile -> narrative report');
+        continue;
+      }
+      assert.equal(profile.reportBinding,undefined);
       const result=await rpc('analysis_query',{sql:'SELECT k,n FROM a ORDER BY k',tables:{a:'stream'},resultPath:'output/result/plot.json'});
       assert.ok(result.resultTable,JSON.stringify(result).slice(0,250));
       assert.equal(result.reportBinding.tableRef,result.resultTable);

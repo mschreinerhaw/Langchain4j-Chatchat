@@ -291,7 +291,9 @@ def generate(spec):
                            dict(action="text",selector=f"#validation-{i}",value="数据绑定已核对")])
         blocks.append(f'<section id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
                       + narrative(section.get("conclusion","")) + '<div class="grid">' + "".join(figures) + '</div></section>')
-    require(models, "Include at least one chart")
+    if not models:
+        checks.extend([dict(action="click", selector=f'nav a[href="#s{len(sections)}"]'),
+                       dict(action="text", selector=f"#s{len(sections)} h2 span", value=f"{len(sections):02}")])
     # The detail tables are lazy. Open before checking the corresponding table.
     for i in range(len(models)):
         if len(checks) + 2 > 40:
@@ -300,15 +302,13 @@ def generate(spec):
                        dict(action="text", selector=f"#rows-{i} table tr:first-child", value="分类")])
     payload = json.dumps(models, ensure_ascii=False, allow_nan=False, separators=(",",":")).replace("<","\\u003c")
     require(len(payload.encode()) <= 512000, "Excess chart data. Select a smaller scope explicitly")
-    renderer = (VISUAL/"generate.js").read_text(encoding="utf-8")
     title = escape(spec["title"])
     css = (VISUAL/"multi-report.css").read_text(encoding="utf-8")
-    license_text = escape((VISUAL/"LICENSE.echarts").read_text(encoding="utf-8"))
-    page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
-<main><header><h1>{title}</h1>{narrative(spec.get("summary",""))}</header>
-<nav aria-label="章节">{"".join(links)}</nav>{"".join(blocks)}</main>
-{charts.echarts_script()}<script type="application/json" id="models">{payload}</script>
+    scripts = ""
+    if models:
+        renderer = (VISUAL/"generate.js").read_text(encoding="utf-8")
+        license_text = escape((VISUAL/"LICENSE.echarts").read_text(encoding="utf-8"))
+        scripts = f"""{charts.echarts_script()}<script type="application/json" id="models">{payload}</script>
 <script>const draw={renderer};
 JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
   draw(model,"-"+i);
@@ -321,7 +321,12 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
     model.categories.forEach((x,k)=>row([x,...model.values.map(v=>v[k])]));
     target.append(table);
   }});
-}});</script><template id="echarts-license">{license_text}</template></body></html>""".encode()
+}});</script><template id="echarts-license">{license_text}</template>"""
+    page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
+<main><header><h1>{title}</h1>{narrative(spec.get("summary",""))}</header>
+<nav aria-label="章节">{"".join(links)}</nav>{"".join(blocks)}</main>
+{scripts}</body></html>""".encode()
     require(len(page)<=2097152, "Report too large. Reduce text or chart data")
     digest = hashlib.sha256(page).hexdigest()
     name = spec.get("fileName",f"report-{digest[:16]}.html")

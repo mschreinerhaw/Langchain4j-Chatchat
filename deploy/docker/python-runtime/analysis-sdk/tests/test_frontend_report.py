@@ -156,3 +156,16 @@ def test_sections_from_registered_results(tmp_path, monkeypatch):
             reports.suggested_section(frame,series)
     with pytest.raises(ValueError):
         reports.generate(dict(title="Bad",sections=[dict(tableRef="../a")]))
+
+
+def test_narrative_report_without_charts(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    spec = dict(title="Scope", sections=[dict(title="Evidence", conclusion="<script>0 rows</script>")])
+    result = reports.generate(spec)
+    page = Path(result["path"]).read_text(encoding="utf8")
+    assert result["charts"] == 0 and result["browserSteps"][0]["action"] == "click"
+    assert "<script" not in page and "&lt;script&gt;0 rows" in page
+    assert reports.generate(dict(base=result["revision"], changes=[
+        dict(section=1, set=dict(conclusion="Updated"))]))["sha256"] != result["sha256"]
+    with pytest.raises(ValueError, match="Empty section"):
+        reports.generate(dict(title="Scope", sections=[dict(title="Evidence")]))

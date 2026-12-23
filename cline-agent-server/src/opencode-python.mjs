@@ -65,7 +65,7 @@ const chartTool={
 };
 const reportTool={
   name:'frontend_generate_report',
-  description:'Offline single-file HTML with embedded charts, navigation and expandable values. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (one section per result). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; scalar rows show up to four metrics. Include at least one chart. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
+  description:'Offline single-file HTML with embedded charts, navigation and expandable values. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (one section per result). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; scalar rows show up to four metrics. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value. Optional percentOf:{field,where} divides the value or difference by that cell and formats as %.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
@@ -572,6 +572,18 @@ async function sdkCall(name,input={}){
       return resultContent(receipt);
     }
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
+    if(dashboard && name==='analysis_profile' && input.all===true && receipt.status==='SUCCEEDED'
+        && receipt.datasets?.length && receipt.datasets.length<=20
+        && receipt.datasets.every(d=>d.inputStatus==='VERIFIED_EMPTY_SNAPSHOT' && d.rowCount===0
+          && typeof d.datasetReference==='string' && d.datasetReference.length<=512 && !d.datasetReference.includes('{{'))){
+      receipt.reportBinding={
+        tool:'runtime_python_frontend_generate_report',
+        draft:{title:'数据核验',sections:receipt.datasets.map((d,i)=>({
+          title:'快照 '+(i+1),conclusion:d.datasetReference+' · 已核验 0 行'
+        }))},
+        hint:'Editable offline HTML. Add summary, scope and limitations. Empty snapshots do not prove zero activity. No chart required.'
+      };
+    }
     if(name==='analysis_catalog' && receipt.tables){
       const recent=await progress.recentQueries().catch(()=>[]);
       const verified=new Set((receipt.resultTables??[]).map(t=>t.tableName));
@@ -744,7 +756,8 @@ async function execute(input, render=false, sdk=null, candidates=null) {
         // Keep per-chart steps in the progress store, out of the model context.
         if(render==='report'){
           delete receipt.report.browserSteps;
-          receipt.report.checks='runtime_browser_test({path}) defaults to both sizes, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
+          receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on both sizes.':
+            'runtime_browser_test({path}) defaults to both sizes, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
         }
         return resultContent({...receipt,outputSnapshot:await outputSnapshot(),browserBatch:helpers.browserBatch(receipt.report.path)});
       }

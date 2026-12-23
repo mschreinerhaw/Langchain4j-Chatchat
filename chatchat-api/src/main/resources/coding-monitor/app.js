@@ -59,6 +59,7 @@ function inputHeading(root,id,label,original,tag='h1'){
  return wrap;
 }
 function codingTitle(run,name){
+ if(/^Reply to the latest user message using the following ordered messages\./i.test(name))return taskViews.text;
  if(/^Read input\/data\//i.test(name)){
   if(name.includes('interpretation_plan.json'))return '任务意图解析';
   if(name.includes('catalog-manifest.json'))return '资产目录检索';

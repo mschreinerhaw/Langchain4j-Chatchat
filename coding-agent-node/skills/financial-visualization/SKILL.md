@@ -2,14 +2,21 @@
 name: financial-visualization
 description: Render financial analysis and exploratory reports with semantic colors, market-specific rise/fall conventions, stable comparison palettes, clear units and legible Chinese labels. Use for financial-auto, financial-cn and financial-international visualization style profiles, market movements, portfolio comparisons, allocation and financial report charts.
 metadata:
-  version: 1.0.1
+  version: 1.0.2
 ---
 
 # Financial visualization
 
+For an offline HTML report with SQL results, use the advertised `runtime_python_frontend_generate_report` first. It embeds the data, charts, navigation and expandable values. Keep the output small by sending the report spec directly. Avoid hand-written HTML, JS, Python or browser chunks for supported charts.
+
+- Copy exact `resultTable` IDs from query receipts. Adapt `reportBinding.draft` with a title, summary, and one section per comparison. Reuse IDs across sections.
+- One-row snapshot: use `{title,tableRef,columns:["fieldA","fieldB"],conclusion}` with real numeric fields of the same unit. Repeat for other groups using the same tableRef. This requires no extra SQL.
+- Multi-row comparison: use `{title,tableRef,chartType:"bar",x:"label",y:["measure"],conclusion}`. Include source coverage and units. Use text sections for empty evidence.
+- On binding failure, retry with the tool's recovery refs and actual fields. Check the output with browserBatch on desktop. Reserve custom code for requirements the tool cannot express.
+
 Use this Skill for financial charts and the `financial-*` presentation profiles. It governs presentation, not business definitions, investment decisions or data access. Choose chart types and project structure autonomously using actual task data. It does not grant tools, extra network access, new queries or permission to reinterpret fields.
 
-Read [references/style-guide.md](references/style-guide.md) before preparing a financial plot. Resolve `reportPresentation.styleProfile` from the frozen task context. If available, use the stateless constants and helpers in [references/financial_style.py](references/financial_style.py) in your own workspace code; they need no extra packages. Adapt presentation only, never rewrite source amounts, signs, adjustment basis or units. Keep the chosen profile and color meaning in the figure legend/caption and report.
+For custom financial plots, read [references/style-guide.md](references/style-guide.md) before preparing a financial plot. Resolve `reportPresentation.styleProfile` from the frozen task context. Only for custom Python rendering, use the available stateless constants and helpers in [references/financial_style.py](references/financial_style.py) in your own workspace code; they need no extra packages. Adapt presentation only, never rewrite source amounts, signs, adjustment basis or units. Keep the chosen profile and color meaning in the figure legend/caption and report.
 
 The profiles are Runtime OS presentation conventions, not a claim that one palette is a universal regulatory standard. For a known mainland-China market, use red for an observed rise and green for an observed fall. Hong Kong and many international displays use the opposite convention. An explicit user convention takes precedence and must be labelled. Unknown or mixed market conventions require neutral plots or clearly separated labelled panels, not a guessed sign palette.
 
@@ -21,6 +28,6 @@ Present figures in the order a reader checks them: identify the security or port
 - For holdings and allocation, use sorted horizontal bars for label readability and a 100% stacked bar only when categories share a valid whole. For signed attribution, use diverging bars or a waterfall with traceable start, changes and end. Avoid 100% stacks for signed data. Put small categories and full names in an adjacent table when labels would collide.
 - Separate unrelated units in aligned panels, such as price and trading volume or return and drawdown. Label periods, benchmark/adjustment basis, provider or source reference and coverage near the chart. A tooltip may show exact currency or basis, but the downloadable and print versions need visible units and a readable legend.
 
-Export actual PNG/SVG or offline Plotly artifacts supported by the task. Keep axes, units, dates, source coverage and legends readable; preserve the same series colors across charts. Never edit an archived PNG's pixels to simulate a correct semantic plot. Generate the intended styling in the original plotting code and submit it through the normal delivery manifest. Use `plotting` and `runtime-report-delivery` as useful, without a fixed execution sequence.
+When separate image artifacts are requested, export actual PNG/SVG or offline Plotly artifacts supported by the task. Keep axes, units, dates, source coverage and legends readable; preserve the same series colors across charts. Never edit an archived PNG's pixels to simulate a correct semantic plot. Generate the intended styling in the original plotting code and submit it through the normal delivery manifest. Use `plotting` and `runtime-report-delivery` as useful, without a fixed execution sequence.
 
 For offline HTML, prefer the advertised `runtime_python_frontend_generate_report` with a verified `reportBinding.draft` or narrative sections for empty evidence. Check dates, units and scope before selecting sections. Use `echarts-resource-delivery` for custom charts or Hub assets. Apply the same resolved financial profile and underlying series to the viewer report and the offline package.

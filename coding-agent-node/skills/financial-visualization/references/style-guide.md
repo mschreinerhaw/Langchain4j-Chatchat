@@ -1,5 +1,7 @@
 # Financial chart style v1
 
+For SQL-backed HTML, apply these conventions through `runtime_python_frontend_generate_report`. Reuse the verified tableRef with `columns` for one-row snapshots or `x` and `y` for multiple rows. A style profile alone does not require custom rendering.
+
 ## Scene and market convention
 
 `financial-auto` means a financial analysis/report scene with the direction convention selected from authorized source metadata and explicit user instructions. Known mainland exchanges (SSE/SZSE/BSE) normally use red up and green down. HKEX and many international displays use green up and red down. Do not infer the market from the interface language, a positive amount or a guessed security name. Without a resolved convention, use neutral series colors and disclose that direction colors are unspecified.

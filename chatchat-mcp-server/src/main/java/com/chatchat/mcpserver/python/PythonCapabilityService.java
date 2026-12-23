@@ -188,8 +188,28 @@ public class PythonCapabilityService {
     }
 
     @Transactional
+    public void deleteEnvironment(String id) {
+        if (templates.existsByEnvironmentId(id))
+            throw new IllegalArgumentException("仍有 Python 模板绑定该环境，请先解除绑定或删除相关模板");
+        if (executions.existsByEnvironmentIdAndStatus(id, "RUNNING"))
+            throw new IllegalArgumentException("环境仍有运行中的任务，请稍后再删除");
+        if (environments.deleteUnpublished(id) != 1)
+            throw new IllegalArgumentException("环境不存在或已发布，请刷新列表并先取消发布");
+    }
+
+    @Transactional
+    public void deleteTemplate(String id) {
+        if (executions.existsByTemplateIdAndStatus(id, "RUNNING"))
+            throw new IllegalArgumentException("模板仍有运行中的任务，请稍后再删除");
+        if (templates.deleteUnpublished(id) != 1)
+            throw new IllegalArgumentException("模板不存在或已发布，请刷新列表并先取消发布");
+        publisher.refresh();
+    }
+
+    @Transactional
     public PythonTemplate setTemplateEnabled(String id, boolean enabled) {
         PythonTemplate t = templates.findById(id).orElseThrow(() -> new IllegalArgumentException("Python 模板不存在"));
+        if (enabled) publishedEnvironment(t.getEnvironmentId());
         t.setStatus(enabled ? "PUBLISHED" : "DISABLED");
         t = templates.save(t);
         publisher.refresh();

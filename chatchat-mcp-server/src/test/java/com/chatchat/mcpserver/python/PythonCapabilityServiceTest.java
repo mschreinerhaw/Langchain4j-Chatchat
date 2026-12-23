@@ -15,6 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
 class PythonCapabilityServiceTest {
@@ -34,6 +36,48 @@ class PythonCapabilityServiceTest {
     void setUp() {
         service = new PythonCapabilityService(environments, templates, executions, runtime, credentials,
             publisher, new ObjectMapper(), argumentResolver, templateSearch, dataFiles);
+    }
+
+    @Test
+    void environmentDeletionRejectsReferencesAndRequiresUnpublishedRow() {
+        when(templates.existsByEnvironmentId("e")).thenReturn(true, false);
+        assertThrows(IllegalArgumentException.class, () -> service.deleteEnvironment("e"));
+        verify(environments, never()).deleteUnpublished("e");
+        assertThrows(IllegalArgumentException.class, () -> service.deleteEnvironment("e"));
+        when(environments.deleteUnpublished("e")).thenReturn(1);
+        service.deleteEnvironment("e");
+    }
+
+    @Test
+    void templateEditAndPublicationUseSavedEnvironmentAndKeepSource() {
+        PythonTemplate template = new PythonTemplate();
+        template.setStatus("DISABLED");
+        template.setSourceCiphertext("opaque");
+        template.setEnvironmentId("env-1");
+        when(templates.findById("t")).thenReturn(Optional.of(template));
+        when(templates.saveAndFlush(template)).thenReturn(template);
+        when(templates.save(template)).thenReturn(template);
+        when(environments.findById("env-1")).thenReturn(Optional.of(environment("DISABLED", 1)),
+            Optional.of(environment("PUBLISHED", 1)));
+        service.updateTemplateMetadata("t", new PythonCapabilityService.TemplateMetadataRequest(
+            "edited", "scenario", "description", "", "", "", "{}", "{}"));
+        assertEquals("edited", template.getTemplateName());
+        assertEquals("opaque", template.getSourceCiphertext());
+        assertThrows(IllegalArgumentException.class, () -> service.setTemplateEnabled("t", true));
+        assertEquals("PUBLISHED", service.setTemplateEnabled("t", true).getStatus());
+        assertEquals("DISABLED", service.setTemplateEnabled("t", false).getStatus());
+    }
+
+    @Test
+    void deletingTemplateRequiresIdleUnpublishedRowAndRefreshesTools() {
+        when(executions.existsByTemplateIdAndStatus("t", "RUNNING")).thenReturn(true, false);
+        assertThrows(IllegalArgumentException.class, () -> service.deleteTemplate("t"));
+        verify(templates, never()).deleteUnpublished("t");
+        assertThrows(IllegalArgumentException.class, () -> service.deleteTemplate("t"));
+        verify(publisher, never()).refresh();
+        when(templates.deleteUnpublished("t")).thenReturn(1);
+        service.deleteTemplate("t");
+        verify(publisher).refresh();
     }
 
     @Test

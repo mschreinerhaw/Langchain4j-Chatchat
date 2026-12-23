@@ -241,9 +241,12 @@ export default {
         save: asset => api.saveHttp({ ...asset, technicalType: catalog.type, sharedGateway: catalog.type === 'MICROSERVICE' })
       }));
     },
+    assetListFilters() {
+      return [...this.assetEnabledListFilters, { key: 'environment', label: '环境', placeholder: '全部环境', options: this.environmentOptions }];
+    },
     httpListFilters() {
       return [
-        ...this.assetEnabledListFilters,
+        ...this.assetListFilters,
         {
           key: 'gatewayAddress',
           label: '网关地址',
@@ -260,7 +263,7 @@ export default {
       ];
     },
     sshFields() {
-      return skillFields('ssh', [
+      return assetFields('ssh', [
         { key: 'name', label: '资产名称', required: true, placeholder: '如 生产订单服务器', help: '资产名称使用业务可读名称，可用中文；工具名称才使用系统规范编码。' },
         { key: 'toolName', label: '工具名称', placeholder: '如 ssh_hive01', help: '服务器资产工具名按 ssh_ 前缀命名，例如 ssh_hive01、ssh_order_prod；只使用小写字母、数字和下划线，保存后会用于工具发布。' },
         { key: 'description', label: '工具描述', type: 'textarea', span: 'col-12', placeholder: '说明这台主机可用于哪些运维场景', help: '描述越清晰，模型越容易在合适场景选择该资产。' },
@@ -275,7 +278,7 @@ export default {
       ]);
     },
     sqlFields() {
-      return skillFields('sql', [
+      return assetFields('sql', [
         { key: 'name', label: '资产名称', required: true, placeholder: '如 生产交易库', help: '资产名称使用业务可读名称，可用中文；工具名称才使用系统规范编码。' },
         { key: 'toolName', label: '工具名称', placeholder: '如 db_query_mysql_metadata_prod', help: '数据库资产工具名按 db_query_ 前缀命名，建议格式 db_query_<数据库类型>_<用途>_<环境>，例如 db_query_mysql_metadata_prod；只使用小写字母、数字和下划线。' },
         { key: 'description', label: '工具描述', type: 'textarea', span: 'col-12', placeholder: '说明该数据源包含哪些业务数据，以及允许查询的范围', help: '建议写清楚库用途、数据敏感性和适用查询场景。' },
@@ -299,7 +302,7 @@ export default {
       ]);
     },
     httpFields() {
-      return skillFields('http', [
+      return assetFields('http', [
         { key: 'name', label: '资产名称', required: true, placeholder: '如 订单中心网关接口', help: '资产名称使用业务可读名称，可用中文；工具名称才使用系统规范编码。' },
         { key: 'toolName', label: '工具名称', placeholder: '如 http_query_monitor_status', help: 'API 网关资产工具名按 http_ 前缀命名，查询类接口建议使用 http_query_<业务能力>，例如 http_query_monitor_status；只使用小写字母、数字和下划线。' },
         { key: 'technicalType', label: '技术分类', type: 'select', required: true, options: httpTechnicalTypeOptions(), placeholder: '选择微服务或普通 HTTP', help: '用于区分微服务接口与普通 HTTP 请求，并会写入检索索引和模型可见的资产元数据。' },
@@ -534,6 +537,15 @@ export default {
 
 function boolOptions(trueLabel = '启用', falseLabel = '停用') {
   return [{ value: true, label: trueLabel }, { value: false, label: falseLabel }];
+}
+
+function assetFields(kind, fields) {
+  const result = skillFields(kind, fields);
+  const field = { section: 'basic', sectionTitle: '名称与用途', span: 'col-md-6', type: 'select', required: true };
+  result.splice(2, 0,
+    { ...field, key: 'environment', label: '环境', options: envOptions() },
+    { ...field, key: 'enabled', label: '状态', options: boolOptions() });
+  return result;
 }
 
 function envOptions() {

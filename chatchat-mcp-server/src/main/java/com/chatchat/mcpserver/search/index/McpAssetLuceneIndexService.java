@@ -180,9 +180,15 @@ public class McpAssetLuceneIndexService {
         return singleIndexSummary("service", "ssh_host", docs.size());
     }
 
+    public synchronized void removeSqlDatasource(String id) {
+        luceneSearchService.replaceSqlDatasourceAssets(id, List.of());
+    }
+
     public synchronized Map<String, Object> upsertSqlDatasource(SqlDatasourceConfig datasource) {
-        if (datasource == null || !datasource.isEnabled()) {
-            return refresh("sql_datasource");
+        if (datasource == null) return refresh("sql_datasource");
+        if (!datasource.isEnabled()) {
+            removeSqlDatasource(datasource.getId());
+            return singleIndexSummary("database", "sql_datasource", 0);
         }
         List<LuceneMcpSearchService.AssetDoc> docs = sqlAssetDocs(List.of(datasource));
         luceneSearchService.upsertAssets("sql_datasource", docs);

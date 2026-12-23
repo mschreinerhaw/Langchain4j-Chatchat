@@ -123,6 +123,14 @@ public class SqlDatasourceConfigService {
     }
 
     @Transactional
+    public SqlDatasourceConfig setEnabled(String id, boolean enabled) {
+        SqlDatasourceConfig asset = getById(id);
+        if (enabled && isApplicationJdbcUrl(asset.getJdbcUrl())) throw new IllegalArgumentException("Local configuration datasource is forbidden");
+        asset.setEnabled(enabled);
+        return repository.save(asset);
+    }
+
+    @Transactional
     public void delete(String id) {
         SqlDatasourceConfig config = getById(id);
         if (capabilityReferences != null) capabilityReferences.assertUnused(id, true);

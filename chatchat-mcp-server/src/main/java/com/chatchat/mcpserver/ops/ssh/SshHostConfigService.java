@@ -95,6 +95,14 @@ public class SshHostConfigService {
     }
 
     @Transactional
+    public SshHostConfig setEnabled(String id, boolean enabled) {
+        SshHostConfig asset = getById(id);
+        if (asset.isEnabled() == enabled) return asset;
+        asset.setEnabled(enabled);
+        return repository.save(asset);
+    }
+
+    @Transactional
     public void delete(String id) {
         SshHostConfig config = getById(id);
         repository.delete(config);

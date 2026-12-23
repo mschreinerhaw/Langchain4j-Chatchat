@@ -40,7 +40,7 @@
       :columns="sshColumns"
       :form-fields="sshFields"
       :defaults="sshDefaults"
-      :list-filters="assetEnabledListFilters"
+      :list-filters="assetListFilters"
       :searchable-fields="[
         'name',
         'toolName',
@@ -53,6 +53,7 @@
       ]"
       :list-action="api.listSsh"
       :save-action="api.saveSsh"
+      :toggle-action="api.setSshEnabled"
       :remove-action="api.deleteSsh"
       :test-action="testSsh"
       :form-test-action="testSsh"
@@ -72,7 +73,7 @@
       :columns="sqlColumns"
       :form-fields="sqlFields"
       :defaults="sqlDefaults"
-      :list-filters="assetEnabledListFilters"
+      :list-filters="assetListFilters"
       :searchable-fields="[
         'name',
         'toolName',
@@ -85,6 +86,7 @@
       ]"
       :list-action="api.listSql"
       :save-action="api.saveSql"
+      :toggle-action="api.setSqlEnabled"
       :remove-action="api.deleteSql"
       :test-action="testSql"
       :form-test-action="testSql"
@@ -121,6 +123,7 @@
         ]"
         :list-action="catalog.list"
         :save-action="catalog.save"
+        :toggle-action="api.setHttpEnabled"
         :remove-action="api.deleteHttp"
         :test-action="catalog.type === 'HTTP' ? testHttp : api.testGateway"
         :test-saved-by-id="catalog.type === 'MICROSERVICE'"

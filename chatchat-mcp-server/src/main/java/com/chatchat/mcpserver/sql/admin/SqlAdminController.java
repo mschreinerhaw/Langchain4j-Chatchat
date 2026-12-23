@@ -65,11 +65,20 @@ public class SqlAdminController {
         return ApiResponse.success(saved, "SQL datasource updated");
     }
 
+    @PostMapping("/datasources/{id}/enabled")
+    public ApiResponse<Void> setSqlDatasourceEnabled(@PathVariable("id") String id,
+            @org.springframework.web.bind.annotation.RequestParam("enabled") boolean enabled) {
+        var saved = datasourceConfigService.setEnabled(id, enabled);
+        publisher.refresh();
+        assetLuceneIndexService.upsertSqlDatasource(saved);
+        return ApiResponse.success(null, enabled ? "已启用" : "已停用");
+    }
+
     @DeleteMapping("/datasources/{id}")
     public ApiResponse<Void> deleteDatasource(@PathVariable("id") String id) {
         datasourceConfigService.delete(id);
         publisher.refresh();
-        assetLuceneIndexService.refresh("sql_datasource");
+        assetLuceneIndexService.removeSqlDatasource(id);
         return ApiResponse.success(null, "SQL datasource deleted");
     }
 

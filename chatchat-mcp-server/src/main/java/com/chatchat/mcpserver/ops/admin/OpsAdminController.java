@@ -69,6 +69,15 @@ public class OpsAdminController {
         return ApiResponse.success(saved, "SSH host updated");
     }
 
+    @PostMapping("/ssh-hosts/{id}/enabled")
+    public ApiResponse<Void> setSshHostEnabled(@PathVariable("id") String id,
+            @org.springframework.web.bind.annotation.RequestParam("enabled") boolean enabled) {
+        var saved = hostConfigService.setEnabled(id, enabled);
+        publisher.refresh();
+        assetLuceneIndexService.upsertSshHost(saved);
+        return ApiResponse.success(null, enabled ? "已启用" : "已停用");
+    }
+
     @DeleteMapping("/ssh-hosts/{id}")
     public ApiResponse<Void> deleteHost(@PathVariable("id") String id) {
         hostConfigService.delete(id);
@@ -102,6 +111,15 @@ public class OpsAdminController {
         publisher.refresh();
         assetLuceneIndexService.upsertHttpEndpoint(saved);
         return ApiResponse.success(saved, "HTTP endpoint updated");
+    }
+
+    @PostMapping("/http-endpoints/{id}/enabled")
+    public ApiResponse<Void> setHttpEndpointEnabled(@PathVariable("id") String id,
+            @org.springframework.web.bind.annotation.RequestParam("enabled") boolean enabled) {
+        var saved = httpEndpointConfigService.setEnabled(id, enabled);
+        publisher.refresh();
+        assetLuceneIndexService.upsertHttpEndpoint(saved);
+        return ApiResponse.success(null, enabled ? "已启用" : "已停用");
     }
 
     @DeleteMapping("/http-endpoints/{id}")

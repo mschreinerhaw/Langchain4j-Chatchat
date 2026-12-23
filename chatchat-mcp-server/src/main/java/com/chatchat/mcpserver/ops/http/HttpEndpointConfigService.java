@@ -142,6 +142,14 @@ public class HttpEndpointConfigService {
     }
 
     @Transactional
+    public HttpEndpointConfig setEnabled(String id, boolean enabled) {
+        HttpEndpointConfig asset = getById(id);
+        if (enabled) GatewaySessions.validate(asset.getSessionConfigJson(), asset.getUrlTemplate(), asset.getMethod());
+        asset.setEnabled(enabled);
+        return repository.save(asset);
+    }
+
+    @Transactional
     public void delete(String id) {
         HttpEndpointConfig config = getById(id);
         if (config.isSharedGateway() && !apiServiceRepository.findByGatewayId(id).isEmpty())

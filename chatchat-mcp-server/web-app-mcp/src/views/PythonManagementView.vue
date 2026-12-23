@@ -43,14 +43,19 @@
               ><el-button
                 link
                 type="primary"
-                :disabled="row.status === 'PUBLISHED'"
+                :disabled="busy || row.status === 'PUBLISHED'"
+                :title="row.status === 'PUBLISHED' ? '请先取消发布再编辑' : ''"
                 @click="openEnvironment(row)"
                 >编辑</el-button
               ><el-button
                 link
                 :type="row.status === 'PUBLISHED' ? 'danger' : 'success'"
+                :disabled="busy"
                 @click="toggleEnvironment(row)"
                 >{{ row.status === "PUBLISHED" ? "取消发布" : "发布" }}</el-button
+              ><el-button link type="danger" :disabled="busy || row.status === 'PUBLISHED'"
+                :title="row.status === 'PUBLISHED' ? '请先取消发布再删除' : ''"
+                @click="removeItem(row, 'environment')">删除</el-button
               ></template
             ></el-table-column
           >
@@ -58,7 +63,7 @@
       </el-tab-pane>
       <el-tab-pane label="模板管理" name="templates">
         <el-alert
-          title="这里只管理 API 端已发布的稳定模板；源码以 AES-GCM 密文落库，执行时仅在 MCP 内存中解密。"
+          title="可编辑模板属性、发布或取消发布。修改源码请在 Python 开发中重新发布。删除前请先取消发布。"
           type="info"
           show-icon
           :closable="false"
@@ -91,7 +96,7 @@
           /><el-table-column prop="status" label="状态" width="110" />
           <el-table-column label="操作" width="260" fixed="right"
             ><template #default="{ row }"
-              ><el-button link type="primary" @click="openMetadata(row)">属性</el-button
+              ><el-button link type="primary" :disabled="busy" @click="openMetadata(row)">编辑</el-button
               ><el-button
                 link
                 type="primary"
@@ -101,8 +106,12 @@
               ><el-button
                 link
                 :type="row.status === 'PUBLISHED' ? 'danger' : 'success'"
+                :disabled="busy"
                 @click="toggleTemplate(row)"
-                >{{ row.status === "PUBLISHED" ? "停用" : "启用" }}</el-button
+                >{{ row.status === "PUBLISHED" ? "取消发布" : "发布" }}</el-button
+              ><el-button link type="danger" :disabled="busy || row.status === 'PUBLISHED'"
+                :title="row.status === 'PUBLISHED' ? '请先取消发布再删除' : ''"
+                @click="removeItem(row, 'template')">删除</el-button
               ></template
             ></el-table-column
           >
@@ -234,7 +243,7 @@
         ></template
       ></el-dialog
     >
-    <el-dialog v-model="metadataOpen" title="Python 模板检索属性" width="760px"
+    <el-dialog v-model="metadataOpen" title="编辑 Python 模板" width="760px"
       ><el-form label-position="top"
         ><el-form-item label="模板名称 *"
           ><el-input v-model="metadataForm.templateName" /></el-form-item

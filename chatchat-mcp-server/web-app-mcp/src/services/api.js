@@ -30,6 +30,8 @@ export const authApi = {
 };
 
 export const pythonApi = {
+  deleteEnvironment: id => apiFetch(`${API_BASE}/python/environments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteTemplate: id => apiFetch(`${API_BASE}/python/templates/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   environments: () => apiFetch(`${API_BASE}/python/environments`),
   saveEnvironment: (environment) =>
     apiFetch(
@@ -188,12 +190,18 @@ export const newsApi = {
 export const assetsApi = {
   listCategories: () => apiFetch(`${API_BASE}/business-categories`),
   listSsh: () => apiFetch(`${API_BASE}/ops/ssh-hosts`),
+  setSshEnabled: (id, enabled) => apiFetch(
+    `${API_BASE}/ops/ssh-hosts/${encodeURIComponent(id)}/enabled?enabled=${enabled}`, { method: 'POST' }
+  ),
   saveSsh: (asset) => saveEntity(`${API_BASE}/ops/ssh-hosts`, asset),
   deleteSsh: (id) =>
     apiFetch(`${API_BASE}/ops/ssh-hosts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   testSsh: (asset) =>
     apiFetch(`${API_BASE}/ops/ssh-hosts/test`, { method: 'POST', body: JSON.stringify(asset) }),
   listHttp: () => apiFetch(`${API_BASE}/ops/http-endpoints`),
+  setHttpEnabled: (id, enabled) => apiFetch(
+    `${API_BASE}/ops/http-endpoints/${encodeURIComponent(id)}/enabled?enabled=${enabled}`, { method: 'POST' }
+  ),
   saveHttp: (asset) => saveEntity(`${API_BASE}/ops/http-endpoints`, asset),
   deleteHttp: (id) =>
     apiFetch(`${API_BASE}/ops/http-endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -206,6 +214,9 @@ export const assetsApi = {
     }),
   refreshOps: () => apiFetch(`${API_BASE}/ops/refresh-tools`, { method: 'POST' }),
   listSql: () => apiFetch(`${API_BASE}/sql/datasources`),
+  setSqlEnabled: (id, enabled) => apiFetch(
+    `${API_BASE}/sql/datasources/${encodeURIComponent(id)}/enabled?enabled=${enabled}`, { method: 'POST' }
+  ),
   saveSql: (asset) => saveEntity(`${API_BASE}/sql/datasources`, asset),
   deleteSql: (id) =>
     apiFetch(`${API_BASE}/sql/datasources/${encodeURIComponent(id)}`, { method: 'DELETE' }),

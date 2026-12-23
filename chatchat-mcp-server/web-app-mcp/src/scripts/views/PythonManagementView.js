@@ -1,3 +1,4 @@
+import { ElMessageBox } from 'element-plus';
 import { businessCategoriesApi, pythonApi } from '../../services/api';
 import '../../styles/views/python-management.css';
 
@@ -40,7 +41,24 @@ export default {
       await this.perform(async () => { await pythonApi.saveEnvironment(payload); this.dialogOpen = false; await this.load(); }, '环境配置已保存，发布后 API 用户才可选择');
     },
     async toggleEnvironment(row) { await this.perform(async () => { await pythonApi.publishEnvironment(row.id, row.status !== 'PUBLISHED'); await this.load(); }, row.status === 'PUBLISHED' ? '环境已取消发布，现在可以编辑' : '环境已发布'); },
-    async toggleTemplate(row) { await this.perform(async () => { await pythonApi.setTemplateEnabled(row.id, row.status !== 'PUBLISHED'); await this.load(); this.clearSearch(); }, row.status === 'PUBLISHED' ? '模板已停用' : '模板已启用'); },
+    async toggleTemplate(row) { await this.perform(async () => { await pythonApi.setTemplateEnabled(row.id, row.status !== 'PUBLISHED'); await this.load(); this.clearSearch(); }, row.status === 'PUBLISHED' ? '模板已取消发布' : '模板已发布'); },
+    async removeItem(row, kind) {
+      if (this.busy || row.status === 'PUBLISHED') return;
+      const environment = kind === 'environment';
+      const label = environment ? '环境' : '模板';
+      const name = environment ? row.name : row.templateName;
+      const scope = environment ? '仅删除环境配置，不删除镜像。' : '仅删除 MCP 模板，不删除原始脚本。';
+      try {
+        await ElMessageBox.confirm(`确定删除${label}“${name}”吗？${scope}`, `删除 Python ${label}`,
+          { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' });
+      } catch { return; }
+      await this.perform(async () => {
+        if (environment) await pythonApi.deleteEnvironment(row.id);
+        else await pythonApi.deleteTemplate(row.id);
+        this.clearSearch();
+        await this.load();
+      }, `${label}已删除`);
+    },
     async testTemplate(row) { await this.perform(async () => { const result = await pythonApi.executeTemplate(row.id, row.tenantId, row.ownerId, {}); this.resultText = JSON.stringify(result, null, 2); this.resultOpen = true; }, '模板试运行完成'); },
     async perform(fn, message) { this.busy = true; try { await fn(); this.$emit('notify', { title: '操作成功', message, type: 'success' }); } catch (error) { this.$emit('error', error); } finally { this.busy = false; } }
   }

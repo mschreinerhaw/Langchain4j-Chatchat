@@ -47,6 +47,19 @@ public class PythonAdminController {
         return ApiResponse.success(service.publishEnvironment(id, published));
     }
 
+    @DeleteMapping("/environments/{id}")
+    public ApiResponse<Void> deleteEnvironment(@PathVariable("id") String id) {
+        service.deleteEnvironment(id);
+        return ApiResponse.success(null, "环境已删除");
+    }
+
+    @DeleteMapping("/templates/{id}")
+    public ApiResponse<Void> deleteTemplate(@PathVariable("id") String id) {
+        service.deleteTemplate(id);
+        indexes.refreshTemplateIndex();
+        return ApiResponse.success(null, "模板已删除");
+    }
+
     @GetMapping("/templates")
     public ApiResponse<?> templates() {
         return ApiResponse.success(service.templates());

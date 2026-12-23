@@ -292,7 +292,10 @@ async function inspectFiles(input={},excelOptions={}) {
 
 async function readDiagnostic(stderr) {
   const polars=polarsDiagnostic(stderr);
-  if(polars)return polars;
+  if(polars)return tableRefs?{...polars,docs:{tool:'runtime_python_analysis_docs',engine:'polars',
+    query:polars.kind==='TypeError'?'DataFrame.select':polars.kind}}:polars;
+  if(tableRefs&&/^polars\.exceptions\.SchemaError:/m.test(stderr))
+    return {kind:'SchemaError',docs:{tool:'runtime_python_analysis_docs',engine:'polars',query:'SchemaError'}};
   const kind=/^(KeyError|UnicodeDecodeError|FileNotFoundError|JSONDecodeError|ParserError):/m
     .exec(stderr.trimEnd().split('\n').at(-1))?.[1];
   if (!kind) return;
@@ -505,9 +508,12 @@ function queryHint(items){
       {tables:{t:ref},sql:'SELECT * FROM t LIMIT 5'}},
     sqlHint:'JOIN by mapping another alias to a tableRef or dataset ID. For custom Python use analysis_sdk.read_table(ref) for a verified Polars DataFrame.'};
 }
+const docsCache=new Map();
 async function sdkCall(name,input={}){
   let argv;
   try { argv=sdkArgs(name,input); } catch(error){return fileError('INVALID_REQUEST: '+error.message);}
+  const docKey=name==='analysis_docs'?input.engine+':'+input.query.trim().toLowerCase():null;
+  if(docKey&&docsCache.has(docKey))return resultContent({...docsCache.get(docKey),cached:true});
   const response=await execute(input,false,argv);
   const run=JSON.parse(response.content[0].text);
   if(run.stdoutFile){
@@ -516,7 +522,20 @@ async function sdkCall(name,input={}){
   }
   try {
     const receipt=JSON.parse(run.stdout);
-    if(run.exitCode!==0)return fileError(JSON.stringify(receipt));
+    if(run.exitCode!==0){
+      if(name==='analysis_query'||name==='analysis_explore'){
+        const error=JSON.stringify(receipt);
+        const topic=/binder/i.test(error)?'Binder Error':/parser|syntax/i.test(error)?'Parser Error':
+          /conversion|cast/i.test(error)?'try_cast':null;
+        if(topic)receipt.docs={tool:'runtime_python_analysis_docs',engine:'duckdb',query:topic};
+      }
+      return fileError(JSON.stringify(receipt));
+    }
+    if(docKey){
+      if(docsCache.size>=32)docsCache.delete(docsCache.keys().next().value);
+      docsCache.set(docKey,receipt);
+      return resultContent(receipt);
+    }
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
     if(name==='analysis_catalog' && receipt.tables){
       const recent=await progress.recentQueries().catch(()=>[]);
@@ -575,7 +594,8 @@ async function sdkCall(name,input={}){
 async function execute(input, render=false, sdk=null) {
   let args;
   try {
-    args = sdk ? ['-m','analysis_sdk',...sdk] : render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
+    args = sdk?.[0]==='--docs-stdin'?['-m','analysis_sdk.docs']:
+      sdk ? ['-m','analysis_sdk',...sdk] : render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
   } catch (error) {
     return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
   }
@@ -595,7 +615,8 @@ async function execute(input, render=false, sdk=null) {
   const pipe=render || sdk?.[0]?.endsWith('-stdin');
   const exchange=tableRefs && (sdk && ['--query-stdin','--explore-stdin','--dataset','--catalog-offset'].includes(sdk[0])
     || !sdk && args[0]==='-m' && args[1]==='analysis_sdk' && ['--files','--workbook'].includes(args[2]));
-  const registered=tableRefs && (sdk || relative) ? await progress.recentQueries().catch(()=>[]) : [];
+  const docs=args[1]==='analysis_sdk.docs';
+  const registered=!docs && tableRefs && (sdk || relative) ? await progress.recentQueries().catch(()=>[]) : [];
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   // Enforce the wall clock outside the sandbox process even when no thread slots remain.
   const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
@@ -612,7 +633,7 @@ async function execute(input, render=false, sdk=null) {
         ...(limits?{ANALYSIS_DUCK_THREADS:String(limits[1]),ANALYSIS_DUCK_MEMORY_MIB:String(limits[2]),
           ANALYSIS_DUCK_TEMP_MIB:String(limits[3])}:{}),
       },
-      stdio: [pipe?'pipe':'ignore','pipe','pipe',exchange?'pipe':'ignore'], timeout: queryProcess ? 30000 : 120000, killSignal: 'SIGKILL',
+    stdio: [pipe?'pipe':'ignore','pipe','pipe',exchange?'pipe':'ignore'], timeout: docs ? 8000 : queryProcess ? 30000 : 120000, killSignal: 'SIGKILL',
   });
   try {
     if(exchange)serveFrames(child.stdio[3]);

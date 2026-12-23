@@ -36,7 +36,11 @@ export const analysisTools = enabled ? [
   tool('explore','One bounded SELECT on catalog tableNames or explicit aliases. Scratch JSON only.',query,['sql']),
   tool('query','DuckDB SQL on authorized JSONL/JSON, Excel sheets, CSV and Parquet. JOIN, GROUP BY, window functions or UNNEST in one SELECT without a script. Use tableName from analysis_catalog or excel_inspect directly in SQL, no tables argument needed. Alternatively bind aliases to tableRefs or dataset IDs. previewComplete=true contains all result rows. Use recent resultTable directly in SQL or Python tables.get(name). Check analysis_catalog for live names. Reuse completeResults or status.pastQueryReceipts when sufficient. A mean is not a per-key count. Row ratios are not amount ratios. Reuse dashboardInputs for charts.',
     {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.](json|parquet)$',description:'Optional delivery. Use .parquet with records for a typed table reusable in later authorized turns (4 MiB max). Scratch results stay private.'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
-      title:{type:'string',minLength:1,maxLength:200}},['sql'])
+      title:{type:'string',minLength:1,maxLength:200}},['sql']),
+  tool('docs','Offline reference for installed DuckDB SQL functions and Polars APIs. Look up syntax, examples or errors without a script. Use short names, not code or data.',{
+    engine:{type:'string',enum:['duckdb','polars']},
+    query:{type:'string',minLength:1,maxLength:96,description:'e.g. date_trunc, window, Binder Error, df.join, Expr.str.strptime, ColumnNotFoundError'}
+  },['engine','query'])
 ] : [];
 if(enabled) analysisTools[1].inputSchema.oneOf=[{required:['dataset']},{required:['all']}];
 
@@ -56,6 +60,11 @@ export function sdkArgs(name,input){
       }
       if(!Object.values(input).every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('Invalid catalog offset');
       return ['--catalog-offset',String(input.offset??0),'--sheet-offset',String(input.sheetOffset??0)];
+    case 'analysis_docs':
+      if(!['duckdb','polars'].includes(input.engine)||typeof input.query!=='string'||!input.query.trim()||
+          input.query.length>96||!/^[\p{L}\p{N}_. ]+(?:\(\))?$/u.test(input.query.trim()))
+        throw Error('Specify engine duckdb or polars and a short API name, topic or error class');
+      return ['--docs-stdin'];
     case 'analysis_discover': return ['--discover'];
     case 'analysis_profile':
       if(Object.keys(input).length===1){

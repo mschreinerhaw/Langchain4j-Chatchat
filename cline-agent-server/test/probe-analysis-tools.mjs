@@ -71,7 +71,7 @@ mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'na
     sha256:snapshot.sha256,inputStatus:'DELIVERED_SNAPSHOT',observedFields:['n','k']},{datasetReference:'sample',path:f.path,format:'CSV',rowCount:2,bytes:f.size,sha256:f.sha256,inputStatus:'DELIVERED_SNAPSHOT'}]}));
 }
 writeFileSync('input/manifest.json',JSON.stringify({schemaVersion:'coding_node_input.v1',inputSnapshotVersion:'s1',files}));
-const names=['analysis_catalog','analysis_profile','analysis_discover','analysis_explore','analysis_query'];
+const names=['analysis_catalog','analysis_profile','analysis_discover','analysis_explore','analysis_query','analysis_docs'];
 const enabled=process.argv.includes('--enabled');
 assert.deepEqual(analysisTools.map(t=>t.name),enabled?names:[]);
 const grants=(agent,permissions,studio=false)=>openCodeWorkerPermissions({
@@ -107,6 +107,40 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       continue;
     }
     for(const name of names)assert.ok(tools.some(t=>t.name===name));
+    const lookupDocs=(engine,query)=>rpc('analysis_docs',{engine,query});
+    const sqlDoc=await lookupDocs('duckdb','date_trunc');
+    assert.equal(sqlDoc.api,'date_trunc',JSON.stringify(sqlDoc));
+    assert.ok(sqlDoc.version && sqlDoc.signatures.length && sqlDoc.example);
+    assert.equal((await lookupDocs('duckdb','DATE_TRUNC')).cached,true);
+    const plDoc=await lookupDocs('polars','df.join');
+    assert.equal(plDoc.api,'DataFrame.join',JSON.stringify(plDoc));
+    assert.match(plDoc.signature,/on/);
+    assert.equal((await lookupDocs('polars','Expr.str.strptime')).api,'Expr.str.strptime');
+    assert.match((await lookupDocs('polars','ColumnNotFoundError')).example,/pl.lit/);
+    assert.ok((await lookupDocs('duckdb','date_trun')).matches.includes('date_trunc'));
+    for(const q of ['','../input','select 1;','x'.repeat(97)])assert.ok((await lookupDocs('duckdb',q)).error);
+    assert.ok((await rpc('analysis_docs',{engine:'polars',query:'join',path:'input'})).error);
+    console.log('PASS: offline docs',sqlDoc.version,plDoc.version);
+    if(process.argv.includes('--docs-only')){
+      if(authorized===true){
+        const broken=await rpc('analysis_query',{sql:'SELECT missing FROM t1'});
+        assert.ok(broken.error,JSON.stringify(broken));
+        const hint=JSON.parse(broken.error).docs;
+        assert.equal(hint?.query,'Binder Error',broken.error);
+        assert.ok((await lookupDocs(hint.engine,hint.query)).example);
+        const fixed=await rpc('analysis_query',{sql:'SELECT count(*) AS n FROM t1'});
+        assert.ok(fixed.preview?.[0].n>0,JSON.stringify(fixed));
+        const code="import polars as pl; df=pl.DataFrame({'n':[1]}); print(df.select(pl.when(pl.col('n')>0).then(VALUE).otherwise(pl.lit('no'))).item())";
+        const bad=await rpc('execute',{source:code.replace('VALUE',"'yes'")});
+        const docs=bad.diagnostic?.docs;
+        assert.equal(docs?.query,'ColumnNotFoundError',JSON.stringify(bad));
+        assert.match((await lookupDocs(docs.engine,docs.query)).example,/pl.lit/);
+        const good=await rpc('execute',{source:code.replace('VALUE',"pl.lit('yes')")});
+        assert.equal(good.stdout.trim(),'yes');
+        console.log('PASS: error -> reference -> corrected query and script');
+      }
+      continue;
+    }
     if(snapshots){
       assert.match(tools.find(t=>t.name==='analysis_query').description,/queryBindings/);
       const q={tables:bindings,sql:'SELECT sum(n*w) AS total FROM s1 JOIN s2 USING(k)'};

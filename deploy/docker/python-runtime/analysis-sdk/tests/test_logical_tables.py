@@ -237,6 +237,8 @@ def test_layout_and_state(tmp_path):
     assert item["layout"]["hiddenRows"] == ["3"]
     assert item["layout"]["hiddenColumns"] == [["2", "2"]]
     assert item["candidateHeaderRow"] == 2
+    with pytest.raises(AnalysisError, match="headerRow=1.*candidateTableName"):
+        sql("SELECT * FROM t1_s1", workspace=tmp_path)
     assert item["candidateTableName"] == "t1_s1_h2"
     assert item["candidateColumns"] == ["id", "value"]
     assert sql("SELECT sum(value) FROM t1_s1_h2", workspace=tmp_path).item() == 10

@@ -79,6 +79,7 @@ def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None, c
             eligibility["ok"] = book[sheet].sheet_state == "visible"
         data = rows(book, sheet, header_row)
         try:
+            origin = f"sheet {sheet!r}, headerRow={header_row}"
             header = list(next(data, ()))
             while header and header[-1][0] == "blank":
                 header.pop()
@@ -86,11 +87,11 @@ def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None, c
                 eligibility["ok"] = False
             columns = [str(v) if v is not None else "" for _, v in header]
             if not columns or not all(c.strip() for c in columns) or len(set(columns)) != len(columns):
-                raise AnalysisError("SCHEMA_MISMATCH", "Select a header row with unique nonempty names")
+                raise AnalysisError("SCHEMA_MISMATCH", f"Select a header row with unique nonempty names ({origin})")
             if len(columns) > 256:
                 raise AnalysisError("RESOURCE_LIMIT", "Sheet exceeds 256 columns")
             if consume_batches:
-                return consume_batches(_sheet_batches(data, columns))
+                return consume_batches(_sheet_batches(data, columns, origin))
             records = []
             text_size = 0
             for index, row in enumerate(islice(data, 50001)):
@@ -100,7 +101,7 @@ def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None, c
                 if index >= 50000:
                     raise AnalysisError("RESOURCE_LIMIT", "Sheet exceeds 50000 rows")
                 if any(kind != "blank" for kind, _ in row[len(columns):]):
-                    raise AnalysisError("SCHEMA_MISMATCH", "Row exceeds header width")
+                    raise AnalysisError("SCHEMA_MISMATCH", f"Row exceeds header width ({origin}). Verify candidateColumns in excel_inspect and use candidateTableName or a tableRef with the actual header row.")
                 if eligibility is not None and any(kind in ("error", "formula", "date_or_time") for kind, _ in row):
                     eligibility["ok"] = False
                 values = [None if kind in ("error", "formula") else v for kind, v in row[:len(columns)]]
@@ -111,13 +112,13 @@ def _read_sheet(name, sheet, *, header_row=1, workspace=".", eligibility=None, c
     return _inspect(name, sheet, header_row, workspace, frame)
 
 
-def _sheet_batches(data, columns):
+def _sheet_batches(data, columns, origin):
     pending = []
     size = 0
     limit = min(4096, 65536 // len(columns))
     for row in data:
         if any(kind != "blank" for kind, _ in row[len(columns):]):
-            raise AnalysisError("SCHEMA_MISMATCH", "Row exceeds header width")
+            raise AnalysisError("SCHEMA_MISMATCH", f"Row exceeds header width ({origin}). Verify candidateColumns in excel_inspect and use candidateTableName or a tableRef with the actual header row.")
         values = [None if kind in ("error", "formula") else v for kind, v in row[:len(columns)]]
         size += sum(len(v) for v in values if isinstance(v, str))
         pending.append(values + [None] * (len(columns) - len(values)))

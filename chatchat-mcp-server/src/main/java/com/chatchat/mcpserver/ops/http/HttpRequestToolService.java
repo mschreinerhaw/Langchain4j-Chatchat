@@ -140,10 +140,28 @@ public class HttpRequestToolService {
 
     public GatewaySessions.Probe testGateway(HttpEndpointConfig config) {
         if (!config.isSharedGateway()) throw new IllegalArgumentException("仅支持测试已保存的共享网关");
-        GatewayServiceRoute.validateBase(config.getUrlTemplate());
-        var headers = renderHeaders(config.getHeadersJson(), Map.of(), new java.util.HashSet<>());
-        return sessions.probe(config.getUrlTemplate(), normalizeMethod(config.getMethod()),
-            config.getSessionConfigJson(), headers, Duration.ofMillis(normalizeTimeout(config.getTimeoutMs())));
+        return probe(new AuthenticationDraft(config.getUrlTemplate(), config.getMethod(), config.getHeadersJson(),
+            config.getSessionConfigJson(), config.getTimeoutMs()));
+    }
+
+    public record AuthenticationDraft(String urlTemplate, String method, String headersJson,
+                                      String sessionConfigJson, Integer timeoutMs) {}
+
+    public GatewaySessions.Probe testAuthentication(AuthenticationDraft draft) {
+        if (draft == null || draft.sessionConfigJson() == null || draft.sessionConfigJson().isBlank())
+            throw new IllegalArgumentException("请先配置认证流程");
+        return probe(draft);
+    }
+
+    private GatewaySessions.Probe probe(AuthenticationDraft draft) {
+        try {
+            GatewayServiceRoute.validateBase(draft.urlTemplate());
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            throw new IllegalArgumentException("请填写有效的网关基础地址");
+        }
+        var headers = renderHeaders(draft.headersJson(), Map.of(), new java.util.HashSet<>());
+        return sessions.probe(draft.urlTemplate(), normalizeMethod(draft.method()),
+            draft.sessionConfigJson(), headers, Duration.ofMillis(normalizeTimeout(draft.timeoutMs())));
     }
 
     public HttpRequestToolResult execute(HttpEndpointConfig config, Map<String, Object> arguments) {

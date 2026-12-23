@@ -205,6 +205,9 @@ export const assetsApi = {
   saveHttp: (asset) => saveEntity(`${API_BASE}/ops/http-endpoints`, asset),
   deleteHttp: (id) =>
     apiFetch(`${API_BASE}/ops/http-endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  testAuthentication: draft => apiFetch(`${API_BASE}/ops/http-endpoints/test-auth`, {
+    method: 'POST', body: JSON.stringify(draft)
+  }),
   testGateway: (id) =>
     apiFetch(`${API_BASE}/ops/http-endpoints/${encodeURIComponent(id)}/test-gateway`, { method: 'POST' }),
   testHttp: (asset, requestArguments = {}) =>

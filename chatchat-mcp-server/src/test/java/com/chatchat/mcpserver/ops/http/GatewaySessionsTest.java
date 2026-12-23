@@ -53,6 +53,17 @@ class GatewaySessionsTest {
     GatewaySessions.Reply get(String config) {
         return sessions.send("g",url,config,HttpRequest.newBuilder(URI.create(url)).build(),"");
     }
+    @Test void testDraftDoesNotSendBusinessPayloadOrFallbackToHead() throws Exception {
+        var service = new HttpRequestToolService(json, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "sessions", sessions);
+        var draft = new HttpRequestToolService.AuthenticationDraft(url, "POST", "{}", policy(60,false,null), 3000);
+        assertTrue(service.testAuthentication(draft).success());
+        assertEquals(1, logins.get());
+        assertThrows(IllegalArgumentException.class, () -> service.testAuthentication(
+            new HttpRequestToolService.AuthenticationDraft(url, "POST", "{}", "", null)));
+        assertEquals(0, calls.get());
+    }
+
     @Test void probeUsesFreshLoginAndNeverCallsService() throws Exception {
         var timeout = java.time.Duration.ofSeconds(3);
         var config = policy(3600,false,null);

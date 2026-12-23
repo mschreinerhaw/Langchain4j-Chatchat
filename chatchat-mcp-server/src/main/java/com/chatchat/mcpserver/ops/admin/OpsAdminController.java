@@ -130,6 +130,13 @@ public class OpsAdminController {
         return ApiResponse.success(null, "HTTP endpoint deleted");
     }
 
+    @PostMapping("/http-endpoints/test-auth")
+    public ApiResponse<com.chatchat.mcpserver.ops.http.GatewaySessions.Probe> testAuthentication(
+            @RequestBody HttpRequestToolService.AuthenticationDraft draft) {
+        var result = httpRequestToolService.testAuthentication(draft);
+        return ApiResponse.success(result, result.message());
+    }
+
     @PostMapping("/http-endpoints/{id}/test-gateway")
     public ApiResponse<com.chatchat.mcpserver.ops.http.GatewaySessions.Probe> testGateway(@PathVariable("id") String id) {
         var result = httpRequestToolService.testGateway(httpEndpointConfigService.getById(id));

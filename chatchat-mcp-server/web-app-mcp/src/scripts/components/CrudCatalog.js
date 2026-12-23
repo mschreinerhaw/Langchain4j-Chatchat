@@ -121,6 +121,11 @@ export default {
     };
   },
   computed: {
+    gatewayDraft() {
+      if (!this.form.sharedGateway) return null;
+      const { urlTemplate, method, timeoutMs } = this.form;
+      return { urlTemplate, method, timeoutMs, headersJson: JSON.stringify(rowsToObject(this.objectDraft.headersJson || [])) };
+    },
     databaseQueryProfile() {
       const source = this.querySources.find(item => item.id === this.form.datasourceId);
       return databaseQueryProfile(source, this.queryFamily);

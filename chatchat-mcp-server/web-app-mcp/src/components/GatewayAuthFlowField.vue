@@ -20,8 +20,15 @@
       <el-button size="small" plain :disabled="disabled" @click="addInvalidation">新增失效条件</el-button>
     </details>
     <div class="gateway-flow-panel">
+      <el-button v-if="gatewayDraft && activeFlow === 'steps'" class="gateway-test-auth"
+        size="small" type="primary" plain native-type="button" :disabled="disabled"
+        :loading="testing" title="使用当前配置重新认证，不保存、不调用业务接口" @click="testAuthentication">
+        测试认证
+      </el-button>
       <el-tabs v-model="activeFlow" class="gateway-flow-tabs">
         <el-tab-pane v-for="group in groups.filter(g => g.key === 'steps' || flow.refreshSteps.length)" :key="group.key" :label="group.label" :name="group.key">
+          <el-alert v-if="group.key === 'steps' && testResult" class="mb-2" show-icon
+            :type="testResult.success ? 'success' : 'error'" :title="testResult.message" @close="testResult = null" />
           <div class="gateway-step-toolbar">
             <div class="gateway-step-list" aria-label="认证步骤">
               <button v-for="(step,index) in flow[group.key]" :key="index" type="button" class="gateway-step-chip"

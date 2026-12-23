@@ -5,7 +5,7 @@ const endpoint = () => ({ path: '', method: 'POST', headers: '{}', body: '{}', s
 
 export default {
   components: { GatewayAuthFlowField },
-  props: { modelValue: String, disabled: Boolean },
+  props: { modelValue: String, disabled: Boolean, gatewayDraft: Object },
   emits: ['update:modelValue'],
   data() { return { policy: null }; },
   watch: {

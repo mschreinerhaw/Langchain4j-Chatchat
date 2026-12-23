@@ -10,12 +10,15 @@
 .gateway-auth-settings .el-form-item { margin-bottom: 6px; }
 .gateway-auth-settings .el-select, .gateway-auth-settings .el-input-number { width: 100%; }
 .gateway-flow-panel {
+  position: relative;
   border: 1px solid var(--el-border-color);
   border-radius: 8px;
   padding: 0 14px 14px;
   background: var(--el-bg-color);
 }
 .gateway-flow-tabs > .el-tabs__header { margin-bottom: 12px; }
+.gateway-test-auth { position: absolute; top: 8px; right: 14px; z-index: 2; }
+.gateway-test-auth + .gateway-flow-tabs > .el-tabs__header .el-tabs__nav-scroll { margin-right: 94px; }
 .gateway-step-toolbar {
   display: flex;
   align-items: center;

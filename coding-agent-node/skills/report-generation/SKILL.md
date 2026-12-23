@@ -7,6 +7,7 @@ metadata:
 
 # Report generation
 
+- Bind computed numbers in summary and conclusions with {{metric:id}} using the report metrics field. Match currency, scale and period. Distinguish percentages from percentage points. Use the stated market convention for price moves. The returned browserBatch opens detail tables before reading them.
 - When advertised, runtime_python_frontend_generate_report builds a complete offline HTML with chapters, different result tables, tooltips and expandable values. Supply title and sections with conclusions and charts. Example chart {chartType:"line",tableRef:resultTable,x:1,y:[2]} uses the first two SQL result columns in order. Reuse browserBatch for desktop and phone. To revise one chart send {base:revision,changes:[{section:1,chart:1,set:{y:[3]}}]} and use the new path.
 - runtime_python_dashboard includes ECharts offline. Optional fileName names the final deliverable. Each aggregates card uses { "label":"Average","field":"value","op":"mean","scope":"all" } for the whole dataset or scope "visible" for interactive selections (sum, mean, min, max, count). filters names grouping columns independent of x. Dual axes use {"type":"combo","y":["amount","change"]}. rowsFile accepts computed JSON in work/ or output/result/; rowsKey selects a top-level array. Python receipts can list dashboardInputs. For a matching SDK file, runtime_browser_test supports dashboardChecks=true instead of handwritten steps when advertised.
 

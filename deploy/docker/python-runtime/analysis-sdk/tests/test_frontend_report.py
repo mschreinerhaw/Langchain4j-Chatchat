@@ -22,7 +22,7 @@ def test_multi_chart_bindings(tmp_path, monkeypatch):
         dict(title="Details", tableRef="second", charts=[chart, dict(chart, tableRef="first")])])
     receipt = reports.generate(spec)
     assert reads == ["first", "second"]
-    assert len(receipt["browserSteps"]) == 8
+    assert len(receipt["browserSteps"]) == 16
     assert receipt["validation"]["render"] == "pending"
     page = Path(receipt["path"]).read_text(encoding="utf-8")
     assert title not in page
@@ -82,3 +82,34 @@ def test_missing_categories_do_not_publish(tmp_path, monkeypatch, label):
     with pytest.raises(ValueError):
         reports.generate(dict(title="T", sections=[dict(title="A", charts=[chart])]))
     assert not Path("output").exists()
+
+
+def test_bound_metrics(tmp_path, monkeypatch):
+    from decimal import Decimal
+    monkeypatch.chdir(tmp_path)
+    name = "r_" + "a"*20
+    reads = []
+
+    def load(ref):
+        reads.append(ref)
+        return pl.DataFrame({"key": ["a", "b"], "value": [Decimal("1234.565"), Decimal("475.565")]})
+
+    monkeypatch.setattr(reports, "read_table", load)
+    monkeypatch.setattr("analysis_sdk.tables._results", lambda: {name: {}})
+    amount = dict(field="value", where={"key":"a"})
+    gap = dict(amount, minusWhere={"key":"b"}, decimals=2)
+    spec = dict(title="T", tableRef=name, metrics=dict(value=amount, delta=gap),
+                summary="Gross {{metric:value}}", sections=[dict(title="A",
+                conclusion="Difference {{metric:delta}}", charts=[dict(chartType="bar", x=1, y=[2])])])
+    result = reports.generate(spec)
+    html = Path(result["path"]).read_text(encoding="utf8")
+    assert "Gross 1,234.565" in html and "Difference 759.00" in html
+    assert reads == ["result:" + name]
+    assert result["browserSteps"][-2]["selector"] == "#values-0 summary"
+    assert result["browserSteps"][-1]["selector"].startswith("#rows-0 table")
+    for bad in [dict(amount, field="bad"), dict(amount, where={}), dict(amount, where={"key":"missing"}),
+                dict(amount, field="key"), dict(amount, decimals=-1), dict(amount, tableRef="../fake")]:
+        with pytest.raises(ValueError):
+            reports.generate(dict(spec, metrics=dict(value=bad, delta=gap)))
+    with pytest.raises(ValueError, match="Unknown metric"):
+        reports.generate(dict(spec, summary="{{metric:other}}"))

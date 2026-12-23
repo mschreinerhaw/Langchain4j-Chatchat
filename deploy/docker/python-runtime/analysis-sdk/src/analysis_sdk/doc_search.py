@@ -59,6 +59,8 @@ def search(operation, engine, query):
             ORDER BY CASE
                 WHEN lower(name)=:key THEN 0
                 WHEN substr(lower(name),-length(:key)-1)='.'||:key THEN 1
+                WHEN kind IN ('guide','example') AND length(name)>=5
+                     AND instr(' '||:key||' ',' '||lower(name)||' ')>0 THEN 2
                 WHEN kind='api' AND instr(:key,lower(name)||' ')>0
                      AND instr(lower(params),:parameter)>0 THEN 2
                 WHEN kind='error' AND instr(:key,lower(name))>0 THEN 3

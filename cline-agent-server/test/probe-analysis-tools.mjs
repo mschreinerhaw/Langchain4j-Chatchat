@@ -125,7 +125,17 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.ok((await rpc(name,{...spec,data:{categories:['X'],series:[{name:'z',data:[1,2]}]}})).error);
       assert.ok((await rpc(name,{...spec,fileName:'../unsafe.html'})).error);
       const chart={chartType:'bar',x:'k',y:['n']};
-      const request={title:'Multi',summary:'Summary',tableRef:result.resultTable,sections:[
+      for(let n=1;n<=3;n++){
+        const other=await rpc('analysis_query',{sql:'SELECT n+'+n+' AS v FROM a',tables:{a:'stream'}});
+        assert.ok(other.resultTable);
+      }
+      assert.equal((await rpc('status')).pastQueryReceipts.length,3);
+      const repeated=await rpc('analysis_query',{sql:' SELECT k, n FROM a ORDER BY k ',tables:{a:'stream'},resultPath:'output/result/another.json'});
+      assert.equal(repeated.computation,'reused',JSON.stringify(repeated).slice(0,250));
+      assert.equal(repeated.resultRef.path,'output/result/another.json');
+      assert.deepEqual(readFileSync(repeated.resultRef.path),readFileSync(result.resultRef.path));
+      const request={title:'Multi',summary:'Delta {{metric:gap}}',tableRef:result.resultTable,
+        metrics:{gap:{field:'n',where:{k:'b'},minusWhere:{k:'a'},decimals:2}},sections:[
         {title:'A',conclusion:'Comparison',charts:[chart,{...chart,chartType:'line'}]},
         {title:'B',charts:[{...chart,chartType:'donut',tableRef:'stream'}]}
       ]};
@@ -134,6 +144,19 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(multi.report.browserSteps,undefined);
       assert.equal(multi.browserBatch.dashboardChecks,true);
       const html=readFileSync(multi.report.path,'utf8');
+      assert.ok(html.includes('Delta 1.00'));
+      if(process.argv.includes('--preview-report')){
+        const {progressStore}=await import('../src/analysis-progress.mjs');
+        const store=await progressStore('/tmp/state');
+        const steps=store.checks(multi.report.sha256);
+        assert.equal(steps.length,12);
+        const path=multi.report.path;
+        const rendered=JSON.parse(execFileSync(process.execPath,['/opt/runtime-os/coding-node/service/src/browser-preview.mjs'],{
+          input:JSON.stringify({path,files:{[path]:html},viewport:['desktop','phone'],steps}),timeout:30000
+        }));
+        assert.equal(rendered.status,'PASSED',JSON.stringify(rendered.reports?.map(r=>r.errors)??rendered.error));
+        console.log('PASS expanded tables on desktop and phone');
+      }
       const models=JSON.parse(html.split('id="models">')[1].split('</script>')[0]);
       assert.deepEqual(models.map(m=>m.values),[[[3,4]],[[3,4]],[[3,4]]]);
       const update={base:multi.report.revision,changes:[
@@ -375,6 +398,8 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
       continue;
     }
     if(authorized==='text'){
+      const fresh=await rpc('analysis_catalog');
+      assert.equal(fresh.queryExample.tool,'runtime_python_analysis_query');
       const q={tables:{t:'sample'},sql:'SELECT count(*) AS n FROM t'};
       assert.match(tools.find(t=>t.name==='analysis_query').description,/scratch/);
       const receipt=await rpc('analysis_query',q);
@@ -389,7 +414,10 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
     assert.ok((await rpc('analysis_catalog',{user:'other'})).error);
     const catalog=await rpc('analysis_catalog');
     assert.equal(catalog.datasets.length,2);
-    assert.equal(catalog.queryExample.tool,'runtime_python_analysis_query');
+    // This session inherits the preceding text turn. The catalog must surface
+    // the verified result instead of suggesting another count.
+    assert.equal(catalog.queryExample,undefined);
+    assert.ok(catalog.completeResults.some(item=>item.values?.[0]?.n===2));
     assert.ok(!catalog.tables.some(t=>t.path.includes('manifest')));
     assert.equal((await rpc('analysis_profile',{dataset:'sample'})).profile.rows,2);
     assert.ok((await rpc('analysis_profile',{all:true,dataset:'sample'})).error);
@@ -441,7 +469,10 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
     assert.match(lookup,/^tbl:/);
     assert.equal(book.queryExample.arguments.tables.t,excel);
     const preview=await rpc('files',{name:'source.jsonl'});
-    assert.equal(preview.queryExample.arguments.tables.t,stream);
+    assert.equal(preview.tableRef,stream);
+    const tableName=catalog.tables.find(t=>t.tableRef===stream).tableName;
+    assert.ok(tableName);
+    assert.equal(preview.queryExample.arguments.sql,'SELECT count(*) AS rows_total FROM '+tableName);
     assert.equal((await rpc('files',{name:'source.jsonl'})).tableRef,stream);
     const join={tables:{a:stream,b:lookup,c:excel},
       sql:'SELECT CAST(sum(c.n*b.weight) AS BIGINT) AS weighted FROM a JOIN b USING(k) JOIN c USING(n)'};

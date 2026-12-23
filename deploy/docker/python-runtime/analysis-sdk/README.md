@@ -257,6 +257,35 @@ OpenCode exposes four tools via the existing runtime_python MCP server for autho
 
 图表、章节、整份报告按由近到远的顺序解析表引用。图表也可使用独立图表的内联 data。最多 20 章、12 张图，合计图表数据上限 512000 字节，整页不超过 2 MiB。正文按纯文本转义。图表加载同一份 ECharts，支持展开原始数值。绑定清单保存在 work，报告可单独交付。生成成功与浏览器验收分开记录，可将 browserBatch 交给 runtime_browser_test 检查桌面和手机版本。
 
+### 正文引用与复用
+
+HTML 任务保留最近 3 条查询摘要，并在当前任务和挂载范围内保留最近 12 张已登记的交付结果表。历史摘要不随注册表扩大而全部注入。稳定 SELECT 在输入、解析指纹、参数、格式和预算一致时，可以复用已校验的计算结果写入不同的 resultPath。目标仍需通过路径校验和独占写入。不会把相似的业务描述当作等价 SQL。
+
+可在报告顶层提供 metrics，在 summary 和章节 conclusion 中引用。下例使用当前 SQL 回执的 resultTable，计算两个分组的同一数值列之差。
+
+```json
+{
+  "summary": "两组差额为 {{metric:gap}} 元。",
+  "metrics": {
+    "gap": {
+      "tableRef": "<resultTable>",
+      "field": "amount",
+      "where": {"group": "A"},
+      "minusWhere": {"group": "B"},
+      "decimals": 2
+    }
+  }
+}
+```
+
+每个条件都必须精确匹配一行。单行结果可以省略 where，直接引用可以省略 minusWhere。保留原始精度计算后再按指定小数位显示。缺少字段、空值、匹配不唯一或引用过期均不能生成该指标。仅声明的引用会被解析，普通正文的断言和手写数字不会自动核实。
+
+### 金融图表交互检查
+
+- 统一期间、币种与金额量级。时间序列按时间升序。小数比例用 fraction，已乘 100 的百分数用 percent，两个百分数相减的差值标明百分点。成交量和金额分开呈现。
+- 折线图、柱状图按同一横轴位置悬停对比，图例切换系列，环形图按分类查看数值。涨跌颜色遵循已确认的市场约定，不确定时使用中性色并标示正负。
+- 将 browserBatch 直接传给 runtime_browser_test。每个视口先检查全部图表和绑定，再按剩余步骤预算逐图展开明细并检查表头。最多 40 步，超过 10 张图时仅抽查部分明细。自定义检查先点击 #values-0 summary，再读取 #rows-0 table。下标从 0 开始。内置验收不覆盖交易规则或所有悬停行为。
+
 ## 生成独立交互图表
 
 具备 Dashboard 权限的 HTML 分析任务可调用 `runtime_python_frontend_generate_chart`。可选用原生编程或多图 Dashboard。模型选择图型、字段、数值单位和统计范围。工具在 Worker 内调用 SDK，复用已校验的 ECharts，数据不发送到外部服务。

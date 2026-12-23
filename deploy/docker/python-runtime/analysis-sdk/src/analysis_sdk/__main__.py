@@ -40,8 +40,8 @@ def run_query(ctx, path, *, exploration=False):
     return execute_query(ctx, _decode(raw), exploration=exploration)
 
 
-def _exploration_rows(ctx, key):
-    """Promote only a still-registered and verified scratch result from this task."""
+def _verified_rows(ctx, key, *, scratch):
+    """Reuse only registered typed results after checking their full lineage."""
     import pyarrow as pa
     import pyarrow.parquet as pq
     saved = tables.receipt_bytes(key)
@@ -49,7 +49,7 @@ def _exploration_rows(ctx, key):
         return None
     receipt = json.loads(saved)
     name = receipt.get("resultTable")
-    if not name or not receipt.get("scratch") or tables._results().get(name) != receipt.get("_registry"):
+    if not name or bool(receipt.get("scratch")) != scratch or tables._results().get(name) != receipt.get("_registry"):
         return None
     try:
         raw, _ = tables._verified_result_bytes(ctx, name)
@@ -109,22 +109,27 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     loaded = {ref: tables.prepare_table(ctx, ref, sample=ref in sample_ids) if direct or ctx.snapshot_id and any(
                   e.id == ref for e in ctx.list_datasets()) else
               (lambda ref=ref: ctx.load_dataset(ref), ctx.evidence(ref)) for ref in refs}
-    cache_key = None
+    cache_key = delivery_key = None
     rows = None
     facts = {}
     if direct and os.getenv("SDK_FRAME_CHANNEL") == "3":
         from .engine import reusable_select
         fingerprint = {}
-        if (reusable_select(request.sql, request.tables, facts, fingerprint=fingerprint)
-                and request.resultPath is None and request.reportPath is None):
-            options = request.model_dump(exclude={"sql", "tables"})
+        if reusable_select(request.sql, request.tables, facts, fingerprint=fingerprint) and request.reportPath is None:
+            options = request.model_dump(exclude={"sql", "tables", "resultPath"})
             bindings = sorted((alias, ref, loaded[ref][1]["sha256"]) for alias, ref in request.tables.items())
             identity = [fingerprint, options, bindings, ctx.snapshot_id]
             scope = sha256((ctx.workspace / "input/manifest.json").read_bytes()).digest()
             base = tables.CACHE_VERSION + b"parsed-query-v2:" + scope + json.dumps(identity).encode()
             scratch_key = sha256(base + b":scratch").digest()
             cache_key = scratch_key if scratch else sha256(base + b":output").digest()
-            saved = tables.receipt_bytes(cache_key)
+            # A named destination must still be written exclusively. Never replay a
+            # different path as its receipt. Only share verified Parquet rows.
+            if not scratch and not sampled:
+                delivery_key = sha256(base + b":typed-delivery").digest()
+            if request.resultPath is not None:
+                cache_key = None
+            saved = tables.receipt_bytes(cache_key) if cache_key else None
             if saved:
                 receipt = json.loads(saved)
                 ref = receipt["resultRef"]
@@ -141,12 +146,15 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                                     receipt.pop("resultTable", None)
                             receipt.pop("reusedExploration", None)
                             return dict(receipt, computation="reused", inputs=[loaded[r][1] for r in refs])
-            if not scratch:
-                rows = _exploration_rows(ctx, scratch_key)
+            if delivery_key:
+                rows = _verified_rows(ctx, scratch_key, scratch=True)
     promoted = rows is not None
-    if promoted:
+    if not promoted and delivery_key:
+        rows = _verified_rows(ctx, delivery_key, scratch=False)
+    reused = rows is not None
+    if reused:
         for _, evidence in loaded.values():
-            evidence.update(cacheHit=True, reader="exploration")
+            evidence.update(cacheHit=True, reader="exploration" if promoted else "result")
     if rows is None:
         frames = {ref: pair[0]() for ref, pair in loaded.items()}
         rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
@@ -225,7 +233,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             del extra["preview"], extra["previewComplete"]
     if direct:
         receipt = dict(extra, rows=rows.num_rows, fields=rows.column_names, outputs=outputs,
-                       resultBytes=artifacts[0].stat().st_size, computation="reused" if promoted else "computed")
+                       resultBytes=artifacts[0].stat().st_size, computation="reused" if reused else "computed")
         if promoted:
             receipt["reusedExploration"] = True
         if not exploration:
@@ -238,8 +246,12 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             except (AnalysisError, OSError, ValueError, TypeError, OverflowError, NotImplementedError):
                 # An optional cache must not invalidate an already written artifact.
                 pass
-        if cache_key:
-            tables.receipt_bytes(cache_key, json.dumps(receipt, ensure_ascii=False).encode())
+        if cache_key or delivery_key:
+            content = json.dumps(receipt, ensure_ascii=False).encode()
+            if cache_key:
+                tables.receipt_bytes(cache_key, content)
+            if delivery_key and "_registry" in receipt:
+                tables.receipt_bytes(delivery_key, content)
         return dict(receipt, inputs=[loaded[r][1] for r in refs])
     if exploration:
         return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "outputs": outputs}

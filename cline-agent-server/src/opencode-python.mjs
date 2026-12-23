@@ -67,6 +67,7 @@ const reportTool={
   name:'frontend_generate_report',
   description:'Build a complete standalone interactive HTML with chapters, charts and data tables in one call. Use title + sections:[{title,conclusion,charts:[{chartType:"line",tableRef:resultTable,x:1,y:[2]}]}]. Bind exact field names or 1-based column positions, no HTML or data rewriting. Edit via base + changes. Reuse browserBatch.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
+    metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
     changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',required:['set'],properties:{
       section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
@@ -205,7 +206,7 @@ async function recentFiles(receiptId){
 async function reusableResults(){
   if(!tableRefs)return {};
   const recent=await progress.recentQueries().catch(()=>[]);
-  const results=recent.filter(r=>r.resultTable).map(({resultTable,rows,fields,previewComplete,outerSelect})=>
+  const results=recent.filter(r=>r.resultTable).slice(-3).map(({resultTable,rows,fields,previewComplete,outerSelect})=>
     ({resultTable,rows,fields:fields.slice(0,6),previewComplete,outerSelect}));
   if(!results.length)return {};
   if(Buffer.byteLength(JSON.stringify(results))>768)for(const r of results)delete r.fields;
@@ -596,13 +597,24 @@ async function sdkCall(name,input={}){
         summary.resultTable=registration.name;
       }
       if(Buffer.byteLength(JSON.stringify(summary))<=6144){
-        if(!await progress.rememberQuery(summary).catch(()=>false))delete receipt.resultTable;
+        if(!await progress.rememberQuery(summary,dashboard).catch(()=>false))delete receipt.resultTable;
       }else delete receipt.resultTable;
-      if(dashboard && receipt.resultTable && rows>0 && rows<=2000 && fields.length>=2){
-        receipt.reportBinding={tableRef:receipt.resultTable,columns:'1-based in fields order',tool:'runtime_python_frontend_generate_report'};
+      if(dashboard && receipt.resultTable && rows>0 && rows<=2000){
+        receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
         delete receipt.dashboardHint;
       }
-      if(computation==='reused' && !receipt.reusedExploration){
+      // Preserve the authoritative result locator and all multi-file deliveries.
+      // Only reduce the model-facing view, after evidence and registration are saved.
+      if(dashboard && receipt.resultTable && !receipt.scratch && receipt.outputs?.length===1 &&
+         receipt.outputs[0].path===resultRef.path && receipt.outputs[0].sha256===resultRef.sha256){
+        delete receipt.outputs;
+        delete receipt.fieldsCount;
+        delete receipt.pythonVersion;
+        delete receipt.sdkVersion;
+        delete receipt.taskId;
+        delete receipt.inputSnapshotVersion;
+      }
+      if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
         return resultContent({...scope,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
@@ -692,7 +704,10 @@ async function execute(input, render=false, sdk=null) {
       if (render) {
         if (failure) return {isError:true,content:[{type:'text',text:stdout.text || failure}]};
         // Keep per-chart steps in the progress store, out of the model context.
-        if(render==='report')delete receipt.report.browserSteps;
+        if(render==='report'){
+          delete receipt.report.browserSteps;
+          receipt.report.checks='Pass browserBatch directly to runtime_browser_test for both sizes, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
+        }
         return resultContent({...receipt,outputSnapshot:await outputSnapshot(),browserBatch:helpers.browserBatch(receipt.report.path)});
       }
     }
@@ -786,7 +801,7 @@ for await (const line of input) {
         } else if (progress && request.params?.name==='status') {
           const status=await progress.status();
           const receipts=await recentFiles();
-          const pastQueryReceipts=tableRefs?(await progress.recentQueries().catch(()=>[])).map(({registration,...publicFields})=>publicFields):[];
+          const pastQueryReceipts=tableRefs?(await progress.recentQueries().catch(()=>[])).slice(-3).map(({registration,...publicFields})=>publicFields):[];
           result=resultContent({...status,...(pastQueryReceipts.length?{pastQueryReceipts}:{}),
             ...(receipts.length?{fileReceipts:receipts}:{})});
         } else if (excelTools.some(t=>t.name===request.params?.name)) {

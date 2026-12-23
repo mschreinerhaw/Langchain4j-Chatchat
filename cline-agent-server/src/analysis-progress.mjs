@@ -484,11 +484,11 @@ export async function progressStore(directory,draftDir) {
       return (await inspect(path).catch(()=>null))?.sha256;
     },
     queryContent(path,offset=0){return queryPage(db,path,offset);},
-    async rememberQuery(summary) {
+    async rememberQuery(summary, reportMode=false) {
       const scope=await verifiedQueryScope();
       if(!scope)return false;
       const saved=()=>db.prepare('SELECT value FROM queries ORDER BY rowid').all().map(row=>JSON.parse(row.value));
-      // Keep compact references independently of the three active result tables.
+      // Page history is independent of the bounded set of verified table registrations.
       const {path,sha256}=summary.resultRef;
       if(queryPath(path) && /^[a-f0-9]{64}$/.test(sha256)){
         db.prepare('INSERT OR REPLACE INTO query_files VALUES(?,?,?,?,?)')
@@ -498,7 +498,13 @@ export async function progressStore(directory,draftDir) {
       const previous=saved();
       db.prepare('INSERT OR REPLACE INTO queries VALUES(?,?,?)')
         .run(summary.resultRef.path,scope.hash,JSON.stringify({...summary,inventoryIdentity:scope.before}));
-      db.exec('DELETE FROM queries WHERE rowid NOT IN (SELECT rowid FROM queries ORDER BY rowid DESC LIMIT 3)');
+      // Preserve up to one delivered result per supported report chart, without
+      // retaining extra scratch queries or sending more previews to the model.
+      db.prepare(`DELETE FROM queries WHERE rowid NOT IN
+        (SELECT rowid FROM queries ORDER BY rowid DESC LIMIT 3)
+        AND rowid NOT IN (SELECT rowid FROM queries WHERE scope=? AND
+          json_extract(value,'$.kind')='DELIVERY' AND json_type(value,'$.registration')='object'
+          ORDER BY rowid DESC LIMIT ?)`).run(scope.hash,reportMode?12:0);
       await retireScratch(previous,saved());
       return true;
     },

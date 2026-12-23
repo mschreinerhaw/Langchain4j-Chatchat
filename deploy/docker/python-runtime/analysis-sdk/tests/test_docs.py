@@ -53,6 +53,8 @@ def reference(tmp_path_factory):
     ("get_api", "analysis-sdk", "Report.save", "Report.save"),
     ("get_examples", "duckdb", "窗口函数", "window"),
     ("get_examples", "analysis-sdk", "query", "query"),
+    ("get_examples", "analysis-sdk", "frontend_generate_report donut pie section charts", "frontend_generate_report"),
+    ("search_docs", "analysis-sdk", "frontend_generate_report sections charts donut chartType inline data", "frontend_generate_report"),
     ("get_examples", "polars", "join", "DataFrame.join"),
 ])
 def test_reference(reference, operation, engine, query, expected):

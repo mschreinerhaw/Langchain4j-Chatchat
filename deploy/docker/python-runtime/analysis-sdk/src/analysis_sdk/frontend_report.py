@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+from decimal import Decimal, localcontext
 from html import escape
 
 from . import AnalysisError, charts, read_table
@@ -14,6 +15,55 @@ from .frontend_chart import THEMES, VISUAL, label, prepare, publish, require
 def prose(value):
     require(isinstance(value, str) and len(value) <= 5000, "Use plain text up to 5000 characters")
     return f"<p>{escape(value)}</p>" if value.strip() else ""
+
+
+def metric_values(spec, read, bindings):
+    """Resolve exact numeric cells. Never infer a row, evaluate code or interpolate HTML."""
+    metrics = spec.get("metrics", {})
+    require(isinstance(metrics, dict) and len(metrics) <= 48, "Use at most 48 named metrics")
+    values = {}
+    for name, item in metrics.items():
+        require(re.fullmatch(r"[\w-]{1,48}", name) and isinstance(item, dict)
+                and not set(item) - {"tableRef", "field", "where", "minusWhere", "decimals"},
+                "Use named metrics with field, tableRef, optional where, minusWhere and decimals")
+        ref = item.get("tableRef", spec.get("tableRef"))
+        require(isinstance(ref, str) and re.fullmatch(r"(?:result:)?r_[a-f0-9]{20}", ref),
+                f"Metric {name}: use a registered SQL resultTable")
+        ref = ref.removeprefix("result:")
+        frame = read("result:" + ref)
+        field = item.get("field")
+        require(label(field) and field in frame.columns and frame.height <= 2000,
+                f"Metric {name}: use an exact field on a result of at most 2000 rows")
+        decimals = item.get("decimals")
+        require(decimals is None or type(decimals) is int and 0 <= decimals <= 12,
+                f"Metric {name}: decimals must be 0–12")
+
+        def cell(where):
+            require(isinstance(where, dict) and len(where) <= 8 and all(
+                k in frame.columns and type(v) in (str, int, float, bool) for k,v in where.items()),
+                f"Metric {name}: use exact key/value filters")
+            indices = [0] if frame.height == 1 and not where else []
+            if where:
+                for i, row in enumerate(frame.select(list(where)).iter_rows(named=True)):
+                    if all(type(row[k]) is type(v) and row[k] == v for k,v in where.items()):
+                        indices.append(i)
+                        if len(indices) > 1:
+                            break
+            require(len(indices) == 1, f"Metric {name}: where must match exactly one row")
+            value = frame[field][indices[0]]
+            require(type(value) in (int, float, Decimal) and Decimal(str(value)).is_finite(),
+                    f"Metric {name}: expected a finite number")
+            return Decimal(str(value))
+
+        value = cell(item.get("where", {}))
+        if "minusWhere" in item:
+            with localcontext() as ctx:
+                ctx.prec = 768
+                value -= cell(item["minusWhere"])
+        text = format(value, ",f" if decimals is None else f",.{decimals}f")
+        values[name] = text
+        bindings.append(dict(mode="metric", name=name, **item, resultTable=ref, displayed=text))
+    return values
 
 
 def revision(request):
@@ -48,7 +98,7 @@ def revision(request):
             target = items[pos-1]
         values = change["set"]
         if target is spec:
-            require(set(values) <= {"title", "summary", "theme", "tableRef"}, "Select a section for this change")
+            require(set(values) <= {"title", "summary", "theme", "tableRef", "metrics"}, "Select a section for this change")
         if "chart" in change:
             if "data" in values:
                 for field in ("tableRef", "x", "y"):
@@ -64,7 +114,7 @@ def revision(request):
 def generate(spec):
     if isinstance(spec, dict) and "base" in spec:
         spec = revision(spec)
-    require(isinstance(spec, dict) and not set(spec)-{"title","summary","sections","theme","tableRef","fileName"},
+    require(isinstance(spec, dict) and not set(spec)-{"title","summary","sections","theme","tableRef","fileName","metrics"},
             "Use title, summary, sections, theme, tableRef and fileName")
     sections, theme = spec.get("sections"), spec.get("theme", "enterprise-blue")
     require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
@@ -84,6 +134,18 @@ def generate(spec):
         if frame.height <= 2000 and frame.estimated_size() <= 2**20 and len(frames) < 12:
             frames[ref] = frame
         return frame
+
+    values = metric_values(spec, read, bindings)
+
+    def narrative(value):
+        require(isinstance(value, str), "Expected narrative text")
+        def substitute(match):
+            name = match[1]
+            require(name in values, f"Unknown metric {name}")
+            return values[name]
+        text = re.sub(r"\{\{metric:([\w-]+)\}\}", substitute, value)
+        require("{{metric:" not in text, "Malformed metric placeholder")
+        return prose(text)
 
     for pos, section in enumerate(sections, 1):
         require(isinstance(section,dict) and not set(section)-{"title","conclusion","charts","tableRef"}
@@ -116,12 +178,18 @@ def generate(spec):
             name = escape(model["title"] or " / ".join(model["names"]))
             figures.append(f'<figure><figcaption>{name}</figcaption><div class="plot" id="chart-{i}"></div>'
                            f'<footer><output id="validation-{i}">正在绘制</output> · {len(model["categories"])} 个观测</footer>'
-                           f'<details><summary>查看原始数值</summary><div class="scroll" id="rows-{i}"></div></details></figure>')
+                           f'<details id="values-{i}"><summary>查看原始数值</summary><div class="scroll" id="rows-{i}"></div></details></figure>')
             checks.extend([dict(action="chart",selector=f"#chart-{i} canvas"),
                            dict(action="text",selector=f"#validation-{i}",value="数据绑定已核对")])
         blocks.append(f'<section id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
-                      + prose(section.get("conclusion","")) + '<div class="grid">' + "".join(figures) + '</div></section>')
+                      + narrative(section.get("conclusion","")) + '<div class="grid">' + "".join(figures) + '</div></section>')
     require(models, "Include at least one chart")
+    # The detail tables are lazy. Open before checking the corresponding table.
+    for i in range(len(models)):
+        if len(checks) + 2 > 40:
+            break
+        checks.extend([dict(action="click", selector=f"#values-{i} summary"),
+                       dict(action="text", selector=f"#rows-{i} table tr:first-child", value="分类")])
     payload = json.dumps(models, ensure_ascii=False, allow_nan=False, separators=(",",":")).replace("<","\\u003c")
     require(len(payload.encode()) <= 512000, "Excess chart data. Select a smaller scope explicitly")
     renderer = (VISUAL/"generate.js").read_text(encoding="utf-8")
@@ -130,7 +198,7 @@ def generate(spec):
     license_text = escape((VISUAL/"LICENSE.echarts").read_text(encoding="utf-8"))
     page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
-<main><header><h1>{title}</h1>{prose(spec.get("summary",""))}</header>
+<main><header><h1>{title}</h1>{narrative(spec.get("summary",""))}</header>
 <nav aria-label="章节">{"".join(links)}</nav>{"".join(blocks)}</main>
 {charts.echarts_script()}<script type="application/json" id="models">{payload}</script>
 <script>const draw={renderer};
@@ -154,7 +222,7 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
     manifest = publish("work","bindings-"+hashlib.sha256(index).hexdigest()[:20]+".json",index)
     publish("work", "report-" + key + ".json", recipe)
     path = publish("output",name,page)
-    return dict(revision=key,path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
+    return dict(revision=key,metrics=len(values),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
                 chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)
 

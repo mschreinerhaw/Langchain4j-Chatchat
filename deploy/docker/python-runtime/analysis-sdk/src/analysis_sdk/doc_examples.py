@@ -78,7 +78,15 @@ def plot():
     assert output.getvalue().startswith(b"\x89PNG")
 
 
+def multi_report():
+    from analysis_sdk.frontend_report import generate
+    chart = dict(chartType="donut", data=dict(categories=["A", "B"], series=[dict(name="v", data=[2, 3])]))
+    report = generate(dict(title="Overview", sections=[dict(title="Share", charts=[chart])]))
+    assert report["charts"] == 1
+
+
 CASES = [
+    ("analysis-sdk", "frontend_generate_report", "多图报告 环形图 图表 donut pie sections charts inline", multi_report),
     ("analysis-sdk", "query", "SQL 分组 聚合", sdk_query),
     ("analysis-sdk", "read_file", "读取 挂载 sample.csv 两行 预览 first_row", sdk_read),
     ("analysis-sdk", "Report.save", "成果输出 报告 HTML", sdk_report),

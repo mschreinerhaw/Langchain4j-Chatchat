@@ -5,6 +5,18 @@ import {DatabaseSync} from 'node:sqlite';
 
 const text = {type:'string'};
 const names = {type:'array',items:text};
+// Use the checks recorded for this exact HTML revision only.
+export function applyReportChecks(project,args,progress){
+  const implicit=args.dashboardChecks===undefined && args.steps===undefined;
+  if(!implicit && args.dashboardChecks!==true)return;
+  const checks=progress.checks(project.entrySha256,implicit);
+  if(checks){
+   project.steps=checks;
+   project.dashboardChecks=true;
+   if(implicit && args.viewport===undefined && args.viewports===undefined)project.viewport=['desktop','phone'];
+  }
+}
+
 export function browserBatch(path) {
   return {path,viewports:['desktop','phone'],dashboardChecks:true};
 }
@@ -546,9 +558,10 @@ export async function progressStore(directory,draftDir) {
       insert.run(JSON.stringify(receipt));
       db.exec('DELETE FROM receipts WHERE seq <= (SELECT MAX(seq) FROM receipts)-32');
     },
-    checks(sha) {
+    checks(sha, optional=false) {
       if (!/^[a-f0-9]{64}$/.test(sha)) throw Error('Invalid dashboard digest');
       const match = last.all().map(row=>JSON.parse(row.value)).find(r=>r.report?.sha256===sha);
+      if (optional && !match?.report?.browserSteps?.length) return;
       if (!match?.report?.browserSteps?.length) throw Error('No matching dashboard revision. Supply explicit steps.');
       return match.report.browserSteps;
     },

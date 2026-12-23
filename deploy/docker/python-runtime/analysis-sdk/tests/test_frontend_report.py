@@ -121,3 +121,31 @@ def test_bound_metrics(tmp_path, monkeypatch):
             reports.generate(dict(spec, metrics=dict(value=bad, delta=gap)))
     with pytest.raises(ValueError, match="Unknown metric"):
         reports.generate(dict(spec, summary="{{metric:other}}"))
+
+
+def test_sections_from_registered_results(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scalar, series = ("r_" + c*20 for c in "ab")
+    frames = {"result:"+scalar: pl.DataFrame({"total":[8], "avg":[4.0]}),
+              "result:"+series: pl.DataFrame({"group":["b","a"], "count":[5,3]})}
+    monkeypatch.setattr(reports,"read_table",frames.__getitem__)
+    monkeypatch.setattr("analysis_sdk.tables._results",lambda: {scalar:{},series:{}})
+    result = reports.generate(dict(title="Report",sections=[dict(tableRef=scalar),dict(tableRef=series)]))
+    html = Path(result["path"]).read_text(encoding="utf8")
+    assert "total 8" in html and "count 3 \u2013 5" in html and "{{cell:" not in html
+    assert result["metrics"] == 4
+    frame = pl.DataFrame({"group":["a","b"],"x":[1,2],"v":[5,3],"w":[None,8]})
+    section = reports.suggested_section(frame,series,x="group",y=["v",4])
+    assert section["charts"][0]["y"] == ["v",4]
+    assert ":2:3}}" in section["conclusion"] and ":2:4}}" in section["conclusion"]
+    with pytest.raises(ValueError):
+        reports.suggested_section(frame,series,x=2,y=[2])
+    revised = reports.generate(dict(base=result["revision"],changes=[dict(section=2,chart=1,set=dict(chartType="line"))]))
+    assert revised["chartTypes"] == ["line"]
+    for frame in [pl.DataFrame({"k":["a","a"],"v":[1,2]}), pl.DataFrame({"k":[1,2]}),
+                  pl.DataFrame({"k":["a","b"],"v":[1.0,float("inf")]}),
+                  pl.DataFrame({"k":["a","b"],"{{cell:invalid}}":[1,2]})]:
+        with pytest.raises(ValueError):
+            reports.suggested_section(frame,series)
+    with pytest.raises(ValueError):
+        reports.generate(dict(title="Bad",sections=[dict(tableRef="../a")]))

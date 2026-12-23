@@ -31,6 +31,19 @@ def search(operation, engine, query):
             key = key.removeprefix(engine.replace("-", "_") + ".")
         key = re.sub(r"^(?:pl\.)?df\.", "dataframe.", key)
         kind = KINDS[operation]
+        if engine == "analysis-sdk" and kind == "api" and key in {"report", "charts", "tables", "analysiscontext"}:
+            # Names come only from the installed image index, never user-selected imports.
+            methods = [row[0] for row in db.execute(
+                "SELECT name FROM docs WHERE engine=? AND kind='api' AND lower(name) GLOB ? ORDER BY name LIMIT 48",
+                (engine, key + ".*"))]
+            if methods:
+                scope = methods[0].split(".")[0]
+                item = dict(engine=engine, version=versions[engine], kind="api", name=scope, methods=methods)
+                constructor = db.execute("SELECT params,body FROM docs WHERE engine=? AND kind='api' AND name=?",
+                                         (engine,scope)).fetchone()
+                if constructor:
+                    item.update(signature=scope+constructor[0],documentation=constructor[1][:300])
+                return {"status":"OK", "matches":[item]}
         if engine == "analysis-sdk" and kind == "api" and (" " in key or key.startswith("runtime_python_")):
             # Match MCP identifiers across separators and word order; require
             # every name component so broad queries cannot invent an API hit.

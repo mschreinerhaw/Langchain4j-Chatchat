@@ -32,7 +32,7 @@ function reference(name,description,maxLength=192){
   return tool(name,description,{
     engine:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,31}$',description:'analysis-sdk, polars, duckdb, openpyxl, xlsxwriter, matplotlib, pyarrow or another indexed component'},
     query:{type:'string',minLength:1,maxLength}
-  },name==='get_api'?['engine','query']:['query']);
+  },['query']);
 }
 export const analysisTools = enabled ? [
   tool('catalog','Automatic SQL tableNames for each Excel sheet and flat file (JSONL, JSON, CSV, TSV, Parquet). Use for first look or recovery: columns, key multiplicity, different-name candidateLinks and reusable resultTables. Optional relation={left,right,leftKeys,rightKeys} checks one or two keys on two aliases across files (100k rows each). Excludes incomplete keys. uniqueNonblank and matchesZeroOneMany are left/right (input rows with 0, 1, 2+ matches). Explicit relation includes numericSums for up to 3 numeric non-key fields per side: all rows, matched once, inner join. No inferred measures. completeResults contains all rows of earlier outputs. outerSelect describes grouping and measures, not proof of equivalent filters or scope. Row expansion does not measure changes in sums. Use excel_read for flagged layout coordinates. Continue with nextOffset and nextSheetOffset as offset and sheetOffset.',{relation,offset:{type:'integer',minimum:0},sheetOffset:{type:'integer',minimum:0}}),
@@ -44,7 +44,7 @@ export const analysisTools = enabled ? [
     {...query,resultFormat:{type:'string',enum:['records','arrays'],description:'records (default) for dashboard, arrays for positional JSON in SELECT order.'},resultPath:{type:'string',pattern:'^output/.+[.](json|parquet)$',description:'Optional delivery. Use .parquet with records for a typed table reusable in later authorized turns (4 MiB max). Scratch results stay private.'},reportPath:{type:'string',pattern:'^output/.+[.](md|html)$'},
       title:{type:'string',minLength:1,maxLength:200}},['sql']),
   reference('search_docs','Offline Analysis SDK and library guides. Search by concept, API or parameter, e.g. tableRef, snapshot, dashboard.'),
-  reference('get_api','Installed API signature and usage by name, e.g. read_table, df.join, date_trunc.',96),
+  reference('get_api','Installed signatures without reading source. Default analysis-sdk: query Report, charts or tables to browse, Report.dashboard or charts.line for details. Set engine for other libraries.',96),
   reference('get_examples','Find a build-tested code example by task or function. Adapt the synthetic inputs.'),
   reference('search_error','Find fixes by exception class or brief redacted error. Omit data, secrets and paths.',512)
 ] : [];

@@ -286,6 +286,25 @@ SQL 回执的 reportBinding.numericCell 可直接放入摘要或章节结论。�
 
 附件回合与分析回合共享 SDK 工具，需同时具备读取、编辑和 Python 执行权限。SQL 的 FROM 使用目录中的 tableName。也可通过 tables 将别名映射到 tableName、tableRef 或数据集 ID，同名时数据集 ID 优先。重复查询在快照、实际输入、参数和行数限制一致且校验通过时可复用已登记的计算结果。仅更换标题或 JSON 输出格式不必重新计算，新的交付路径仍须独立写入。
 
+### 直接装配 SQL 回执
+
+在有 HTML 报告权限的任务中，小型查询结果可带有 `reportBinding.section`。将选定的章节依次放进 `runtime_python_frontend_generate_report` 的 `sections` 就能生成目录、图表、指标范围和可展开明细。可改写标题、结论和图形。也可以只传当前已登记的结果名和绘图参数。
+
+```json
+{
+  "title": "分析报告",
+  "sections": [
+    {"title": "概览", "tableRef": "<单行结果名>"},
+    {"title": "趋势", "tableRef": "<分组结果名>", "chartType": "line", "x": 1, "y": [2, 3]}
+  ]
+}
+```
+
+- 单行概览取前四个符合条件的数值字段。报告至少包含一张图。多行简写默认选唯一的文本或日期维度和首个数值列。请核对指标和单位，必要时指定 x、y 选择最多四列。每列的范围按非空观测值生成，正文通过单元格引用读取实际数值。修改已有完整章节的字段时同步检查结论和引用。
+- 仅对最多 2,000 行、32 列、256 KiB 的已登记结果尝试附送章节。维度含重复值或数值无法安全显示等情况下不会自动装配。可自行提供完整 charts 或另选结果。正文仍可手写，平台不会自动核实手写数字。
+- 选择验收时调用 `runtime_browser_test({path})`。与当前任务中已登记报告摘要一致时默认检查桌面和手机。自定义 steps 或 dashboardChecks=false 可覆盖默认行为。文件改变后不套用旧规则。
+- `runtime_python_analysis_get_api({query:"charts"})` 列出镜像已索引的绘图方法。用 `charts.line` 查看签名和说明。也支持 Report、AnalysisContext、tables。其他库请指定 engine。
+
 ### 金融图表交互检查
 
 - 统一期间、币种与金额量级。时间序列按时间升序。小数比例用 fraction，已乘 100 的百分数用 percent，两个百分数相减的差值标明百分点。成交量和金额分开呈现。

@@ -65,7 +65,7 @@ const chartTool={
 };
 const reportTool={
   name:'frontend_generate_report',
-  description:'Build a complete standalone interactive HTML with chapters, charts and data tables in one call. Use title + sections:[{title,conclusion,charts:[{chartType:"line",tableRef:resultTable,x:1,y:[2]}]}]. Bind exact field names or 1-based column positions, no HTML or data rewriting. Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
+  description:'One standalone HTML with navigation, charts and expandable tables. Pass title + sections:[...SQL reportBinding.section objects]. Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; scalar rows show up to four metrics. Include at least one chart. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value. Optional percentOf:{field,where} divides the value or difference by that cell and formats as %.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
@@ -74,7 +74,9 @@ const reportTool={
     }},description:'1-based. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
     title:{type:'string'},summary:{type:'string'},theme:chartTool.inputSchema.properties.theme,
     fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,
-      items:{type:'object',required:['title'],properties:{title:{type:'string'},conclusion:{type:'string'},
+      items:{type:'object',properties:{chartType:{type:'string',description:'Short section only, e.g. line, bar or donut'},x:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},
+        y:{type:'array',items:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},minItems:1,maxItems:4,
+          description:'Measure names or positions for bound ranges'},title:{type:'string'},conclusion:{type:'string'},
         tableRef:{type:'string'},charts:{type:'array',items:{type:'object'},description:'Up to 12 charts total. chartType, title, tableRef, x, y, options or inline data.'}}}}
   }}
 };
@@ -87,7 +89,7 @@ const tool = {
   name: 'execute',
   description: 'Run a workspace Python file or the bundled analysis_sdk CLI. '
     + (dashboard ? 'Offline HTML: runtime_python_dashboard takes rows or SQL dashboardInputs plus narrative sections. For custom compositions: from analysis_sdk import Report, charts; r=Report(title); r.markdown(text); r.add(charts.bar(df,x,y)); r.table(df); r.save("output/report.html"). ' :
-       createSource ? 'Offline ECharts 6.1 is installed: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
+       createSource ? 'runtime_python_analysis_get_api({query:"Report"}) lists installed methods. Offline ECharts 6.1: from analysis_sdk import Report, charts. r=Report(title); r.metrics(items); r.dashboard(df,x,[charts.line(df,x,y),charts.bar(df,x,z)],filters=[category]); r.save("output/report.html") creates a complete interactive HTML with linked charts, dropdowns, x range, reset and chart/detail tabs. Signatures: module analysis_sdk args ["--report-help"]. ' : '')
     + (fileInspection ? pairHint || 'Mounted inputs: runtime_python_files. ' : 'analysis_sdk CLI: --files or --preview <name>. ')
     + (tableRefs ? 'Prefer existing SDK operations where sufficient: runtime_python_analysis_query for DuckDB joins and aggregates. Python: from analysis_sdk import tables, sql; tables.get(tableName) or sql(statement) returns Polars. tables.scan(name) is lazy for Parquet and recent resultTable names. For explicit refs: from analysis_sdk import read_table, query; df=read_table(ref) returns Polars for a tableRef or dataset ID; query(sql,tables={"t":df}) returns Arrow. ' : '')
     + (tableRefs ? polarsBranchHint+' ' : '')
@@ -584,6 +586,8 @@ async function sdkCall(name,input={}){
       if(receipt.tables.some(t=>t.state==='FAILED'||t.state==='PARTIAL'))receipt.status='PARTIAL_SUCCESS';
     }
     const registration=receipt._registry;
+    const section=receipt._section;
+    delete receipt._section;
     const numericColumn=receipt._numericColumn;
     delete receipt._numericColumn;
     delete receipt._registry;
@@ -607,6 +611,10 @@ async function sdkCall(name,input={}){
       }else delete receipt.resultTable;
       if(dashboard && receipt.resultTable && rows>0 && rows<=2000){
         receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
+        if(section){
+          if(typeof input.title==='string' && input.title.trim() && input.title.length<=120)section.title=input.title;
+          receipt.reportBinding.section=section;
+        }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         delete receipt.dashboardHint;
       }
@@ -674,6 +682,7 @@ async function execute(input, render=false, sdk=null) {
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
         ...(tableRefs && (sdk || needsTables || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
+        ...(queryProcess && dashboard ? {SDK_REPORT_SECTIONS:'1'} : {}),
         ...(exchange ? {SDK_FRAME_CHANNEL:'3',SDK_REGISTER_RESULTS:'1'} : {}),
         ...(Object.keys(resultTables).length ? {SDK_RESULT_TABLES:JSON.stringify(resultTables)} : {}),
         ...(textAnalysis && sdk?.[0]==='--query-stdin' ? {SDK_TEXT_ANALYSIS:'1'} : {}),
@@ -713,7 +722,7 @@ async function execute(input, render=false, sdk=null) {
         // Keep per-chart steps in the progress store, out of the model context.
         if(render==='report'){
           delete receipt.report.browserSteps;
-          receipt.report.checks='Pass browserBatch directly to runtime_browser_test for both sizes, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
+          receipt.report.checks='runtime_browser_test({path}) defaults to both sizes, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
         }
         return resultContent({...receipt,outputSnapshot:await outputSnapshot(),browserBatch:helpers.browserBatch(receipt.report.path)});
       }

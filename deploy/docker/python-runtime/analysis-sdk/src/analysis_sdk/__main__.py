@@ -256,6 +256,16 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 item = tables.register_result(ctx, rows, refs, outputs[0])
                 if item and len(json.dumps([receipt, item, [loaded[r][1] for r in refs]]).encode()) < 7000:
                     receipt.update(resultTable=item["name"], _registry=item)
+                    if (os.getenv("SDK_REPORT_SECTIONS") == "1" and 0 < rows.num_rows <= 2000
+                            and rows.nbytes <= 262144 and rows.num_columns <= 32):
+                        import polars as pl
+                        from .frontend_report import suggested_section
+                        try:
+                            section = suggested_section(pl.from_arrow(rows, rechunk=False), item["name"])
+                            if len(json.dumps(section, ensure_ascii=False).encode()) <= 640:
+                                receipt["_section"] = section
+                        except (ValueError, TypeError, OverflowError, pl.exceptions.PolarsError):
+                            pass  # An ambiguous or non-chartable table remains a valid query result.
                     # Decimal aggregates may serialize as strings in the JSON preview.
                     # Select a real numeric cell from Arrow before that conversion.
                     if rows.num_rows:

@@ -132,7 +132,7 @@ def lookup(request):
         raise ValueError()
     operation = request.get("operation", "get_api")
     engine, query = request.get("engine"), request.get("query")
-    if engine == "sdk":
+    if engine == "sdk" or (operation == "get_api" and "engine" not in request):
         engine = "analysis-sdk"
     limit = {"get_api": 96, "search_error": 512}.get(operation, 192)
     if operation not in KINDS or not isinstance(query, str) or not query.strip() or len(query) > limit:

@@ -115,6 +115,15 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.ok(result.resultTable,JSON.stringify(result).slice(0,250));
       assert.equal(result.reportBinding.tableRef,result.resultTable);
       assert.equal(result.reportBinding.numericCell,'{{cell:'+result.resultTable+':1:2}}');
+      const section=result.reportBinding.section;
+      assert.deepEqual(section.charts,[{chartType:'bar',x:1,y:[2]}]);
+      assert.ok(section.conclusion.includes(result.reportBinding.numericCell));
+      const assembled=await rpc(report,{title:'Auto',sections:[section,{tableRef:result.resultTable,chartType:'line'}]});
+      assert.equal(assembled.report?.charts,2,JSON.stringify(assembled).slice(0,300));
+      const methods=await rpc('analysis_get_api',{query:'charts'});
+      assert.ok(methods.matches[0].methods.includes('charts.line'));
+      const signature=await rpc('analysis_get_api',{query:'charts.line'});
+      assert.match(signature.matches[0].signature,/charts[.]line/);
       const spec={chartType:'line',data:{tableRef:result.resultTable,x:'k',y:['n']}};
       const receipt=await rpc(name,spec);
       assert.ok(receipt.report,JSON.stringify(receipt).slice(0,250));
@@ -154,11 +163,24 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       if(process.argv.includes('--preview-report')){
         const {progressStore}=await import('../src/analysis-progress.mjs');
         const store=await progressStore('/tmp/state');
-        const steps=store.checks(multi.report.sha256);
+        const {applyReportChecks}=await import('../src/analysis-progress.mjs');
+        const project={entrySha256:multi.report.sha256,viewport:'desktop',steps:[]};
+        for(const custom of [{steps:[]},{dashboardChecks:false}]){
+          const untouched={...project};
+          applyReportChecks(untouched,custom,store);
+          assert.deepEqual(untouched,project);
+        }
+        const other={...project,entrySha256:'0'.repeat(64)};
+        applyReportChecks(other,{},store);
+        assert.equal(other.dashboardChecks,undefined);
+        assert.throws(()=>applyReportChecks(other,{dashboardChecks:true},store));
+        applyReportChecks(project,{},store);
+        assert.deepEqual(project.viewport,['desktop','phone']);
+        const steps=project.steps;
         assert.equal(steps.length,12);
         const path=multi.report.path;
         const rendered=JSON.parse(execFileSync(process.execPath,['/opt/runtime-os/coding-node/service/src/browser-preview.mjs'],{
-          input:JSON.stringify({path,files:{[path]:html},viewport:['desktop','phone'],steps}),timeout:30000
+          input:JSON.stringify({path,files:{[path]:html},viewport:project.viewport,steps}),timeout:30000
         }));
         assert.equal(rendered.status,'PASSED',JSON.stringify(rendered.reports?.map(r=>r.errors)??rendered.error));
         console.log('PASS expanded tables on desktop and phone');

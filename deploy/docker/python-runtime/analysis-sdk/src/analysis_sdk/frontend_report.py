@@ -125,6 +125,63 @@ def revision(request):
     return spec
 
 
+def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None):
+    """Produce an editable, bounded section only for unambiguous registered rows."""
+    import polars as pl
+    require(isinstance(name, str) and re.fullmatch(r"r_[a-f0-9]{20}", name)
+            and 1 <= frame.height <= 2000, "Use a registered, nonempty result of up to 2000 rows")
+    require(chart_type in (None, "bar", "line", "area", "horizontal_bar", "pie", "donut"),
+            "Use explicit charts for custom bindings")
+    columns = frame.columns
+    measures = []
+    dimensions = []
+    for i, dtype in enumerate(frame.dtypes[:32]):
+        if dtype.is_numeric():
+            measures.append(i)
+        elif dtype == pl.String or dtype == pl.Date or isinstance(dtype, pl.Datetime):
+            dimensions.append(i)
+    def cell(row, col):
+        return "{{cell:" + name + ":" + str(row+1) + ":" + str(col+1) + "}}"
+
+    def safe_label(i):
+        field = columns[i]
+        return label(field) and len(field) <= 48 and "{" not in field and "}" not in field
+
+    if frame.height == 1 and chart_type is None and x is None and y is None:
+        metrics = [i for i in measures if safe_label(i) and frame[0,i] is not None
+                   and Decimal(str(frame[0,i])).is_finite()][:4]
+        require(metrics, "No scalar numeric cells")
+        return dict(title=title or " / ".join(columns[i] for i in metrics)[:120],
+                    conclusion=" / ".join(columns[i] + " " + cell(0,i) for i in metrics))
+
+    if x is None:
+        require(len(dimensions) == 1, "Choose x explicitly")
+        x = dimensions[0]+1
+    if y is None:
+        require(measures, "Choose a numeric series")
+        y = [measures[0]+1]
+    require(isinstance(y,list) and 1 <= len(y) <= 4, "Use explicit charts for more than four series")
+    kind = chart_type or "bar"
+    if not chart_type and len(dimensions)==1 and frame.dtypes[dimensions[0]] != pl.String and x == dimensions[0]+1:
+        kind = "line"
+    # Use the same safety, null, duplicate-label and precision checks as the renderer.
+    _, source = prepare(dict(chartType=kind, data=dict(tableRef="result:"+name,x=x,y=y)), reader=lambda _: frame)
+    require(source["x"] not in source["y"], "Select distinct category and measure fields")
+    ranges = []
+    for field in source["y"]:
+        col = columns.index(field)
+        require(safe_label(col), "Use explicit charts for long labels")
+        values = frame[field].to_list()
+        indices = [i for i,v in enumerate(values) if v is not None]
+        lo, hi = min(indices, key=values.__getitem__), max(indices, key=values.__getitem__)
+        text = field + " " + cell(lo,col)
+        if values[lo] != values[hi]:
+            text += " \u2013 " + cell(hi,col)
+        ranges.append(text)
+    return dict(title=title or " / ".join(source["y"])[:120], tableRef=name,
+                conclusion=" \u00b7 ".join(ranges), charts=[dict(chartType=kind, x=x, y=y)])
+
+
 def generate(spec):
     if isinstance(spec, dict) and "base" in spec:
         spec = revision(spec)
@@ -133,9 +190,6 @@ def generate(spec):
     sections, theme = spec.get("sections"), spec.get("theme", "enterprise-blue")
     require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
     require(isinstance(sections,list) and 1 <= len(sections) <= 20, "Provide 1–20 sections")
-    recipe = json.dumps(spec, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
-    require(len(recipe) <= 1048576, "Report specification too large")
-    key = hashlib.sha256(recipe).hexdigest()
     models, blocks, links, checks, bindings = [], [], [], [], []
     frames = {}
 
@@ -149,6 +203,23 @@ def generate(spec):
             frames[ref] = frame
         return frame
 
+    # Expand shorthand before saving, so a later chart edit has a concrete target.
+    expanded = []
+    for section in sections:
+        if isinstance(section, dict) and "tableRef" in section and not set(section)-{"tableRef","title","chartType","x","y"}:
+            ref = section["tableRef"]
+            require(isinstance(ref, str) and re.fullmatch(r"r_[a-f0-9]{20}", ref),
+                    "Short sections need a registered resultTable")
+            if "title" in section:
+                require(label(section["title"]), "Invalid section title")
+            section = suggested_section(read("result:" + ref), ref, section.get("title"), section.get("chartType"),
+                                        section.get("x"), section.get("y"))
+        expanded.append(section)
+    sections = expanded
+    spec = dict(spec, sections=sections)
+    recipe = json.dumps(spec, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+    require(len(recipe) <= 1048576, "Report specification too large")
+    key = hashlib.sha256(recipe).hexdigest()
     values = metric_values(spec, read, bindings)
     cells = {}
 

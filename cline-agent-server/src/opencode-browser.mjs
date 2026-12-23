@@ -216,7 +216,7 @@ const progressIndex = process.argv.indexOf('--progress-dir');
 let progress, verifyBrowser;
 if(progressIndex>0) {
  chunkTool.description+=' When available, runtime_python_frontend_generate_report assembles a chaptered HTML directly from SQL results. runtime_python_dashboard supports linked filters.';
- tool.description=tool.description.replace('Fresh browser per call.', 'viewports:["desktop","phone"] runs both in one call without screenshots; accepts SDK browserBatch. Successful checks reusable for 5 min per viewport and loaded assets.');
+ tool.description=tool.description.replace('Fresh browser per call.', 'Path alone checks registered SDK reports on desktop and phone. Explicit steps or dashboardChecks:false override defaults. Successful checks reusable for 5 min per viewport and loaded assets.');
  tool.inputSchema.properties.steps.items.properties.viewport={
   ...tool.inputSchema.properties.viewport,description:'Optional for batches. Run this step only on the specified viewport.'};
  tool.inputSchema.properties.viewports={type:'array',items:tool.inputSchema.properties.viewport,
@@ -235,11 +235,12 @@ async function run(args){
  const project=await bundle({...args,viewport:args.viewports??views[0]});
  if(project.steps.some(step=>step.viewport!==undefined&&(!args.viewports||!views.includes(step.viewport))))
   throw Error('Step viewport must belong to the batch');
- if(args.dashboardChecks===true){
+ const implicit=progressIndex>0 && args.dashboardChecks===undefined && args.steps===undefined;
+ if(args.dashboardChecks===true || implicit){
   if(progressIndex<1 || args.steps?.length)throw Error('Use dashboardChecks alone on an authorized dashboard');
   progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
-  project.steps=progress.checks(project.entrySha256);
-  project.dashboardChecks=true;
+  const {applyReportChecks}=await import('./analysis-progress.mjs');
+  applyReportChecks(project,args,progress);
  }
  if(progressIndex>0)verifyBrowser ??= (await import('./analysis-progress.mjs')).dashboardHistory();
  const receipt=verifyBrowser?await verifyBrowser(project,args.fresh,execute):await execute(project);
@@ -270,7 +271,7 @@ async function run(args){
    }
   }
  }
- if(verifyBrowser&&!args.viewports&&!receipt.reused){
+ if(verifyBrowser&&!Array.isArray(project.viewport)&&!receipt.reused){
   receipt.batchOption={viewports:['desktop','phone'],insteadOf:'viewport'};
  }
  if(progressIndex>0 && receipt.status==='PASSED'){

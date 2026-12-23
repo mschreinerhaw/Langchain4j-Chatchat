@@ -85,7 +85,8 @@ def build(dest=ROOT / "index.sqlite"):
             if engine == "analysis-sdk":
                 add("frontend_generate_report", "(title, sections, summary?, metrics?, theme?, fileName?)",
                     "frontend_report sections charts tableRef metrics",
-                    "MCP tool. sections: [{title, conclusion, charts:[{chartType,tableRef,x,y}]}]. "
+                    "MCP tool. Use SQL reportBinding.section directly or {tableRef,chartType,x,y} for automatic ranges. "
+                    "Path alone runs registered checks via runtime_browser_test. Custom sections: [{title, conclusion, charts:[{chartType,tableRef,x,y}]}]. "
                     "Use a registered resultTable, x:1 and y:[2]. Narrative: {{cell:r_...:1:2}} "
                     "(1-based row and column) or {{metric:id}} with metrics:{id:{tableRef,field,where}}. "
                     "Optional minusWhere subtracts a cell; percentOf:{field,where} divides and formats %. "

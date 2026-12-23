@@ -75,3 +75,11 @@ def test_search_bounds(reference):
         reference(dict(operation="search_docs", query="a"*193))
     with pytest.raises(ValueError):
         reference(dict(operation="execute", query="join"))
+
+
+def test_sdk_browse(reference):
+    for prefix,method in [("Report","Report.dashboard"),("charts","charts.line"),("tables","tables.get")]:
+        result = reference(dict(query=prefix))
+        assert method in result["matches"][0]["methods"]
+        assert method in reference(dict(query=method))["matches"][0]["signature"]
+    assert reference(dict(query="__class__"))["status"] == "NO_MATCH"

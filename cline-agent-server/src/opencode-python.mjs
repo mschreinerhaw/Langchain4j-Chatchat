@@ -65,7 +65,7 @@ const chartTool={
 };
 const reportTool={
   name:'frontend_generate_report',
-  description:'Offline single-file HTML with embedded charts, navigation and expandable values. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (one section per result). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; scalar rows show up to four metrics. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
+  description:'Offline single-file HTML with embedded charts, navigation and expandable values. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (reuse the same result across sections). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; For one row use multiple {title,tableRef,columns:["field","field2"]} sections with the same resultTable, grouped by unit, without SQL reshaping. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value. Optional percentOf:{field,where} divides the value or difference by that cell and formats as %.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
@@ -74,7 +74,7 @@ const reportTool={
     }},description:'1-based. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
     title:{type:'string'},summary:{type:'string'},theme:chartTool.inputSchema.properties.theme,
     fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,
-      items:{type:'object',properties:{chartType:{type:'string',description:'Short section only, e.g. line, bar or donut'},x:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},
+      items:{type:'object',properties:{columns:{type:'array',items:{type:'string'},minItems:1,maxItems:32,description:'One-row chart: numeric fields instead of x,y'},chartType:{type:'string',description:'Short section only, e.g. line, bar or donut'},x:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},
         y:{type:'array',items:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},minItems:1,maxItems:4,
           description:'Measure names or positions for bound ranges'},title:{type:'string'},conclusion:{type:'string'},
         tableRef:{type:'string'},charts:{type:'array',items:{type:'object'},description:'Up to 12 charts total. chartType, title, tableRef, x, y, options or inline data.'}}}}
@@ -644,6 +644,11 @@ async function sdkCall(name,input={}){
             receipt.reportBinding.hint='Check scope and select relevant sections. Edit title, summary and conclusions. One call embeds verified values and optional charts offline.';
           }
         }
+        if(rows===1 && kind==='DELIVERY' && !receipt.sampleScope && fields.length>1){
+          receipt.reportBinding.hint='Reuse this exact tableRef in every section. Group same-unit numeric field names in columns instead of x,y. No extra SQL or invented refs.';
+          const columns=fields.filter(k=>typeof preview?.[0]?.[k]==='number' && k.length<=48).slice(0,2);
+          if(columns.length)receipt.reportBinding.chartExample={title:'Metrics',tableRef:receipt.resultTable,columns};
+        }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         delete receipt.dashboardHint;
       }
@@ -676,6 +681,44 @@ async function sdkCall(name,input={}){
   }
 }
 
+// Only normalize identifiers that resolve to a registered delivery in this task.
+// Never guess the intended dataset from a title, column overlap or recency.
+function bindReport(input,registered){
+  const results=registered.filter(r=>r.registration && r.kind==='DELIVERY' && !r.sampleScope && r.rows>0);
+  const repairs=[];
+  function normalize(node){
+    if(!node || typeof node!=='object')return;
+    const ref=node.tableRef;
+    if(typeof ref==='string' && !/^r_[a-f0-9]{20}$/.test(ref)){
+      const matches=results.filter(r=>ref==='result:'+r.resultTable || ref===r.resultTable.slice(2)
+        || ref===r.resultRef.path);
+      if(matches.length===1){
+        node.tableRef=matches[0].resultTable;
+        repairs.push({from:ref,to:node.tableRef});
+      }
+    }
+  }
+  if(!input?.base && Array.isArray(input?.sections)){
+    for(const section of input.sections){
+      normalize(section);
+      if(Array.isArray(section?.charts))for(const chart of section.charts)normalize(chart);
+    }
+  }
+  return {repairs,results};
+}
+
+function reportFailure(text,results){
+  let issue;
+  try{issue=JSON.parse(text);}catch{return text;}
+  if(!results.length || !/tableRef|resultTable|numeric columns|field|registered result/i.test(issue?.error))return text;
+  const sections=results.filter(r=>r.reportShape).slice(-3).map(r=>({tableRef:r.resultTable,...r.reportShape}));
+  const recovery={retry:'Retry frontend_generate_report with exact refs. One row: repeat {title,tableRef,columns:[numeric field names]} per unit group instead of x,y. Reuse existing results before querying.',
+    results:results.slice(-3).map(r=>({tableRef:r.resultTable,rows:r.rows,fields:r.fields.filter(k=>k.length<=48).slice(0,12)}))};
+  if(sections.length)recovery.draft={title:'Report',sections};
+  if(Buffer.byteLength(JSON.stringify(recovery))>3000)for(const r of recovery.results)delete r.fields;
+  return JSON.stringify({...issue,recovery});
+}
+
 async function execute(input, render=false, sdk=null, candidates=null) {
   let args;
   try {
@@ -705,6 +748,7 @@ async function execute(input, render=false, sdk=null, candidates=null) {
   const docs=args[1]==='analysis_sdk.docs';
   const needsTables=render==='chart'||render==='report';
   const registered=!docs && tableRefs && (sdk || relative || needsTables) ? await progress.recentQueries().catch(()=>[]) : [];
+  const binding=render==='report' && tableRefs ? bindReport(input,registered) : null;
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   // Enforce the wall clock outside the sandbox process even when no thread slots remain.
   const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
@@ -753,7 +797,8 @@ async function execute(input, render=false, sdk=null, candidates=null) {
       // A lost index must not trigger an automatic rerun of completed Python.
       try { progress.save(receipt); } catch { receipt.progressSaved=false; }
       if (render) {
-        if (failure) return {isError:true,content:[{type:'text',text:stdout.text || failure}]};
+        if (failure) return fileError(binding ? reportFailure(stdout.text || failure,binding.results) : stdout.text || failure);
+        if(binding?.repairs.length)receipt.correctedRefs=binding.repairs.slice(0,12);
         // Keep per-chart steps in the progress store, out of the model context.
         if(render==='report'){
           delete receipt.report.browserSteps;
@@ -847,7 +892,7 @@ const shortDescriptions={
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
  analysis_query:'DuckDB SELECT on analysis_catalog tableName or explicit tables. GROUP BY and JOIN supported. For HTML pass edited reportBinding.draft directly to runtime_python_frontend_generate_report. Check scope first.',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
- frontend_generate_report:'Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Pass {title,sections:[{tableRef,chartType,x:1,y:[2]}]} or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
+ frontend_generate_report:'Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. One row: {title,tableRef,columns:["field1","field2"]} per unit group without more SQL. Multi-row: {tableRef,chartType,x:1,y:[2]}. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
  analysis_explore:'Scratch SELECT. Same bindings as analysis_query. No report.',
  files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
 };

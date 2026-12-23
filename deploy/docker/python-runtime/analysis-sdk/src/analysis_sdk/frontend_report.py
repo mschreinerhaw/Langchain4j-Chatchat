@@ -206,6 +206,12 @@ def generate(spec):
     # Expand shorthand before saving, so a later chart edit has a concrete target.
     expanded = []
     for section in sections:
+        if isinstance(section, dict) and "columns" in section:
+            require(not set(section) - {"title","conclusion","tableRef","columns","chartType"},
+                    "Use columns without x, y or charts for a one-row result")
+            # Retain the binding in the revision. Re-read the original snapshot on every render.
+            section = dict(section)
+            section["charts"] = [dict(chartType=section.pop("chartType","bar"), columns=section.pop("columns"))]
         if (isinstance(section, dict) and "tableRef" in section
                 and not set(section)-{"tableRef","title","chartType","x","y","conclusion"}
                 and ("conclusion" not in section or {"chartType","x","y"}.intersection(section))):
@@ -266,10 +272,25 @@ def generate(spec):
         require(items or (isinstance(section.get("conclusion"),str) and section["conclusion"].strip()),
                 f"Empty section {pos}")
         for j, item in enumerate(items,1):
-            require(isinstance(item,dict) and not set(item)-{"chartType","title","x","y","tableRef","options","data"},
+            require(isinstance(item,dict) and not set(item)-{"chartType","title","x","y","tableRef","options","data","columns"},
                     f"Check section {pos} chart {j} keys")
             chart = dict(item,theme=theme)
-            if "data" in chart:
+            projection = None
+            if "columns" in chart:
+                ref = chart.pop("tableRef",section.get("tableRef",spec.get("tableRef")))
+                columns = chart.pop("columns")
+                require(isinstance(ref,str) and re.fullmatch(r"r_[a-f0-9]{20}",ref)
+                        and not set(chart) & {"x","y","data"}, "Use a registered resultTable with columns only")
+                require(isinstance(columns,list) and 1 <= len(columns) <= 32
+                        and all(isinstance(k,str) and label(k) for k in columns)
+                        and len(set(columns)) == len(columns), "Use 1–32 distinct column names")
+                frame = read("result:" + ref)
+                require(frame.height == 1 and all(k in frame.columns and frame.schema[k].is_numeric()
+                        and frame[0,k] is not None for k in columns), "Use numeric columns from exactly one result row")
+                chart["data"] = dict(categories=columns, series=[dict(name=section["title"],
+                                      data=[frame[0,k] for k in columns])])
+                projection = dict(mode="table", tableRef="result:" + ref, columns=columns)
+            elif "data" in chart:
                 require(not set(chart) & {"x", "y", "tableRef"}, f"Section {pos} chart {j}: choose data or field bindings")
             else:
                 ref = chart.pop("tableRef",section.get("tableRef",spec.get("tableRef")))
@@ -282,7 +303,7 @@ def generate(spec):
                 raise ValueError(f"Section {pos} chart {j}: {exc}") from exc
             i = len(models)
             models.append(model)
-            bindings.append(source)
+            bindings.append(projection or source)
             name = escape(model["title"] or " / ".join(model["names"]))
             figures.append(f'<figure><figcaption>{name}</figcaption><div class="plot" id="chart-{i}"></div>'
                            f'<footer><output id="validation-{i}">正在绘制</output> · {len(model["categories"])} 个观测</footer>'

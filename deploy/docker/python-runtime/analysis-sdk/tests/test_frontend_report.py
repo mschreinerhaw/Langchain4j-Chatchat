@@ -130,6 +130,14 @@ def test_sections_from_registered_results(tmp_path, monkeypatch):
               "result:"+series: pl.DataFrame({"group":["b","a"], "count":[5,3]})}
     monkeypatch.setattr(reports,"read_table",frames.__getitem__)
     monkeypatch.setattr("analysis_sdk.tables._results",lambda: {scalar:{},series:{}})
+    grouped = dict(title="Measures", tableRef=scalar, columns=["avg","total"])
+    projected = reports.generate(dict(title="Snapshot",sections=[grouped,dict(grouped,columns=["total"])]))
+    assert projected["charts"] == 2
+    assert '"values":[[4.0,8]]' in Path(projected["path"]).read_text(encoding="utf8")
+    assert reports.generate(dict(base=projected["revision"],changes=[dict(section=1,set=dict(title="Changed"))]))["charts"] == 2
+    for bad in [dict(columns=["missing"]),dict(columns=["avg","avg"]),dict(tableRef=series,columns=["count"]),dict(x=1)]:
+        with pytest.raises(ValueError):
+            reports.generate(dict(title="Bad",sections=[dict(grouped,**bad)]))
     custom = dict(tableRef=series, chartType="line", x=1, y=[2],
                   conclusion="First value {{cell:"+series+":1:2}}")
     bound = reports.generate(dict(title="Custom",sections=[custom]))

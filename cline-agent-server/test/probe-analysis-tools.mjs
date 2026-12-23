@@ -264,7 +264,17 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       const scalarOnly=await rpc(report,{...scalarDraft,sections:scalarDraft.sections.slice(-1)});
       assert.equal(scalarOnly.report?.charts,0);
       assert.ok(readFileSync(scalarOnly.report.path,'utf8').includes('total 7'));
+      const columns={title:'Totals',columns:['total']};
+      const typo=await rpc(report,{title:'Repair',sections:[{...columns,tableRef:'r_mem'}]});
+      const recovery=JSON.parse(typo.error).recovery;
+      assert.equal(recovery.results.at(-1).tableRef,scalar.resultTable);
+      assert.ok((await rpc(report,recovery.draft)).report);
+      const fixed=await rpc(report,{title:'Fixed',sections:[{...columns,tableRef:'result:'+scalar.resultTable},
+        {...columns,tableRef:scalar.resultRef.path}]});
+      assert.equal(fixed.report?.charts,2,JSON.stringify(fixed).slice(0,300));
+      assert.equal(fixed.correctedRefs.length,2);
       writeFileSync(snapshot.path,'changed');
+      assert.ok((await rpc(report,{title:'Stale',sections:[{...columns,tableRef:'result:'+scalar.resultTable}]})).error);
       assert.ok((await rpc(report,update)).error);
       assert.ok((await rpc(report,request)).error);
       assert.ok((await rpc(name,spec)).error);

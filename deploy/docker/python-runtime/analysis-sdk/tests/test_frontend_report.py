@@ -287,3 +287,19 @@ def test_scoped_statistics(tmp_path, monkeypatch):
             reports.generate(spec)
     with pytest.raises(ValueError):
         reports.generate(dict(spec, tableRef="../fake"))
+
+
+def test_extreme_labels(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    frame = pl.DataFrame({"key":["<A>", "B", "C", "D"], "v":[7, None, -3, 7]})
+    monkeypatch.setattr(reports, "read_table", lambda ref: frame)
+    spec = dict(title="T", tableRef="r_" + "b"*20, sections=[dict(title="S",
+                conclusion="{{stat:max:v}} at {{stat:argmax:v:key}} low {{stat:argmin:2:1}}")])
+    html = Path(reports.generate(spec)["path"]).read_text(encoding="utf8")
+    assert "7 at &lt;A&gt;, D low C" in html
+    for token in ("argmin:v", "argmax:v:bad", "max:v:key", "argmin:key:v"):
+        with pytest.raises(ValueError):
+            reports.generate(dict(spec, summary="{{stat:" + token + "}}"))
+    frame = pl.DataFrame({"key":["{{metric:fake}}"], "v":[1]})
+    with pytest.raises(ValueError):
+        reports.generate(spec)

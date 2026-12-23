@@ -256,18 +256,25 @@ def generate(spec):
                     "Set tableRef on the section or report for local numeric bindings")
             return ref.removeprefix("result:")
 
+        def column(frame, field):
+            if field.isascii() and field.isdigit():
+                require(len(field) <= 4 and 1 <= int(field) <= frame.width, "Invalid 1-based column")
+                return frame.columns[int(field)-1]
+            require(field in frame.columns, "Use an exact field or 1-based column")
+            return field
+
         def statistic(match):
-            op, field = match.groups()
+            op, field, dimension = match.groups()
+            require((dimension is not None) == op.startswith("arg"),
+                    "Use {{stat:argmax:2:1}} for labels at a maximum or {{stat:max:2}} for the value")
             name = local_ref()
-            key = (name, op, field)
+            key = (name, op, field, dimension)
             if key in cells:
                 return cells[key]
             require(len(values) + len(cells) < 48, "Use at most 48 report metrics")
             frame = read("result:" + name)
             require(1 <= frame.height <= 2000, "Use 1 to 2000 rows for statistics")
-            if field.isascii() and field.isdigit():
-                require(len(field) <= 4 and 1 <= int(field) <= frame.width, "Invalid 1-based column")
-                field = frame.columns[int(field)-1]
+            field = column(frame, field)
             require(field in frame.columns and frame[field].dtype.is_numeric(),
                     "Use an exact numeric field or 1-based column for statistics")
             series = frame[field]
@@ -276,6 +283,20 @@ def generate(spec):
             require(raw and all(v is not None and Decimal(str(v)).is_finite() for v in raw),
                     "Statistic needs finite values. Check missing endpoints or handle nulls in SQL")
             numbers = [Decimal(str(v)) for v in raw]
+            if dimension is not None:
+                label_field = column(frame, dimension)
+                extreme = (max if op == "argmax" else min)(numbers)
+                hits = [i for i,v in enumerate(series) if v is not None and Decimal(str(v)) == extreme]
+                labels = [frame[label_field][i] for i in hits]
+                require(all(v is not None and str(v).strip() and "{" not in str(v) and "}" not in str(v)
+                            and not isinstance(v, (dict, list, bytes)) for v in labels),
+                        "Use nonempty scalar labels without template braces")
+                text = ", ".join(dict.fromkeys(map(str, labels)))
+                require(len(text) <= 1000, "Too many tied labels. Summarize ties in SQL")
+                cells[key] = text
+                bindings.append(dict(mode="stat", resultTable=name, field=field, operation=op,
+                                     labelField=label_field, matchedRows=[i+1 for i in hits], displayed=text))
+                return text
             with localcontext() as ctx:
                 ctx.prec = 768
                 number = {"first": lambda: numbers[0], "last": lambda: numbers[-1],
@@ -301,8 +322,8 @@ def generate(spec):
                 bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column-1],
                                      displayed=cells[match[0]]))
             return cells[match[0]]
-        value = re.sub(r"\{\{stat:(first|last|min|max|sum|delta):([^:{}]{1,128})\}\}", statistic, value)
-        require("{{stat:" not in value, "Use {{stat:min:2}} with min, max, sum, first, last or delta")
+        value = re.sub(r"\{\{stat:(first|last|min|max|sum|delta|argmin|argmax):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}", statistic, value)
+        require("{{stat:" not in value, "Use {{stat:min:2}} or {{stat:argmin:2:1}} for labels")
         value = re.sub(r"\{\{cell:(\d{1,4}):(\d{1,4})\}\}",
                        lambda m: "{{cell:" + local_ref() + ":" + m[1] + ":" + m[2] + "}}", value)
         value = re.sub(r"\{\{cell:(r_[a-f0-9]{20}):(\d{1,4}):(\d{1,4})\}\}", exact_cell, value)

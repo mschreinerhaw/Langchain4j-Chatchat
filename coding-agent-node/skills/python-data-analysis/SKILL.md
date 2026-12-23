@@ -1,8 +1,8 @@
 ---
 name: python-data-analysis
-description: Prefer DuckDB SQL for structured data. Use SDK tools for schema, verified results and charts. Use custom code for remaining requirements.
+description: Prefer DuckDB SQL for structured data. Use SDK tools for schema, verified results and charts. If parsing needs code, register the resulting frame in DuckDB and resume SQL.
 metadata:
-  version: 1.5.9
+  version: 1.6.0
 ---
 
 # Structured analysis and custom computation
@@ -13,6 +13,8 @@ For structured data, prefer DuckDB SQL whenever the requested operation is suppo
 - Use runtime_python_analysis_query for projections, filters, joins, aggregates, windows, ratios and sorting. Prefer one ordered SELECT with the needed fields when views share a grain. Use CTEs as needed. Split queries only for distinct scopes, incompatible grains, validation needs or engine constraints. Avoid unrequested measures.
 - SDK operations complement SQL. Use them directly for input discovery, validation, references, charts and delivery. Pass the same resultTable to frontend_generate_report. Use x,y for series and row (1-based in the ordered result) with columns for a snapshot. Never rerun SQL just to change the presentation.
 - When a query fails, check the observed schema, bindings and error before changing approaches. For needs outside SQL and built-in operations, such as a specialized estimator or unstructured parsing, use custom code only for the uncovered part. Reuse verified inputs through analysis_sdk.read_table(ref). Honor explicit language or implementation requests.
+- After custom parsing or computation, check types, rejected records, keys and grain. In the same script bind the typed Polars or Arrow frame to DuckDB with analysis_sdk.query(statement, tables={"stage": frame}). Resume SQL for filtering, joins and aggregation. Bind multiple frames together when needed. Skip a pass-through SELECT when no relational work remains.
+- The stage alias lasts for one query. For an authorized HTML report from this in-script Arrow result, pass result.to_pandas() directly to SDK Report and charts. Do not invent a resultTable, transcribe rows or submit a second model request to move data.
 
 For authorized interactive HTML reports, the optional offline ECharts components in `analysis_sdk` provide `Report` and `charts`. See [the SDK reference](references/analysis-sdk.md) or run module `analysis_sdk` with `--report-help` for signatures. Static report modes keep their existing format.
 

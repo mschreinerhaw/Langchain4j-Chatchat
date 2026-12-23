@@ -4,9 +4,18 @@
 def sdk_query():
     import analysis_sdk as sdk
     import polars as pl
-    df = pl.DataFrame({"k": [1, 1], "v": [2, 3]})
-    result = sdk.query("SELECT k, sum(v) AS total FROM a GROUP BY k", tables={"a": df})
-    assert result.to_pylist() == [{"k": 1, "total": 5}]
+    import struct
+    # Example fixed-width binary records. Use the actual source format.
+    raw = bytes.fromhex("010002 020007 010003")
+    records = list(struct.iter_unpack(">BH", raw))
+    frame = pl.DataFrame(records, schema={"k": pl.UInt8, "v": pl.UInt16}, orient="row")
+    assert frame.height * 3 == len(raw)
+    result = sdk.query("SELECT k, sum(v) AS total FROM stage GROUP BY k ORDER BY k",
+                       tables={"stage": frame})
+    assert result.to_pylist() == [{"k": 1, "total": 5}, {"k": 2, "total": 7}]
+    report = sdk.Report("Totals")
+    report.table(result.to_pandas())
+    report.save("output/totals.html")
 
 
 def sdk_read():
@@ -87,7 +96,7 @@ def multi_report():
 
 CASES = [
     ("analysis-sdk", "frontend_generate_report", "多图报告 环形图 图表 donut pie sections charts inline", multi_report),
-    ("analysis-sdk", "query", "SQL 分组 聚合", sdk_query),
+    ("analysis-sdk", "query", "SQL 分组 聚合 结构化 临时表 DuckDB 报告", sdk_query),
     ("analysis-sdk", "read_file", "读取 挂载 sample.csv 两行 预览 first_row", sdk_read),
     ("analysis-sdk", "Report.save", "成果输出 报告 HTML", sdk_report),
     ("polars", "DataFrame.join", "关联 分组 聚合 group_by", polars_join),

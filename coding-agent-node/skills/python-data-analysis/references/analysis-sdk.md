@@ -4,17 +4,18 @@
 
 Use only advertised capabilities and current verified receipts. A profile can answer a schema or missing-value question directly. For joins, grouping and windows, runtime_python_analysis_query accepts one DuckDB SELECT with alias-to-tableRef or dataset ID mappings. runtime_python_analysis_explore keeps scratch results out of delivery. Use the real grain and keys, check multiplicity, and distinguish a preview from the complete result. Reuse dashboardInputs or resultRef when the computation already exists.
 
-For custom statistics or transformations use the same references in Python. For example, given a current tableRef and an actual grouping column:
+Query catalog tables directly when possible. If a source requires a custom decoder, use it only to build a typed frame. Check the decoded rows against the source, then resume DuckDB SQL. With a validated Polars or Arrow frame named decoded containing category and amount, an authorized HTML summary can stay in one script.
 
 ```python
-import polars as pl
-from analysis_sdk import read_table, query
-df = read_table(ref)
-counts = df.group_by(column).len()
-rows = query("SELECT sum(len) AS n FROM t", tables={"t": counts}).to_pylist()
+from analysis_sdk import query, Report
+result = query("SELECT category, sum(amount) AS total FROM stage GROUP BY category ORDER BY category",
+               tables={"stage": decoded})
+page = Report("Totals by category")
+page.table(result.to_pandas())
+page.save("output/report.html")
 ```
 
-read_table returns a Polars DataFrame and query returns Arrow. Use read_file(name) for mounted filenames. Write custom code for the parts the SDK does not cover. No fixed call sequence is required.
+Each binding is local to that query. For a tool-issued resultTable use frontend_generate_report directly.
 
 ## Optional HTML_JS components
 

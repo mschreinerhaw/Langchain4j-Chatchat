@@ -1,7 +1,7 @@
 ## guide | report_metrics | 正文引用 金额 差额 计算证据 metrics minusWhere
 frontend_generate_report 的 metrics 可写 {"delta":{"tableRef":"结果表名","field":"value","where":{"key":"A"},"minusWhere":{"key":"B"},"decimals":2}}，summary 和 conclusion 中用 {{metric:delta}}。按唯一键计算 A 减 B，先计算再舍入。单行单值可省略 where，直接引用可省略 minusWhere。核对币种、单位、统计期间和口径，不能从未覆盖的期间推断结论。
 ## guide | report_interaction | 金融图表 交互验收 browserBatch hover
-将返回的 browserBatch 原样交给 runtime_browser_test，批量检查桌面、手机、图表与展开明细。手动检查第 1 张图先点击 #values-0 summary，再读 #rows-0 table。时间轴按时间升序，金额注明币种和量级，百分比和百分点分开。仅在明确市场约定后使用涨跌色，否则用中性配色。明细展示原始数值。
+将返回的 browserBatch 原样交给 runtime_browser_test，批量检查桌面布局、图表与展开明细。手动检查第 1 张图先点击 #values-0 summary，再读 #rows-0 table。时间轴按时间升序，金额注明币种和量级，百分比和百分点分开。仅在明确市场约定后使用涨跌色，否则用中性配色。明细展示原始数值。
 ## guide | frontend_generate_report | 多图报告 交互式报告 章节 计算成果
 runtime_python_frontend_generate_report({title:"报告",summary:"结论",tableRef:resultTable,sections:[{title:"趋势",conclusion:"分析结论",charts:[{chartType:"line",x:"date",y:["value"]}]}]})。可在章节或图表覆盖表引用。x:1,y:[2,3] 按结果列顺序绑定。修改时发送 {base:revision,changes:[{section:1,chart:1,set:{y:[3]}}]}，序号从 1 起，使用新路径。最多 12 张图。纯文字或已核验的空快照可直接传 {title,summary,sections:[{title,conclusion}]}，无需图表。空快照不代表没有业务发生。使用返回的 browserBatch 验证桌面版。图表字段、单位和口径需自行确认。
 
@@ -31,7 +31,7 @@ df = ctx.load_dataset(dataset_id, required_fields=("k",))
 workbook(name, all_sheets=True) 查看工作簿，read_sheet(name, sheet, header_row=1) 读取具体工作表。关联多个工作表时可直接查询目录中各工作表的 tableName。
 
 ## guide | sql | 查询 分析 关联 窗口函数 表引用
-analysis_sdk.sql(statement, parameters=None, max_rows=1000) 对目录中的逻辑表执行一条受限 DuckDB 查询，返回 Polars DataFrame。analysis_sdk.query(sql, tables={"a": df}) 显式绑定内存表，返回 PyArrow Table。不要混淆两种返回类型。
+analysis_sdk.sql(statement, parameters=None, max_rows=1000) 对目录中的逻辑表执行一条受限 DuckDB 查询，返回 Polars DataFrame。analysis_sdk.query(sql, tables={"a": df}) 显式绑定内存表，返回 PyArrow Table。结构化数据优先直接用 SQL。只有需要自定义解析时才用代码整理，核对类型、粒度和漏行，再将整理好的表绑定到 query，在同一脚本内继续用 SQL 关联、汇总。别名只在本次查询有效。用返回值的 to_pandas() 对接 SDK Report。
 
 ## guide | analysis_query | Parquet 结果复用 成果输出 resultTable 计算回执
 runtime_python_analysis_query 用 tableName 查询，也可在 tables 中将别名绑定到 tableRef。previewComplete 为真表示预览含全部结果行。复用 resultTable 前检查当前目录及统计口径。授权交付时 resultPath 可用 output/result/data.parquet，配合 resultFormat=records。

@@ -19,7 +19,9 @@ mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'na
  inputStatus:'DELIVERED_SNAPSHOT',observedFields:['period','n']}]}));
 writeFileSync('input/manifest.json',JSON.stringify({schemaVersion:'coding_node_input.v1',inputSnapshotVersion:'s1',files}));
 const query=render({sql:'SELECT period, n AS count FROM s1 ORDER BY period',tables:{s1:'data'}},'analysis_query');
-assert.match(query.dashboardHint??'',/runtime_python_dashboard/,JSON.stringify(query));
+assert.equal(query.reportBinding.tool,'runtime_python_frontend_generate_report');
+assert.equal(query.reportBinding.draft.sections[0].tableRef,query.resultTable);
+assert.equal(query.dashboardInputs.rowsSha256,query.resultRef.sha256);
 const {rowsFile,rowsSha256}=query.dashboardInputs;
 const spec={title:'Review',rowsFile,rowsSha256,x:'period',charts:[{type:'bar',y:'count'}],
  sections:[{title:'Findings',markdown:'**Summary** <script>throw Error()</script>'},

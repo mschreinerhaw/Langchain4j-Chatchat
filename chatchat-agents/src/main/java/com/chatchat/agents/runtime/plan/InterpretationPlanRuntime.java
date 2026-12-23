@@ -4883,7 +4883,6 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
         private final Set<Map<String, Object>> unresolved = new LinkedHashSet<>();
         private final Set<Map<String, Object>> conflicting = new LinkedHashSet<>();
         private Map<Map<String, Object>, Map<String, Object>> captured = Map.of();
-        private boolean requested;
         private boolean requestedThisCall;
         private boolean retrying;
         private String feedback;
@@ -4899,10 +4898,6 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
             begin();
             retrying = true;
             feedback = code;
-        }
-
-        private boolean hasRequestedParameters() {
-            return requested || !verified.isEmpty();
         }
 
         private void clearCapture() {
@@ -5166,16 +5161,11 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                     reusedArguments.keySet().removeAll(known.keySet());
                     var covered = new LinkedHashSet<>(known.keySet());
                     covered.addAll(reusedArguments.keySet());
-                    var needed = new LinkedHashSet<String>();
-                    if (batchPreflight || !reuse.hasRequestedParameters() || reuse.retrying) {
-                        needed.addAll(unboundTemplateParameterCandidates(schema,
-                            reuse.retrying ? Map.of() : known));
-                    }
+                    // A previous extraction covers only matching field contracts. Optional
+                    // fields with defaults still need the user's scope on a new template.
+                    var needed = new LinkedHashSet<>(unboundTemplateParameterCandidates(schema, Map.of()));
                     needed.addAll(missingRequiredTemplateParameters(templateMetadata, Map.of("parameters", known)));
-                    needed.removeAll(covered);
-                    if (reuse.retrying) {
-                        needed.addAll(unboundTemplateParameterCandidates(schema, Map.of()));
-                    }
+                    if (!reuse.retrying) needed.removeAll(covered);
                     var missing = new LinkedHashSet<String>();
                     var fields = asStringMap(schema.get("properties"));
                     if (!reuse.retrying) {
@@ -5187,7 +5177,6 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                     }
                     if (!needed.isEmpty()) {
                         var descriptor = parameterDescriptor(templateId, schema, needed);
-                        reuse.requested = true;
                         reuse.requestedThisCall = true;
                         if (reuse.retrying) {
                             var retryDescriptor = new LinkedHashMap<>(descriptor);

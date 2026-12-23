@@ -513,7 +513,10 @@ class InterpretationPlanRuntimeTest {
             "required", List.of("account"));
         var missing = Map.of("type", "object", "properties", Map.of("reference", Map.of("type", "string")),
             "required", List.of("reference"));
-        var ids = List.of("seed", "compatible", "rejects-first-value", "missing", "compatible-missing");
+        var dated = Map.of("type", "object", "properties", Map.of(
+            "account", Map.of("type", "string"), "period", Map.of("type", "string", "default", "20250101")),
+            "required", List.of("account"));
+        var ids = List.of("seed", "dated", "compatible", "rejects-first-value", "missing", "compatible-missing");
         var events = new ArrayList<String>();
         var runtime = new InterpretationPlanRuntime(mock(ToolRuntimeService.class), new InterpretationPlanValidator(),
             new InterpretationPlanOptimizer(registry), null, null, null, extraction -> {
@@ -521,6 +524,13 @@ class InterpretationPlanRuntimeTest {
                 String id = (String) descriptor.get("templateId");
                 assertThat(extraction.templatesNeedingParameters()).hasSize(1);
                 events.add("extract:" + id);
+                if ("dated".equals(id)) {
+                    var fields = (Map<?, ?>) ((Map<?, ?>) descriptor.get("parameterSchema")).get("properties");
+                    assertThat(fields.keySet().equals(Set.of("period"))).isTrue();
+                    return Map.of(id, Map.of("template_id", id, "protocol_version", "template_parameter_protocol_v2",
+                        "arguments", Map.of("period", Map.of("source", "user_query", "value", "20260402",
+                            "evidence", Map.of("quote", "20260402"))), "unresolved_parameters", List.of()));
+                }
                 if (id.endsWith("missing")) {
                     return Map.of(id, Map.of("template_id", id, "protocol_version", "template_parameter_protocol_v2",
                         "arguments", Map.of(), "unresolved_parameters", List.of("reference")));
@@ -549,6 +559,8 @@ class InterpretationPlanRuntimeTest {
                 var details = (Map<String, Object>) batchCalls.get(0).get("arguments");
                 String id = (String) details.get("templateId");
                 String value = (String) ((Map<?, ?>) details.get("parameters")).get("account");
+                if ("dated".equals(id)) assertThat((Map<String, Object>) details.get("parameters"))
+                    .containsEntry("period", "20260402");
                 events.add("fetch:" + id + ":" + value);
                 boolean rejected = "rejects-first-value".equals(id) && "acct-42".equals(value);
                 var result = new ToolCallResult(id, executor, id, null, rejected ? "FAILED" : "SUCCESS",
@@ -562,11 +574,11 @@ class InterpretationPlanRuntimeTest {
             });
         var selection = new InterpretationPlanRuntime.StepExecution(1, "mcp_tool", discoveryTool, true,
             Map.of("stage", "template", "templates", ids.stream().map(id -> Map.of("templateId", id,
-                "parameterSchema", id.endsWith("missing") ? missing : schema)).toList()),
+                "parameterSchema", id.endsWith("missing") ? missing : "dated".equals(id) ? dated : schema)).toList()),
             null, null, null, 1L, Map.of("publishedDataSupply", true));
         var step = new InterpretationPlan.Step(2, "mcp_tool", executor, Map.of(), List.of(1), null, null);
         var request = new InterpretationPlanRuntime.ExecutionRequest(simpleMcpPlan(executor), registry, List.of(executor),
-            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Check acct-42 and acct-44",
+            "tenant", "request", "conversation", "user", Map.of("originalUserQuery", "Check acct-42 and acct-44 on 20260402",
                 InterpretationPlanRuntime.ACQUIRE_BEFORE_PARAMETER_REUSE, true));
         var calls = ids.stream().map(id -> Map.of("callId", id, "toolName", executor, "arguments", Map.of("templateId", id))).toList();
         var parameters = new LinkedHashMap<String, Object>(Map.of("batchId", "reviewed", "calls", calls));
@@ -581,12 +593,12 @@ class InterpretationPlanRuntimeTest {
         method.setAccessible(true);
         var execution = (ToolRuntimeExecution) method.invoke(runtime, step, request, Map.of(1, selection), toolRequest);
 
-        assertThat(events).containsExactly("extract:seed", "fetch:seed:acct-42", "fetch:compatible:acct-42",
+        assertThat(events).containsExactly("extract:seed", "fetch:seed:acct-42", "extract:dated", "fetch:dated:acct-42", "fetch:compatible:acct-42",
             "fetch:rejects-first-value:acct-42", "extract:rejects-first-value", "fetch:rejects-first-value:acct-44",
             "extract:missing", "blocked:missing", "blocked:compatible-missing");
         assertThat(execution.output().isSuccess()).isTrue();
         var batch = (ToolCallBatchResult) execution.output().getData();
-        assertThat(batch.summary()).isEqualTo(new ToolCallBatchResult.Summary(5, 3, 0, 2, 0, 4));
+        assertThat(batch.summary()).isEqualTo(new ToolCallBatchResult.Summary(6, 4, 0, 2, 0, 5));
         assertThat(batch.results()).extracting(ToolCallResult::callId).containsExactlyElementsOf(ids);
     }
 

@@ -164,6 +164,43 @@ public class GatewaySessions {
         return JSON.readTree(matcher.appendTail(result).toString());
     }
 
+    public record Probe(boolean success, String message) {}
+
+    // Never use the shared login cache or send the assembled business request.
+    Probe probe(String base, String method, String config, Map<String,String> headers, Duration timeout) {
+        Policy policy = validate(config, base, method);
+        try {
+            var builder = HttpRequest.newBuilder(URI.create(base)).timeout(timeout);
+            headers.forEach(builder::header);
+            if (policy == null) {
+                var request = builder.method("HEAD", HttpRequest.BodyPublishers.noBody()).build();
+                int status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+                return new Probe(status / 100 == 2, "未配置动态认证，仅测试基础地址。HEAD 返回 HTTP " + status
+                    + (status == 405 ? "，网关不支持 HEAD，无法确认服务可用性。" : "。"));
+            }
+            var request = builder.method(method, HttpRequest.BodyPublishers.noBody()).build();
+            var key = new Key(null, origin(base), policy);
+            if (policy.flow != null) {
+                var values = flowVariables(key, new Slot(), timeout);
+                authFlow.bind(policy.flow, request, "{}", values);
+                return new Probe(true, "已通过 " + policy.flow.steps().size() + " 步认证，验证了 "
+                    + policy.flow.bindings().size() + " 条凭据写入规则。未调用业务接口。");
+            }
+            String value = Objects.toString(policy.prefix, "") + token(key, new Slot(), timeout);
+            if ("header".equals(policy.target)) builder.setHeader(policy.name, value);
+            else JSON.createObjectNode().put(policy.name, value);
+            return new Probe(true, "会话获取与凭据写入验证通过。未调用业务接口。");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return new Probe(false, "网关测试已中断");
+        } catch (Exception error) {
+            if (error instanceof GatewayAuthFlow.FlowException ||
+                (error instanceof IllegalArgumentException && Objects.toString(error.getMessage(), "").startsWith("网关会话配置错误：")))
+                return new Probe(false, error.getMessage());
+            return new Probe(false, "网关测试失败，请检查地址、请求头、连接超时及认证响应格式。");
+        }
+    }
+
     public Reply send(String id, String template, String config, HttpRequest request, String body) {
         Policy policy = validate(config, template, request.method());
         String scope = policy.flow == null ? null : policy.flow.cacheScope();

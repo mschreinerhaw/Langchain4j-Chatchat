@@ -28,6 +28,7 @@ export default {
     batchRemove: { type: Function, default: null },
     toggleAction: { type: Function, default: null },
     testAction: { type: Function, default: null },
+    testSavedById: { type: Boolean, default: false },
     formTestAction: { type: Function, default: null },
     formTestLabel: { type: String, default: '测试' },
     formPreviewType: { type: String, default: '' },
@@ -607,6 +608,21 @@ export default {
       await this.run(() => this.toggleAction(item.id, item.enabled === false), item.enabled === false ? '已启用' : '已停用');
     },
     async testItem(item) {
+      if (this.testSavedById) {
+        if (this.busy || this.rowOperation || !item.id) return;
+        this.rowOperation = { type: 'test', rowId: item.id };
+        try {
+          const result = await this.testAction(item.id);
+          this.$emit('notify', buildTestNotification(result, {
+            successTitle: '网关测试通过', failureTitle: '网关测试未通过'
+          }));
+        } catch (error) {
+          this.$emit('error', error);
+        } finally {
+          this.rowOperation = null;
+        }
+        return;
+      }
       if (this.loadItem) {
         try { item = await this.loadItem(item); }
         catch (error) { this.$emit('error', error); return; }

@@ -138,6 +138,14 @@ public class HttpRequestToolService {
         );
     }
 
+    public GatewaySessions.Probe testGateway(HttpEndpointConfig config) {
+        if (!config.isSharedGateway()) throw new IllegalArgumentException("仅支持测试已保存的共享网关");
+        GatewayServiceRoute.validateBase(config.getUrlTemplate());
+        var headers = renderHeaders(config.getHeadersJson(), Map.of(), new java.util.HashSet<>());
+        return sessions.probe(config.getUrlTemplate(), normalizeMethod(config.getMethod()),
+            config.getSessionConfigJson(), headers, Duration.ofMillis(normalizeTimeout(config.getTimeoutMs())));
+    }
+
     public HttpRequestToolResult execute(HttpEndpointConfig config, Map<String, Object> arguments) {
         if (config.isSharedGateway()) throw new IllegalArgumentException("请选择网关下的服务接口进行测试或调用");
         assertExecutionCapability(config);

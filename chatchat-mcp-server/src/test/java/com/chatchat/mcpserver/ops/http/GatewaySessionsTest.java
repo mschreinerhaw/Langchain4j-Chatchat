@@ -53,6 +53,30 @@ class GatewaySessionsTest {
     GatewaySessions.Reply get(String config) {
         return sessions.send("g",url,config,HttpRequest.newBuilder(URI.create(url)).build(),"");
     }
+    @Test void probeUsesFreshLoginAndNeverCallsService() throws Exception {
+        var timeout = java.time.Duration.ofSeconds(3);
+        var config = policy(3600,false,null);
+        for (int i=0;i<2;i++) {
+            var result = sessions.probe(url,"POST",config,java.util.Map.of(),timeout);
+            assertTrue(result.success(),result.message());
+            assertFalse(result.message().contains("token-"));
+        }
+        assertEquals(2,logins.get());
+        var step = new GatewayAuthFlow.Step("/login","GET","{}","","json",
+            java.util.List.of(new GatewayAuthFlow.Output("access","json","data.id")));
+        var flow = new GatewayAuthFlow.Flow(java.util.List.of(step),null,java.util.List.of(
+            new GatewayAuthFlow.Binding("header","Authorization","Bearer {{access}}"),
+            new GatewayAuthFlow.Binding("body","session","{{access}}")),null,null);
+        var auth = json.writeValueAsString(new GatewaySessions.Policy(null,null,300,false,null,null,null,flow));
+        var ok = sessions.probe(url,"POST",auth,java.util.Map.of(),timeout);
+        assertTrue(ok.success(),ok.message());
+        var failure = sessions.probe(url,"POST",auth.replace("data.id","data.missing"),java.util.Map.of(),timeout);
+        assertFalse(failure.success());
+        assertTrue(failure.message().contains("步骤 1"));
+        assertFalse(failure.message().contains("token-"));
+        assertEquals(0,calls.get());
+    }
+
     @Test void bothInvocationPathsUseTheSameSavedPolicy() throws Exception {
         var gateway = new HttpEndpointConfig();
         gateway.setEnabled(true);

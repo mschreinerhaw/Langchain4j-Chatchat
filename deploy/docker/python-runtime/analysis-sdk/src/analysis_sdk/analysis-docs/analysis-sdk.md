@@ -1,3 +1,12 @@
+## guide | frontend_generate_chart | ECharts 图表 绑定 数据可视化 CHART_BINDING_MISMATCH
+runtime_python_frontend_generate_chart({chartType:"line",data:{tableRef:resultTable,x:"date",y:["value"]}})。也可传 categories 和 series 数组。只展示已算好的值。options.format 的 fraction 表示 0.15 为 15%，percent 表示 15 为 15%。返回独立 HTML 和 work 下可编辑 JS、数据副本，修改副本不会更新已内嵌的 HTML。用 browserBatch 检查生成的原版。
+
+## guide | chartType | candlestick waterfall mixed gauge radar scatter heatmap
+K 线每点 [开,收,低,高]，瀑布图每点 [起点,终点]，混合图首列为柱其余为线。仪表和雷达显式设置 options.min、max。散点图横轴为数值。热力图每个系列为一行。指标应统一单位。
+
+## error | CHART_BINDING_MISMATCH | ECharts 渲染 数据绑定
+检查图表容器尺寸及初始化时机，比较 echarts.getInstanceByDom(element).getOption() 中系列的名称、顺序、类别和数值与数据副本。检查是否在生成后修改了图表。
+
 ## guide | read_table | tableRef 表引用 逻辑表 读取 数据集 引用
 from analysis_sdk import catalog, read_table
 通过 catalog() 或 runtime_python_analysis_catalog 查看当前授权逻辑表。read_table(ref) 接收目录中的 tableRef，返回 Polars DataFrame。不要自己拼接引用。SQL 使用 tableName；不同快照先查当前目录。

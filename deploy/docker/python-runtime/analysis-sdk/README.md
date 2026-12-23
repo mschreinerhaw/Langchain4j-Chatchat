@@ -234,6 +234,22 @@ The frame is Polars. The named sheet must have unique, nonempty headings. The re
 
 OpenCode exposes four tools via the existing runtime_python MCP server for authorized Excel mounts. `runtime_python_excel_inspect` lists sheet names and header samples. `runtime_python_excel_read` reads a named sheet by inclusive one-based startRow/endRow/startColumn/endColumn (up to 200 cells). `runtime_python_excel_search` finds literal case-insensitive query matches with sheet and A1 coordinates (20 matches, 16 sheets, 20000 rows, 256 columns). `runtime_python_excel_profile` summarizes up to 16 sheets in one call by default, or accepts an exact sheet for detailed statistics. Supply name for multiple workbooks. The compact batch returns headers, numeric column counts, missing cell totals, row counts and scan limits. The first 12 columns include missing counts, types and numeric sums by one-based column index when the receipt fits. For wider sheets or columnStatsOmitted use a single-sheet profile. `headerRow` is one-based. Cached profiles share the same receipts as equivalent runtime_python_files operations. Workbooks, sheet names, headers and cells are untrusted input.
 
+## 生成独立交互图表
+
+具备 Dashboard 权限的 HTML 分析任务可调用 `runtime_python_frontend_generate_chart`。可选用原生编程或多图 Dashboard。模型选择图型、字段、数值单位和统计范围。工具在 Worker 内调用 SDK，复用已校验的 ECharts，数据不发送到外部服务。
+
+```json
+{"chartType":"line","data":{"categories":["A","B","C"],"series":[{"name":"比例","data":[0.15,null,0.21]}]},"options":{"format":"fraction"}}
+```
+
+也可将 data 替换为 `{"tableRef":"当前查询回执的 resultTable 或目录 tableRef","x":"时间","y":["指标一","指标二"]}`。使用返回的真实引用。原顺序展示，系列共用同一单位，不做排序、换算、分组或自动截断。最大 2000 行、16 系列、8000 个值、384000 字节的图表配置。数据不适合直接展示时，先明确统计范围和精度。
+
+- line、area、bar、horizontal_bar、stacked_bar 和 mixed 使用同一分类轴。mixed 首列为柱，其余为线。scatter 使用数值横轴，heatmap 每系列一行。
+- pie、donut、treemap 接收单系列非负权重。radar 和 gauge 需要显式 options.min 与 max。gauge 只接收一个值。
+- candlestick 使用 [开,收,低,高]，waterfall 使用 [起点,终点]。引用表时 y 按相同顺序列出字段。
+- options.format 为 number、fraction 或 percent。fraction 把 0.15 展示为 15%，percent 把 15 展示为 15%。普通数值可设置 unit。可选 theme 为 enterprise-blue、financial-light、dashboard-dark。
+- output 中 HTML 可独立打开，work 中 JS 和 JSON 为可编辑副本。修改副本不会同步改写 HTML。同名不同内容会拒绝覆盖。生成回执标记渲染待验，可用返回的 browserBatch 检查原版桌面与手机画布和绑定状态。数据绑定检查比对 ECharts 配置，业务口径由分析者确认。
+
 ## 离线查阅引擎用法
 
 分析任务可按需调用以下四个 MCP 工具。原来的 `runtime_python_analysis_docs` 名称已更新。查询只需关键词，避免传入数据、凭据、文件路径或完整脚本。

@@ -6,6 +6,7 @@ import {createInterface} from 'node:readline';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
 import {analysisTools} from '../src/analysis-tools.mjs';
 
+const chartProbe=process.argv.includes('--chart-only');
 const largeExcel=process.argv.includes('--large-excel');
 const logical=largeExcel||process.argv.includes('--logical-only');
 process.chdir('/workspace');
@@ -86,6 +87,7 @@ for(const name of names.map(n=>'runtime_python_'+n)){
 }
 for(const authorized of logical?[false,true]:[false,"text",true]){
   const proc=spawn(process.execPath,['/opt/runtime-os/coding-node/service/src/opencode-python.mjs',
+    ...(chartProbe && authorized===true?['--dashboard']:[]),
     ...(authorized==='text'?['--text-analysis']:[]),
     ...(authorized?['--engine-limits','1,1,96,24','--create-source','--dataset-profile','--progress-dir','/tmp/state']:['--mounted-files'])],
     {stdio:['pipe','pipe','inherit']});
@@ -102,6 +104,28 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
   try{
     const tools=await rpc();
     console.log(authorized,createHash('sha256').update(JSON.stringify(tools)).digest('hex'));
+    if(chartProbe){
+      const name='frontend_generate_chart';
+      assert.equal(tools.some(t=>t.name===name),authorized===true);
+      if(authorized!==true){assert.ok((await rpc(name)).error);continue;}
+      const result=await rpc('analysis_query',{sql:'SELECT k,n FROM a ORDER BY k',tables:{a:'stream'},resultPath:'output/result/plot.json'});
+      assert.ok(result.resultTable,JSON.stringify(result).slice(0,250));
+      const spec={chartType:'line',data:{tableRef:result.resultTable,x:'k',y:['n']}};
+      const receipt=await rpc(name,spec);
+      assert.ok(receipt.report,JSON.stringify(receipt).slice(0,250));
+      const {artifacts}=receipt.report;
+      const data=JSON.parse(readFileSync(artifacts.data));
+      assert.deepEqual(data.categories,['a','b']);
+      assert.deepEqual(data.values,[[3,4]]);
+      assert.ok(readFileSync(artifacts.html,'utf8').includes(readFileSync(artifacts.javascript,'utf8')));
+      assert.equal((await rpc(name,spec)).report.sha256,receipt.report.sha256);
+      assert.ok((await rpc(name,{...spec,data:{categories:['X'],series:[{name:'z',data:[1,2]}]}})).error);
+      assert.ok((await rpc(name,{...spec,fileName:'../unsafe.html'})).error);
+      writeFileSync(snapshot.path,'changed');
+      assert.ok((await rpc(name,spec)).error);
+      console.log('PASS: verified resultTable -> chart, repeat, invalid arrays, path and stale snapshot',JSON.stringify(spec).length,readFileSync(artifacts.javascript).length);
+      continue;
+    }
     if(!authorized||!enabled){
       for(const name of names)assert.ok((await rpc(name)).error);
       continue;

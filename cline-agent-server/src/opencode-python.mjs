@@ -53,6 +53,16 @@ const formats=fileInspection ? await helpers.fileCapabilities().catch(()=>'') : 
 const pairHint=formats.includes('version pair candidate')
   ? 'For one selected version pair: runtime_python_files({operation:"compare"}) or Python analysis_sdk.compare_files() with no paths. '
   : '';
+const chartTool={
+  name:'frontend_generate_chart',
+  description:'Generate editable, offline ECharts HTML + JS from data:{tableRef:resultTable,x:"field",y:["value"]} or {categories:[...],series:[{name,data:[...]}]}. No aggregation. Use dashboard for multi-chart reports. See analysis_search_docs frontend_generate_chart.',
+  inputSchema:{type:'object',additionalProperties:false,required:['chartType','data'],properties:{
+    chartType:{type:'string',enum:'line bar horizontal_bar stacked_bar pie donut area scatter heatmap radar mixed candlestick waterfall treemap gauge'.split(' ')},
+    data:{type:'object'},title:{type:'string'},fileName:{type:'string'},
+    theme:{type:'string',enum:['enterprise-blue','financial-light','dashboard-dark']},
+    options:{type:'object',description:'unit, labels, format (number, fraction 0.15→15%, percent 15→15%), min/max for gauge or radar'}
+  }}
+};
 const tableRefs=Boolean(progress && analysisTools.length);
 const textAnalysis=tableRefs && process.argv.includes('--text-analysis');
 const sdkTools=textAnalysis ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,
@@ -595,7 +605,8 @@ async function sdkCall(name,input={}){
 async function execute(input, render=false, sdk=null) {
   let args;
   try {
-    args = sdk?.[0]==='--docs-stdin'?['-m','analysis_sdk.docs']:
+    args = render==='chart'?['-m','analysis_sdk.frontend_chart']:
+      sdk?.[0]==='--docs-stdin'?['-m','analysis_sdk.docs']:
       sdk ? ['-m','analysis_sdk',...sdk] : render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
   } catch (error) {
     return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
@@ -617,13 +628,13 @@ async function execute(input, render=false, sdk=null) {
   const exchange=tableRefs && (sdk && ['--query-stdin','--explore-stdin','--dataset','--catalog-offset'].includes(sdk[0])
     || !sdk && args[0]==='-m' && args[1]==='analysis_sdk' && ['--files','--workbook'].includes(args[2]));
   const docs=args[1]==='analysis_sdk.docs';
-  const registered=!docs && tableRefs && (sdk || relative) ? await progress.recentQueries().catch(()=>[]) : [];
+  const registered=!docs && tableRefs && (sdk || relative || render==='chart') ? await progress.recentQueries().catch(()=>[]) : [];
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   // Enforce the wall clock outside the sandbox process even when no thread slots remain.
   const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
-        ...(tableRefs && (sdk || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
+        ...(tableRefs && (sdk || render==='chart' || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
         ...(exchange ? {SDK_FRAME_CHANNEL:'3',SDK_REGISTER_RESULTS:'1'} : {}),
         ...(Object.keys(resultTables).length ? {SDK_RESULT_TABLES:JSON.stringify(resultTables)} : {}),
         ...(textAnalysis && sdk?.[0]==='--query-stdin' ? {SDK_TEXT_ANALYSIS:'1'} : {}),
@@ -746,7 +757,7 @@ for await (const line of input) {
       case 'initialize': void discoveredTools().catch(()=>{}); result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool]:[])] }; break;
+      case 'tools/list': result = { tools: [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[helpers.dashboardTool,chartTool]:[])] }; break;
       case 'tools/call':
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);
@@ -760,6 +771,8 @@ for await (const line of input) {
           result = await inspectExcel(excelTools.find(t=>t.name===request.params.name),request.params.arguments);
         } else if (fileInspection && request.params?.name==='files') {
           result = await inspectFiles(request.params.arguments);
+        } else if (dashboard && request.params?.name===chartTool.name) {
+          result = await execute(request.params.arguments, 'chart');
         } else if (dashboard && request.params?.name==='dashboard') {
           result = await execute(request.params.arguments, true);
         } else {

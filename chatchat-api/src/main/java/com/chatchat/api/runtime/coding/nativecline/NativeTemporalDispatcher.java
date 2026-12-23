@@ -36,10 +36,27 @@ public final class NativeTemporalDispatcher implements NativeTaskDispatch {
         }catch(RuntimeException unavailable){result.put("availability","UNAVAILABLE");}
         return result;
     }
-    @Override public List<Map<String,Object>> nodes(){
+    private final NativeSchedulerSnapshot monitor=new NativeSchedulerSnapshot();
+    @Override public Map<String,Object> monitoring(){
+        return monitor.read(client,properties,()->nodes(true));
+    }
+    @Override public List<Map<String,Object>> nodes(){return nodes(false);}
+    private List<Map<String,Object>> nodes(boolean detailed){
+        var seen=new java.util.HashSet<java.net.URI>();
         var result=new ArrayList<Map<String,Object>>();for(String node:settings.nodeIds()){
+            if(detailed&&!seen.add(settings.client(node).monitoringEndpoint()))continue;
             var row=new LinkedHashMap<String,Object>();row.put("nodeId",node);
-            try{var health=settings.client(node).health();row.put("online",true);for(String field:List.of("workerMemoryBytes","workerCpuTimeNanos"))row.put(field,health.path(field).isNumber()?health.path(field).longValue():null);row.put("activeWorkers",health.path("capacity").path("activeWorkers").isNumber()?health.path("capacity").path("activeWorkers").intValue():null);row.put("maxWorkers",health.path("capacity").path("maxWorkers").isNumber()?health.path("capacity").path("maxWorkers").intValue():null);row.put("gatewayMemoryBytes",health.path("gatewayMemoryBytes").isNumber()?health.path("gatewayMemoryBytes").longValue():null);}
+            if(detailed&&settings.elasticNode(node))row.put("elastic",true);
+            try{
+                var health=settings.client(node).health();
+                row.put("online",true);
+                for(String field:List.of("workerMemoryBytes","workerCpuTimeNanos","gatewayMemoryBytes"))
+                    row.put(field,health.path(field).isNumber()?health.path(field).longValue():null);
+                var capacity=health.path("capacity");
+                for(String field:List.of("activeWorkers","maxWorkers"))
+                    row.put(field,capacity.path(field).isNumber()?capacity.path(field).intValue():null);
+                if(detailed)NativeSchedulerSnapshot.admission(row,capacity);
+            }
             catch(RuntimeException offline){row.put("online",false);}result.add(row);
         }return result;
     }

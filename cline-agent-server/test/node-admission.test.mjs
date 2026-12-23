@@ -11,6 +11,17 @@ const task=(id,light=false,tenantId='t')=>({sessionId:id,taskId:id,tenantId,engi
  budgetPolicy:light?{analysis:{memoryBytes:GiB,cpuMillis:1000,tmpMiB:80}}:{}});
 const active=contract=>({contract});
 const inputs=size=>[{size}];
+test('blocked disk reports the measured bytes and effective threshold',()=>{
+ const minDiskBytes=Number.MAX_SAFE_INTEGER;
+ const a=nodeAdmission({...cfg,workerRoot:process.cwd(),nodeAdmission:{worker,limits,minDiskBytes}});
+ assert.equal(a.admit([],task('probe'),[],1),false);
+ const s=a.snapshot([],5001);
+ assert.equal(s.pressure,'disk');
+ assert.equal(s.diskRequiredBytes,minDiskBytes);
+ assert.ok(s.diskAvailableBytes>=0 && s.diskAvailableBytes<minDiskBytes);
+ assert.equal(s.queued,1);
+ assert.equal(s.oldestWaitMs,5000);
+});
 test('backfill stops for aged large tasks, independent of retry order',()=>{
  const a=nodeAdmission(cfg),large=task('a'),small=task('b',true),busy=[active(task('busy'))];
  assert.equal(a.admit(busy,large,inputs(800),0),false);

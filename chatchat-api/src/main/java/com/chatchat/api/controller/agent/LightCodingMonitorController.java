@@ -130,7 +130,9 @@ public final class LightCodingMonitorController {
     }
     @GetMapping("/scheduler/nodes") public ApiResponse<?> nodes(HttpServletRequest request){
         attribute(request,ApiAuthenticationFilter.CURRENT_TENANT_ID);attribute(request,ApiAuthenticationFilter.CURRENT_USER_ID);
-        return ApiResponse.success(scheduler==null?Map.of("engine","local","nodes",List.of()):Map.of("engine","temporal","nodes",scheduler.nodes()));
+        if(scheduler==null)return ApiResponse.success(Map.of("engine","local","nodes",List.of()));
+        if(tenantMonitor(request))return ApiResponse.success(scheduler.monitoring());
+        return ApiResponse.success(Map.of("engine","temporal","nodes",scheduler.nodes()));
     }
     @GetMapping("/tasks/{runId}/{taskId}") public ApiResponse<?> task(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId){
         var scope=scope(request,runId);return read(scope,taskId,()->{

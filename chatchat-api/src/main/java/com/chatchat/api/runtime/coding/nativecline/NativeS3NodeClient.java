@@ -40,6 +40,7 @@ public final class NativeS3NodeClient {
         TransportException(Throwable cause){super("NATIVE_TRANSPORT_OUTCOME_UNKNOWN",cause);}
     }
     private final URI endpoint;
+    URI monitoringEndpoint(){return endpoint;}
     private final HttpClient http;
     private final ObjectMapper json;
     public NativeS3NodeClient(URI endpoint,ObjectMapper json){

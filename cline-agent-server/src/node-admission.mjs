@@ -38,15 +38,19 @@ export function nodeAdmission(cfg){
   for(const k of keys)spec.Labels[label+k]=String(requested[k]);
   return fits(requested,free);
  }
- function pressure(){
+ function pressure(sample){
   try{
    if(minAvailableBytes){
     const kb=Number(/^MemAvailable:\s+(\d+) kB/m.exec(readFileSync('/proc/meminfo','utf8'))?.[1]);
-    if(!valid(kb)||kb*1024<minAvailableBytes+limits.memoryBytes)return 'memory';
+    sample.memoryRequiredBytes=minAvailableBytes+limits.memoryBytes;
+    if(Number.isSafeInteger(kb)&&kb>=0)sample.memoryAvailableBytes=kb*1024;
+    if(!valid(kb)||kb*1024<sample.memoryRequiredBytes)return 'memory';
    }
    if(minDiskBytes){
     const disk=statfsSync(cfg.workerRoot);
-    if(!valid(disk.bavail)||disk.bavail*disk.bsize<minDiskBytes)return 'disk';
+    sample.diskRequiredBytes=minDiskBytes;
+    sample.diskAvailableBytes=disk.bavail*disk.bsize;
+    if(!valid(disk.bavail)||sample.diskAvailableBytes<minDiskBytes)return 'disk';
    }
    return null;
   }catch{return 'unavailable';}
@@ -61,7 +65,8 @@ export function nodeAdmission(cfg){
   for(const r of active)subtract(free,cost(r.contract));
   let oldestWaitMs=0;
   for(const row of pending.values())oldestWaitMs=Math.max(oldestWaitMs,now-row.since);
-  return {limits,free,queued:pending.size,oldestWaitMs,pressure:pressure()};
+  const sample={};
+  return {limits,free,queued:pending.size,oldestWaitMs,pressure:pressure(sample),...sample};
  }
  function admit(active,c,inputs=[],now=Date.now()){
   const {free,pressure:blocked}=snapshot(active,now);

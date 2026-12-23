@@ -68,6 +68,7 @@ function signOut(message){
  $('page-stats').replaceChildren();$('result-count').textContent='';
  $('platform-task-filter').elements.keyword.value='';
  $('platform-task-page').textContent='';$('rows').replaceChildren();
+ if($('nodes-panel')){$('nodes-panel').hidden=true;$('nodes').replaceChildren();$('nodes-panel').querySelector('summary').replaceChildren();}
  diagnosisHistory=null;workbench?.reset();checkedTasks.clear();stopResults.clear();confirmedStops.clear();historicalEngines.clear();stopBatch=null;visibleRows=[];token='';tenantId='';sessionStorage.removeItem(storage);selected=null;closePlatformTask();$('platform-task-rows').replaceChildren();stopStream();setMetric('','');renderOverview();for(const name of dimensions)$('metric-'+name)?.replaceChildren(new Option('全部',''));$('login').hidden=false;$('list').hidden=true;$('detail').hidden=true;$('logout').hidden=true;$('account').textContent='';notice(message);}
 async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
@@ -145,11 +146,87 @@ taskForm.onsubmit=async event=>{
 };
 $('previous').onclick=()=>{page=Math.max(0,page-1);checkedTasks.clear();loadList().catch(error=>notice(error.message));};
 $('next').onclick=()=>{page++;checkedTasks.clear();loadList().catch(error=>notice(error.message));};
+let schedulerRequest;
 async function loadNodes(){
- if(!$('nodes-panel'))return;
- try{const value=await request(root+'/scheduler/nodes');$('nodes-panel').hidden=!!studio||value.engine!=='temporal';$('nodes').replaceChildren();
-  for(const node of value.nodes||[])$('nodes').append(facts([['Node',node.nodeId],['Status',node.online?'ONLINE':'OFFLINE'],['Native slots',`${node.activeWorkers??'--'} / ${node.maxWorkers??'--'}`],['Agent 内存',node.workerMemoryBytes==null?'--':`${(node.workerMemoryBytes/1048576).toFixed(1)} MiB`],['Agent CPU 时间',node.workerCpuTimeNanos==null?'--':`${(node.workerCpuTimeNanos/1e9).toFixed(1)} s`]]));
- }catch{ $('nodes-panel').hidden=true; }
+ const panel=$('nodes-panel'),session=token;
+ if(!panel||candidate||schedulerRequest===session)return;
+ schedulerRequest=session;
+ try{
+  const value=await request(root+'/scheduler/nodes');
+  if(session!==token)return;
+  panel.hidden=value.engine!=='temporal';
+  if(!panel.hidden)renderScheduler(panel,value);
+ }catch{
+  if(session!==token)return;
+  panel.hidden=false;
+  renderScheduler(panel,{error:true});
+ }finally{if(schedulerRequest===session)schedulerRequest=null;}
+}
+function renderScheduler(panel,value){
+ const nodes=value.nodes||[],queues=value.queues||[],alerts=[];
+ const online=nodes.filter(n=>n.online);
+ const box=$('nodes'),summary=panel.querySelector('summary');
+ const issues=(msg,critical=false)=>alerts.push(text('div',msg,critical?'scheduler-danger':'scheduler-warning'));
+ const size=n=>Number.isFinite(n)?(n/1073741824).toFixed(2)+' GiB':'—';
+ const total=(items,key)=>items.length&&items.every(x=>Number.isFinite(x[key]))?items.reduce((s,x)=>s+x[key],0):'—';
+ const rate=n=>Number.isFinite(n)?n.toFixed(2):'—';
+ const label=q=>q.type==='workflow'?'工作流':q.queue.endsWith('.control')?'控制活动':'执行活动';
+ box.replaceChildren();
+ summary.replaceChildren(text('strong',value.queues?'Temporal 调度':'执行节点'));
+ if(value.error)issues('调度状态暂不可用，请刷新重试。',true);
+ if(value.queues&&!nodes.length)issues('未发现执行节点，请检查节点配置。',true);
+ for(const n of nodes){
+  const id=n.nodeId.replace(/opencode/ig,'agent')+' · ';
+  if(!n.online){
+   if(!n.elastic||!online.length)issues(id+'节点无响应，请检查服务和网络。',true);
+   continue;
+  }
+  if(n.draining)issues(id+'正在排空，暂停接收新任务。');
+  if(n.pressure==='disk'||n.pressure==='memory'){
+   const key=n.pressure,resource=key==='disk'?'磁盘':'内存';
+   const detail=n[key+'RequiredBytes']!=null?'，可用 '+size(n[key+'AvailableBytes'])+'，准入要求 '+size(n[key+'RequiredBytes']):'';
+   issues(id+resource+'不足'+detail+'。新任务等待分配，请释放'+resource+'。',true);
+  }else if(n.pressure)issues(id+'资源检测异常，暂停分配新任务。',true);
+  if(n.queued>0)issues(id+n.queued+' 个任务等待分配，最长已等 '+duration(n.oldestWaitMs)+'。');
+ }
+ for(const q of queues){
+  if(q.pollers==null||q.backlog==null)issues(label(q)+'队列指标暂不可用，请检查 Temporal 连接和权限。');
+  else if(!q.pollers)issues(label(q)+'队列未检测到轮询器，请检查调度服务。',true);
+  else if(q.backlog>0&&q.oldestSeconds>=60)issues(label(q)+'队列积压约 '+q.backlog+' 项，最早已等待 '+duration(q.oldestSeconds*1000)+'。');
+ }
+ const critical=alerts.some(a=>a.className==='scheduler-danger');
+ panel.dataset.level=critical?'danger':alerts.length?'warning':'ok';
+ if(alerts.length||value.queues)summary.append(text('span',alerts.length?alerts.length+' 条告警':'正常','scheduler-state'));
+ if(!value.error){
+  summary.append(text('span','在线节点 '+online.length+' / '+nodes.length),
+   text('span','在线槽位 '+total(online,'activeWorkers')+' / '+total(online,'maxWorkers')));
+  if(value.queues)summary.append(text('span','等待分配 '+total(online,'queued')),text('span','队列积压 '+total(queues,'backlog')));
+ }
+ summary.append(text('small',panel.open?'收起详情':'查看详情','scheduler-more'));
+ panel.ontoggle=()=>summary.querySelector('.scheduler-more').textContent=panel.open?'收起详情':'查看详情';
+ if(alerts.length){
+  const warnings=document.createElement('div');
+  warnings.className='scheduler-alerts';
+  warnings.setAttribute('role','status');
+  warnings.append(...alerts);summary.append(warnings);
+ }
+ if(value.queues){
+  box.append(text('h3','Temporal 队列 · '+value.namespace));
+  const wrap=text('div','','scheduler-scroll'),table=document.createElement('table');
+  const head=table.createTHead().insertRow();
+  for(const title of ['类型','队列名称','轮询器','预计积压','最长等待','入队 / 秒','派发 / 秒'])head.append(text('th',title));
+  const body=table.createTBody();
+  for(const q of queues){
+   const tr=body.insertRow();
+   for(const v of [label(q),q.queue,q.pollers,q.backlog,q.backlog?duration(q.oldestSeconds*1000):'—',rate(q.addedPerSecond),rate(q.dispatchedPerSecond)])tr.append(text('td',v));
+  }
+  wrap.append(table);box.append(wrap,text('p','采样于 '+new Date(value.observedAt).toLocaleTimeString()+'。队列积压按调度任务估算，等待分配按执行节点统计。两者不可相加。','muted'));
+ }
+ if(nodes.length)box.append(text('h3','执行节点'));
+ for(const n of nodes)box.append(facts([['节点',n.nodeId.replace(/opencode/ig,'agent')],['状态',!n.online?(n.elastic?'弹性节点未在线':'无响应'):n.draining?'排空中':n.pressure?'暂停分配':'在线'],
+  ['已用 / 总槽位',(n.activeWorkers??'—')+' / '+(n.maxWorkers??'—')],['等待分配',n.queued],['最长等待',n.queued?duration(n.oldestWaitMs):'—'],
+  ['磁盘可用 / 准入要求',size(n.diskAvailableBytes)+' / '+size(n.diskRequiredBytes)],['内存可用 / 准入要求',size(n.memoryAvailableBytes)+' / '+size(n.memoryRequiredBytes)],
+  ['Agent 内存',n.workerMemoryBytes==null?'—':(n.workerMemoryBytes/1048576).toFixed(1)+' MiB'],['Agent CPU 时间',n.workerCpuTimeNanos==null?'—':(n.workerCpuTimeNanos/1e9).toFixed(1)+' s']]));
 }
 function resetList(){page=0;checkedTasks.clear();loadList().catch(error=>notice(error.message));}
 function rangeForCards(){
@@ -253,11 +330,16 @@ async function loadList(){
  $('view-coding-tasks').setAttribute('aria-pressed',String(!platformMode&&!studio));
  for(const source of Object.keys(taskViews))$('view-'+source+'-tasks').setAttribute('aria-pressed',String(studio===source));
  $('task-metrics').hidden=candidate||!!studio;
- if(studio){$('nodes-panel').hidden=true;$('interaction-routing').hidden=true;}
+ if(studio)$('interaction-routing').hidden=true;
+ if(!candidate&&$('nodes-panel')){
+  const panel=$('nodes-panel');
+  if(panel.previousElementSibling!==$('monitor-task-views'))$('monitor-task-views').after(panel);
+  void loadNodes();
+ }
  $('view-summary').textContent=studio?taskViews[studio]+' · 查看当前账号的智能助手执行记录、模型用量与工具调用':platformMode?'跟踪平台任务的执行进度与交付结果':'查看执行节点、模型用量与工具调用情况';
  $('updated').textContent='正在更新…';
  if(platformMode)return loadPlatformList();
- if(!studio)void loadNodes();
+
  const generation=++listGeneration,accountToken=token,filter=$('filters'),params=new URLSearchParams({page:String(page),size:'20',name:filter.elements.namedItem('name').value,status:filter.status.value});
  if(filter.from.value)params.set('from',String(new Date(filter.from.value).getTime()));if(filter.to.value)params.set('to',String(new Date(filter.to.value).getTime()));
  if(!candidate&&!studio){

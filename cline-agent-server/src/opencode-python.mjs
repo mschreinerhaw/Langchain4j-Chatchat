@@ -65,7 +65,7 @@ const chartTool={
 };
 const reportTool={
   name:'frontend_generate_report',
-  description:'Offline HTML with financial-light theme. Set section intent and omit chartType for automatic selection. Explicit chartType overrides intent. Use composition only for non-overlapping parts of a whole, ranking in supplied order, relationship with numeric x. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (reuse the same result across sections). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; For one row use multiple {title,tableRef,columns:["field","field2"]} sections with the same resultTable, grouped by unit, without SQL reshaping. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
+  description:'Offline HTML with financial-light theme. Set section intent and omit chartType for automatic selection. Explicit chartType overrides intent. Use composition only for non-overlapping parts of a whole, ranking in supplied order, relationship with numeric x. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (reuse the same result across sections). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; For a snapshot of a multi-row result set row (1-based). For one row use multiple {title,tableRef,columns:["field","field2"]} sections with the same resultTable, grouped by unit, without SQL reshaping. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
     metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value. Optional percentOf:{field,where} divides the value or difference by that cell and formats as %.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
@@ -77,7 +77,7 @@ const reportTool={
       items:{type:'object',properties:{
         intent:{type:'string',enum:['auto','trend','comparison','ranking','composition','relationship','change']},
         options:{type:'object',description:'unit or format (fraction or percent), labels. Keep units separate.'},
-        columns:{type:'array',items:{type:'string'},minItems:1,maxItems:32,description:'One-row chart: numeric fields instead of x,y'},chartType:{type:'string',description:'Explicit override, e.g. line, bar or donut. Omit for intent.'},x:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},
+        row:{type:'integer',minimum:1,description:'1-based result row for columns on multi-row tables'},columns:{type:'array',items:{type:'string'},minItems:1,maxItems:32,description:'Numeric fields of one observation instead of x,y'},chartType:{type:'string',description:'Explicit override, e.g. line, bar or donut. Omit for intent.'},x:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},
         y:{type:'array',items:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},minItems:1,maxItems:4,
           description:'Measure names or positions for bound ranges'},title:{type:'string'},conclusion:{type:'string'},
         tableRef:{type:'string'},charts:{type:'array',items:{type:'object'},description:'Up to 12 charts total. chartType, title, tableRef, x, y, options or inline data.'}}}}
@@ -652,6 +652,9 @@ async function sdkCall(name,input={}){
           const columns=fields.filter(k=>typeof preview?.[0]?.[k]==='number' && k.length<=48).slice(0,2);
           if(columns.length)receipt.reportBinding.chartExample={title:'Metrics',tableRef:receipt.resultTable,columns};
         }
+        if(rows>1 && kind==='DELIVERY' && !receipt.sampleScope && fields.length>=3){
+          receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,tableRef,row:1,columns:["fieldA","fieldB"]} with the correct 1-based row and numeric fields. For series use x,y. No separate SQL per chart.';
+        }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         delete receipt.dashboardHint;
       }
@@ -715,7 +718,7 @@ function reportFailure(text,results){
   try{issue=JSON.parse(text);}catch{return text;}
   if(!results.length || !/tableRef|resultTable|numeric columns|field|registered result/i.test(issue?.error))return text;
   const sections=results.filter(r=>r.reportShape).slice(-3).map(r=>({tableRef:r.resultTable,...r.reportShape}));
-  const recovery={retry:'Retry frontend_generate_report with exact refs. One row: repeat {title,tableRef,columns:[numeric field names]} per unit group instead of x,y. Reuse existing results before querying.',
+  const recovery={retry:'Retry frontend_generate_report with exact refs. Snapshot: repeat {title,tableRef,row:1,columns:[numeric field names]} (1-based row) per unit group instead of x,y. Reuse existing results before querying.',
     results:results.slice(-3).map(r=>({tableRef:r.resultTable,rows:r.rows,fields:r.fields.filter(k=>k.length<=48).slice(0,12)}))};
   if(sections.length)recovery.draft={title:'Report',sections};
   if(Buffer.byteLength(JSON.stringify(recovery))>3000)for(const r of recovery.results)delete r.fields;
@@ -895,7 +898,7 @@ const shortDescriptions={
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
  analysis_query:'DuckDB SELECT on analysis_catalog tableName or explicit tables. GROUP BY and JOIN supported. For HTML pass edited reportBinding.draft directly to runtime_python_frontend_generate_report. Check scope first.',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
- frontend_generate_report:'Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. One row: {title,tableRef,columns:["field1","field2"]} per unit group without more SQL. Multi-row: {tableRef,x:1,y:[2]}. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
+ frontend_generate_report:'Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
  analysis_explore:'Scratch SELECT. Same bindings as analysis_query. No report.',
  files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
 };

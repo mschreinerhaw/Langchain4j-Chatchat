@@ -220,3 +220,30 @@ def test_intent_on_bound_sections(tmp_path,monkeypatch):
     assert result["chartTypes"] == ["donut","line"]
     changed = reports.generate(dict(base=result["revision"],changes=[dict(section=2,chart=1,set=dict(intent="ranking"))]))
     assert changed["chartTypes"] == ["donut","horizontal_bar"]
+
+
+def test_one_ordered_result_for_series_snapshot_and_changes(tmp_path,monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ref = "r_"+"e"*20
+    frame = pl.DataFrame({"month":["2026-01","2026-02"],"a":[1,4],"b":[2,5],"total":[3,9],"flow":[3,-2]})
+    reads = []
+    def load(name):
+        assert name=="result:"+ref
+        reads.append(name)
+        return frame
+    monkeypatch.setattr(reports,"read_table",load)
+    monkeypatch.setattr("analysis_sdk.tables._results",lambda:{ref:{}})
+    snapshot = dict(title="Mix",tableRef=ref,row=2,columns=["a","b"],intent="composition")
+    spec = dict(title="Report",sections=[
+        dict(title="Trend",tableRef=ref,x="month",y=["total"]),snapshot,
+        dict(title="Flow",tableRef=ref,x="month",y=["flow"],intent="change")])
+    result = reports.generate(spec)
+    assert len(reads)==1
+    assert result["chartTypes"]==["line","donut","bar"]
+    page = Path(result["path"]).read_text(encoding="utf8")
+    models = json.loads(page.split('id="models">')[1].split("</script>")[0])
+    assert models[1]["values"]==[[4,5]]
+    for bad in [0,3,True,None,1.5]:
+        snapshot["row"]=bad
+        with pytest.raises(ValueError,match="1-based"):
+            reports.generate(spec)

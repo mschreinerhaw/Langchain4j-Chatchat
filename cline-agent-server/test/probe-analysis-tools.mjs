@@ -23,9 +23,17 @@ let f,snapshot;
 const snapshots=process.argv.includes('--snapshots');
 const bindings={s1:'source:a',s2:'source:b'};
 const emptyProbe=process.argv.includes('--empty-report');
-const csvProbe=process.argv.includes('--csv-report');
+const seriesProbe=process.argv.includes('--series-report');
+const csvProbe=seriesProbe||process.argv.includes('--csv-report');
 if(csvProbe){
-  mount('input/data/0/flow.csv','category,amount\nA,100\nA,30\nB,70\nB,25\n');
+  mount('input/data/0/flow.csv',seriesProbe?`month,equity_million,bond_million,cash_million,net_flow_million
+2026-01,30,45,25,5
+2026-02,34,44,20,-2
+2026-03,35,50,23,10
+2026-04,32,46,22,-8
+2026-05,39,51,22,12
+2026-06,42,53,20,3
+`:'category,amount\nA,100\nA,30\nB,70\nB,25\n');
   const file=mount('input/data/0/descriptor.jsonl','{"role":"SOURCE_FILE","fileName":"flow.csv"}\n');
   mount('input/data/0/data-supply-manifest.json',JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
     datasets:[{datasetReference:'user-asset:fixture',representation:'NATIVE_ATTACHMENT',path:file.path,format:'JSON_LINES',
@@ -131,6 +139,20 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         const catalog=await rpc('analysis_catalog');
         assert.equal(catalog.tables.length,1,JSON.stringify(catalog).slice(0,350));
         const [csv]=catalog.tables;
+        if(seriesProbe){
+          const receipt=await rpc('analysis_query',{sql:'SELECT month,equity_million,bond_million,cash_million,equity_million+bond_million+cash_million AS total,net_flow_million FROM '+csv.tableName+' ORDER BY month'});
+          assert.equal(receipt.rows,6,JSON.stringify(receipt).slice(0,220));
+          const tableRef=receipt.resultTable;
+          const result=await rpc(report,{title:'Portfolio',sections:[
+            {title:'Assets',tableRef,x:'month',y:['total'],intent:'trend'},
+            {title:'Mix',tableRef,row:6,columns:['equity_million','bond_million','cash_million'],intent:'composition'},
+            {title:'Flows',tableRef,x:'month',y:['net_flow_million'],intent:'change'}]});
+          assert.deepEqual(result.report?.chartTypes,['line','donut','bar'],JSON.stringify(result).slice(0,240));
+          const models=JSON.parse(readFileSync(result.report.path,'utf8').split('id="models">')[1].split('</script>')[0]);
+          assert.deepEqual(models.map(m=>m.values[0]),[[100,98,108,100,112,115],[42,53,20],[5,-2,10,-8,12,3]]);
+          console.log('PASS one DuckDB query, three verified charts');
+          continue;
+        }
         assert.deepEqual(csv.sampleFields.map(f=>f.name),['category','amount']);
         const bad=await rpc('analysis_query',{sql:'SELECT * FROM s1'});
         assert.equal(JSON.parse(bad.error).recovery.tool,'runtime_python_analysis_catalog');

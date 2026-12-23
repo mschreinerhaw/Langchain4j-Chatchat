@@ -33,6 +33,15 @@ class IndependentNativeCodingTest {
         assertEquals(Map.of(AnalysisExecutionDeadline.ATTRIBUTE,deadline),route.preferences(request,"legacy",1));
     }
 
+    @Test void onlySmallFlatVisualTablesUseSingleQueryGuidance() {
+        var settings = Map.<String,Object>of("reportMode","visual","reportPresentation",Map.of("chartOutputMode","HTML_JS"));
+        assertTrue(route.smallTable(settings,"data.CSV",182));
+        assertTrue(route.smallTable(settings,"data.tsv",131072));
+        assertFalse(route.smallTable(settings,"data.tsv",131073));
+        assertFalse(route.smallTable(settings,"data.xlsx",182));
+        assertFalse(route.smallTable(Map.of(),"data.csv",182));
+    }
+
     @Test void preservesDefaultsAndRejectsInvalidModes() {
         when(tasks.usesOpenCode("selected")).thenReturn(true);
         var request = InteractionRequest.builder().build();

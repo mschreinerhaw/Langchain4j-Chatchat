@@ -67,6 +67,8 @@ public final class OpenCodeModelTurn implements NativeModelTurnPort {
         var properties = new java.util.LinkedHashMap<String, Object>();
         properties.put("model", Map.of("codingEngine", CodingEngineType.OPENCODE.name()));
         properties.put(CodingRuntimeContext.NATIVE_DIALOG_OUTPUT_LIMIT, limit);
+        if ("route".equals(purpose) && com.chatchat.common.runtime.coding.CodingReasoning.requested(request.getToolInput()) == null)
+            tasks.applyRouteDefault(properties, selected);
         if (request.getAnalysisDeadline() != null) {
             properties.put(AnalysisExecutionDeadline.ATTRIBUTE, request.getAnalysisDeadline());
         }

@@ -64,6 +64,10 @@ public final class NativeCodingTasks {
     public boolean usesOpenCode(String requestedModel) {
         return settings.dynamicModels && settings.codingEngine(resolveModel(requestedModel)) == CodingEngineType.OPENCODE;
     }
+    void applyRouteDefault(Map<String,Object> settings, String model) {
+        if (!validationBaseline) reasoningPolicy.applyStructuredDefault(settings, model);
+    }
+
     public void applyReasoning(Map<String,Object> snapshot,String model,String requested,int sources) {
         if(!usesOpenCode(model)) throw new IllegalArgumentException("OpenCode model required");
         var preference=reasoningPolicy.freezeCoding(requested,resolveModel(model),sources);

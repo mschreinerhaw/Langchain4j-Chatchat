@@ -207,10 +207,10 @@ def generate(spec):
     expanded = []
     for section in sections:
         if isinstance(section,dict) and "columns" in section:
-            require(not set(section)-{"title","conclusion","tableRef","columns","chartType","intent","options"},
+            require(not set(section)-{"title","conclusion","tableRef","columns","row","chartType","intent","options"},
                     "Use columns without x, y or charts for a one-row result")
             section = dict(section)
-            section["charts"] = [{k:section.pop(k) for k in ("columns","chartType","intent","options") if k in section}]
+            section["charts"] = [{k:section.pop(k) for k in ("columns","row","chartType","intent","options") if k in section}]
         if (isinstance(section, dict) and "tableRef" in section
                 and not set(section)-{"tableRef","title","chartType","x","y","conclusion","intent","options"}
                 and ("conclusion" not in section or {"chartType","x","y","intent"}.intersection(section))):
@@ -275,7 +275,7 @@ def generate(spec):
         require(items or (isinstance(section.get("conclusion"),str) and section["conclusion"].strip()),
                 f"Empty section {pos}")
         for j, item in enumerate(items,1):
-            require(isinstance(item,dict) and not set(item)-{"chartType","title","x","y","tableRef","options","data","columns","intent"},
+            require(isinstance(item,dict) and not set(item)-{"chartType","title","x","y","tableRef","options","data","columns","row","intent"},
                     f"Check section {pos} chart {j} keys")
             chart = dict(item,theme=theme)
             intent = chart.pop("intent","auto")
@@ -291,11 +291,14 @@ def generate(spec):
                         and all(isinstance(k,str) and label(k) for k in columns)
                         and len(set(columns)) == len(columns), "Use 1–32 distinct column names")
                 frame = read("result:" + ref)
-                require(frame.height == 1 and all(k in frame.columns and frame.schema[k].is_numeric()
-                        and frame[0,k] is not None for k in columns), "Use numeric columns from exactly one result row")
+                row = chart.pop("row", 1 if frame.height == 1 else None)
+                require(type(row) is int and 1 <= row <= frame.height <= 2000,
+                        "For columns on multiple rows specify row (1-based) within the registered result")
+                require(all(k in frame.columns and frame.schema[k].is_numeric()
+                        and frame[row-1,k] is not None for k in columns), "Use numeric columns from the selected result row")
                 chart["data"] = dict(categories=columns, series=[dict(name=section["title"],
-                                      data=[frame[0,k] for k in columns])])
-                projection = dict(mode="table", tableRef="result:" + ref, columns=columns)
+                                      data=[frame[row-1,k] for k in columns])])
+                projection = dict(mode="table", tableRef="result:" + ref, row=row, columns=columns)
             elif "data" in chart:
                 require(not set(chart) & {"x", "y", "tableRef"}, f"Section {pos} chart {j}: choose data or field bindings")
             else:

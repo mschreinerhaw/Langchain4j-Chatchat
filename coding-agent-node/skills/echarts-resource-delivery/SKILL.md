@@ -11,9 +11,9 @@ Use when the task authorizes HTML reports or downloadable interactive charts and
 
 ## Offline Python option
 
-For authorized standalone HTML_JS reports in the Python runtime, `from analysis_sdk import Report, charts` provides the pinned offline ECharts build, layout and themes. Run module `analysis_sdk` with args `["--report-help"]` for signatures. `charts.echarts_js()` returns the local classic script for a custom renderer. The Resource Hub workflow below applies when using Hub assets.
+For standalone HTML_JS, first check whether `runtime_python_frontend_generate_report` covers the requested layout. Pass an edited `reportBinding.draft` directly, even for one SQL result. Scalar or narrative sections need no chart. Use the returned browserBatch for preview. For custom Python reports, `from analysis_sdk import Report, charts` provides the pinned offline ECharts build, layout and themes. Run module `analysis_sdk` with args `["--report-help"]` for signatures. `charts.echarts_js()` returns the local classic script for a custom renderer. The Resource Hub workflow below applies when using Hub assets.
 
-## Select resources and build the report
+## Select resources and build a custom Hub report
 
 1. Load the advertised `frontend-design` Skill and use its `deliver.py` from the task workspace. Discover `echarts` and any matching theme, template or component through the task-bound Frontend Resource Hub. Use the exact catalog paths, versions and dependency order. Record the versions and preserve asset licenses. The broker capability stays in `input/frontend-transport.json`.
 

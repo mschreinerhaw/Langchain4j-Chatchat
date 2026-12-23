@@ -637,10 +637,8 @@ async function sdkCall(name,input={}){
           if(summary.reportShape && kind==='DELIVERY'){
             const previous=candidates.filter(c=>c.tableRef!==receipt.resultTable).slice(-2);
             const sections=[...previous,{tableRef:receipt.resultTable,...summary.reportShape}];
-            if(previous.length && sections.some(s=>s.chartType)){
-              receipt.reportBinding.draft={title:'Report',sections};
-              receipt.reportBinding.hint='Recent candidates only. Select relevant sections, check scope and set titles, chartType, y and conclusions. One call embeds charts + values offline.';
-            }
+            receipt.reportBinding.draft={title:previous.length?'Report':section.title,sections};
+            receipt.reportBinding.hint='Check scope and select relevant sections. Edit title, summary and conclusions. One call embeds verified values and optional charts offline.';
           }
         }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';

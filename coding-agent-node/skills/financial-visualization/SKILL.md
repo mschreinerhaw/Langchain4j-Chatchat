@@ -23,4 +23,4 @@ Present figures in the order a reader checks them: identify the security or port
 
 Export actual PNG/SVG or offline Plotly artifacts supported by the task. Keep axes, units, dates, source coverage and legends readable; preserve the same series colors across charts. Never edit an archived PNG's pixels to simulate a correct semantic plot. Generate the intended styling in the original plotting code and submit it through the normal delivery manifest. Use `plotting` and `runtime-report-delivery` as useful, without a fixed execution sequence.
 
-For interactive HTML, use the advertised `echarts-resource-delivery` Skill. Apply the same resolved financial profile and underlying series to the viewer report and the offline package.
+For offline HTML, prefer the advertised `runtime_python_frontend_generate_report` with a verified `reportBinding.draft` or narrative sections for empty evidence. Check dates, units and scope before selecting sections. Use `echarts-resource-delivery` for custom charts or Hub assets. Apply the same resolved financial profile and underlying series to the viewer report and the offline package.

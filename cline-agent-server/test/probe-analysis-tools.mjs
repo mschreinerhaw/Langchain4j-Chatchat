@@ -144,6 +144,9 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(result.reportBinding.tableRef,result.resultTable);
       assert.equal(result.reportBinding.numericCell,'{{cell:'+result.resultTable+':1:2}}');
       const section=result.reportBinding.section;
+      const single=result.reportBinding.draft;
+      assert.deepEqual(single.sections,[{tableRef:result.resultTable,chartType:'bar',x:1,y:[2]}]);
+      assert.equal((await rpc(report,single)).report?.charts,1);
       assert.deepEqual(section.charts,[{chartType:'bar',x:1,y:[2]}]);
       assert.ok(section.conclusion.includes(result.reportBinding.numericCell));
       const assembled=await rpc(report,{title:'Auto',sections:[section,{tableRef:result.resultTable,chartType:'line'}]});
@@ -230,6 +233,12 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.ok(readFileSync(changed.report.path,'utf8').includes('Revised'));
       assert.equal(readFileSync(multi.report.path,'utf8'),html);
       console.log('PASS multi report',multi.report.sections,multi.report.charts,multi.report.bytes,JSON.stringify(multi).length);
+      const scalar=await rpc('analysis_query',{sql:'SELECT sum(n) AS total FROM a',tables:{a:'stream'}});
+      const scalarDraft=scalar.reportBinding.draft;
+      assert.deepEqual(scalarDraft.sections.at(-1),{tableRef:scalar.resultTable});
+      const scalarOnly=await rpc(report,{...scalarDraft,sections:scalarDraft.sections.slice(-1)});
+      assert.equal(scalarOnly.report?.charts,0);
+      assert.ok(readFileSync(scalarOnly.report.path,'utf8').includes('total 7'));
       writeFileSync(snapshot.path,'changed');
       assert.ok((await rpc(report,update)).error);
       assert.ok((await rpc(report,request)).error);

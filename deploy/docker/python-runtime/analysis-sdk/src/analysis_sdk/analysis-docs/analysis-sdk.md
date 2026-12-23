@@ -1,5 +1,5 @@
 ## guide | report_metrics | 正文引用 金额 差额 计算证据 metrics minusWhere
-frontend_generate_report 的 metrics 可写 {"delta":{"tableRef":"结果表名","field":"value","where":{"key":"A"},"minusWhere":{"key":"B"},"decimals":2}}，summary 和 conclusion 中用 {{metric:delta}}。按唯一键计算 A 减 B，先计算再舍入。单行单值可省略 where，直接引用可省略 minusWhere。核对币种、单位、统计期间和口径，不能从未覆盖的期间推断结论。
+正文用报告或章节的 tableRef。{{cell:1:2}} 引用首行第二列，{{stat:max:2}} 引用第二列最大值，可用字段名替换列号。min、max、sum 按整个结果列统计，忽略空值。first、last 和 delta（末值减首值）要求已排序且所用端点非空。快照行不会缩小统计范围。frontend_generate_report 的 metrics 可写 {"delta":{"tableRef":"结果表名","field":"value","where":{"key":"A"},"minusWhere":{"key":"B"},"decimals":2}}，summary 和 conclusion 中用 {{metric:delta}}。按唯一键计算 A 减 B，先计算再舍入。单行单值可省略 where，直接引用可省略 minusWhere。核对币种、单位、统计期间和口径，不能从未覆盖的期间推断结论。
 ## guide | report_interaction | 金融图表 交互验收 browserBatch hover
 将返回的 browserBatch 原样交给 runtime_browser_test，批量检查桌面布局、图表与展开明细。手动检查第 1 张图先点击 #values-0 summary，再读 #rows-0 table。时间轴按时间升序，金额注明币种和量级，百分比和百分点分开。仅在明确市场约定后使用涨跌色，否则用中性配色。明细展示原始数值。
 ## guide | frontend_generate_report | 多图报告 交互式报告 章节 计算成果

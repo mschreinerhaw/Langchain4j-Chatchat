@@ -262,3 +262,28 @@ def test_report_source_note_is_included_before_preview(tmp_path,monkeypatch):
     revised=reports.generate(dict(base=plain["revision"],changes=[dict(set=dict(sourceNote="File <input>"))]))
     page=Path(revised["path"]).read_text(encoding="utf8")
     assert 'class="source-note"' in page and "File &lt;input&gt;" in page
+
+
+def test_scoped_statistics(tmp_path, monkeypatch):
+    from decimal import Decimal
+    monkeypatch.chdir(tmp_path)
+    a, b = "r_" + "a"*20, "r_" + "b"*20
+    frames = {a: pl.DataFrame({"v": [Decimal("1.25"), None, Decimal("-0.25")]}),
+              b: pl.DataFrame({"v": [7, 9]})}
+    monkeypatch.setattr(reports, "read_table", lambda ref: frames[ref.removeprefix("result:")])
+    spec = dict(title="T", tableRef=a, summary="{{stat:first:v}} / {{stat:last:1}} / {{stat:delta:v}}",
+                sections=[dict(title="A", conclusion="{{stat:min:v}} {{stat:max:v}} {{stat:sum:v}}"),
+                          dict(title="B", tableRef=b, conclusion="{{stat:sum:v}} {{cell:2:1}}")])
+    result = reports.generate(spec)
+    page = Path(result["path"]).read_text(encoding="utf8")
+    assert "1.25 / -0.25 / -1.50" in page and "-0.25 1.25 1.00" in page
+    assert "16 9" in page and result["metrics"] == 8
+    for token in ("mean:v", "min:0", "max:2", "sum:bad", "sum:1:1"):
+        with pytest.raises(ValueError):
+            reports.generate(dict(spec, summary="{{stat:" + token + "}}"))
+    for series in ([None, 2], [float("nan"), 2.0], [True, False], ["3","1"], []):
+        frames[a] = pl.DataFrame({"v": series})
+        with pytest.raises(ValueError):
+            reports.generate(spec)
+    with pytest.raises(ValueError):
+        reports.generate(dict(spec, tableRef="../fake"))

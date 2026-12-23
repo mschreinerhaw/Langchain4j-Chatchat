@@ -245,12 +245,47 @@ def generate(spec):
     values = metric_values(spec, read, bindings)
     cells = {}
 
-    def narrative(value):
+    def narrative(value, ref=None):
         require(isinstance(value, str), "Expected narrative text")
         def substitute(match):
             name = match[1]
             require(name in values, f"Unknown metric {name}")
             return values[name]
+        def local_ref():
+            require(isinstance(ref, str) and re.fullmatch(r"(?:result:)?r_[a-f0-9]{20}", ref),
+                    "Set tableRef on the section or report for local numeric bindings")
+            return ref.removeprefix("result:")
+
+        def statistic(match):
+            op, field = match.groups()
+            name = local_ref()
+            key = (name, op, field)
+            if key in cells:
+                return cells[key]
+            require(len(values) + len(cells) < 48, "Use at most 48 report metrics")
+            frame = read("result:" + name)
+            require(1 <= frame.height <= 2000, "Use 1 to 2000 rows for statistics")
+            if field.isascii() and field.isdigit():
+                require(len(field) <= 4 and 1 <= int(field) <= frame.width, "Invalid 1-based column")
+                field = frame.columns[int(field)-1]
+            require(field in frame.columns and frame[field].dtype.is_numeric(),
+                    "Use an exact numeric field or 1-based column for statistics")
+            series = frame[field]
+            indices = {"first": [0], "last": [-1], "delta": [0, -1]}.get(op)
+            raw = [series[i] for i in indices] if indices else series.drop_nulls().to_list()
+            require(raw and all(v is not None and Decimal(str(v)).is_finite() for v in raw),
+                    "Statistic needs finite values. Check missing endpoints or handle nulls in SQL")
+            numbers = [Decimal(str(v)) for v in raw]
+            with localcontext() as ctx:
+                ctx.prec = 768
+                number = {"first": lambda: numbers[0], "last": lambda: numbers[-1],
+                          "min": lambda: min(numbers), "max": lambda: max(numbers),
+                          "sum": lambda: sum(numbers), "delta": lambda: numbers[-1] - numbers[0]}[op]()
+            cells[key] = format(number, ",f")
+            bindings.append(dict(mode="stat", resultTable=name, field=field, operation=op,
+                                 rows=frame.height, displayed=cells[key]))
+            return cells[key]
+
         def exact_cell(match):
             ref, row, column = match.groups()
             row, column = int(row), int(column)
@@ -266,6 +301,10 @@ def generate(spec):
                 bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column-1],
                                      displayed=cells[match[0]]))
             return cells[match[0]]
+        value = re.sub(r"\{\{stat:(first|last|min|max|sum|delta):([^:{}]{1,128})\}\}", statistic, value)
+        require("{{stat:" not in value, "Use {{stat:min:2}} with min, max, sum, first, last or delta")
+        value = re.sub(r"\{\{cell:(\d{1,4}):(\d{1,4})\}\}",
+                       lambda m: "{{cell:" + local_ref() + ":" + m[1] + ":" + m[2] + "}}", value)
         value = re.sub(r"\{\{cell:(r_[a-f0-9]{20}):(\d{1,4}):(\d{1,4})\}\}", exact_cell, value)
         require("{{cell:" not in value, "Malformed cell placeholder")
         text = re.sub(r"\{\{metric:([\w-]+)\}\}", substitute, value)
@@ -333,7 +372,7 @@ def generate(spec):
                            dict(action="text",selector=f"#validation-{i}",value="数据绑定已核对")])
         wide = len(figures)!=1 or (len(models[-1]["categories"])>12 or len(models[-1]["names"])>3)
         blocks.append(f'<section class="{"wide" if wide else "compact"}" id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
-                      + narrative(section.get("conclusion","")) + '<div class="grid">' + "".join(figures) + '</div></section>')
+                      + narrative(section.get("conclusion",""), section.get("tableRef", spec.get("tableRef"))) + '<div class="grid">' + "".join(figures) + '</div></section>')
     if not models:
         checks.extend([dict(action="click", selector=f'nav a[href="#s{len(sections)}"]'),
                        dict(action="text", selector=f"#s{len(sections)} h2 span", value=f"{len(sections):02}")])
@@ -345,7 +384,7 @@ def generate(spec):
                        dict(action="text", selector=f"#rows-{i} table tr:first-child", value="分类")])
     payload = json.dumps(models, ensure_ascii=False, allow_nan=False, separators=(",",":")).replace("<","\\u003c")
     require(len(payload.encode()) <= 512000, "Excess chart data. Select a smaller scope explicitly")
-    note = narrative(spec.get("sourceNote",""))
+    note = narrative(spec.get("sourceNote",""), spec.get("tableRef"))
     footer = f'<footer class="source-note"><strong>数据来源与局限性</strong>{note}</footer>' if note else ""
     title = escape(spec["title"])
     css = (VISUAL/"multi-report.css").read_text(encoding="utf-8")
@@ -369,7 +408,7 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
 }});</script><template id="echarts-license">{license_text}</template>"""
     page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
-<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{narrative(spec.get("summary",""))}</header>
+<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{narrative(spec.get("summary",""), spec.get("tableRef"))}</header>
 <nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article>{footer}</main>
 {scripts}</body></html>""".encode()
     require(len(page)<=2097152, "Report too large. Reduce text or chart data")

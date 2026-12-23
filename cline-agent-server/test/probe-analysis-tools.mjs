@@ -159,6 +159,10 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           continue;
         }
         assert.deepEqual(csv.sampleFields.map(f=>f.name),['category','amount']);
+        const multiple=await rpc('analysis_explore',{sql:'SELECT * FROM '+csv.tableName+'; SELECT * FROM '+csv.tableName});
+        assert.match(JSON.parse(multiple.error).recovery.retry,/UNION ALL BY NAME/);
+        const joined=await rpc('analysis_explore',{sql:"SELECT 'A' AS src,count(*) AS n FROM "+csv.tableName+" UNION ALL BY NAME SELECT 'B' AS src,sum(amount) AS total FROM "+csv.tableName});
+        assert.equal(joined.rows,2);
         const bad=await rpc('analysis_query',{sql:'SELECT * FROM s1'});
         assert.equal(JSON.parse(bad.error).recovery.tool,'runtime_python_analysis_catalog');
         const receipt=await rpc('analysis_query',{sql:'SELECT category,sum(amount) AS total FROM '+csv.tableName+' GROUP BY 1 ORDER BY 1'});
@@ -168,6 +172,9 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         assert.equal(repeat.reuseFeedback?.useInSQL,repeat.resultTable);
         assert.equal(repeat.resultRef.path,'output/result/another.json');
         assert.deepEqual(repeat.preview,receipt.preview);
+        const compatible=await rpc(report,{title:'Compatible',tableRef:receipt.resultTable,
+          sections:[{title:'Chart',charts:[{type:'bar',x:1,y:[2]}]}]});
+        assert.deepEqual(compatible.report?.chartTypes,['bar']);
         const result=await rpc(report,receipt.reportBinding.draft);
         assert.equal(result.report?.charts,1,JSON.stringify(result).slice(0,300));
         assert.deepEqual(result.browserBatch.viewports,['desktop']);

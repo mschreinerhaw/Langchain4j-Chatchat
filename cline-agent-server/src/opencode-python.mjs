@@ -127,6 +127,7 @@ const tool = {
 
 const tableHint=tableRefs?' runtime_python_analysis_catalog({}) lists ready tables, possible joins and recent result tables without reading raw rows into context. Query tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
+const combineHint="Use one SELECT for independent checks: SELECT 'A' AS src,count(*) AS n FROM a UNION ALL BY NAME SELECT 'B' AS src,count(*) AS n FROM b. Adapt aliases and measures. CTEs can preaggregate each grain.";
 const sheetHint='Use exact aliases. Explicit tables aliases last only one query. When candidateColumns match, query candidateTableName directly. Plain sheet aliases use row 1. Combine related checks in one SELECT with CTEs or UNION ALL. Aggregate each grain before joining.';
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
 const excelTools=[];
@@ -571,6 +572,8 @@ async function sdkCall(name,input={}){
       if(name==='analysis_query'||name==='analysis_explore'){
         if(/\b(?:CSV|TSV) x/.test(formats) && ['INVALID_REQUEST','SQL_EXECUTION_ERROR','DATASET_NOT_FOUND'].includes(receipt.code))
           receipt.recovery={tool:'runtime_python_analysis_catalog',arguments:{},use:'Match original CSV/TSV path. Use its tableName directly in FROM and sampleFields for columns. Attachment metadata rows are not CSV data.'};
+        if(receipt.code==='SQL_EXECUTION_ERROR' && /one SELECT statement/i.test(receipt.detail))
+          receipt.recovery={retry:combineHint};
         const error=JSON.stringify(receipt);
         const topic=/binder/i.test(error)?'Binder Error':/parser|syntax/i.test(error)?'Parser Error':
           /conversion|cast/i.test(error)?'Conversion Error':null;
@@ -674,7 +677,6 @@ async function sdkCall(name,input={}){
           next:'Full result shown. Renaming the file or changing maxRows does not extend this complete preview. Check scope, then move to remaining questions or assemble the requested report.',
           ...(receipt.resultTable?{useInSQL:receipt.resultTable}:{})};
         return resultContent({reuseFeedback:guidance,...receipt});
-
       }
       // Preserve the authoritative result locator and all multi-file deliveries.
       // Only reduce the model-facing view, after evidence and registration are saved.
@@ -726,7 +728,14 @@ function bindReport(input,registered){
     normalize(input);
     for(const section of input.sections){
       normalize(section);
-      if(Array.isArray(section?.charts))for(const chart of section.charts)normalize(chart);
+      if(Array.isArray(section?.charts))for(const chart of section.charts){
+        normalize(chart);
+        // The dashboard and report SDKs use different keys for the same chart enum.
+        if(typeof chart?.type==='string' && chart.chartType===undefined){
+          chart.chartType=chart.type;
+          delete chart.type;
+        }
+      }
     }
   }
   return {repairs,results};
@@ -735,6 +744,9 @@ function bindReport(input,registered){
 function reportFailure(text,results){
   let issue;
   try{issue=JSON.parse(text);}catch{return text;}
+  if(/check section .*chart .*keys/i.test(issue?.error))
+    issue.recovery={retry:'Use chartType, title, x, y, options with a verified tableRef on the chart, section or report. For inline values supply data.'};
+  if(issue.recovery)return JSON.stringify(issue);
   if(!results.length || !/tableRef|resultTable|numeric columns|field|registered result/i.test(issue?.error))return text;
   const sections=results.filter(r=>r.reportShape).slice(-3).map(r=>({tableRef:r.resultTable,...r.reportShape}));
   const recovery={retry:'Retry frontend_generate_report with exact refs. Snapshot: repeat {title,tableRef,row:1,columns:[numeric field names]} (1-based row) per unit group instead of x,y. Reuse existing results before querying.',
@@ -917,10 +929,10 @@ async function fullTools(){
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Omit resultPath unless a named file is required. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
+ analysis_query:'Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Omit resultPath unless requested. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (parts only), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
- analysis_explore:'Scratch SELECT. Same bindings as analysis_query. No report.',
+ analysis_explore:'Optional scratch check. Prefer analysis_query for reusable results. '+combineHint,
  files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
 };
 function advertise(t){

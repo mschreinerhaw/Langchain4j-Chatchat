@@ -1,6 +1,6 @@
 'use strict';
 
-window.createAgentWorkbench = function ({request, route, notice, loadOlder, download, agentLabel=value=>value}) {
+window.createAgentWorkbench = function ({request, route, notice, loadOlder, download, inputHeading, agentLabel=value=>value}) {
  const byId = id => document.getElementById('wb-' + id);
  const host = document.getElementById('workbench');
  const el = (tag, value, cls) => {
@@ -306,7 +306,8 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
   const items = [], ordered = [];
   if (detail?.userTask || detail?.name) {
    const prompt = el('article', undefined, 'wb-message wb-user');
-   prompt.append(el('strong', '用户'), el('p', detail.userTask || detail.name));
+   const input = detail.userTask || detail.name;
+   prompt.append(el('strong', '用户'), inputHeading ? inputHeading(root, detail.taskId, input, input, 'p') : el('p', input));
    items.push(prompt);
   }
   const toolKey = row => (row.workbench?.nativeSessionId || row.sessionId) + ':' + row.toolCallId;

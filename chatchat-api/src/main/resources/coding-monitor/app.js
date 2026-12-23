@@ -31,7 +31,39 @@ let metricFilter='',detailGeneration=0;
 let studio='',legacyStudioCache=null,studioLoading=0;
 const studioSource=run=>run?.startsWith('sql-generation-')?'sql':/^python-(studio|context|reuse)-/.test(run)?'python':'';
 const studioLabel=run=>studioSource(run)==='sql'?'SQL Studio':run.startsWith('python-reuse-')?'Python Studio · 程序复用':run.startsWith('python-context-')?'Python Studio · 上下文问答':'Python Studio';
+function taskPreview(value,limit=48){
+ const line=String(value||'').replace(/\s+/gu,' ').trim();
+ const chars=Array.from(line.slice(0,limit*2+2));
+ return chars.length>limit?chars.slice(0,limit).join('')+'…':line;
+}
+function inputHeading(root,id,label,original,tag='h1'){
+ const full=agentLabel(original||label);
+ const preview=taskPreview(label,72);
+ const wrap=text('div','','input-heading');
+ const heading=text(tag,preview);
+ wrap.append(heading);
+ if(full.trim()===preview)return wrap;
+ const toggle=text('button','','link input-toggle');
+ toggle.type='button';
+ const body=text('div',full,'input-body');
+ wrap.dataset.task=id;
+ function expand(open){
+  body.hidden=!open;
+  toggle.textContent=open?'收起原文':'查看原文';
+  toggle.setAttribute('aria-expanded',String(open));
+ }
+ const previous=root.querySelector('.input-heading');
+ expand(previous?.dataset.task===id&&previous?.querySelector('.input-toggle')?.getAttribute('aria-expanded')==='true');
+ toggle.onclick=()=>expand(body.hidden);
+ wrap.append(toggle,body);
+ return wrap;
+}
 function codingTitle(run,name){
+ if(/^Read input\/data\//i.test(name)){
+  if(name.includes('interpretation_plan.json'))return '任务意图解析';
+  if(name.includes('catalog-manifest.json'))return '资产目录检索';
+  return 'Agent 规划回合';
+ }
  if(!studioSource(run))return taskTitle(name);
  if(!name||internalTaskTitle.test(name)||/^(Read the authorized |Use the (Java-prefetched )?authorized |Answer the (user|supplied)\b)/.test(name))
   return run.startsWith('sql-')?'SQL 智能助手':run.startsWith('python-reuse-')?'程序复用分析':run.startsWith('python-context-')?'上下文问答':'Python 编程助手';
@@ -246,7 +278,7 @@ function workerTables(data,queues,label,issues){
  section.append(text('h3','Worker 在途任务 · '+(data.available?tasks.length:'—')));
  const phase={SCHEDULED:'等待调度',WORKFLOW:'工作流处理中',STARTED:'执行中',CANCEL_REQUESTED:'取消中',RUNNING:'执行中',DISPATCHED:'已分配',WAITING_MODEL:'等待模型',UNKNOWN:'暂未获取',QUEUED:'排队中'};
  function title(tr,t){
-  const name=/^Read input\/data\//i.test(t.name)?'Agent 规划回合':codingTitle(t.runId,t.name);
+  const name=taskPreview(codingTitle(t.runId,t.name));
   const cell=tr.insertCell(),button=text('button',name||t.taskId,'link');
   button.title=button.textContent;
   button.onclick=()=>openObservation(t).catch(error=>notice(error.message));
@@ -509,7 +541,7 @@ function submitterName(task){
 const platformApi='/api/v1/agent/tasks';
 const platformEventPage=100;
 function platformTaskLink(task){
- const link=text('button',taskTitle(task.question),'link routing-task-name');
+ const link=text('button',taskPreview(taskTitle(task.question)),'link routing-task-name');
  link.type='button';link.title=link.textContent;
  link.onclick=()=>openPlatformTask(task).catch(error=>notice(error.message));
  return link;
@@ -633,7 +665,7 @@ async function openPlatformTask(task){
  platformSelection=view;
  $('list').hidden=true;$('detail').hidden=true;$('platform-task-detail').hidden=false;
  $('platform-task-timeline').open=false;$('platform-task-more').hidden=true;notice('');
- $('platform-task-overview').append(text('h1',taskTitle(task.question)),text('p',task.taskId));
+ $('platform-task-overview').append(inputHeading($('platform-task-overview'),task.taskId,taskTitle(task.question),task.question),text('p',task.taskId));
  await refreshPlatformTask(view);
 }
 function platformPayload(event){
@@ -655,7 +687,7 @@ async function refreshObservation(view){
  if(data.own)return openTask(data.runId,view.taskId);
  const row=data.summary;
  view.runId=row.runId;
- $('platform-task-overview').replaceChildren(text('h1',row.name||row.taskId),text('p','只读监控 · '+row.taskId),
+ $('platform-task-overview').replaceChildren(inputHeading($('platform-task-overview'),row.taskId,codingTitle(row.runId,row.name),row.name),text('p','只读监控 · '+row.taskId),
   facts([['提交用户',submitterName(row)],['执行状态',row.status],['创建时间',date(row.createdAt)],
    ['本回合请求',number(row.modelRequests)],['本回合 Token',number(row.tokens)],['工具调用',number(row.observed.toolCalls)]]));
  const metrics=document.createElement('section');
@@ -737,7 +769,7 @@ function renderPlatformTask(task,view){
   ['路由耗时',latency(route?.routingMs)],['路由模型请求',number(route?.routingModelRequests)]
  ];
  const heading=text('div','','task-heading');
- heading.append(statusChip(task),text('h1',taskTitle(task.question)));
+ heading.append(statusChip(task),inputHeading(overview,task.taskId,taskTitle(task.question),task.question));
  const ids=text('div','','id-line');ids.append(text('span','任务 ID'),taskIdControl(task.taskId));
  overview.replaceChildren(heading,ids);
  const group=(label,fields)=>{
@@ -799,7 +831,7 @@ function renderListRows(){
  for(const row of rows)observeStop(row,row.status);
  renderStopBatch();
  const unreadEngines=[];
- for(const row of rows){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',codingTitle(row.runId,row.name),'link');link.title=link.textContent;link.onclick=()=>(row.readOnly?openObservation(row):openTask(row.runId,row.taskId)).catch(error=>notice(error.message));if(studioSource(row.runId))title.append(text('small',studioLabel(row.runId),'row-metrics'));title.append(link,taskIdControl(row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
+ for(const row of rows){const tr=document.createElement('tr'),title=document.createElement('td'),link=text('button',taskPreview(codingTitle(row.runId,row.name)),'link');link.title=link.textContent;link.onclick=()=>(row.readOnly?openObservation(row):openTask(row.runId,row.taskId)).catch(error=>notice(error.message));if(studioSource(row.runId))title.append(text('small',studioLabel(row.runId),'row-metrics'));title.append(link,taskIdControl(row.taskId));const select=document.createElement('td'),checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.disabled=!canStop(row)||stopBusy;checkbox.checked=checkedTasks.has(taskKey(row));checkbox.setAttribute('aria-label','\u9009\u62e9\u4efb\u52a1 '+row.taskId);checkbox.onchange=()=>{if(checkbox.checked)checkedTasks.set(taskKey(row),row);else checkedTasks.delete(taskKey(row));updateSelection();};select.append(checkbox);tr.append(select,title);
   if(!candidate){
    const observed=row.observed||{};
    if(observed.models?.length)title.append(text('small',observed.models.join('、'),'row-metrics'));
@@ -923,7 +955,7 @@ function renderRunMetrics(panel,row){
 const detailTabs=['process','run','model','diagnosis','workbench'];
 if(candidate&&$('tab-run'))$('tab-run').hidden=true;
 const workbench=window.createAgentWorkbench?.({
- request,route,notice,agentLabel,loadOlder:()=> $('history').click(),download:downloadFile
+ request,route,notice,agentLabel,inputHeading,loadOlder:()=> $('history').click(),download:downloadFile
 });
 function selectDetailTab(name,focus=false){
  workbench?.visible(name==='workbench');
@@ -989,11 +1021,12 @@ async function loadDetail(){
  const pausedBudget=result.executionPhase==='PAUSED_BUDGET';
  const status=result.modelWait?(result.modelWait.resumeRequestedAt?'RECOVERING_MODEL':pausedBudget?'PAUSED_BUDGET':'WAITING_MODEL'):out.status;
  const heading=text('div','','task-heading');
- heading.append(badge(status,stopPending(out),reconciliationPending(out),out.reasonCode),text('h1',studioSource(selected.runId)?studioLabel(selected.runId)+' · '+codingTitle(selected.runId,result.name):result.name));
+ const label=(studioSource(selected.runId)?studioLabel(selected.runId)+' · ':'')+codingTitle(selected.runId,result.name||result.userTask);
+ const inputText=result.userTask?.startsWith(result.name)?result.userTask:[result.name,result.userTask].filter(Boolean).join('\n');
+ heading.append(badge(status,stopPending(out),reconciliationPending(out),out.reasonCode),inputHeading($('overview'),selected.taskId,label,inputText));
  $('overview').replaceChildren(heading);
  if(!candidate&&$('pane-run'))renderRunMetrics($('pane-run'),selected);
- const context=result.userTask?.startsWith(result.name)?result.userTask.slice(result.name.length).trim():result.userTask;
- if(context)$('overview').append(text('p',context,'wb-user-task'));
+
  renderProgress();
  $('overview').append(facts([['执行引擎',engineName(result.engineType)],['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['本回合请求',number(out.usage?.consumed?.modelCalls)]]));
  if(out.status==='FAILED'&&out.summary)$('overview').append(text('p',out.summary,'error'));

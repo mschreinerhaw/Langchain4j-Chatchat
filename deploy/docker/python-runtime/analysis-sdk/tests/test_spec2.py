@@ -262,3 +262,44 @@ def test_multi_category_labels_and_shared_unit_repair(fixture):
     section["labels"] = {"n":"other"}
     with pytest.raises(ValueError, match="conflicting labels"):
         reports.generate(fixture)
+
+def test_local_multi_measure_claim_and_bound_equation(fixture, monkeypatch):
+    monkeypatch.setattr(report_spec, "mode", lambda:"quality")
+    monkeypatch.setattr(reports, "read_table", lambda _: pl.DataFrame(
+        {"k":["Alpha","Beta"], "balance":[10,20], "delta":[-20,-10]}))
+    fixture["sections"] = [dict(title="Balance", x="k", y=["balance"]),
+        dict(title="Delta", component="table", fields=["k","balance","delta"],
+             conclusion="Alpha -20，Beta -10，二者合计为 -30。")]
+    evidence = reports.generate(fixture)["evidence"]
+    assert "possibleValueConflicts" not in evidence
+    assert "possibleEquationConflicts" not in evidence
+    fixture["sections"][1]["conclusion"]="Alpha {{cell:1:3}}，Beta {{cell:2:3}}，二者合计为 0。"
+    issue = reports.generate(fixture)["evidence"]["possibleEquationConflicts"][0]
+    assert issue["expected"]=="-30" and issue["textSection"]==2
+
+
+def test_reduction_reuse_skips_order_sensitive_consumers():
+    from analysis_sdk.engine import reusable_select
+    cte = "with g as (select k, sum(v) as total from t group by k) "
+    for suffix, eligible in [("select total from g", True),
+                             ("select * from g limit 1", False),
+                             ("select * from g offset 2", False),
+                             ("select row_number() over (), * from g", False),
+                             ("select * from g positional join t", False)]:
+        groups = {}
+        reusable_select(cte + suffix, {"t"}, fingerprint={}, groups=groups)
+        assert ("consume" in groups) == eligible, suffix
+
+
+def test_only_complete_passthrough_can_publish_a_group():
+    from analysis_sdk.engine import reusable_select
+    cte = "with b as (select k, v from t), g as (select k, sum(v) as total from b group by k) "
+    for suffix, eligible in [("select * from g order by total", True),
+                             ("select * from g where total > 0", False),
+                             ("select * from g limit 2", False),
+                             ("select distinct * from g", False),
+                             ("select * replace (0 as total) from g", False),
+                             ("select * from b", False)]:
+        groups = {}
+        reusable_select(cte + suffix, {"t"}, fingerprint={}, groups=groups)
+        assert ("produce" in groups) == eligible, suffix

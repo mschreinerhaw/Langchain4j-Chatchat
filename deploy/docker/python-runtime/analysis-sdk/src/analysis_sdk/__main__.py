@@ -85,6 +85,20 @@ def _alias_delivery(ctx, key, target, fmt, loaded, refs):
     return dict(prior, inputs=evidence)
 
 
+def _group_match(ctx, key, shape):
+    """Search a bounded set of verified deliveries, keeping only the required columns."""
+    required = shape["fields"]
+    for locator, columns in json.loads(tables.receipt_bytes(key) or b"[]"):
+        positions = {digest: i for i, digest in enumerate(columns)}
+        indices = [positions.get(digest) for digest in required.values()]
+        if None in indices:
+            continue
+        prior = _verified_rows(ctx, bytes.fromhex(locator), scratch=False)
+        if prior is not None and prior.num_columns == len(columns):
+            return dict(rows=prior.select(indices).rename_columns(list(required)), index=shape["index"])
+    return None
+
+
 def _verified_rows(ctx, key, *, scratch):
     """Reuse only registered typed results after checking their full lineage."""
     import pyarrow as pa
@@ -162,14 +176,15 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     loaded = {ref: tables.prepare_table(ctx, ref, sample=ref in sample_ids) if direct or ctx.snapshot_id and any(
                   e.id == ref for e in ctx.list_datasets()) else
               (lambda ref=ref: ctx.load_dataset(ref), ctx.evidence(ref)) for ref in refs}
-    cache_key = delivery_key = projection_key = None
+    cache_key = delivery_key = projection_key = group_key = group = None
     projection = {}
+    groups = {}
     rows = None
     facts = {}
     if direct and os.getenv("SDK_FRAME_CHANNEL") == "3":
         from .engine import reusable_select
         fingerprint = {}
-        if reusable_select(request.sql, request.tables, facts, fingerprint=fingerprint, projection=projection) and request.reportPath is None:
+        if reusable_select(request.sql, request.tables, facts, fingerprint=fingerprint, projection=projection, groups=groups) and request.reportPath is None:
             options = request.model_dump(exclude={"sql", "tables", "resultPath", "title"})
             bindings = sorted((alias, ref, loaded[ref][1]["sha256"]) for alias, ref in request.tables.items())
             identity = [fingerprint, options, bindings, ctx.snapshot_id]
@@ -186,7 +201,11 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 typed = [fingerprint, {k:v for k,v in options.items() if k != "resultFormat"},
                          bindings, ctx.snapshot_id]
                 delivery_key = sha256(prefix + b":typed-delivery:" + json.dumps(typed).encode()).digest()
-                if projection and request.parameters is None:
+                grouped = groups.get("produce") or groups.get("consume")
+                if grouped and request.parameters is None:
+                    group_key = sha256(prefix + b":group-source:" +
+                                       json.dumps([grouped["scope"], *typed[1:]]).encode()).digest()
+                if "scope" in projection and request.parameters is None:
                     shape = [projection["scope"], *typed[1:]]
                     projection_key = sha256(prefix + b":aggregate:" + json.dumps(shape).encode()).digest()
             if request.resultPath is not None:
@@ -235,9 +254,12 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         for _, evidence in loaded.values():
             evidence.update(cacheHit=True, reader="exploration" if promoted else "result")
     if rows is None:
+        if group_key and "consume" in groups:
+            group = _group_match(ctx, group_key, groups["consume"])
         frames = {ref: pair[0]() for ref, pair in loaded.items()}
         rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
-                         parameters=request.parameters, max_rows=request.maxRows)
+                         parameters=request.parameters, max_rows=request.maxRows,
+                         **({"_group": group} if group else {}))
     if rows.nbytes > 16 * 1024 * 1024:
         raise AnalysisError("RESOURCE_LIMIT", "Query output exceeds the result byte budget")
     if direct and len(set(rows.column_names)) != rows.num_columns:
@@ -348,6 +370,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             except (AnalysisError, OSError, ValueError, TypeError, OverflowError, NotImplementedError):
                 # An optional cache must not invalidate an already written artifact.
                 pass
+        if group and group.get("used"):
+            receipt["outerSelect"] = dict(receipt.get("outerSelect", {}), reusedGroupedCTE=True,
+                                          reusedFields=len(groups["consume"]["fields"]))
         if projected:
             receipt["outerSelect"] = dict(facts, reusedProjection=True, grouped=projection.get("grouped",False))
         # Only the trusted query process may authorize an exact delivery replay.
@@ -363,6 +388,11 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 tables.receipt_bytes(cache_key, content)
             if delivery_key and "_registry" in receipt:
                 tables.receipt_bytes(delivery_key, content)
+                if group_key and "produce" in groups and rows.column_names == list(grouped["fields"]):
+                    entry = [delivery_key.hex(), list(grouped["fields"].values())]
+                    others = json.loads(tables.receipt_bytes(group_key) or b"[]")
+                    entries = [entry] + [e for e in others if e[0] != entry[0]][:2]
+                    tables.receipt_bytes(group_key, json.dumps(entries).encode())
                 if (projection_key and not projected and (projection.get("grouped") or rows.num_rows == 1)
                         and rows.column_names == list(projection["fields"])):
                     entry = [delivery_key.hex(), list(projection["fields"].values())]

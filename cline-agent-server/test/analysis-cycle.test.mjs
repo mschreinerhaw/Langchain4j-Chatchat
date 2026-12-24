@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cycleObserver,cycleReceipt} from '../src/analysis-progress.mjs';
+import {cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
 
 function step(observe,k,hash=k){
   return observe(k==='B'?'files':'analysis_query',{sql:k},{content:[{text:JSON.stringify({
@@ -58,4 +58,18 @@ test('three interleaved queries keep their own identity over many model requests
   assert.equal(hits.length,109);
   assert.equal(hits.at(-1).cycles,38);
   assert.deepEqual(hits.at(-1).completed,['ref0','ref1','ref2']);
+});
+
+test('assembly identity preserves visible order and rejects actual edits',()=>{
+  const sections=[{title:'First',metrics:{a:1,b:2}},{title:'Second'}];
+  const base={version:2,sections};
+  const key=reportIdentity(base);
+  assert.equal(key,reportIdentity({sections,theme:'financial-light',layout:'auto',scene:'analysis',version:2}));
+  assert.notEqual(key,reportIdentity({...base,sections:[...sections].reverse()}));
+  assert.notEqual(key,reportIdentity({...base,sections:[{title:'First',metrics:{b:2,a:1}},sections[1]]}));
+  const edit=(section,set)=>unchangedTextEdit({base:'revision',changes:[{section,set}]},base);
+  assert.equal(edit(1,{title:'First'}),true);
+  assert.equal(edit(2,{title:'First'}),false);
+  assert.equal(edit(3,{title:'First'}),false);
+  assert.equal(edit(1,{conclusion:''}),false);
 });

@@ -309,12 +309,18 @@ def claim_conflicts(texts, views):
                         values.setdefault((str(record[column]), unit), (section, row, column+1))
     issues = []
     for index, text in enumerate(texts):
+        local = views[index-1] if 0 < index <= len(views) else {}
+        ambiguous = set()
+        if len(local.get("numeric", [])) > 1:
+            # A row with several measures cannot be checked against a different
+            # section's single-series chart merely because its category matches.
+            ambiguous = {v.strip() for row in local.get("rows", []) for v in row if isinstance(v, str)}
         plain = re.sub(r"\{\{[^{}]*\}\}", " ", text or "")
         for match in re.finditer(r"(?<![\d.,])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\d.,%％万亿千])", plain):
             prefix = re.sub(r"[\s:：=]*$", "", plain[max(0, match.start()-80):match.start()])
             prefix = re.sub(r"(?:为|是|共计|合计|达到)$", "", prefix).rstrip() if prefix not in labels else prefix
             name = next((prefix[-i:] for i in range(min(64,len(prefix)),1,-1) if prefix[-i:] in labels), None)
-            if not name or len(labels[name]) != 1:
+            if not name or name in ambiguous or len(labels[name]) != 1:
                 continue
             (actual, unit), location = next(iter(labels[name].items()))
             suffix = re.match(r"[a-zA-Z\u4e00-\u9fff]+", plain[match.end():].lstrip())
@@ -338,6 +344,28 @@ def equation_conflicts(texts):
     expression = re.compile(r"(?<![0-9.,])" + term + r"\s*([+\-])" + label + term + r"\s*=" + label + term)
     issues = []
     for index, text in enumerate(texts):
+        # Compare exactly two same-unit amounts and an explicit combined total.
+        # Do not guess which numbers belong to a longer list.
+        for sentence in re.split(r"[。；;！!？?\n]", text or ""):
+            total = re.search(r"(?:二者|两者|两项|两数)[^0-9。；]{0,16}?(?:合计|总计|之和|相加)(?:为|是|等于|=|：)?\s*", sentence)
+            if not total:
+                continue
+            amounts = list(re.finditer(number, sentence))
+            if len(amounts)!=3 or not amounts[1].end()<=total.start() or amounts[2].start()!=total.end():
+                continue
+            if any(len(m[1])>32 or re.match(r"\s*[%％万亿千]", sentence[m.end():]) for m in amounts):
+                continue
+            units = [re.match(r"\s*([a-zA-Z\u4e00-\u9fff]*)", sentence[m.end():])[1] for m in amounts]
+            if len(set(units))>1:
+                continue
+            with localcontext() as ctx:
+                ctx.prec = 70
+                a,b,c = [Decimal(m[1].replace(",", "")) for m in amounts]
+                if a+b != c:
+                    issues.append(dict(textSection=index, expression=sentence[:160],
+                                       expected=str(a+b), check="verify two-term total and scope"))
+                    if len(issues)==4:
+                        return issues
         for match in expression.finditer(text or ""):
             a, u, op, b, v, c, w = match.groups()
             if max(map(len, (a,b,c))) > 32:
@@ -542,7 +570,9 @@ def generate(spec):
         cells[token]=text
         return text
 
-    def narrative(value, ref=None):
+    rendered_texts = [""] * (len(sections)+1)
+
+    def narrative(value, ref=None, index=None):
         require(isinstance(value, str), "Expected narrative text")
         value = re.sub(r"\{\{chart:(\d{1,2}):(first|last|(?:arg|count)?(?:min|max)(?:Delta)?):(\d{1,2})\}\}",chart_value,value)
         require("{{chart:" not in value,"Use {{chart:1:countminDelta:1}} or {{chart:1:argminDelta:1}}")
@@ -642,6 +672,8 @@ def generate(spec):
         require("{{cell:" not in value, "Malformed cell placeholder")
         text = re.sub(r"\{\{metric:([\w-]+)\}\}", substitute, value)
         require("{{metric:" not in text, "Malformed metric placeholder")
+        if index is not None:
+            rendered_texts[index] = text
         return prose(text)
 
     def grouped_charts(items, section):
@@ -785,7 +817,7 @@ def generate(spec):
             conflicts.extend(rank_conflicts(conclusion, models[first_chart:], pos))
         wide = len(figures)!=1 or (len(models[-1]["categories"])>12 or len(models[-1]["names"])>3)
         blocks.append(f'<section class="{"wide" if wide else "compact"}" id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
-                      + narrative(section.get("conclusion",""), section.get("tableRef", spec.get("tableRef"))) + '<div class="grid">' + "".join(figures) + '</div></section>')
+                      + narrative(section.get("conclusion",""), section.get("tableRef", spec.get("tableRef")), pos) + '<div class="grid">' + "".join(figures) + '</div></section>')
     if not models:
         checks.extend([dict(action="click", selector=f'nav a[href="#s{len(sections)}"]'),
                        dict(action="text", selector=f"#s{len(sections)} h2 span", value=f"{len(sections):02}")])
@@ -825,7 +857,7 @@ reportModels.forEach((model,i)=>{{
 }});</script><template id="echarts-license">{license_text}</template>"""
     page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
-<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{narrative(spec.get("summary",""), spec.get("tableRef"))}</header>
+<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{narrative(spec.get("summary",""), spec.get("tableRef"), 0)}</header>
 <nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article>{footer}</main>
 {scripts}</body></html>""".encode()
     if plan:
@@ -894,7 +926,7 @@ reportModels.forEach((model,i)=>{{
             evidence.update(tableTies=table_ties[:6], tableOrder="1-based projected rows and columns. Check row order before using adjacentDelta. Bind extreme row counts from a result column via {{stat:countmin:field}} or {{stat:countmax:field}}.")
         if plan["tier"] == "quality":
             texts = [spec.get("summary","")] + [s.get("conclusion","") for s in spec["sections"]]
-            equations = equation_conflicts(texts)
+            equations = equation_conflicts(rendered_texts)
             if equations:
                 evidence["possibleEquationConflicts"] = equations
             mismatches = claim_conflicts(texts, plan["sections"])

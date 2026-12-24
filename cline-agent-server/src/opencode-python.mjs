@@ -778,6 +778,10 @@ async function sdkCall(name,input={}){
           guidance.next='Already verified. The rows below are complete. Review remaining deliverables or use this table directly in SQL or a report.';
         }
       }
+      if(receipt.outerSelect?.reusedGroupedCTE && receipt.resultTable){
+        receipt.reuseFeedback={...receipt.reuseFeedback,source:'verifiedGroupedCTE',
+          next:'First grouped CTE reused. Only the remaining SQL ran. Bind this resultTable directly for the report.'};
+      }
       if(receipt.outerSelect?.reusedProjection && receipt.resultTable){
         receipt.reuseFeedback={...receipt.reuseFeedback,source:'verifiedAggregateProjection',
           next:'Reused verified aggregate columns at the same grain and predicate. Use '+receipt.resultTable+' directly as tableRef or in FROM for derived measures.'};
@@ -996,7 +1000,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
     const {browserSteps,...report}=replay.report;
     const batch=helpers.browserBatch(report.path);
     return resultContent({at:new Date().toISOString(),component:'dashboard',status:'succeeded',exitCode:0,
-      computation:'reused',report,browserBatch:batch,outputSnapshot:await outputSnapshot(),
+      computation:'reused',reuseSource:replay.unchanged?'unchangedEdit':'verifiedAssembly',report,browserBatch:batch,outputSnapshot:await outputSnapshot(),
       ...(binding?.repairs.length?{correctedRefs:binding.repairs.slice(0,12)}:{}),
       next:'This exact request is complete. HTML, recipe, bindings and inputs were verified. Repeating it returns this file. Review evidence, use base + changes for corrections, otherwise run desktop preview if pending and finish.'});
   }
@@ -1043,7 +1047,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           if(reviewSources.length)receipt.report.evidence.sourceReview=reviewSources.slice(0,6).map(r=>({
             tableRef:r.resultTable,selectItems:r.outerSelect.resultLiteralPositions,check:r.outerSelect.patternJoin?'Verify pattern join, exact keys and filters':'Verify literal measures against original result tables'}));
           const repeated=progress.checks(receipt.report.sha256,true);
-          progress.save({...receipt,resultDependencies,reportKey:replay.key});
+          progress.save({...receipt,resultDependencies,reportKey:replay.key,reportScope:replay.scopeKey});
           if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
         }else progress.save(receipt);
       } catch { receipt.progressSaved=false; }

@@ -23,14 +23,17 @@ def engine_limits(*, parsing=False):
             "max_temp_directory_size": "0B" if parsing else str(read("TEMP_MIB", 128, 128)) + "MiB"}
 
 
-def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=None):
+def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=None, groups=None):
     """Opt in only parsed SELECTs over supplied frames and known stable functions."""
     import json
     allowed = set("sum avg count count_star min max round abs floor ceil coalesce nullif "
                   "median stddev stddev_samp stddev_pop variance length lower upper trim "
                   "date_part date_trunc year month day + - * / % //".split())
 
+    order_sensitive = False
+
     def stable(node, visible=frozenset(aliases)):
+        nonlocal order_sensitive
         if isinstance(node, list):
             return all(stable(item, visible) for item in node)
         if not isinstance(node, dict):
@@ -44,6 +47,10 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
             if not stable(entry["value"], visible):
                 return False
             visible = visible | {entry["key"]}
+        # A previously sorted reduction may change which rows an outer operation selects.
+        if (node.get("class") == "WINDOW" or node.get("ref_type") == "POSITIONAL"
+                or node.get("join_type") == "POSITIONAL" or "LIMIT" in node.get("type", "")):
+            order_sensitive = True
         if node.get("sample") or node.get("type") in {"TABLE_FUNCTION", "PIVOT", "WINDOW"}:
             return False
         if node.get("type") == "BASE_TABLE" and (node.get("schema_name") or node.get("catalog_name")
@@ -156,9 +163,9 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                     facts["source"] = source["table_name"]
                 elif source.get("type") == "JOIN":
                     facts["joined"] = True
-                groups = node.get("group_expressions") or []
-                if groups and all(e.get("class") == "COLUMN_REF" for e in groups):
-                    facts["groupKeys"] = [".".join(e["column_names"]) for e in groups]
+                group_exprs = node.get("group_expressions") or []
+                if group_exprs and all(e.get("class") == "COLUMN_REF" for e in group_exprs):
+                    facts["groupKeys"] = [".".join(e["column_names"]) for e in group_exprs]
                 aggregates = {}
                 operands = {}
                 for i, expr in enumerate(node.get("select_list", [])[:12]):
@@ -183,25 +190,138 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
         if fingerprint is not None:
             from hashlib import sha256
 
-            def without_locations(node):
-                if isinstance(node, list):
-                    return [without_locations(v) for v in node]
-                if isinstance(node, dict):
-                    return {k: without_locations(v) for k, v in node.items()
-                            if not (k in ("query_location", "query_location_length") and type(v) is int)}
-                return node
-
             # Preserve aliases, literal values, projection order, filters and parameter slots.
-            parsed = json.dumps(without_locations(tree), separators=(",", ":"))
+            parsed = json.dumps(_without_locations(tree), separators=(",", ":"))
             fingerprint["sql"] = sha256(parsed.encode()).hexdigest()
             if projection is not None:
-                projection.update(_aggregate_projection(json.loads(parsed)["statements"][0]["node"]))
+                node = json.loads(parsed)["statements"][0]["node"]
+                projection.update(_aggregate_projection(node))
+            if groups is not None:
+                node = json.loads(parsed)["statements"][0]["node"]
+                entries = node.get("cte_map", {}).get("map", [])
+                if entries and node.get("type") == "SELECT_NODE":
+                    if not order_sensitive:
+                        groups.update(_cte_groups(node, entries))
+                elif shape := _group_source(node, producer=True):
+                    groups["produce"] = shape
         return True
     except (duckdb.Error, KeyError, ValueError, RecursionError, TypeError):
         return False
 
 
-def _aggregate_projection(node):
+def _without_locations(node):
+    if isinstance(node, list):
+        return [_without_locations(v) for v in node]
+    if isinstance(node, dict):
+        return {k: _without_locations(v) for k, v in node.items()
+                if not (k in ("query_location", "query_location_length") and type(v) is int)}
+    return node
+
+
+def _group_source(node, *, producer):
+    """Index complete groups independently of presentation order, never of filters."""
+    groups = node.get("group_expressions") or []
+    if not groups:
+        return {}
+    cols = node["select_list"]
+    resolved = []
+    for expr in groups:
+        literal = expr.get("literal", {})
+        if expr.get("class") == "CONSTANT" and literal.get("kind") == "INTEGER":
+            n = int(literal["text"])
+            if not 1 <= n <= len(cols):
+                return {}
+            expr = cols[n-1]
+        resolved.append(expr)
+    # A cached producer may be sorted, but never limited, distinct or sampled.
+    # An ordered consumer must keep its own ordering.
+    if any(not producer or m.get("type") != "ORDER_MODIFIER" for m in node.get("modifiers", [])):
+        return {}
+    return _aggregate_projection(dict(node, group_expressions=resolved, modifiers=[]), expressions=True)
+
+
+def _cte_groups(node, entries):
+    """A plain SELECT * wrapper can publish a reduction, including its full upstream scope."""
+    import json
+    from hashlib import sha256
+
+    source = node.get("from_table") or {}
+    columns = node.get("select_list") or []
+    star = columns[0] if len(columns) == 1 else {}
+    passthrough = (source.get("type") == "BASE_TABLE" and not source.get("column_name_alias")
+                   and not source.get("at_clause") and star.get("class") == "STAR"
+                   and not any(v for k, v in star.items() if k not in {"class", "type"})
+                   and not any(node.get(k) for k in ("where_clause", "group_expressions", "group_sets",
+                                                    "having", "qualify", "sample"))
+                   and all(m["type"] == "ORDER_MODIFIER" for m in node.get("modifiers", [])))
+    for index, entry in enumerate(entries):
+        value = entry["value"]
+        if value.get("aliases") or value.get("key_targets") or value.get("payload_aggregates"):
+            continue
+        publish = passthrough and source["table_name"] == entry["key"] and index == len(entries)-1
+        shape = _group_source(value.get("query_node", {}), producer=publish)
+        if not shape:
+            continue
+        if index:
+            shape["scope"] = sha256(json.dumps([entries[:index], shape["scope"]]).encode()).hexdigest()
+        shape["index"] = index
+        return {"produce" if publish else "consume": shape}
+    return {}
+
+
+def _reuse_group(connection, sql, original, candidate):
+    """Bind the original query first. Substitute only a verified, type-identical grouped CTE."""
+    import json
+    from uuid import uuid4
+
+    def parse(text):
+        return json.loads(connection.execute("SELECT json_serialize_sql(?)", [text]).fetchall()[0][0])
+
+    def render(tree):
+        return connection.execute("SELECT json_deserialize_sql(?)", [json.dumps(tree)]).fetchall()[0][0]
+
+    try:
+        tree = parse(sql)
+        entries = tree["statements"][0]["node"]["cte_map"]["map"]
+        index = candidate["index"]
+        entry = entries[index]["value"]
+        source = dict(entry["query_node"], cte_map={"map": entries[:index]})
+        rel = connection.sql(render({"error": False, "statements": [{"node": source}]}))
+        frame = candidate["rows"]
+        if rel.columns != frame.column_names:
+            return original
+        table = "cached_" + uuid4().hex
+        connection.register(table, frame)
+        cached = connection.sql("SELECT * FROM " + table)
+        projections = []
+        for name, expected, actual in zip(rel.columns, rel.types, cached.types, strict=True):
+            quoted = '"' + name.replace('"', '""') + '"'
+            if str(expected) == "HUGEINT" and str(actual) == "DECIMAL(38,0)":
+                projections.append(f"CAST({quoted} AS HUGEINT) AS {quoted}")
+            elif actual == expected and str(expected) in {
+                    "VARCHAR", "BOOLEAN", "DATE", "TIMESTAMP", "INTEGER", "BIGINT", "SMALLINT",
+                    "TINYINT", "UINTEGER", "UBIGINT", "FLOAT", "DOUBLE"}:
+                projections.append(quoted)
+            elif actual == expected and str(expected).startswith("DECIMAL("):
+                projections.append(quoted)
+            else:
+                return original
+        replacement = parse("SELECT " + ", ".join(projections) + " FROM " + table)
+        entry["query_node"] = replacement["statements"][0]["node"]
+        updated = render(tree)
+        # DuckDB may normalize syntax when printing. Refuse any other AST change.
+        if _without_locations(parse(updated)) != _without_locations(tree):
+            return original
+        result = connection.sql(updated)
+        if result.columns != original.columns or result.types != original.types:
+            return original
+        candidate["used"] = True
+        return result
+    except (duckdb.Error, ValueError, KeyError, TypeError, RecursionError, IndexError):
+        return original
+
+
+def _aggregate_projection(node, *, expressions=False):
     """Identify a scalar or key-preserving grouped reduction over exactly the same source and predicate.
 
     Only direct, explicitly named aggregates can be independently projected.
@@ -248,7 +368,8 @@ def _aggregate_projection(node):
                 or expr.get("class") != "FUNCTION"
                 or expr.get("function_name") not in {"count_star", "count", "min", "max", "sum", "avg"}
                 or expr.get("filter") or expr.get("export_state") or (expr.get("order_bys") or {}).get("orders")
-                or any(a.get("class") != "COLUMN_REF" or len(a.get("column_names", [])) != 1 for a in args)):
+                or (not expressions and any(a.get("class") != "COLUMN_REF"
+                        or len(a.get("column_names", [])) != 1 for a in args))):
             return {}
         fields[alias] = sha256(json.dumps(dict(expr, alias="")).encode()).hexdigest()
     if selected_keys != set(keys) or not len(keys) < len(fields) <= 32:
@@ -391,7 +512,7 @@ def _stage_inputs(tables, scratch, limits):
 
 
 def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
-          parameters: Sequence | Mapping | None = None, max_rows: int | None = None) -> pa.Table:
+          parameters: Sequence | Mapping | None = None, max_rows: int | None = None, _group=None) -> pa.Table:
     """Run one SELECT over registered frames, verified scans and bounded staging files."""
     try:
         with TemporaryDirectory(prefix="analysis-sql-") as scratch:
@@ -424,6 +545,8 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
                         table = pa.table({"__analysis_empty_dataset__": pa.array([], type=pa.int8())})
                     connection.register(name, table)
                 result = connection.sql(sql, params=parameters)
+                if _group is not None and parameters is None:
+                    result = _reuse_group(connection, sql, result, _group)
                 if max_rows is not None:
                     if not 1 <= max_rows <= 10_000:
                         raise AnalysisError("RESOURCE_LIMIT", "Expected an output limit between 1 and 10000 rows")

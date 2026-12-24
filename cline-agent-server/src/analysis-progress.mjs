@@ -79,7 +79,7 @@ function rowSets(data) {
   } catch { return []; }
 }
 
-async function inspect(path, describe=false,metadataOnly=false) {
+async function inspect(path, describe=false,metadataOnly=false,recipeDigest=null) {
   const file = '/workspace/' + path;
   if (await realpath(file) !== file) return;
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -92,6 +92,8 @@ async function inspect(path, describe=false,metadataOnly=false) {
     const data = Buffer.alloc(metadataOnly && path.endsWith('.png')?Math.min(33,info.size):info.size);
     if ((await handle.read(data)).bytesRead !== data.length) return item;
     if(data.length===info.size)item.sha256 = createHash('sha256').update(data).digest('hex');
+    if(recipeDigest && item.sha256===recipeDigest && data.length<=1048576)
+      item.recipe=JSON.parse(data.toString('utf8'));
     if (describe && path.endsWith('.json') && data.length<=1048576 && /^(work|output\/result)\//.test(path)) {
       const arrays=rowSets(data);
       if (arrays.length) item.arrays=arrays;
@@ -412,6 +414,32 @@ async function draftIndex(dir) {
   finally { db?.close(); }
 }
 
+// Property order is not visual order, except for named metric cards.
+// Do not normalize arrays, user text, explicit output names or numeric values.
+export function reportIdentity(input){
+  const normalized=input?.version===2?
+    {layout:'auto',scene:'analysis',theme:'financial-light',...input}:input;
+  return JSON.stringify(normalized,(key,v)=>{
+    if(!v || typeof v!=='object' || Array.isArray(v) || key==='metrics')return v;
+    return Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]]));
+  });
+}
+
+export function unchangedTextEdit(input,recipe){
+  if(!Array.isArray(recipe?.sections) || recipe.version!==2 ||
+      Object.keys(input).some(k=>!['base','changes'].includes(k)) ||
+      !Array.isArray(input.changes) || !input.changes.length || input.changes.length>32)return false;
+  return input.changes.every(change=>{
+    if(!change || Object.keys(change).some(k=>k!=='section' && k!=='set'))return false;
+    const local=Object.hasOwn(change,'section');
+    if(local && (!Number.isInteger(change.section)||change.section<1))return false;
+    const target=local?recipe.sections[change.section-1]:recipe;
+    const allowed=local?['title','conclusion']:['title','summary','sourceNote'];
+    const entries=Object.entries(change.set??{});
+    return entries.length>0 && entries.every(([k,v])=>allowed.includes(k) && typeof v==='string' && target?.[k]===v);
+  });
+}
+
 export function reportRule(args) {
   const index=args.indexOf('--report-rule');
   if(index<0)return;
@@ -528,26 +556,30 @@ export async function progressStore(directory,draftDir) {
       const text=JSON.stringify(input);
       const refs=new Set(text.match(/r_[a-f0-9]{20}/g)||[]);
       const history=last.all().map(row=>JSON.parse(row.value));
+      let unchanged;
       if(input.base){
         const parent=history.find(r=>r.report?.revision===input.base && r.reportKey);
-        if(!parent || !/^[a-f0-9]{64}$/.test(input.base) ||
-            (await inspect('work/report-'+input.base+'.json'))?.sha256!==input.base)return {};
+        if(!parent || !/^[a-f0-9]{64}$/.test(input.base))return {};
+        const recipe=(await inspect('work/report-'+input.base+'.json',false,false,input.base))?.recipe;
+        if(!recipe)return {};
+        if(unchangedTextEdit(input,recipe))unchanged=parent;
         for(const k of parent.resultDependencies)refs.add(k);
       }
       if([...refs].some(k=>!Object.hasOwn(registrations,k)) ||
          /"tableRef":"(?!((result:)?r_[a-f0-9]{20}"))/.test(text))return {};
       const dependencies=[...refs].sort().map(k=>[k,registrations[k]]);
-      const key=createHash('sha256').update(JSON.stringify(['assembly-v1',scope.hash,scope.before,input,dependencies])).digest('hex');
-      const prior=history.find(r=>r.reportKey===key && r.report?.source?.bindingsSha256);
-      if(!prior)return {key};
+      const scopeKey=createHash('sha256').update(JSON.stringify(['assembly-v2',scope.hash,scope.before,dependencies])).digest('hex');
+      const key=createHash('sha256').update(scopeKey).update(reportIdentity(input)).digest('hex');
+      const prior=unchanged?.reportScope===scopeKey?unchanged:history.find(r=>r.reportKey===key);
+      if(!prior?.report?.source?.bindingsSha256)return {key,scopeKey};
       const {report}=prior;
       const files=[[report.path,report.sha256],['work/report-'+report.revision+'.json',report.revision],
                    [report.source.bindingsFile,report.source.bindingsSha256]];
       for(const [path,digest] of files){
-        if(!/^[a-f0-9]{64}$/.test(digest) || (await inspect(path))?.sha256!==digest)return {key};
+        if(!/^[a-f0-9]{64}$/.test(digest) || (await inspect(path))?.sha256!==digest)return {key,scopeKey};
       }
       if(scope.before!==await inventoryKey())return {};
-      return {key,report};
+      return {key,report,unchanged:prior===unchanged};
     },
     reportDependencies(base){
       if(typeof base!=='string')return [];

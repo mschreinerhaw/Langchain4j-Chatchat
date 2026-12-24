@@ -509,6 +509,13 @@ const rule=dashboard?helpers.reportRule(process.argv):undefined;
 const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
 // Scoped to this task MCP process. Only the isolated SDK subprocess gets fd 3.
 // A GET follows manifest resolution and byte verification inside the SDK.
+// Task-local only. Never use model-provided paths or SQL text as proof of stability.
+const deliveries=new Map();
+function queryKeys(input){
+  const {resultPath,title,...calculation}=input;
+  const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  return {calculationKey:hash(calculation),deliveryKey:hash(input)};
+}
 const frames=new Map();
 const frameLimit=8*1024*1024;
 function serveFrames(channel){
@@ -536,7 +543,9 @@ function serveFrames(channel){
         if(buffer.length<37+length)return;
         frames.delete(key);
         frames.set(key,Buffer.from(buffer.subarray(37,37+length)));
-        while(frames.size>8 || [...frames.values()].reduce((n,v)=>n+v.length,0)>frameLimit)
+        // A single query can publish a frame, a receipt, typed rows and a projection.
+        // Keep small entries under the same total byte ceiling as before.
+        while(frames.size>512 || [...frames.values()].reduce((n,v)=>n+v.length,0)>frameLimit)
           frames.delete(frames.keys().next().value);
         buffer=buffer.subarray(37+length);
       }else return channel.destroy();
@@ -643,6 +652,8 @@ async function sdkCall(name,input={}){
       if(!receipt.resultTables?.length)Object.assign(receipt,queryHint(receipt.tables));
       if(receipt.tables.some(t=>t.state==='FAILED'||t.state==='PARTIAL'))receipt.status='PARTIAL_SUCCESS';
     }
+    const stableDelivery=receipt._stableDelivery;
+    delete receipt._stableDelivery;
     const registration=receipt._registry;
     const section=receipt._section;
     delete receipt._section;
@@ -658,7 +669,10 @@ async function sdkCall(name,input={}){
       const kind=receipt.scratch?'TEMP':'DELIVERY';
       const summary={...scope,kind,resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
       if(previewComplete)Object.assign(summary,{preview,previewComplete});
-      // Historical observations only. Replaying SQL always rechecks inputs and artifact bytes in the SDK.
+      // Preserve the SDK's eligibility decision only for verified single-file deliveries.
+      const eligible=stableDelivery && registration && kind==='DELIVERY' && name==='analysis_query'
+        && !receipt.sampleScope && !input.reportPath && receipt.outputs?.length===1;
+      if(eligible)summary.calculationKey=queryKeys(input).calculationKey;
       if(registration){
         if(Buffer.byteLength(JSON.stringify(summary))>1536){delete summary.preview;summary.previewComplete=false;}
         summary.registration=registration;
@@ -670,6 +684,12 @@ async function sdkCall(name,input={}){
       }
       if(Buffer.byteLength(JSON.stringify(summary))<=6144){
         if(!await progress.rememberQuery(summary,dashboard).catch(()=>false))delete receipt.resultTable;
+        else if(eligible && !run.replayed && Buffer.byteLength(run.stdout)<=8192){
+          const {deliveryKey}=queryKeys(input);
+          deliveries.delete(deliveryKey);
+          deliveries.set(deliveryKey,run.stdout);
+          if(deliveries.size>128)deliveries.delete(deliveries.keys().next().value);
+        }
       }else delete receipt.resultTable;
       if(receipt.scratch && receipt.resultTable && !receipt.sampleScope)
         receipt.reportBinding={tableRef:receipt.resultTable,usage:'Temporary result. Reuse in FROM while registered. Use analysis_query for durable report inputs.'};
@@ -775,7 +795,7 @@ async function sdkCall(name,input={}){
         delete receipt.inputSnapshotVersion;
       }
       if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
-        return resultContent({...scope,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,...(run.replayed?{reuseSource:"verifiedDelivery"}:{}),resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -869,8 +889,9 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
     || !sdk && args[0]==='-m' && args[1]==='analysis_sdk' && ['--files','--workbook'].includes(args[2]));
   const docs=args[1]==='analysis_sdk.docs';
   const needsTables=render==='chart'||render==='report';
+  const keys=tableRefs && sdk?.[0]==='--query-stdin' && !input.reportPath ? queryKeys(input) : null;
   const registered=!docs && tableRefs && (sdk || relative || needsTables) ?
-    await progress.recentQueries(sdk || needsTables ? input : undefined).catch(()=>[]) : [];
+    await progress.recentQueries(sdk || needsTables ? input : undefined,keys?.calculationKey).catch(()=>[]) : [];
   const binding=render==='report' && tableRefs ? bindReport(input,registered) : null;
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
   // Linux bounds a single environment string. Never silently omit a requested source.
@@ -883,6 +904,20 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
     for(const r of registered){
       if(r.registration && r.kind==='DELIVERY' && r.reportShape && !r.sampleScope)
         candidates.push({tableRef:r.resultTable,...r.reportShape});
+    }
+  }
+  if(keys && deliveries.has(keys.deliveryKey)){
+    const saved=JSON.parse(deliveries.get(keys.deliveryKey));
+    // recentQueries rechecks the inventory, every artifact and the typed Parquet digest.
+    const current=registered.find(r=>r.calculationKey===keys.calculationKey && r.registration &&
+      r.resultTable===saved.resultTable && r.resultRef.path===saved.resultRef.path &&
+      r.resultRef.sha256===saved.resultRef.sha256 &&
+      JSON.stringify(r.registration)===JSON.stringify(saved._registry));
+    if(current){
+      delete saved.durationMs;
+      saved.computation='reused';
+      delete saved.reusedExploration;
+      return resultContent({exitCode:0,replayed:true,stdout:JSON.stringify(saved),stderr:''});
     }
   }
   const replay=render==='report' && tableRefs && progress?.reportReplay ?
@@ -1049,7 +1084,7 @@ async function fullTools(){
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'Plan requested outputs by grain, source keys and units. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Omit resultPath unless requested. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
+ analysis_query:'Plan requested outputs by grain, source keys and units. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Each query already saves a result. Omit resultPath unless a specific file is requested. Never repeat SQL just to label a report section; use its title and tableRef. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:(specTier==='quality'?'ReportSpec v2. Consult runtime_python_analysis_get_api({query:"ReportSpec"}) for component and repair guidance. ':'')+
   'Financial charts: funnel preserves order. options.roles maps series names to benchmark/history/auxiliary. Use options.semantic priceChange or profitLoss only for explicit market direction or P&L, never generic changes. Use component kpi or table with fields:[selected column names], units:{field:unit}, scene, layout and link for a shared first key. For reconciliation use compare:[actual,reference]. ' +narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. For revisions send only base and changes, omit fileName for a fresh path.',

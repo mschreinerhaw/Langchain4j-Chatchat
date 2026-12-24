@@ -298,6 +298,10 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 pass
         if projected:
             receipt["outerSelect"] = dict(facts, reusedProjection=True, grouped=projection.get("grouped",False))
+        # Only the trusted query process may authorize an exact delivery replay.
+        # Derived tables still go through SDK lineage resolution on every request.
+        if delivery_key and "_registry" in receipt and not any(r.startswith("result:") for r in refs):
+            receipt["_stableDelivery"] = True
         if cache_key or delivery_key:
             content = json.dumps(receipt, ensure_ascii=False).encode()
             if cache_key:

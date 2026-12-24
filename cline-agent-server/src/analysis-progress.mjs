@@ -554,7 +554,7 @@ export async function progressStore(directory,draftDir) {
       return last.all().map(row=>JSON.parse(row.value))
         .find(r=>r.report?.revision===base)?.resultDependencies??[];
     },
-    async recentQueries(request) {
+    async recentQueries(request, calculationKey) {
       const scope=await verifiedQueryScope();
       if(!scope)return [];
       const rows=db.prepare('SELECT value FROM queries WHERE scope=? ORDER BY rowid')
@@ -567,7 +567,8 @@ export async function progressStore(directory,draftDir) {
       const valid=[];
       let verified=false;
       for(const summary of current){
-        if(!recent.has(summary) && !(summary.resultTable &&
+        if(!recent.has(summary) && !(calculationKey && summary.calculationKey===calculationKey)
+            && !(summary.resultTable &&
             (requested.includes(summary.resultTable.slice(2)) ||
              requested.includes(JSON.stringify(summary.resultRef.path)))))continue;
         if(summary.inventoryIdentity!==scope.before){

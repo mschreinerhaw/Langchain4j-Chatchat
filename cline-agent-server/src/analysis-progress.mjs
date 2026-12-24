@@ -211,6 +211,18 @@ async function verifiedMetadata(file){
   }finally{await fd.close();}
 }
 
+// Only retry a DuckDB bind failure, before any result has been produced.
+export function missingSnapshotBinding(input,receipt,catalog){
+  if(receipt.code!=='SQL_EXECUTION_ERROR'||!input.tables||Array.isArray(input.tables)||
+     typeof input.tables!=='object'||!Object.keys(input.tables).length)return;
+  const alias=/^Catalog Error: Table with name ([a-z][a-z0-9_]{0,63}) does not exist!(?:\n|$)/i.exec(receipt.detail)?.[1];
+  if(!alias||Object.keys(input.tables).some(k=>k.toLowerCase()===alias.toLowerCase()))return;
+  const matches=catalog.filter(r=>r.alias.toLowerCase()===alias.toLowerCase());
+  if(matches.length!==1||matches[0].alias!==alias||!matches[0].datasetReference)return;
+  if(!Object.entries(input.tables).every(([k,v])=>catalog.some(r=>r.alias===k&&r.datasetReference===v)))return;
+  return {alias,datasetReference:matches[0].datasetReference};
+}
+
 export async function snapshotCatalog(){
   const {version,files}=await inventory();
   const manifests=files.filter(f=>f.path.endsWith('/data-supply-manifest.json'));

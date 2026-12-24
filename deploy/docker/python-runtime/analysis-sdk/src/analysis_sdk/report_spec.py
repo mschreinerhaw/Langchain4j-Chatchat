@@ -193,6 +193,16 @@ def preflight(spec, read, repairs):
         frame = source(ref, path)
         if frame is None:
             continue
+        axis = s.get("x")
+        text = s.get("conclusion")
+        if (isinstance(text,str) and isinstance(axis,str) and axis in frame.columns
+                and "label" not in frame.columns and "charts" not in s and not re.search(r"[:{}]",axis)):
+            def bind_axis(m):
+                return m[1]+axis+"}}"
+            bound,n = re.subn(r"(\{\{stat:arg(?:min|max)2?:[^:{}]{1,128}:)label\}\}",bind_axis,text)
+            if n:
+                s["conclusion"]=bound
+                repairs.append(dict(section=pos,action="bind statistic label to explicit x",field=axis))
         for key in ("labels", "groups", "units"):
             mapping = s.get(key,{})
             if not isinstance(mapping,dict):
@@ -452,7 +462,13 @@ def normalize(spec, read, bindings):
         if kind == "auto" and tier in ("smart","quality") and s.get("chartType") in (None,"auto"):
             magnitudes = [abs(v) for row_values in rows for v in row_values
                           if type(v) in (float,int) and v]
-            if view.get("rowUnits"):
+            # Preserve every selected observation without guessing keys or exposing other columns.
+            axis = field(s["x"]) if ("x" in s and "y" in s and "charts" not in s
+                     and "unitField" not in s and s.get("intent")!="relationship") else None
+            if axis in fields and len({str(v) for v in selected[axis]}) < len(rows):
+                choice="table"
+                plan["repairs"].append(dict(section=pos,action="duplicate categories: kept all rows in table; use a unique category for chart"))
+            elif view.get("rowUnits"):
                 choice="table"
             elif (len(numeric)==1 and fields[0] not in numeric and "unitField" not in s
                     and not opts.get("unit") and not opts.get("format") and not units

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
+import {missingSnapshotBinding,pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
 
 function step(observe,k,hash=k){
   return observe(k==='B'?'files':'analysis_query',{sql:k},{content:[{text:JSON.stringify({
@@ -109,4 +109,16 @@ test('pending report takes precedence over dictionary advice and only binds live
   assert.equal(feedback(valid.slice(1)).draft,undefined);
   assert.equal(feedback(valid,{...snapshot,partial:true}).draft,undefined);
   assert.equal(feedback(valid,{...snapshot,observed:[{path:'output/report.html'}]}).draft,undefined);
+});
+
+test('recover exactly one missing authorized alias without overriding custom bindings',()=>{
+  const rows=[{alias:'src',datasetReference:'first'},{alias:'aux',datasetReference:'second'}];
+  const err={code:'SQL_EXECUTION_ERROR',detail:'Catalog Error: Table with name aux does not exist!\nDid you mean "src"?'};
+  const input={tables:{src:'first'}};
+  assert.deepEqual(missingSnapshotBinding(input,err,rows),rows[1]);
+  for(const tables of [undefined,{}, {src:'second'}, {src:'first',AUX:'first'}])
+    assert.equal(missingSnapshotBinding({tables},err,rows),undefined);
+  for(const catalog of [[], rows.slice(0,1), [...rows,rows[1]]])
+    assert.equal(missingSnapshotBinding(input,err,catalog),undefined);
+  assert.equal(missingSnapshotBinding(input,{...err,detail:'Binder Error: column missing'},rows),undefined);
 });

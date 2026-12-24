@@ -596,3 +596,24 @@ def test_distinct_key_projection():
                 "select distinct k from t order by 1 desc", "select distinct k from t limit 1",
                 "select distinct on(k) k from t order by 1","select distinct k+1 from t order by 1"):
         assert key(sql)[0].get("scope")!=shape["scope"]
+
+
+def test_duplicate_categories_preserve_projection(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    frame=pl.DataFrame(dict(k=["A","A","B"],n=[10,15,12],other=["x","y","z"]))
+    item=dict(title="Test",x="k",y=["n"],intent="ranking")
+    plan,_=report_spec.normalize(dict(fixture,sections=[item]),lambda _:frame,[])
+    view=plan["sections"][0]
+    assert view["kind"]=="table" and view["rows"]==[["A",10],["A",15],["B",12]]
+    plan,_=report_spec.normalize(dict(fixture,sections=[dict(item,chartType="bar")]),lambda _:frame,[])
+    assert plan["sections"][0]["kind"]=="chart"
+
+
+def test_stat_label_uses_only_explicit_axis_without_collision(fixture):
+    for collision in (False,True):
+        frame=pl.DataFrame(dict(k=["A","B"],n=[10,15]))
+        if collision:
+            frame=frame.with_columns(pl.lit("original").alias("label"))
+        item=dict(title="Test",x="k",y=["n"],conclusion="{{stat:argmax:n:label}}")
+        report_spec.preflight(dict(fixture,sections=[item]),lambda _:frame,[])
+        assert item["conclusion"]==("{{stat:argmax:n:label}}" if collision else "{{stat:argmax:n:k}}")

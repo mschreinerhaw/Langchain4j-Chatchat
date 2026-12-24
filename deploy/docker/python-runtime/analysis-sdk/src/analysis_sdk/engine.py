@@ -80,6 +80,22 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
                                     or type((expr.get("value") or {}).get("value")) in (int, float)):
                                 return True
                 return any(map(numeric_rows, part.values()))
+            # Declarations do not prove dependence. Inspect projected expressions,
+            # ignoring unused CTEs and supplied table mappings.
+            def literal_projection(part):
+                if not isinstance(part, dict):
+                    return False
+                if part.get("type") == "SET_OPERATION_NODE":
+                    return any(literal_projection(part.get(k)) for k in ("left", "right")) or any(
+                        map(literal_projection, part.get("children") or []))
+                if part.get("type") != "SELECT_NODE" or (part.get("from_table") or {}).get("type") not in (None, "EMPTY"):
+                    return False
+                items = part.get("select_list") or []
+                return any(expr.get("class") == "CONSTANT" and (
+                    (expr.get("literal") or {}).get("kind") in {"INTEGER", "DECIMAL", "FLOAT", "DOUBLE"}
+                    or type((expr.get("value") or {}).get("value")) in (int, float)) for expr in items)
+            if literal_projection(node):
+                facts["literalProjection"] = True
             if numeric_rows(node):
                 facts["numericValues"] = True
             if node.get("type") == "SELECT_NODE":

@@ -177,6 +177,9 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         const literals=await rpc('analysis_explore',{sql:'SELECT * FROM '+csv.tableName+' CROSS JOIN (VALUES (42)) v(k)'});
         assert.match(literals.evidenceNote,/Numeric VALUES/);
         assert.equal(literals.reportBinding?.draft,undefined);
+        const copied=await rpc('analysis_explore',{sql:'WITH unused AS (SELECT * FROM '+csv.tableName+') SELECT 10 AS n UNION ALL SELECT 20'});
+        assert.match(copied.evidenceNote,/without FROM/);
+        assert.equal(firstPass.evidenceNote,undefined);
         const multiple=await rpc('analysis_explore' ,{sql:'SELECT * FROM '+csv.tableName+'; SELECT * FROM '+csv.tableName});
         assert.match(JSON.parse(multiple.error).recovery.retry,/UNION ALL BY NAME/);
         const joined=await rpc('analysis_explore',{sql:"SELECT 'A' AS src,count(*) AS n FROM "+csv.tableName+" UNION ALL BY NAME SELECT 'B' AS src,sum(amount) AS total FROM "+csv.tableName});

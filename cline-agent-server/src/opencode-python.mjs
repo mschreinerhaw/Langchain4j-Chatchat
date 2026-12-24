@@ -675,6 +675,8 @@ async function sdkCall(name,input={}){
       }
       if(receipt.outerSelect?.numericValues)
         receipt.evidenceNote='Numeric VALUES detected. Constants may define labels or parameters. Derive observed measures from verified tables or prior resultTable, not copied totals.';
+      if(receipt.outerSelect?.literalProjection)
+        receipt.evidenceNote='Numeric SELECT without FROM detected. A supplied table or unused CTE does not ground these numbers. For measured values query FROM the earlier resultTable directly, e.g. use lag(value) OVER (ORDER BY position) for adjacent comparisons. Constants are valid for parameters or labels.';
       // Equal bytes are evidence about output only, never equivalent source scope.
       const same=priorResults.filter(r=>resultRef.sha256 && r.resultRef?.sha256===resultRef.sha256);
       if(same.length && previewComplete && !receipt.sampleScope){

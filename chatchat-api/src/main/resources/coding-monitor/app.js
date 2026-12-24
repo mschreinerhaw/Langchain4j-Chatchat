@@ -96,6 +96,7 @@ const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
 const notice=message=>{$('notice').textContent=agentLabel(message)||'';};
 function signOut(message){
+ feedbackState=undefined;
  studio='';legacyStudioCache=null;platformMode=!candidate;page=0;++listGeneration;
  pageGroup='all';platformPage=1;
  $('page-stats').replaceChildren();$('result-count').textContent='';
@@ -964,7 +965,134 @@ function renderRunMetrics(panel,row){
 }
 const detailTabs=['process','run','model','diagnosis','workbench'];
 if(candidate&&$('tab-run'))$('tab-run').hidden=true;
+// Owner-scoped archival lookup. Keep only the current task, batch visible failures,
+// and defer successful tool payloads until the operator opens their details.
+let feedbackState;
+function toolFeedback(host,start,end,{failure=false}={}){
+ const last=end||start;
+ if(candidate||!selected||selected.readOnly||!last?.toolCallId||
+    !/^(runtime_python_(analysis_|excel|files|frontend_|dashboard|execute)|runtime_browser_test)/.test(last.tool||''))return;
+ const generation=detailGeneration;
+ if(feedbackState?.generation!==generation)feedbackState={generation,cache:new Map(),pending:new Map()};
+ const state=feedbackState;
+ const rows=[start,end].filter((row,i,a)=>row&&a.indexOf(row)===i&&row.detailAssetId&&Number.isSafeInteger(row.sequence));
+ if(!rows.length)return;
+ const requestPath=route('/tool-feedback');
+ async function flush(){
+  state.queued=false;
+  if(!selected||generation!==detailGeneration||state.busy)return;
+  state.busy=true;
+  while(state.pending.size&&selected&&generation===detailGeneration){
+   const batch=[...state.pending].slice(0,16);
+   for(const [seq] of batch)state.pending.delete(seq);
+   let values;
+   try{values=await request(requestPath+'?sequences='+batch.map(([seq])=>seq).join(','));}catch{}
+   for(const [seq,resolve] of batch){
+    if(!values)state.cache.delete(seq);
+    resolve(values?values[seq]??{}:null);
+   }
+  }
+  state.busy=false;
+ }
+ function lookup(row){
+  if(!state.cache.has(row.sequence)){
+   state.cache.set(row.sequence,new Promise(resolve=>state.pending.set(row.sequence,resolve)));
+   if(!state.queued){state.queued=true;queueMicrotask(flush);}
+  }
+  return state.cache.get(row.sequence);
+ }
+ const panel=document.createElement('div');panel.className='tool-feedback';
+ host.append(panel);
+ let requested=false;
+ async function show(){
+  if(requested||!selected||generation!==detailGeneration)return;
+  requested=true;
+  panel.replaceChildren(text('small','正在读取工具回执…','muted'));
+  const data=await Promise.all(rows.map(lookup));
+  if(generation!==detailGeneration||!selected)return;
+  panel.replaceChildren();
+  if(data.includes(null)){
+   const retry=text('button','重新读取工具回执');
+   retry.onclick=()=>{requested=false;show();};
+   panel.append(retry);
+  }
+  const args=data[rows.indexOf(start)]||{},receipt=data[rows.indexOf(end)]||{};
+  const reason=receipt.detail||receipt.error||receipt.message;
+  const brief=reason&&String(reason).split(/\r?\n/)[0];
+  const missing=brief?.match(/Referenced (column|table) "([^"]+)" not found/i);
+  const syntax=brief?.match(/syntax error at or near "([^"]+)"/i);
+  const explanation=missing?'未找到'+(missing[1].toLowerCase()==='column'?'字段':'表或别名')+'“'+missing[2]+'”':
+    syntax?'“'+syntax[1]+'”附近有 SQL 语法错误':
+    /must appear in the GROUP BY/i.test(brief||'')?'非聚合字段未出现在 GROUP BY 中':
+    /use a registered resultTable/i.test(brief||'')?'请使用已登记的结果表引用':brief;
+  const summary=[explanation,receipt.code].filter(Boolean).join(' · ');
+  if(summary)panel.append(text('p',summary.slice(0,320),'error tool-reason'));
+  else if(failure&&!data.includes(null))panel.append(text('small','归档未提供可展示的错误信息。','muted'));
+  const detail=failure?document.createElement('details'):panel;
+  if(failure){
+   detail.dataset.errorKey='tool-'+last.sequence;
+   detail.append(textHeading('查看输入与错误详情'));
+   detail.open=host.dataset.feedbackOpen==='true';
+   panel.append(detail);
+  }
+  const format=value=>{
+   if(typeof value==='string')try{return JSON.stringify(JSON.parse(value),null,2);}catch{return value;}
+   return JSON.stringify(value,null,2);
+  };
+  function block(label,body){
+   if(!body)return;
+   const pre=document.createElement('pre');pre.textContent=body;
+   detail.append(text('strong',label),pre);
+  }
+  const {sql, ...parameters}=args;
+  if(sql){
+   block('执行 SQL',sql);
+   const copy=text('button','复制 SQL');
+   copy.type='button';
+   copy.onclick=async()=>{
+    try{await navigator.clipboard.writeText(sql);copy.textContent='已复制';}
+    catch{copy.textContent='请选中 SQL 手动复制';}
+   };
+   detail.lastElementChild.previousElementSibling.append(' ',copy);
+  }
+  if(Object.keys(parameters).length){
+   const formatted=Object.entries(parameters).map(([key,value])=>key+'  '+format(value)).join('\n');
+   block('调用参数',formatted);
+  }else if(!sql&&end)detail.append(text('small',start?'未记录可展示的参数':'对应的开始事件未加载','muted'));
+  if(reason)block('错误详情',reason);
+  const {detail:message,error,message:msg,code,recovery,reference,docs,...other}=receipt;
+  const status=[({SUCCEEDED:'成功',FAILED:'失败',succeeded:'成功',failed:'失败'})[other.status]||other.status,other.computation==='reused'?'复用已有结果':other.computation==='computed'?'实际计算':'',
+    other.rows!=null?other.rows+' 行':'',other.durationMs!=null?'SDK '+other.durationMs+' ms':'',other.resultTable].filter(Boolean);
+  if(status.length)detail.append(text('p',status.join(' · '),'tool-status'));
+  for(const key of ['status','rows','durationMs','resultTable','computation'])delete other[key];
+  for(const [key,label] of [['fields','返回字段'],['tables','数据表'],['evidence','证据核对'],['reuseFeedback','结果复用'],['evidenceNote','证据提示']]){
+   if(other[key]!=null){block(label,format(other[key]));delete other[key];}
+  }
+  if(recovery)block('工具建议的修复方式',format(recovery));
+  if(reference||docs)block('排错参考',[reference,docs].filter(Boolean).map(format).join('\n'));
+  const labels={resultFormat:'结果格式',previewComplete:'预览完整',path:'文件路径',sha256:'SHA-256',source:'来源',
+   chartTypes:'图表类型',charts:'图表数',sections:'章节数',validation:'验收状态',next:'下一步建议',reuseSource:'复用来源'};
+  if(Object.keys(other).length)block('回执摘要',Object.entries(other).map(([key,value])=>(labels[key]||key)+'  '+format(value)).join('\n'));
+  else if(end&&!Object.keys(receipt).length&&!data.includes(null))detail.append(text('small','未找到可展示的归档回执。','muted'));
+  if(failure)detail.append(text('small','调用 ID · '+last.toolCallId,'muted'));
+ }
+ if(failure)void show();
+ else{
+  const parent=host.closest('details')||host;
+  if(parent.tagName==='DETAILS'){
+   parent.addEventListener('toggle',()=>{if(parent.open)void show();});
+   if(parent.open)void show();
+  }else{
+   const toggle=document.createElement('details');
+   toggle.append(textHeading('查看调用参数与工具回执'),panel);
+   host.append(toggle);
+   toggle.addEventListener('toggle',()=>{if(toggle.open)void show();});
+  }
+ }
+}
+
 const workbench=window.createAgentWorkbench?.({
+ toolFeedback,
  request,route,notice,agentLabel,inputHeading,loadOlder:()=> $('history').click(),download:downloadFile
 });
 function selectDetailTab(name,focus=false){
@@ -975,6 +1103,7 @@ function selectDetailTab(name,focus=false){
   const active=tab===name;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;pane.hidden=!active;
   if(active&&focus)button.focus();
  }
+ if(name==='diagnosis'&&selected?.outcome)renderRepairs();
 }
 detailTabs.forEach((name,index)=>{
  const button=$('tab-'+name);if(!button)return;
@@ -1464,7 +1593,8 @@ function openCodeDiagnosis(task,rows){
   const paths=row.workbench?.paths;
   if(Array.isArray(paths)&&paths.length)call.paths=paths.map(pathOf);
   else if(row.path)call.paths=[pathOf(row.path)];
-  if(row.nativeEventType==='tool.started')continue;
+  if(row.nativeEventType==='tool.started'){call.start=row;continue;}
+  call.end=row;
   call.status=row.nativeEventType==='tool.failed'?'失败':'成功';
   call.sequence=row.sequence;
   call.recoverySession=JSON.stringify([session,row.workbench?.nativeSessionId||session]);
@@ -1547,6 +1677,7 @@ function renderDiagnosis(){
    facts([['核对时间',date(row.occurredAt)],['送达时间',date(row.observedAt)],['Session ID',row.sessionId],
     ['模型请求 ID',row.requestId],['回执 SHA-256',row.receiptSha256],
     ['同会话后续文件修改',later?.length?later.map(event=>'#'+event.sequence).join('、'):'—']]));
+  if(row.start||row.end)toolFeedback(box,row.start,row.end);
   if(row.paths?.length)box.append(text('p',row.paths.join('、'),'muted'));
   for(const candidate of row.candidates||[])
    box.append(text('p',[candidate.status,candidate.reason,candidate.reference].filter(Boolean).join(' · '),'muted'));
@@ -1556,6 +1687,9 @@ function renderDiagnosis(){
 }
 function renderRepairs(){
  if(!selected)return;const openErrors=expandedErrors($('repairs'));$('repairs').replaceChildren();const rows=diagnosticEvents();
+ const starts=new Map();
+ const callKey=row=>JSON.stringify([row.taskId||selected.taskId,row.runId||selected.runId,row.sessionId||row.workbench?.nativeSessionId,row.toolCallId,row.tool]);
+ for(const row of rows)if(row.nativeEventType==='tool.started'&&row.toolCallId)starts.set(callKey(row),row);
  const errors=rows.filter(row=>row.type==='ERROR_OCCURRED'||row.nativeEventType==='tool.failed'||row.type==='COMMAND_FAILED');
  const modelErrors=failedModelReceipts(selected.modelReceipts);
  for(const row of modelErrors){
@@ -1582,7 +1716,12 @@ function renderRepairs(){
   const later=recovery?.rechecked.get(error.sequence);
   const title=retry?'同项重试已恢复 · 成功回执 #'+retry:later?'同页后续检查通过 #'+later+' · 未确认原检查项恢复':'执行异常';
   box.append(text('p',title+' · 失败事件 #'+error.sequence+' · '+(error.tool||error.nativeEventType||error.type),retry||later?'muted':'error'));
-  const reason=error.workbench?.error||error.errorSummary;if(reason)box.append(text('p',reason));if(candidate&&error.detailAssetId)box.append(detailButton(error.detailAssetId,'查看完整异常与对应执行'));$('repairs').append(box);}
+  const reason=error.workbench?.error||error.errorSummary;if(reason)box.append(text('p',reason));if(error.nativeEventType==='tool.failed'&&!$('pane-diagnosis')?.hidden){
+   box.dataset.feedbackOpen=String(openErrors.has('tool-'+error.sequence));
+   const start=starts.get(callKey(error));
+   toolFeedback(box,start?.sequence<error.sequence?start:null,error,{failure:true});
+  }
+  if(candidate&&error.detailAssetId)box.append(detailButton(error.detailAssetId,'查看完整异常与对应执行'));$('repairs').append(box);}
  const repairs=verifiedRepairs(selected);
  const reruns=!repairs.length&&recovery?recovery.reruns:[];
  for(const run of reruns)$('repairs').append(text('p',run.path+' · 源码编辑 #'+run.edit+' · 再次执行 #'+run.execution+' · 退出码 '+number(run.status)));

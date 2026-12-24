@@ -5,6 +5,7 @@ import com.chatchat.api.assets.*;
 import com.chatchat.api.runtime.coding.CodingInvocationContext;
 import com.chatchat.api.runtime.coding.cline.ClineModelReceiptStore;
 import com.chatchat.api.runtime.coding.execution.CodingExecutionFeedbackService;
+import com.chatchat.api.runtime.coding.monitor.ToolFeedbackView;
 import com.chatchat.api.runtime.coding.monitor.CodingMonitorProjection;
 import com.chatchat.api.runtime.coding.monitor.NativeProjectArchive;
 import com.chatchat.api.runtime.coding.monitor.EvidenceAcceptanceMetrics;
@@ -296,6 +297,35 @@ public final class LightCodingMonitorController {
             return ApiResponse.success(coding.resume(scope,taskId));
         }));
     }
+    @GetMapping("/tasks/{runId}/{taskId}/tool-feedback")
+    public ResponseEntity<?> toolFeedback(HttpServletRequest request,@PathVariable("runId") String runId,
+            @PathVariable("taskId") String taskId,@RequestParam("sequences") List<Long> sequences) {
+        if(sequences.isEmpty() || sequences.size()>16 || sequences.stream().anyMatch(n->n==null||n<1))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var scope=scope(request,runId);
+        return read(scope,taskId,()->{
+            var service=assets.getIfAvailable();
+            if(service==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            var feedback=new LinkedHashMap<String,Object>();
+            for(long sequence:new LinkedHashSet<>(sequences)){
+                var rows=projection.events(scope.tenantId(),scope.userId(),runId,taskId,sequence-1,1);
+                if(rows.isEmpty())continue;
+                var row=rows.get(0);
+                if(!Long.toString(sequence).equals(String.valueOf(row.get("sequence")))
+                        || !ToolFeedbackView.supports(Objects.toString(row.get("tool"),""))
+                        || !(row.get("detailAssetId") instanceof String assetId))continue;
+                try{
+                    var file=service.get(UserAssetService.Owner.of(scope),assetId);
+                    if(!"LOG".equals(file.kind())||file.size()>256*1024)continue;
+                    var document=ERROR_JSON.readTree(service.readTask(scope,taskId,assetId));
+                    var view=ToolFeedbackView.project(document,row);
+                    if(!view.isEmpty())feedback.put(Long.toString(sequence),view);
+                }catch(java.io.IOException|RuntimeException unavailable){ /* Missing archives do not hide other events. */ }
+            }
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(feedback));
+        });
+    }
+
     @GetMapping("/tasks/{runId}/{taskId}/events") public ApiResponse<?> events(HttpServletRequest request,@PathVariable("runId") String runId,@PathVariable("taskId") String taskId,
             @RequestParam(name="afterSequence",defaultValue="0")long afterSequence,@RequestParam(name="limit",defaultValue="128")int limit,
             @RequestParam(name="beforeSequence",required=false)Long beforeSequence){

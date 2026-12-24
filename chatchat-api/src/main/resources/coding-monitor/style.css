@@ -537,3 +537,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .scheduler-scroll table{min-width:760px;width:100%;table-layout:auto}
 .scheduler-scroll :is(th,td){padding:9px 12px;text-align:right;white-space:nowrap}
 .scheduler-scroll :is(th,td):nth-child(-n+2){text-align:left}
+
+#repairs article:has(.tool-feedback){padding:12px 0;border-bottom:1px solid #dce4ed;overflow-wrap:anywhere}
+#repairs article:has(.tool-feedback)>p{margin:0 0 5px;font-weight:600;color:#183651}
+.tool-feedback{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.tool-feedback .tool-reason{margin:4px 0 8px;color:#ad3232}
+.tool-feedback summary{cursor:pointer;color:#245a81;font-size:13px}
+.tool-feedback strong{display:block;margin-top:10px;color:#183651;font-size:13px}
+.tool-feedback pre,.wb-card .tool-feedback pre{box-sizing:border-box;max-width:100%;max-height:24rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0 10px;padding:10px 12px;background:#f5f8fb;color:#24394e;border:1px solid #e2e8f0;border-radius:5px;font:13px/1.6 Consolas,monospace}
+.tool-feedback .tool-status{color:#245a81;font-weight:600}

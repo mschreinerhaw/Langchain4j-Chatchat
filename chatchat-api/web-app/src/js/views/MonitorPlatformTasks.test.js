@@ -108,7 +108,7 @@ it('reconciles OpenCode receipts across pages and counts only same-session sourc
     await window.readDiagnosis(task,rows.at(-1));
     const pane=window.document.getElementById('pane-diagnosis');
     expect(window.fetch).toHaveBeenCalledTimes(3);
-    expect([...pane.querySelectorAll('#judgment dd')].slice(1).map(item=>item.textContent)).toEqual(['3','1','1','1','1']);
+    expect([...pane.querySelectorAll('#judgment dd')].slice(1).map(item=>item.textContent)).toEqual(['—','1','0','0','3','1','1','1','1']);
     expect(pane.querySelectorAll('#evidence-trace details')).toHaveLength(3);
     expect(pane.querySelector('#repairs').textContent).toContain('再次执行 #5');
     expect(pane.querySelector('#repairs').textContent).toContain('失败事件 #7');
@@ -144,4 +144,26 @@ it('keeps the follow-up draft on error, prevents duplicate submissions and reset
     expect(form.elements.delivery.value).toBe('inherit');
     expect(send.disabled).toBe(true);
   } finally {window.close();}
+});
+
+it('pairs archived SQL with its own failed receipt and keeps tool text inert', async () => {
+ const {window}=new JSDOM(monitorFile('index.html'),{url:'http://localhost/monitor/',runScripts:'outside-only'});
+ const row=(sequence,sessionId,nativeEventType)=>({sequence,sessionId,nativeEventType,
+   tool:'runtime_python_analysis_query',toolCallId:'same',detailAssetId:'log-'+sequence});
+ const rows=[row(1,'a','tool.started'),row(2,'b','tool.started'),row(3,'a','tool.failed'),row(4,'b','tool.completed')];
+ window.fetch=vi.fn(async url=>{
+  const seq=new URL(url,window.location.origin).searchParams.get('sequences');
+  expect(seq).toBe('1,3');
+  return {ok:true,json:async()=>({data:{1:{sql:'SELECT "<img src=x>" FROM a'},3:{code:'SQL_EXECUTION_ERROR',detail:'Binder Error: missing name',recovery:'check columns'}}})};
+ });
+ try{
+  window.eval(monitorFile('app.js')+';window.showFailures=rows=>{selected={taskId:"t",runId:"r"}; events=new Map(rows.map(r=>[r.sequence,r]));$("pane-diagnosis").hidden=false;renderRepairs();};');
+  window.showFailures(rows);
+  const box=window.document.querySelector('#repairs');
+  await vi.waitFor(()=>expect(box.textContent).toContain('Binder Error: missing name'));
+  expect(box.textContent).toContain('SELECT "<img src=x>" FROM a');
+  expect(box.textContent).toContain('check columns');
+  expect(box.querySelector('img')).toBeNull();
+  expect(window.fetch).toHaveBeenCalledTimes(1);
+ }finally{window.close();}
 });

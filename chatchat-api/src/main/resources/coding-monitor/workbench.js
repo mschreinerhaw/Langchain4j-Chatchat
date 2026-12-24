@@ -1,6 +1,6 @@
 'use strict';
 
-window.createAgentWorkbench = function ({request, route, notice, loadOlder, download, inputHeading, agentLabel=value=>value}) {
+window.createAgentWorkbench = function ({request, route, toolFeedback, notice, loadOlder, download, inputHeading, agentLabel=value=>value}) {
  const byId = id => document.getElementById('wb-' + id);
  const host = document.getElementById('workbench');
  const el = (tag, value, cls) => {
@@ -431,6 +431,7 @@ window.createAgentWorkbench = function ({request, route, notice, loadOlder, down
     }
     if (label==='tool.failed' && row.tool==='runtime_python_execute' && details.error?.includes('Python source file was not found'))
      card.append(el('p','未找到 Python 脚本，本次未启动解释器。请核对脚本创建记录和工作区相对路径。','error'));
+    if(label==='tool.completed'||label==='tool.failed')toolFeedback?.(card,call,row);
     if (row.toolCallId) card.append(el('p','Tool Call ID · '+row.toolCallId,'wb-muted'));
     if (row.resultBytes!=null) card.append(el('small','Core 工具输出 '+count(row.resultBytes)+' B','wb-muted'));
     const sent=modelInputs.get(row.sessionId+':'+row.toolCallId);

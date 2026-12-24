@@ -581,3 +581,18 @@ def test_explicit_component_contract(fixture,monkeypatch):
     assert result["evidence"]["reportSpec"]["components"]==["kpi","benchmark"]
     page=Path(result["path"]).read_text("utf8")
     assert json.loads(page.split('id="models">')[1].split('</script>')[0])[0]["kind"]=="bar"
+
+def test_distinct_key_projection():
+    from analysis_sdk.engine import reusable_select
+    def key(sql):
+        info, facts = {}, {}
+        reusable_select(sql,{"t"},facts,fingerprint={},projection=info)
+        return info,facts
+    shape,facts=key("select k, count(*) as n from t group by 1 order by 1")
+    assert facts["groupKeys"]==["k"]
+    distinct,_=key("select distinct k from t order by 1")
+    assert distinct["scope"]==shape["scope"] and distinct["fields"]["k"]==shape["fields"]["k"]
+    for sql in ("select distinct k from t where k > 1 order by 1",
+                "select distinct k from t order by 1 desc", "select distinct k from t limit 1",
+                "select distinct on(k) k from t order by 1","select distinct k+1 from t order by 1"):
+        assert key(sql)[0].get("scope")!=shape["scope"]

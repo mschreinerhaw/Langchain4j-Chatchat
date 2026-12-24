@@ -515,6 +515,10 @@ const observeCycle=progress && helpers.cycleObserver();
 const deliveries=new Map();
 function queryKeys(input){
   const {resultPath,title,...calculation}=input;
+  // Match QueryRequest defaults without treating a positional JSON file as records.
+  // Only SDK-verified immutable deliveries can be replayed.
+  if(calculation.resultFormat==='records')delete calculation.resultFormat;
+  if(calculation.maxRows===1000)delete calculation.maxRows;
   const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
   // The SDK uses title only for reportPath. Keep invalid values on the validation path.
   const ordered=Object.fromEntries(Object.keys(calculation).sort().map(k=>[k,calculation[k]]));
@@ -734,7 +738,7 @@ async function sdkCall(name,input={}){
           }
         }
         if(rows===1 && kind==='DELIVERY' && !receipt.sampleScope && fields.length>1){
-          receipt.reportBinding.hint='Reuse this exact tableRef in every section. Use columns by unit. Compare independent measures. Never plot a total and its parts as composition. No extra SQL or invented refs.';
+          receipt.reportBinding.hint='ReportSpec reads typed fields, independent of records/arrays JSON. No format conversion. Reuse this exact tableRef in every section. Use columns by unit. Compare independent measures. Never plot a total and its parts as composition. No extra SQL or invented refs.';
           const columns=fields.filter(k=>typeof preview?.[0]?.[k]==='number' && k.length<=48).slice(0,2);
           if(columns.length)receipt.reportBinding.chartExample={title:'Metrics',tableRef:receipt.resultTable,columns};
         }
@@ -778,6 +782,10 @@ async function sdkCall(name,input={}){
           receipt.reportBinding.narrative='Use exact fields: {{stat:min:measure}}, {{stat:max:measure}}, {{stat:argmax:measure:label}} for all ties. A difference alone does not establish cause.';
         delete receipt.dashboardHint;
       }
+      if(previewComplete && receipt.reportBinding && receipt.outerSelect?.groupKeys?.length &&
+          !receipt.outerSelect.limited && !receipt.sampleScope && !receipt.outerSelect.joined){
+        receipt.reportBinding.grain='Complete grouped output. Inspect the displayed group keys before another DISTINCT or sample query. Preserve filters and grain.';
+      }
       if(receipt.outerSelect?.numericValues)
         receipt.evidenceNote='Numeric VALUES detected. Constants may define labels or parameters. Derive observed measures from verified tables or prior resultTable, not copied totals.';
       if(receipt.outerSelect?.literalProjection)
@@ -802,6 +810,12 @@ async function sdkCall(name,input={}){
       }
       // Equal bytes are evidence about output only, never equivalent source scope.
       const same=priorResults.filter(r=>resultRef.sha256 && r.resultRef?.sha256===resultRef.sha256);
+      if(dashboard && computation==='reused' && previewComplete && receipt.resultTable && !receipt.sampleScope &&
+          priorResults.some(r=>r.resultTable===receipt.resultTable && r.registration && r.kind==='DELIVERY')){
+        receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
+        receipt.reuseFeedback={useInSQL:receipt.resultTable,completeRows:rows,
+          next:'Already complete. JSON format changes do not change the registered rows. Bind this tableRef directly or derive missing measures in FROM.'};
+      }
       if(!previewComplete && receipt.resultTable && !receipt.scratch && !receipt.sampleScope && rows>0){
         // A clipped preview does not imply an incomplete registration. Do not
         // collapse distinct queries or assume that equal bytes mean equal scopes.
@@ -810,7 +824,7 @@ async function sdkCall(name,input={}){
           next:(repeated?'Same resultTable and bytes. ':'')+'Only the preview is clipped. Check scope. Use this tableRef directly for the returned rows or derive from it in FROM. Repeating SQL does not page the preview.',
           ...(fileInspection && resultRef.path?.endsWith('.json') ? {readPage:{tool:'runtime_python_files',operation:'content',name:resultRef.path}}:{})};
       }
-      if(same.length && previewComplete && !receipt.sampleScope){
+      if(same.length && previewComplete && !receipt.sampleScope && !receipt.reuseFeedback){
         const guidance={identicalPriorOutputs:same.length,completeRows:rows,
           next:'Full result shown. Renaming the file or changing maxRows does not extend this complete preview. Check scope, then move to remaining questions or assemble the requested report.',
           ...(receipt.resultTable?{useInSQL:receipt.resultTable}:{})};
@@ -1247,7 +1261,7 @@ async function fullTools(){
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'Plan requested outputs by grain, source keys and units. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Each query already saves a result. Omit resultPath unless a specific file is requested. Never repeat SQL just to label a report section; use its title and tableRef. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
+ analysis_query:'Plan all requested measures at each grain before SQL. resultFormat only controls exported JSON. Never switch formats to bind a report. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Each query already saves a result. Omit resultPath unless a specific file is requested. Never repeat SQL just to label a report section; use its title and tableRef. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:(specTier==='quality'?'ReportSpec v2. Discover parameters via runtime_python_analysis_get_api({query:"ReportSpec.components"}), then ReportSpec.<component> for an example. ':'')+
   'Financial charts: funnel preserves order. options.roles maps series names to benchmark/history/auxiliary. Use options.semantic priceChange or profitLoss only for explicit market direction or P&L, never generic changes. Use readable labels:{rawField:displayName} per section for aliases and codes. Use component kpi or table with fields:[selected column names], units:{field:unit}, scene, layout and link for a shared first key. For reconciliation use compare:[actual,reference]. ' +narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. For revisions send only base and changes, omit fileName for a fresh path.',

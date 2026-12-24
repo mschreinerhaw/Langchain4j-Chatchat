@@ -14,12 +14,29 @@ public class LlmChatModeHandler implements InteractionModeHandler {
     private SqlMetadataAnswerPort sqlMetadata;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     public void setSqlMetadata(@org.springframework.context.annotation.Lazy SqlMetadataAnswerPort value) { this.sqlMetadata=value; }
+    static boolean currentFileReport(InteractionRequest request, InteractionContext context) {
+        if (!TaskRouter.hasAttachments(request) || !TaskRouter.reportRequested(request)
+                || TaskRouter.explicitTool(request) || context.problemAnalysisPlan() != null) return false;
+        var input = request.getToolInput();
+        return !Boolean.TRUE.equals(input.get("webSearch"))
+            && !Boolean.TRUE.equals(input.get("documentWorkflow"))
+            && (request.getAvailableTools() == null || request.getAvailableTools().isEmpty());
+    }
+
     @Override public InteractionMode mode() { return InteractionMode.LLM_CHAT; }
     @Override public InteractionResponse handle(InteractionRequest request,InteractionContext context) {
         InteractionExecution.checkCancellation(request);
         InteractionResponse response;
         if (sqlMetadata != null && sqlMetadata.supports(request)) {
             response = sqlMetadata.answer(request,context);
+        } else if (currentFileReport(request, context)) {
+            // Plain model sessions have no assistant-bound business capability. The file
+            // workflow still verifies access and controls which assets enter the workspace.
+            var route = new TaskRouter.Route(TaskRouter.Type.FILE_ANALYSIS, true, false, true,
+                true, "CURRENT_UPLOAD_REPORT", 0, 0);
+            if (request.getRouteObserver() != null) request.getRouteObserver().accept(route);
+            response = DirectAnswerWorkflow.record(request, direct.analyzeFiles(request, context, null, route),
+                route, Map.of());
         } else {
             var reply = direct.route(request, context, null);
             var route = reply.route();

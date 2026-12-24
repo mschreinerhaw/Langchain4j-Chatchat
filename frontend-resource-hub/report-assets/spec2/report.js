@@ -169,6 +169,10 @@ function setupChart(i,key){
     chart.setOption(patch);chart.resize();
   }
 }
+// Explicit snapshot sections own the headline. Repeated projections of a
+// result in charts and ledgers must not consume the remaining headline slots.
+const headlineKeys=new Set();
+const hasSnapshot=spec.sections.some(s=>s.kind==='kpi'&&s.rows?.length===1&&s.rows[0].some(Number.isFinite));
 const cards=Object.entries(spec.metrics||{}).map(([k,v])=>[Object.hasOwn(spec.metricLabels||{},k)?spec.metricLabels[k]:k.replaceAll('_',' · '),v,'']);
 spec.sections.forEach((s,i)=>{
   const root=$('s'+(i+1)),ids=s.charts,model=models[ids[0]];
@@ -200,8 +204,15 @@ spec.sections.forEach((s,i)=>{
     const band=el('div',root,null,'metrics');
     fields.forEach((field,j)=>{if(rows[0][j]!=null)measure(band,displayName(s,field),rows[0][j],s.units?.[field]||'')});
   }
-  if(!Object.keys(spec.metrics||{}).length && (s.kind==='kpi'||rows.length===1)){
-    fields.forEach((field,j)=>{if(typeof rows[0][j]==='number'&&rows.length===1)cards.push([(s.kind==='kpi' && fields.length>1?'':root.querySelector('h2').lastChild.textContent+' · ')+displayName(s,field),rows[0][j],s.units?.[field]||''])});
+  if(!Object.keys(spec.metrics||{}).length && rows.length===1 && (!hasSnapshot||s.kind==='kpi')){
+    fields.forEach((field,j)=>{
+      const unit=s.units?.[field]||'';
+      const id=JSON.stringify([s.ref||i,s.row||1,field,unit,rows[0][j]]);
+      if(!Number.isFinite(rows[0][j])||headlineKeys.has(id))return;
+      headlineKeys.add(id);
+      const prefix=s.kind==='kpi'&&fields.length>1?'':root.querySelector('h2').lastChild.textContent+' · ';
+      cards.push([prefix+displayName(s,field),rows[0][j],unit]);
+    });
   }
   if(s.kind==='dashboard'){
     const band=el('div',root,null,'metrics');

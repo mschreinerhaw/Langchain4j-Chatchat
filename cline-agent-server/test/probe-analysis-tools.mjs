@@ -147,10 +147,17 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           assert.equal(detail.assets,undefined);
           const listing=await rpc('analysis_catalog');
           const r=await rpc('analysis_query',{sql:'select category, sum(amount) as amount from '+listing.tables[0].tableName+' group by category'});
+          const asRecords=await rpc('analysis_query',{sql:'select category, sum(amount) as amount from '+listing.tables[0].tableName+' group by category',resultFormat:'records',maxRows:1000});
+          assert.equal(asRecords.resultTable,r.resultTable);
+          assert.equal(asRecords.reuseSource,'verifiedDelivery');
+          assert.equal(asRecords.reuseFeedback.completeRows,r.rows);
           const subset=await rpc('analysis_query',{sql:'select category, sum(amount) as renamed from '+listing.tables[0].tableName+' group by category'});
           console.log('subset',subset.computation,subset.outerSelect);
           assert.equal(subset.outerSelect.reusedProjection,true);
           const source=listing.tables[0].tableName;
+          await rpc('analysis_query',{sql:'select category,count(*) as n from '+source+' group by 1 order by 1'});
+          const keysOnly=await rpc('analysis_query',{sql:'select distinct category from '+source+' order by 1'});
+          assert.equal(keysOnly.outerSelect?.reusedProjection,true,JSON.stringify(keysOnly).slice(0,400));
           const grouped=await rpc('analysis_query',{sql:'select category,count(*) as n,sum(amount) as x,sum(amount+amount) as y from '+source+' group by 1 order by 2 desc'});
           const rollup='with a as (select category, count(*) as cnt, sum(amount) as total from '+source+' group by category), b as (select sum(total) as z from a) select category,cnt,total,z from a,b order by category';
           const downstream=await rpc('analysis_query',{sql:rollup});

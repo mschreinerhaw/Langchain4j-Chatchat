@@ -363,6 +363,8 @@ def normalize(spec, read, bindings):
         row = s.get("row")
         if row is not None:
             require(type(row) is int and 1 <= row <= frame.height, "Check selected row")
+        if row is not None:
+            view["row"] = row
         selected = frame.select(fields)
         if row is not None:
             selected = selected.slice(row-1,1)

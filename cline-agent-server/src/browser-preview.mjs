@@ -89,7 +89,7 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   const started=Date.now();
   const {targetId}=await call('Target.createTarget',{url:'about:blank'});
   ({sessionId}=await call('Target.attachToTarget',{targetId,flatten:true}));
-  for(const domain of ['Page','Runtime','Fetch'])await call(domain+'.enable');
+  await Promise.all(['Page','Runtime','Fetch'].map(domain=>call(domain+'.enable')));
   if(views.length>1){
    await call('Storage.clearDataForOrigin',{origin,storageTypes:'all'});
    await call('Network.setCacheDisabled',{cacheDisabled:true});
@@ -98,7 +98,15 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   const ready=new Promise(resolve=>{loaded=resolve;});
   await call('Page.navigate',{url:origin+'/'+path.split('/').map(encodeURIComponent).join('/')});
   await ready;
-  await wait(180);
+  const loadedAt=Date.now();
+  // Generated reports publish quality after layout. Allow two actual paints
+  // for ResizeObserver and font metrics. Keep the legacy delay for other pages.
+  const readyReport=await call('Runtime.evaluate',{returnByValue:true,timeout:500,
+   expression:'Boolean(window.reportQuality?.resourceVersion && document.getElementById("report-spec"))'});
+  if(readyReport.result?.value){
+   await Promise.race([call('Runtime.evaluate',{awaitPromise:true,expression:
+    'new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))'}),wait(180)]);
+  }else await wait(180);
   const seenDiagnostics=new Set();
   async function checkBindings(){
    const diagnostic=await call('Runtime.evaluate',{returnByValue:true,timeout:500,
@@ -194,11 +202,13 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    failure('Horizontal overflow: '+overflow+'px'+(sources?' at '+sources:''));
   }
   if(viewport!=='desktop'&&cssVisualViewport.clientWidth>width+1)failure('Layout wider than device; check viewport meta');
+  const checkedAt=Date.now();
   const {data}=batch?{}:await call('Page.captureScreenshot',{format:'png'});
   sessionId=undefined;
   if(views.length>1)await call('Target.closeTarget',{targetId});
   return {status:errors.length?'FAILED':'PASSED',viewport,width,height,overflow,results,errors,logs,data,reportQuality,
-    dependencies:[...dependencies],renderMs:Date.now()-started};
+    dependencies:[...dependencies],renderMs:Date.now()-started,
+    timings:{loadMs:loadedAt-started,checksMs:checkedAt-loadedAt,captureMs:Date.now()-checkedAt}};
  }
  try{
   if(!Array.isArray(viewport))return await render(viewport);

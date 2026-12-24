@@ -164,6 +164,10 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                 elif source.get("type") == "JOIN":
                     facts["joined"] = True
                 group_exprs = node.get("group_expressions") or []
+                # Resolve positive SQL ordinals for descriptive receipts only.
+                selected = node.get("select_list", [])
+                if not any(e.get("class")=="STAR" for e in selected):
+                    group_exprs = [_resolve_position(e, selected) for e in group_exprs]
                 if group_exprs and all(e.get("class") == "COLUMN_REF" for e in group_exprs):
                     facts["groupKeys"] = [".".join(e["column_names"]) for e in group_exprs]
                 aggregates = {}
@@ -201,7 +205,7 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                 node = json.loads(parsed)["statements"][0]["node"]
                 projection.update(_aggregate_projection(node))
                 if not projection and not order_sensitive and node.get("modifiers"):
-                    projection.update(_ordered_projection(node))
+                    projection.update(_distinct_keys(node) or _ordered_projection(node))
             if groups is not None:
                 node = json.loads(parsed)["statements"][0]["node"]
                 entries = node.get("cte_map", {}).get("map", [])
@@ -251,7 +255,30 @@ def _extrema_pairs(node):
             if len(pair.get("min", [])) == len(pair.get("max", [])) == 1][:4]
 
 
-def _group_source(node, *, producer):
+def _resolve_position(expr, columns):
+    literal = expr.get("literal", {})
+    if expr.get("class") == "CONSTANT" and literal.get("kind") == "INTEGER":
+        index = int(literal["text"])
+        if 1 <= index <= len(columns):
+            return columns[index-1]
+    return expr
+
+
+def _distinct_keys(node):
+    """An ordinary DISTINCT over plain keys has the same grain as grouping on all of them."""
+    mods = node.get("modifiers", [])
+    keys = node.get("select_list") or []
+    if (not mods or mods[0] != {"type":"DISTINCT_MODIFIER","distinct_on_targets":[]}
+            or node.get("group_expressions") or node.get("group_sets") or not keys
+            or any(k.get("class")!="COLUMN_REF" or k.get("alias") for k in keys)
+            or any(m.get("type")!="ORDER_MODIFIER" for m in mods[1:])):
+        return {}
+    normalized = dict(node, modifiers=mods[1:], group_expressions=keys, group_sets=[list(range(len(keys)))])
+    return (_aggregate_projection(normalized, keys_only=True)
+            or _ordered_projection(normalized, keys_only=True))
+
+
+def _group_source(node, *, producer, keys_only=False):
     """Index complete groups independently of presentation order, never of filters."""
     groups = node.get("group_expressions") or []
     if not groups:
@@ -270,15 +297,15 @@ def _group_source(node, *, producer):
     # An ordered consumer must keep its own ordering.
     if any(not producer or m.get("type") != "ORDER_MODIFIER" for m in node.get("modifiers", [])):
         return {}
-    return _aggregate_projection(dict(node, group_expressions=resolved, modifiers=[]), expressions=True)
+    return _aggregate_projection(dict(node, group_expressions=resolved, modifiers=[]), expressions=True, keys_only=keys_only)
 
 
-def _ordered_projection(node):
+def _ordered_projection(node, *, keys_only=False):
     """Resolve ORDER BY positions before comparing projections with different columns."""
     import json
     from hashlib import sha256
 
-    shape = _group_source(node, producer=True)
+    shape = _group_source(node, producer=True, keys_only=keys_only)
     if not shape:
         return {}
     fields = list(shape["fields"].values())
@@ -449,7 +476,7 @@ def _reuse_group(connection, sql, original, candidate):
         return original
 
 
-def _aggregate_projection(node, *, expressions=False):
+def _aggregate_projection(node, *, expressions=False, keys_only=False):
     """Identify a scalar or key-preserving grouped reduction over exactly the same source and predicate.
 
     Only direct, explicitly named aggregates can be independently projected.
@@ -505,7 +532,7 @@ def _aggregate_projection(node, *, expressions=False):
                         or len(a.get("column_names", [])) != 1 for a in args))):
             return {}
         fields[alias] = sha256(json.dumps(dict(expr, alias="")).encode()).hexdigest()
-    if selected_keys != set(keys) or not len(keys) < len(fields) <= 32:
+    if selected_keys != set(keys) or len(fields)>32 or (len(fields)<=len(keys) and not keys_only):
         return {}
     scope = sha256(json.dumps(dict(node, select_list=[])).encode()).hexdigest()
     return dict(scope=scope, fields=fields, grouped=bool(groups))

@@ -25,6 +25,21 @@ class LlmChatModeHandlerTest {
     private final DirectAnswerWorkflow direct = mock(DirectAnswerWorkflow.class);
     private final LlmChatModeHandler handler = new LlmChatModeHandler(direct);
     private final InteractionContext context = InteractionContext.builder().history(List.of()).build();
+    @Test void currentVisualUploadUsesAuthorizedAnalysisWithoutClassification() {
+        var req=request("chosen");
+        req.setToolInput(Map.of("__userAssetIds",java.util.List.of("file-1"),"reportMode","visual"));
+        when(direct.analyzeFiles(eq(req),eq(context),isNull(),any())).thenReturn(
+            InteractionResponse.builder().answer("ok").metadata(Map.of()).build());
+        var response=handler.handle(req,context);
+        assertThat(response.getAnswer()).isEqualTo("ok");
+        verify(direct,never()).route(any(),any(),any());
+        assertThat(response.getMetadata()).containsEntry("turnAttachmentIds",java.util.List.of("file-1"));
+        req.setToolInput(Map.of("__userAssetIds",java.util.List.of("file-1"),"reportMode","visual","webSearch",true));
+        assertThat(LlmChatModeHandler.currentFileReport(req,context)).isFalse();
+        req.setToolInput(Map.of("__userAssetIds",java.util.List.of("file-1")));
+        assertThat(LlmChatModeHandler.currentFileReport(req,context)).isFalse();
+    }
+
     private InteractionRequest request(String model) {
         return InteractionRequest.builder().modelName(model).query("Generate SQL")
             .systemPrompt("Return sql-studio.output.v1 JSON").build();

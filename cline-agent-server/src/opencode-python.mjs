@@ -669,6 +669,14 @@ async function sdkCall(name,input={}){
           receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,row:1,columns:["fieldA","fieldB"]} with actual 1-based row and numeric names, no x/y. For series use x,y. Set tableRef once on report. No separate SQL per chart.';
         }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
+        if(rows>1 && fields.length===2 && previewComplete && resultFormat==='records'){
+          const measures=fields.filter(f=>f.length<=48 && preview.every(r=>typeof r[f]==='number'));
+          if(measures.length===1){
+            const col='"'+measures[0].replaceAll('"','""')+'"';
+            receipt.reportBinding.deriveSQL='SELECT *, lag('+col+') OVER () AS previous_value FROM '+receipt.resultTable;
+            receipt.reportBinding.deriveHint='Use this stored sequence only when its order is meaningful. Otherwise specify ORDER BY inside OVER. Derive changes or ratios from columns, never retype observed values. For shares use sum over the relevant population.';
+          }
+        }
         if(numericColumn && rows>1 && !receipt.sampleScope)
           receipt.reportBinding.narrative='Use result values and report all tied extrema. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Second distinct: {{stat:min2:2}} and {{stat:argmin2:2:1}}, likewise max2. Adapt both columns. A difference alone does not establish its cause.';
         delete receipt.dashboardHint;
@@ -839,7 +847,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
     // File CLI receipts carry up to 6 KiB plus their JSON envelope. Never parse a spooled preview.
     const inspection=args[0]==='-m' && ['--files','--workbook','--content','--preview','--stats','--first','--compare','--compare-selected'].includes(args[2]);
     const [[exitCode, signal], stdout, stderr] = await Promise.all([
-      once(child,'close'), capture(child.stdout,'stdout',sdk?8192:inspection?8192:4096), capture(child.stderr,'stderr'),
+      once(child,'close'), capture(child.stdout,'stdout',render?65536:(sdk || inspection)?8192:4096), capture(child.stderr,'stderr'),
     ]);
     const failure = child.killed ? 'Python exceeded the execution time limit' :
       signal ? 'Python was terminated by ' + signal : exitCode !== 0 ? 'Python exited with code ' + exitCode : null;
@@ -849,7 +857,13 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
       const receipt = {at:new Date().toISOString(),status:failure?'failed':'succeeded',exitCode,
         ...(relative ? {script:relative, sourceSha256, stdoutFile:stdout.saved, diagnostic:diagnostic??undefined} :
           {component:render?'dashboard':'report-help'})};
-      if (render && !failure) receipt.report = JSON.parse(stdout.text);
+      if (render && !failure) {
+        // The renderer returns structured evidence and per-chart browser checks.
+        // A human-readable spooled log preview is never a JSON receipt.
+        if(stdout.saved)return fileError('Renderer exited successfully but its receipt exceeds 64 KiB. Check existing output before retrying. Receipt: '+stdout.saved.path);
+        try{receipt.report=JSON.parse(stdout.text);}
+        catch{return fileError('Renderer exited successfully with an invalid JSON receipt. Inspect existing output before retrying.');}
+      }
       // A lost index must not trigger an automatic rerun of completed Python.
       try {
         if(render==='report' && receipt.report){

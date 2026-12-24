@@ -167,6 +167,18 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           continue;
         }
         assert.deepEqual(csv.sampleFields.map(f=>f.name),['category','amount']);
+        const compact=await rpc('analysis_query',{sql:Array.from({length:14},(_,i)=>
+          "SELECT 'item"+i+"' AS label, count(*) AS n FROM "+csv.tableName).join(' UNION ALL ')});
+        assert.equal(compact.previewComplete,true);
+        assert.equal(compact.preview.length,14);
+        const derived=await rpc('analysis_query',{sql:compact.reportBinding.deriveSQL});
+        assert.equal(derived.rows,14);
+        assert.equal(derived.preview[1].previous_value,compact.preview[0].n);
+        const largeReceipt=await rpc(report,{title:'Evidence',tableRef:compact.resultTable,
+          sections:Array.from({length:12},(_,i)=>({title:'Chart '+i,x:'label',y:['n'],conclusion:'Check 14 rows'}))});
+        assert.equal(largeReceipt.report?.charts,12,JSON.stringify(largeReceipt).slice(0,260));
+        assert.ok(largeReceipt.report.evidence.chartTies.length);
+        assert.equal(largeReceipt.report.browserSteps,undefined);
         const wide=await rpc('analysis_query',{sql:'SELECT count(*) AS size, sum(amount) AS total FROM '+csv.tableName});
         assert.ok(wide.resultTable);
         const narrow=await rpc('analysis_query',{sql:'SELECT sum(amount) AS measure FROM '+csv.tableName});

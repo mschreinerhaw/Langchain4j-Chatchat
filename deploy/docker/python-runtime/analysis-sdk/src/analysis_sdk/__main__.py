@@ -240,7 +240,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         # Preview only the computed result, using the artifact's exact JSON conventions.
         # Keep wide values out of the model context and preserve the receipt envelope.
         sizes = [3]
-        if 3 < rows.num_rows <= 12:
+        # Even an empty record needs two brackets and a separator in the
+        # JSON list. Reject impossible fits before converting Arrow to Python.
+        if 3 < rows.num_rows and 3 * rows.num_rows + 1 <= 1024:
             sizes.insert(0, rows.num_rows)
         for size in sizes:
             sample = rows.slice(0, size)

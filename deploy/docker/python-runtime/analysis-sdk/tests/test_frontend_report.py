@@ -298,7 +298,7 @@ def test_extreme_labels(tmp_path, monkeypatch):
     spec = dict(title="T", tableRef="r_" + "b"*20, sections=[dict(title="S",
                 conclusion="{{stat:max:v}} at {{stat:argmax:v:key}} low {{stat:argmin:2:1}}")])
     tied_result = reports.generate(spec)
-    assert tied_result["evidence"]["tiedExtrema"] == [dict(resultTable=name, operation="max", field="v", rows=2)]
+    assert tied_result["evidence"]["tiedExtrema"] == [dict(resultTable=spec["tableRef"], operation="max", field="v", rows=2)]
     assert tied_result["evidence"]["boundNumbers"] == 1
     assert tied_result["evidence"]["boundLabels"] == 2
     without_label = reports.generate(dict(spec, sections=[dict(title="T", conclusion="{{stat:max:v}}")]))

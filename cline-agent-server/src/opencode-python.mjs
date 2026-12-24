@@ -63,7 +63,7 @@ const chartTool={
     options:{type:'object',description:'unit, labels, format (number, fraction 0.15→15%, percent 15→15%), min/max for gauge or radar, semantic (priceChange or profitLoss only for explicit market data), roles by series (benchmark/history/auxiliary), colors by series (#RRGGBB)'}
   }}
 };
-const narrativeHint='First pass: include scope, methods, summary and findings together. Set y in reading order. Compare multiple measures by category with comparison, reserve composition for parts. Bind numbers directly, e.g. {{cell:1:field}} (original 1-based row, exact numeric field on tableRef). Reuse {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}} in summary and conclusion (1-based chart:operation:series, ordered end labels). Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
+const narrativeHint='First pass: supply sections as a JSON array. For registered data prefer flat sections with tableRef,x,y instead of nested charts.data. Include scope, methods, summary and findings together. Set y in reading order. Compare multiple measures by category with comparison, reserve composition for parts. Bind numbers directly, e.g. {{cell:1:field}} (original 1-based row, exact numeric field on tableRef). Reuse {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}} in summary and conclusion (1-based chart:operation:series, ordered end labels). Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
 const reportTool={
   name:'frontend_generate_report',
   description:narrativeHint+' Offline HTML with financial-light theme. Set section intent and omit chartType for automatic selection. Explicit chartType overrides intent. Use composition only for non-overlapping parts of a whole, ranking in supplied order, relationship with numeric x. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (reuse the same result across sections). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; For a snapshot of a multi-row result set row (1-based). For one row use multiple {title,tableRef,columns:["field","field2"]} sections with the same resultTable, grouped by unit, without SQL reshaping. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
@@ -74,7 +74,7 @@ const reportTool={
       section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
     }},description:'1-based. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
     title:{type:'string'},summary:{type:'string'},sourceNote:{type:'string',description:'Sources, scope, citations and limitations inside the HTML before preview.'},theme:chartTool.inputSchema.properties.theme,
-    fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,
+    fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,description:'JSON array of objects. For SQL charts use flat {title,tableRef,x:1,y:[2,3]} directly. Keep values in tableRef.',
       items:{type:'object',properties:{
         intent:{type:'string',description:'Compare separate metrics. Composition requires disjoint parts of one whole. Exclude totals and subtotals.',enum:['auto','trend','comparison','ranking','composition','relationship','change']},
         unitField:{type:'string',description:'Column of units. With x,y on a section, split rows by unit onto separate charts. Use exact SQL field name.'},
@@ -82,7 +82,7 @@ const reportTool={
         row:{type:'integer',minimum:1,description:'1-based result row for columns on multi-row tables'},columns:{type:'array',items:{type:'string'},minItems:1,maxItems:32,description:'Numeric fields of one observation instead of x,y'},chartType:{type:'string',description:'Explicit override, e.g. line, bar or donut. Omit for intent.'},x:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},
         y:{type:'array',items:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},minItems:1,maxItems:4,
           description:'Measure names or positions for bound ranges'},title:{type:'string'},conclusion:{type:'string'},
-        tableRef:{type:'string'},charts:{type:'array',items:{type:'object'},description:'Up to 12 charts total. chartType, title, tableRef, x, y, options or inline data.'}}}}
+        tableRef:{type:'string'},charts:{type:'array',items:{type:'object'},description:'Optional custom charts. SQL comparisons need only section x and y. Avoid duplicating bound series as inline data.'}}}}
   }}
 };
 const specTier=(()=>{try{return readFileSync('/opt/chatchat/report-spec/mode','utf8').trim()}catch{return 'legacy'}})();
@@ -719,6 +719,15 @@ async function sdkCall(name,input={}){
         if(rows>1 && kind==='DELIVERY' && !receipt.sampleScope && fields.length>=3){
           receipt.reportBinding.rowRange=[1,rows];
           receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,row:1,columns:["fieldA","fieldB"]} with actual 1-based row and numeric names, no x/y. For series use x,y. Set tableRef once on report. No separate SQL per chart.';
+        }
+        if(receipt.outerSelect?.grouped && section?.charts?.length && specTier!=='legacy'){
+          const {x}=section.charts[0];
+          const measures=fields.flatMap((f,i)=>/^(count|sum|avg)(_|$)/.test(receipt.outerSelect.aggregates?.[f])?[i+1]:[]);
+          if(Number.isInteger(x) && measures.length>1 && !measures.includes(x)){
+            receipt.reportBinding.comparison={title:'Comparison',tableRef:receipt.resultTable,
+              intent:'comparison',x,y:measures.slice(0,4)};
+            receipt.reportBinding.comparisonHint='One flat section compares these registered measures by category. Choose y in reading order, check units and add labels. No nested charts or copied series needed.';
+          }
         }
         if(numericColumn){
           receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';

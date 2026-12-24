@@ -49,6 +49,7 @@ function select(key,value,origin){
     if(value!==null && i>=0)item.chart.dispatchAction({type:'highlight',dataIndex:i});
   }
 }
+const displayName=(s,k)=>Object.hasOwn(s.labels||{},k)?s.labels[k]:k;
 function grid(root,s,index,fields,source,key){
   const controls=el('div',root,null,'controls');
   const count=el('span',controls);
@@ -72,7 +73,7 @@ function grid(root,s,index,fields,source,key){
     if(name!==prev){el('th',group,name);prev=name}else group.lastChild.colSpan++;
     const th=el('th',labels);
     const u=s.rowUnits && i===1?'':Object.hasOwn(units,k)?units[k]:'';
-    const text=k+(u?' ('+u+')':'');
+    const text=displayName(s,k)+(u?' ('+u+')':'');
     const b=btn(th,text,()=>{dir=sort===i?-dir:1;sort=i;render()});
     headers.push({th,b,text});
   }
@@ -83,7 +84,7 @@ function grid(root,s,index,fields,source,key){
     btn(drawer,'收起明细',()=>{drawer.hidden=true;select(key,null,view)});
     const dl=el('dl',drawer);
     display.forEach((k,i)=>{
-      const wrap=el('div',dl);el('dt',wrap,k);el('dd',wrap,fmt(row[i],s.rowUnits && i===1?s.rowUnits[rows.indexOf(row)]:Object.hasOwn(units,k)?units[k]:''));
+      const wrap=el('div',dl);el('dt',wrap,displayName(s,k));el('dd',wrap,fmt(row[i],s.rowUnits && i===1?s.rowUnits[rows.indexOf(row)]:Object.hasOwn(units,k)?units[k]:''));
     });
     if(s.ref)el('div',drawer,'计算结果 · '+s.ref+'  /  行 '+(rows.indexOf(row)+1),'origin');
     select(key,row[0],view);
@@ -127,7 +128,7 @@ function grid(root,s,index,fields,source,key){
   views.push(view);
   search.oninput=()=>{drawer.hidden=true;render()};
   btn(controls,'重置',()=>{sort=-1;search.value='';linkedValue=null;select(key,null,view)});
-  btn(controls,'导出 CSV',()=>exportFile(display,rendered,'section-'+index));
+  btn(controls,'导出 CSV',()=>exportFile(display.map(k=>displayName(s,k)),rendered,'section-'+index));
   render();
 }
 function setupChart(i,key){
@@ -155,7 +156,7 @@ function setupChart(i,key){
     chart.setOption(patch);chart.resize();
   }
 }
-const cards=Object.entries(spec.metrics||{}).map(([k,v])=>[k.replaceAll('_',' · '),v,'']);
+const cards=Object.entries(spec.metrics||{}).map(([k,v])=>[Object.hasOwn(spec.metricLabels||{},k)?spec.metricLabels[k]:k.replaceAll('_',' · '),v,'']);
 spec.sections.forEach((s,i)=>{
   const root=$('s'+(i+1)),ids=s.charts,model=models[ids[0]];
   const key=s.link?'link:'+s.link:'section:'+i;
@@ -172,10 +173,10 @@ spec.sections.forEach((s,i)=>{
   if(!rows?.length)return;
   if((s.kind==='returns'||(s.kind==='kpi'&&(cards.length||fields.length>5)))&&rows.length===1){
     const band=el('div',root,null,'metrics');
-    fields.forEach((field,j)=>{if(rows[0][j]!=null)measure(band,field,rows[0][j],s.units?.[field]||'')});
+    fields.forEach((field,j)=>{if(rows[0][j]!=null)measure(band,displayName(s,field),rows[0][j],s.units?.[field]||'')});
   }
   if(!Object.keys(spec.metrics||{}).length && (s.kind==='kpi'||rows.length===1)){
-    fields.forEach((field,j)=>{if(typeof rows[0][j]==='number'&&rows.length===1)cards.push([(s.kind==='kpi' && fields.length>1?'':root.querySelector('h2').lastChild.textContent+' · ')+field,rows[0][j],s.units?.[field]||''])});
+    fields.forEach((field,j)=>{if(typeof rows[0][j]==='number'&&rows.length===1)cards.push([(s.kind==='kpi' && fields.length>1?'':root.querySelector('h2').lastChild.textContent+' · ')+displayName(s,field),rows[0][j],s.units?.[field]||''])});
   }
   grid(root,s,i+1,fields,rows,key);
 });

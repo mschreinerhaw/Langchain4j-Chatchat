@@ -42,6 +42,10 @@ def mixed_annotations(labels):
     return len(tags)>1 or bool(tags) and any(not m for m in annotations)
 
 
+def placeholder(name):
+    return bool(re.fullmatch(r"(?:v|c|f|m|col(?:umn)?|field|value|metric|expr)[_-]?[0-9]+", name, re.I))
+
+
 def normalize(spec, read, bindings):
     tier = mode()
     version = spec.get("version", 1)
@@ -63,7 +67,7 @@ def normalize(spec, read, bindings):
         s = dict(original)
         if s.get("charts")==[] and any(k in s for k in ("x","y","columns")):
             s.pop("charts")
-        view = {k:s.pop(k) for k in ("component","fields","units","groups","totals","compare","span","link","detail") if k in s}
+        view = {k:s.pop(k) for k in ("component","fields","labels","units","groups","totals","compare","span","link","detail") if k in s}
         kind = view.get("component","auto")
         require(kind in ("auto","chart","table","kpi","reconcile","risk","ranking","returns"), "Unknown component")
         require(view.get("span","auto") in ("half","full","auto"), "Use span half or full")
@@ -103,6 +107,18 @@ def normalize(spec, read, bindings):
             mapping = view.get(key,{})
             require(isinstance(mapping,dict) and all(k in fields and isinstance(v,str) and len(v)<=60
                     for k,v in mapping.items()), f"Map {key} by selected field")
+        labels = view.get("labels", {})
+        require(isinstance(labels, dict) and all(
+            k in fields and isinstance(v, str) and v.strip() and len(v) <= 60
+            for k, v in labels.items()), f"Section {pos}: map labels from selected fields to readable names")
+        labels = {k: v.strip() for k, v in labels.items()}
+        require(len({labels.get(k, k) for k in fields}) == len(fields),
+                f"Section {pos}: use distinct display labels")
+        if labels:
+            view["labels"] = labels
+        missing = [k for k in fields if placeholder(labels.get(k, k))]
+        if missing:
+            plan.setdefault("missingLabels", []).append(dict(section=pos, fields=missing))
         numeric = [k for k in fields if frame.schema[k].is_numeric()]
         for key in ("totals","compare","detail"):
             cols = view.get(key,[])

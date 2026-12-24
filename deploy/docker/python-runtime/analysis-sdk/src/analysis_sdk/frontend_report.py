@@ -24,7 +24,8 @@ def metric_values(spec, read, bindings):
     values = {}
     for name, item in metrics.items():
         require(re.fullmatch(r"[\w-]{1,48}", name) and isinstance(item, dict)
-                and not set(item) - {"tableRef", "field", "where", "minusWhere", "decimals", "percentOf"},
+                and not set(item) - {"tableRef", "field", "where", "minusWhere", "decimals", "percentOf", "label"}
+                and ("label" not in item or label(item["label"])),
                 "Use named metrics with field, tableRef, optional where, minusWhere and decimals")
         ref = item.get("tableRef", spec.get("tableRef"))
         require(isinstance(ref, str) and re.fullmatch(r"(?:result:)?r_[a-f0-9]{20}", ref),
@@ -753,6 +754,20 @@ def generate(spec):
                     and model["options"].get("format") in (None,"number")
                     and report_spec.mixed_annotations(model["categories"]) and i+1 not in units_unknown):
                 units_unknown.append(i+1)
+            if plan:
+                labels = plan["sections"][pos-1].get("labels", {})
+                if labels:
+                    if projection:
+                        model["categories"] = [labels.get(k, k) for k in model["categories"]]
+                    elif source.get("y"):
+                        aliases = {k: labels.get(k, k) for k in source["y"]}
+                        if len(source["y"]) > 1 and len(model["names"]) == 1:
+                            aliases[model["names"][0]] = " / ".join(aliases.values())
+                        model["names"] = [aliases.get(k, k) for k in model["names"]]
+                        model["options"] = dict(model["options"])
+                        for option in ("roles", "colors"):
+                            if option in model["options"]:
+                                model["options"][option] = {aliases.get(k, k): v for k, v in model["options"][option].items()}
             models.append(model)
             bindings.append(projection or source)
             name = escape(model["title"] or " / ".join(model["names"]))
@@ -815,6 +830,11 @@ reportModels.forEach((model,i)=>{{
 {scripts}</body></html>""".encode()
     if plan:
         plan["metrics"] = values
+        plan["metricLabels"] = {k: item["label"].strip() for k, item in spec.get("metrics", {}).items()
+                                if "label" in item}
+        missing = [k for k in values if report_spec.placeholder(plan["metricLabels"].get(k, k))]
+        if missing:
+            plan.setdefault("missingLabels", []).append(dict(metrics=missing))
         style, script = report_spec.assets(plan)
         page = page.decode().replace("<body class=", style+"<body class=",1).removesuffix("</body></html>")
         page = (page+script+"</body></html>").encode()
@@ -896,6 +916,8 @@ reportModels.forEach((model,i)=>{{
                 if repair:
                     conflict["bindingSuggestion"] = repair
                 evidence["possibleTieConflict"] = conflict
+        if plan.get("missingLabels"):
+            evidence["missingLabels"] = plan["missingLabels"]
         evidence["reportSpec"] = dict(version=2, mode=plan["tier"], repairs=plan["repairs"],
                                       components=[v["kind"] for v in plan["sections"]])
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),

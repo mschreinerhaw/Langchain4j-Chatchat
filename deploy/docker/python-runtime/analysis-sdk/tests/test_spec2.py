@@ -219,3 +219,32 @@ def test_compatible_units_only():
     assert reports.equation_conflicts(["甲 1,000元 + 乙3笔 = 合计1,003元。"])[0]["check"]=="check units"
     assert not reports.equation_conflicts(["甲 1,000元 + 乙3元 = 合计1,003元。"])
     assert reports.equation_conflicts(["55 - 2 = 52"])[0]["check"]=="check total or rounding"
+
+def test_reader_labels_preserve_bindings_and_revision(fixture, monkeypatch):
+    monkeypatch.setattr(reports, "read_table", lambda _: pl.DataFrame({"v1":[12], "v2":[4]}))
+    spec = dict(fixture, sections=[dict(title="Summary", component="kpi", fields=["v1","v2"])])
+    first = reports.generate(spec)
+    assert first["evidence"]["missingLabels"] == [dict(section=1, fields=["v1","v2"])]
+    labels = {"v1":"销售额","v2":"订单数"}
+    result = reports.generate(dict(base=first["revision"], changes=[dict(section=1, set=dict(labels=labels))]))
+    assert "missingLabels" not in result["evidence"]
+    page = Path(result["path"]).read_text("utf8")
+    view = json.loads(page.split('id="report-spec" type="application/json">')[1].split('</script>')[0])["sections"][0]
+    assert view["labels"] == labels and view["fields"] == ["v1","v2"] and view["rows"] == [[12,4]]
+    assert json.loads(Path(result["source"]["bindingsFile"]).read_text())[0]["columns"] == ["v1","v2"]
+
+
+def test_chart_and_metric_labels(fixture):
+    fixture["sections"][1]["labels"] = {"n":"数量", "amount":"金额"}
+    fixture["metrics"] = {"m1":dict(label="首项金额", field="amount", where={"k":"x"})}
+    page = Path(reports.generate(fixture)["path"]).read_text("utf8")
+    assert '"metricLabels":{"m1":"首项金额"}' in page
+    models = json.loads(page.split('id="models">')[1].split('</script>')[0])
+    assert [m["names"] for m in models] == [["数量"],["金额"]]
+
+
+@pytest.mark.parametrize("labels", [{"hidden":"Secret"}, {"n":" "}, {"n":"amount"}])
+def test_invalid_labels(fixture, labels):
+    fixture["sections"][0]["labels"] = labels
+    with pytest.raises(ValueError, match="labels"):
+        reports.generate(fixture)

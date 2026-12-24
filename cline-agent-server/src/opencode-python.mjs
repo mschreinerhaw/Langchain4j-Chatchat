@@ -92,6 +92,7 @@ const fieldsList={type:'array',items:{type:'string'}};
 Object.assign(specSchema.sections.items.properties,{
   component:{type:'string',enum:['auto','chart','table','kpi','reconcile','risk','ranking','returns']},
   fields:{...fieldsList,description:'Select only approved result fields. No x/y needed for a table or kpi.'},
+  labels:{type:'object',additionalProperties:{type:'string'},description:'Map selected raw fields to unique reader-facing names in the report language. Use declared meanings or SQL expressions. Never show v1, col2 or unexplained codes. Keep raw keys in fields/x/y/units.'},
   units:{type:'object'},groups:{type:'object'},totals:fieldsList,compare:fieldsList,detail:fieldsList,
   span:{type:'string',enum:['auto','full','half']},link:{type:'string'}
 });
@@ -1053,6 +1054,8 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
             receipt.next='Check evidence for literal values, equations and units against projected cells. Use bindings before publishing.';
           const issue=receipt.report.evidence?.possibleTieConflict;
           if(issue)receipt.next="Review possibleTieConflict before desktop preview. Claimed "+issue.claimed+" vs observed "+issue.observed+". Verify matching rows, other evidence warnings and units, then revise via {base,changes:[{section:1,set:{conclusion:'...'}}]} using the actual section number. Omit fileName.";
+          if(receipt.report.evidence?.missingLabels)
+            receipt.next=(receipt.next||'')+' Before preview, fix evidence.missingLabels using base and changes with section set.labels or metrics[id].label. Use verified meanings. Reuse results without SQL.';
           receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on desktop.':
             'runtime_browser_test({path}) checks desktop layout, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
         }
@@ -1144,7 +1147,7 @@ const shortDescriptions={
  analysis_query:'Plan requested outputs by grain, source keys and units. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Each query already saves a result. Omit resultPath unless a specific file is requested. Never repeat SQL just to label a report section; use its title and tableRef. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:(specTier==='quality'?'ReportSpec v2. Consult runtime_python_analysis_get_api({query:"ReportSpec"}) for component and repair guidance. ':'')+
-  'Financial charts: funnel preserves order. options.roles maps series names to benchmark/history/auxiliary. Use options.semantic priceChange or profitLoss only for explicit market direction or P&L, never generic changes. Use component kpi or table with fields:[selected column names], units:{field:unit}, scene, layout and link for a shared first key. For reconciliation use compare:[actual,reference]. ' +narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. For revisions send only base and changes, omit fileName for a fresh path.',
+  'Financial charts: funnel preserves order. options.roles maps series names to benchmark/history/auxiliary. Use options.semantic priceChange or profitLoss only for explicit market direction or P&L, never generic changes. Use readable labels:{rawField:displayName} per section for aliases and codes. Use component kpi or table with fields:[selected column names], units:{field:unit}, scene, layout and link for a shared first key. For reconciliation use compare:[actual,reference]. ' +narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. For revisions send only base and changes, omit fileName for a fresh path.',
  analysis_explore:'Optional scratch for a specific unresolved question. Check complete previews before exploring. Prefer analysis_query for reusable results. '+combineHint,
  files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
 };
@@ -1159,7 +1162,7 @@ function advertise(t){
   const inputSchema=JSON.parse(JSON.stringify(t.inputSchema,(key,value)=>
     key==='description' && typeof value==='string' && value.length>120 ? undefined : value));
   if(t.name==='frontend_generate_report')inputSchema.properties.metrics.description=
-    'Use {{metric:id}} with {id:{field,where,minusWhere?,percentOf?,decimals?}}. Each filter selects one row.';
+    'Use {{metric:id}} with {id:{field,label?,where,minusWhere?,percentOf?,decimals?}}. Each filter selects one row.';
   return {...t,inputSchema,description:short+hint};
 }
 

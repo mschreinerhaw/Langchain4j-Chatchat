@@ -294,13 +294,18 @@ def claim_conflicts(texts, views):
             if field not in numeric:
                 continue
             for row, record in enumerate(rows, 1):
-                name = field if len(rows)==1 else record[0] if len(numeric)==1 else None
-                if not isinstance(name, str) or not 2 <= len(name.strip()) <= 64:
-                    continue
                 if type(record[column]) not in (int, float):
                     continue
-                unit = view.get("units", {}).get(field) or (view.get("rowUnits") or [""])[row-1 if view.get("rowUnits") else 0]
-                labels.setdefault(name.strip(), {}).setdefault((str(record[column]), unit), (section, row, column+1))
+                names = [field] if len(rows)==1 else []
+                if len(numeric)==1 and fields[0] not in numeric:
+                    names.append(record[0])
+                unit = view.get("units", {}).get(field, "")
+                if view.get("rowUnits"):
+                    unit = view["rowUnits"][row-1]
+                for name in names:
+                    if isinstance(name, str) and 2 <= len(name.strip()) <= 64:
+                        values = labels.setdefault(name.strip(), {})
+                        values.setdefault((str(record[column]), unit), (section, row, column+1))
     issues = []
     for index, text in enumerate(texts):
         plain = re.sub(r"\{\{[^{}]*\}\}", " ", text or "")

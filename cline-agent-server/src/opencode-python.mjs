@@ -1,5 +1,5 @@
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
-import { constants, readFileSync } from 'node:fs';
+import { constants, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1258,6 +1258,12 @@ for await (const line of input) {
         } else if (fileInspection && request.params?.name==='files') {
           result = await inspectFiles(request.params.arguments);
         } else if (dashboard && request.params?.name===reportTool.name) {
+          if(existsSync(resolve(process.argv[progressIndex+1],'..','report-code-only'))){
+            result=fileError(JSON.stringify({code:'REPORT_CODE_ONLY',skipped:true,
+              error:'本任务装配已暂停，本次未执行。不要重试此工具。用 runtime_python_execute 编写代码读取已有结果，生成离线 HTML，完成桌面验收并交付。',
+              reuse:'runtime_python_status returns result paths. Use analysis_sdk.read_table("result:<resultTable>") or read existing output/result files. Do not repeat completed SQL.'}));
+            break;
+          }
           const args=request.params.arguments;
           result = await execute(specTier!=='legacy' && args && !args.base ? {version:2,...args} : args,'report');
         } else if (dashboard && request.params?.name===chartTool.name) {

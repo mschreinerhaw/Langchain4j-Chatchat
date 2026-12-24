@@ -1,6 +1,7 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
+import {applyReportFallback} from './report-fallback.mjs';
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
@@ -622,6 +623,18 @@ async function broker(r,path){
     url=profile.baseUrl.replace('{sessionId}',r.contract.sessionId).replace(/\/$/,'')+req.url.slice('/model/v1'.length);headers={'Authorization':'Bearer '+profile.apiKey,'content-type':'application/json'};
     if(r.execution&&!r.execution.roundId)await recoverAcceptedExecutionRound(r);
     restrictAnalysisModelTools(r.contract,requestBody);
+    if(r.contract.engineType==='OPENCODE' && isNativeAnalysis(r.contract) && !r.contract.openCodeStudio
+       && !profile.routeOnly && req.headers['x-runtime-opencode-compaction']!=='1' && r.nativeSessionId){
+     applyReportFallback(r,observationJournal(r),requestBody,
+      detail=>{
+       // The session directory is owned by the host. The generated-code
+       // workspace cannot set or clear this marker.
+       const marker=join(cfg.workerRoot,r.workerId,'state',r.nativeSessionId,'report-code-only');
+       try{writeFileSync(marker,'1',{flag:'wx',mode:0o644});}
+       catch(e){if(e.code!=='EEXIST')throw e;}
+       event(r,'runtime.tool.report_fallback',detail);
+      });
+    }
     restrictPlanningModelTools(r.contract,requestBody,r.execution?.roundId
      &&r.execution.phase.expiresAt>Date.now()?mcpPrefix+executionMcpTool:undefined);
     if(planning)compactPlanningReadHistory(r.contract,requestBody,

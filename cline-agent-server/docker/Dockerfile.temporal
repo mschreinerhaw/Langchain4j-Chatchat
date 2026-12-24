@@ -4,7 +4,7 @@ ARG GIT_COMMIT
 LABEL org.opencontainers.image.revision="${GIT_COMMIT}" runtime-os.profile="temporal-native"
 # Reuse the verified official Core, native tools, MCP/Skills and Python image.
 # Only Host control and the existing restricted Executor change here.
-COPY cline-agent-server/src/node-admission.mjs cline-agent-server/src/task-contract.mjs cline-agent-server/src/governance-server.mjs cline-agent-server/src/worker-executor.mjs cline-agent-server/src/worker-executor-client.mjs cline-agent-server/src/worker-executor-policy.mjs cline-agent-server/src/recovery-server.mjs /opt/runtime-os/coding-node/service/src/
+COPY cline-agent-server/src/node-admission.mjs cline-agent-server/src/task-contract.mjs cline-agent-server/src/governance-server.mjs cline-agent-server/src/report-fallback.mjs cline-agent-server/src/worker-executor.mjs cline-agent-server/src/worker-executor-client.mjs cline-agent-server/src/worker-executor-policy.mjs cline-agent-server/src/recovery-server.mjs /opt/runtime-os/coding-node/service/src/
 COPY coding-agent-node/src/skill-distribution.js /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
 USER root

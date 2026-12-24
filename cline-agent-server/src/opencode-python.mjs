@@ -72,7 +72,7 @@ const reportTool={
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
     changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',required:['set'],properties:{
       section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
-    }},description:'1-based. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
+    }},description:'1-based. Append with section = previous section count + 1 and set containing the full new section, including title. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
     title:{type:'string'},summary:{type:'string'},sourceNote:{type:'string',description:'Sources, scope, citations and limitations inside the HTML before preview.'},theme:chartTool.inputSchema.properties.theme,
     fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,description:'JSON array of objects. For SQL charts use flat {title,tableRef,x:1,y:[2,3]} directly. Keep values in tableRef.',
       items:{type:'object',properties:{
@@ -516,7 +516,11 @@ const deliveries=new Map();
 function queryKeys(input){
   const {resultPath,title,...calculation}=input;
   const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-  return {calculationKey:hash(calculation),deliveryKey:hash(input)};
+  // The SDK uses title only for reportPath. Keep invalid values on the validation path.
+  const ordered=Object.fromEntries(Object.keys(calculation).sort().map(k=>[k,calculation[k]]));
+  const presentationOnly=!input.reportPath && (title===undefined ||
+    (typeof title==='string' && title.trim() && title.length<=200));
+  return {calculationKey:hash(ordered),deliveryKey:hash(presentationOnly ? {...ordered,resultPath} : input)};
 }
 const frames=new Map();
 const frameLimit=8*1024*1024;
@@ -718,7 +722,7 @@ async function sdkCall(name,input={}){
         }
         if(rows>1 && kind==='DELIVERY' && !receipt.sampleScope && fields.length>=3){
           receipt.reportBinding.rowRange=[1,rows];
-          receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,row:1,columns:["fieldA","fieldB"]} with actual 1-based row and numeric names, no x/y. For series use x,y. Set tableRef once on report. No separate SQL per chart.';
+          receipt.reportBinding.hint='Set report tableRef once. Use row + columns for a snapshot, x,y for series. For additive, non-overlapping rows use {{stat:sum:field}} without another SQL. Exclude subtotals.';
         }
         if(receipt.outerSelect?.grouped && section?.charts?.length && specTier!=='legacy'){
           const {x}=section.charts[0];
@@ -753,7 +757,7 @@ async function sdkCall(name,input={}){
           }
         }
         if(numericColumn && rows>1 && !receipt.sampleScope)
-          receipt.reportBinding.narrative='Use result values and report all tied extrema. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Second distinct: {{stat:min2:2}} and {{stat:argmin2:2:1}}, likewise max2. Adapt both columns. A difference alone does not establish its cause.';
+          receipt.reportBinding.narrative='Use exact fields: {{stat:min:measure}}, {{stat:max:measure}}, {{stat:argmax:measure:label}} for all ties. A difference alone does not establish cause.';
         delete receipt.dashboardHint;
       }
       if(receipt.outerSelect?.numericValues)
@@ -866,6 +870,14 @@ function bindReport(input,registered){
       }
     }
   }
+  if(input?.base && Array.isArray(input.changes)){
+    normalize(input,'report');
+    for(const [i,change] of input.changes.entries()){
+      normalize(change?.set,'change '+(i+1));
+      if(Array.isArray(change?.set?.charts))
+        change.set.charts.forEach((chart,j)=>normalize(chart,'change '+(i+1)+' chart '+(j+1)));
+    }
+  }
   if(!input?.base && Array.isArray(input?.sections)){
     normalize(input,'report');
     if(input.metrics && typeof input.metrics==='object')
@@ -900,7 +912,7 @@ function reportFailure(text,{results,unresolved,input}){
       retry:'Replace every listed tableRef. Writing JSON or rerunning a Python script cannot register a table. Use the resultTable returned by analysis_query. For reshaping, SELECT source columns FROM an existing r_ table (e.g. UNPIVOT), compute derived values there and use the new resultTable. Do not copy observed numbers as constants.',
       available:results.slice(-6).map(r=>({tableRef:r.resultTable,fields:r.fields.slice(0,6).map(k=>k.slice(0,32))}))};
   }
-  if(!issue.recovery && !input?.base && /metric|field|tableRef|column|filter/i.test(issue?.error)){
+  if(!issue.recovery && !input?.base && (issue.issues?.length || /metric|field|tableRef|column|filter/i.test(issue?.error))){
     const missing=[],filters=[],cells=[];
     for(const [key,m] of Object.entries(input?.metrics||{})){
       if(!m?.tableRef && !input.tableRef)missing.push(key.slice(0,48));
@@ -922,6 +934,10 @@ function reportFailure(text,{results,unresolved,input}){
       results:results.slice(-6).map(r=>({tableRef:r.resultTable,fields:r.fields.slice(0,9).map(k=>k.slice(0,36))}))};
   }
   if(issue.recovery)return JSON.stringify(issue);
+  if(issue.issues?.length>1){
+    return JSON.stringify({...issue,recovery:{retry:'Fix all listed issues in one request. Reuse existing results. No HTML was published.',
+      results:results.slice(-4).map(r=>({tableRef:r.resultTable,rows:r.rows,fields:r.fields.slice(0,8).map(k=>k.slice(0,48))}))}});
+  }
   if(!results.length || !/tableRef|resultTable|numeric columns|field|registered result/i.test(issue?.error))return text;
   const sections=results.filter(r=>r.reportShape).slice(-3).map(r=>({tableRef:r.resultTable,...r.reportShape}));
   const recovery={retry:'Retry frontend_generate_report with exact refs. Snapshot: repeat {title,tableRef,row:1,columns:[numeric field names]} (1-based row) per unit group instead of x,y. Reuse existing results before querying.',
@@ -1122,7 +1138,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           if(evidence?.reportSpec?.repairs?.length)
             receipt.next=(receipt.next||'')+' reportSpec.repairs are already applied. Do not resubmit to repeat them.';
           if(receipt.report.revision)
-            receipt.next=(receipt.next||'')+' For a real correction, use base + changes and omit fileName. Existing outputs cannot be overwritten.';
+            receipt.next=(receipt.next||'')+' For edits use base + changes, omit fileName. Append at section '+(receipt.report.sections+1)+' with a complete set including title.';
           receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on desktop.':
             'runtime_browser_test({path}) checks desktop layout, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
         }

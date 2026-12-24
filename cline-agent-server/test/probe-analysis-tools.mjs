@@ -183,6 +183,9 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           console.log('SQL firstMs',t1-t0,'replayMs',Date.now()-t1);
           assert.equal(replayNamed.reuseSource,'verifiedDelivery',JSON.stringify(replayNamed).slice(0,400));
           assert.equal(replayNamed.resultTable,firstNamed.resultTable);
+          const retitled=await rpc('analysis_query',{title:'Different heading',resultPath:dest,sql:named.sql});
+          assert.equal(retitled.reuseSource,'verifiedDelivery');
+          assert.equal(retitled.resultTable,firstNamed.resultTable);
           const other={...named,resultPath:'output/result/another-name.json'};
           const renamed=await rpc('analysis_query',other);
           assert.equal(renamed.computation,'reused');
@@ -240,7 +243,9 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           const malformed=await rpc('frontend_generate_report',{title:'Check',version:2,
             metrics:{v:{field:'amount',where:"category='x'"}},
             sections:[{title:'Result',component:'table',tableRef:joined.resultTable,fields:['category'],conclusion:'{{cell:1:missing}}'}]});
-          const fixes=JSON.parse(malformed.error).recovery;
+          const diagnostic=JSON.parse(malformed.error);
+          assert.ok(diagnostic.issues.length>=3,malformed.error);
+          const fixes=diagnostic.recovery;
           assert.deepEqual(fixes.missingMetricRef,['v']);
           assert.deepEqual(fixes.invalidFilters,['v']);
           assert.equal(fixes.missingLocalFields[0].field,'missing');

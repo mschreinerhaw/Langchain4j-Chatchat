@@ -90,3 +90,17 @@ test('explicit tool restrictions must leave a permitted code path',()=>{
  assert.deepEqual(allowed.tools,[{name:python}]);
  assert.equal(audit.length,1);
 });
+
+test('alternating assembly failures span unrelated calls and reset at a success',()=>{
+ const {push,run,audit}=fixture();
+ push('A');push('B');push(null);push('A');push('B');push(null,'read');push('A');
+ assert.equal(run(),false);
+ push('B');
+ const request={messages:[]};
+ assert.equal(run(request),true);
+ assert.match(request.messages[0].content,/交替/);
+ assert.equal(audit[0].pattern,'ABAB');
+ assert.equal(audit[0].failures,4);
+ assert.equal(audit[0].firstEventId,'4');
+ assert.equal(audit[0].triggerEventId,'8');
+});

@@ -46,6 +46,201 @@ def placeholder(name):
     return bool(re.fullmatch(r"(?:v|c|f|m|col(?:umn)?|field|value|metric|expr)[_-]?[0-9]+", name, re.I))
 
 
+class PreflightError(ValueError):
+    def __init__(self, issues):
+        self.issues = issues
+        super().__init__(" | ".join(issues))
+
+
+def preflight(spec, read, repairs):
+    """Check independent bindings before rendering. Never select a table by recency."""
+    from . import AnalysisError
+    from .frontend_chart import TYPES, REPORT_INTENTS, THEMES, label
+    sections = spec["sections"]
+    issues = []
+
+    def add(message):
+        message = message[:240]
+        if len(issues) < 16 and message not in issues:
+            issues.append(message)
+
+    def valid(ref):
+        return isinstance(ref, str) and re.fullmatch(r"r_[a-f0-9]{20}", ref)
+
+    if not label(spec.get("title")) or spec.get("theme","financial-light") not in tuple(THEMES):
+        add("Provide a title and supported theme")
+    if spec.get("layout","auto") not in ("auto","single","paired"):
+        add("layout: auto, single or paired")
+    if spec.get("scene","analysis") not in ("analysis","briefing","reconciliation"):
+        add("Check scene")
+    refs = []
+    for s in sections:
+        if "tableRef" in s:
+            refs.append(s["tableRef"])
+        if isinstance(s.get("charts"), list):
+            for chart in s["charts"]:
+                if isinstance(chart, dict) and "tableRef" in chart:
+                    refs.append(chart["tableRef"])
+    metrics = spec.get("metrics", {})
+    if isinstance(metrics, dict):
+        refs.extend(m["tableRef"] for m in metrics.values() if isinstance(m, dict) and "tableRef" in m)
+    root = spec.get("tableRef")
+    local = re.compile(r"\{\{(?:cell:\d+:|stat:)")
+    if ("tableRef" not in spec and refs and all(valid(r) and r == refs[0] for r in refs)
+            and any(local.search(str(spec.get(k, ""))) for k in ("summary", "sourceNote"))
+            and all("tableRef" in s or not set(s) & {"fields","columns","x","y","charts","component"}
+                    for s in sections)
+            and (not metrics or isinstance(metrics, dict) and all(
+                isinstance(m, dict) and "tableRef" in m for m in metrics.values()))):
+        root = spec["tableRef"] = refs[0]
+        repairs.append(dict(action="bind unique report table", tableRef=root))
+
+    failed = set()
+    def source(ref, path):
+        if not valid(ref):
+            add(f"{path}: use a registered resultTable as tableRef")
+            return
+        if ref in failed:
+            return
+        try:
+            return read("result:" + ref)
+        except (AnalysisError, ValueError, OSError, KeyError):
+            failed.add(ref)
+            add(f"{path}: check registered result {ref} and its source snapshot")
+
+    def check_text(text, ref, path):
+        if not isinstance(text, str) or len(text)>5000:
+            add(f"{path}: expected plain text up to 5000 characters")
+            return
+        if local.search(text) and not valid(ref):
+            add(f"{path}: Set tableRef on the section or report for local numeric bindings")
+        for m in re.finditer(r"\{\{cell:(?:(r_[a-f0-9]{20}):)?(\d{1,4}):([^:{}]{1,128})\}\}", text):
+            name, row, field = m.groups()
+            if not name and not valid(ref):
+                continue
+            frame = source(name or ref, path)
+            if frame is None:
+                continue
+            if not 1 <= int(row) <= frame.height:
+                token = "{{cell:" + (name or ref) + ":" + row + ":" + field + "}}"
+                add(f"Cell outside registered result: {token} in {path}. {frame.height} SQL rows (1-based). Display totals are not SQL rows.")
+            if field.isascii() and field.isdigit():
+                if not 1 <= int(field) <= frame.width:
+                    add(f"{path}: Invalid 1-based column {field}")
+            elif field not in frame.columns:
+                add(f"{path}: check result field {field}")
+
+    if "fileName" in spec and not (isinstance(spec["fileName"], str) and
+            re.fullmatch(r"[\w-][\w. -]{0,100}\.html", spec["fileName"])):
+        add("Use a simple .html filename")
+    if isinstance(metrics, dict):
+        for key, metric in list(metrics.items())[:48]:
+            if not isinstance(metric,dict):
+                add(f"Metric {key}: expected a field binding")
+                continue
+            frame = source(metric.get("tableRef",root), f"Metric {key}")
+            if frame is not None and metric.get("field") not in frame.columns:
+                add(f"Metric {key}: use an exact field")
+            for where in ("where","minusWhere"):
+                if where in metric and not isinstance(metric[where],dict):
+                    add(f"Metric {key}.{where}: use exact key/value filters")
+    for key in ("summary","sourceNote"):
+        check_text(spec.get(key,""), root, key)
+    for pos, s in enumerate(sections, 1):
+        path = f"Section {pos}"
+        if not label(s.get("title")):
+            add(f"{path}: provide a title")
+        ref = s.get("tableRef", root)
+        check_text(s.get("conclusion",""), ref, path)
+        if s.get("intent","auto") not in REPORT_INTENTS:
+            add(f"{path}: check intent")
+        if s.get("chartType","auto") not in ("auto", *TYPES):
+            add(f"{path}: check chartType")
+        if s.get("span","auto") not in ("half","full","auto"):
+            add(f"{path}: use span half or full")
+        if s.get("component","auto") not in ("auto","chart","table","kpi","reconcile","risk","ranking","returns"):
+            add(f"{path}: unknown component")
+        if "charts" in s and not isinstance(s["charts"], list):
+            add(f"{path}: charts must be an array")
+        for j, chart in enumerate(s.get("charts", [])[:12] if isinstance(s.get("charts"), list) else [], 1):
+            location = f"{path} chart {j}"
+            if not isinstance(chart,dict):
+                add(f"{location}: expected a chart object")
+                continue
+            if chart.get("chartType","auto") not in ("auto", *TYPES):
+                add(f"{location}: check chartType")
+            if chart.get("intent","auto") not in REPORT_INTENTS:
+                add(f"{location}: check intent")
+            chart_ref = chart.get("tableRef", ref)
+            if valid(chart_ref) and "data" not in chart:
+                source(chart_ref, location)
+        if not set(s) & {"x","y","fields","columns","row","compare","totals","detail"}:
+            continue
+        frame = source(ref, path)
+        if frame is None:
+            continue
+        for key in ("labels", "groups", "units"):
+            mapping = s.get(key,{})
+            if not isinstance(mapping,dict):
+                add(f"{path}: provide a {key} field map")
+            else:
+                for name, text in mapping.items():
+                    if name not in frame.columns or not isinstance(text,str) or len(text)>60 or (key=="labels" and not text.strip()):
+                        add(f"{path}: check {key} for field {str(name)[:64]}")
+        if "row" in s and not (type(s["row"]) is int and 1 <= s["row"] <= frame.height):
+            add(f"{path}: Check selected row (1–{frame.height})")
+        for key in ("x","y","fields","columns","totals","compare","detail"):
+            if key not in s:
+                continue
+            values = [s[key]] if key=="x" else s[key]
+            if not isinstance(values,list):
+                add(f"{path}.{key}: expected array")
+                continue
+            for v in values[:32]:
+                if not ((type(v) is int and 1<=v<=frame.width) or isinstance(v,str) and v in frame.columns):
+                    add(f"{path}.{key}: check result field {str(v)[:64]}")
+    if issues:
+        raise PreflightError(issues)
+
+
+def share_labels(plan, sections):
+    """Reuse only unambiguous captions on the same projected result, never the data."""
+    captions, formats = {}, {}
+    for view, section in zip(plan["sections"], sections):
+        opts = section.get("options") or {}
+        for field in view.get("fields", []):
+            key = (view["ref"], field)
+            unit = view.get("units", {}).get(field)
+            if isinstance(section.get("y"), list) and field in section["y"] and isinstance(opts, dict):
+                unit = unit or opts.get("unit")
+                if opts.get("format") in ("fraction", "percent"):
+                    formats.setdefault(key, set()).add(opts["format"])
+            if unit:
+                formats.setdefault(key, set()).add(str(unit))
+            text = view.get("labels", {}).get(field)
+            if text:
+                captions.setdefault(key, set()).add(text)
+                suffix = re.search(r"[（(]([^()（）]+)[)）]$", text)
+                if suffix:
+                    formats.setdefault(key, set()).add(suffix[1])
+    for pos, view in enumerate(plan["sections"], 1):
+        fields = view.get("fields", [])
+        names = view.get("labels", {})
+        inherited = {}
+        for field in fields:
+            key = (view["ref"], field)
+            choices = captions.get(key, set())
+            if field not in names and len(choices)==1 and len(formats.get(key, ())) <= 1:
+                inherited[field] = next(iter(choices))
+        merged = {**names, **inherited}
+        if inherited and len({merged.get(k,k) for k in fields}) == len(fields):
+            view["labels"] = merged
+            plan["repairs"].append(dict(section=pos, action="reuse same-result labels", fields=list(inherited)))
+        missing = [k for k in fields if placeholder(view.get("labels", {}).get(k,k))]
+        if missing:
+            plan.setdefault("missingLabels", []).append(dict(section=pos, fields=missing))
+
+
 def normalize(spec, read, bindings):
     tier = mode()
     version = spec.get("version", 1)
@@ -127,6 +322,11 @@ def normalize(spec, read, bindings):
             s["options"] = opts
             plan["repairs"].append(dict(section=pos, action="options.labels field map -> section labels"))
         labels = view.get("labels", {})
+        if isinstance(labels, dict) and set(labels).intersection(fields):
+            extra = set(labels).difference(fields)
+            if extra and extra.issubset(frame.columns):
+                labels = {k:v for k,v in labels.items() if k in fields}
+                plan["repairs"].append(dict(section=pos, action="ignore unselected labels", count=len(extra)))
         require(isinstance(labels, dict) and all(
             k in fields and isinstance(v, str) and v.strip() and len(v) <= 60
             for k, v in labels.items()), f"Section {pos}: map labels from selected fields to readable names")
@@ -135,9 +335,6 @@ def normalize(spec, read, bindings):
                 f"Section {pos}: use distinct display labels")
         if labels:
             view["labels"] = labels
-        missing = [k for k in fields if placeholder(labels.get(k, k))]
-        if missing:
-            plan.setdefault("missingLabels", []).append(dict(section=pos, fields=missing))
         row = s.get("row")
         if row is not None:
             require(type(row) is int and 1 <= row <= frame.height, "Check selected row")
@@ -259,6 +456,7 @@ def normalize(spec, read, bindings):
             elif len(ys)==1 and ys[0] in units and not opts.get("format"):
                 s["options"]=dict(opts,unit=units[ys[0]])
         view["kind"]=choice
+    share_labels(plan, spec["sections"])
     require(len(encode(plan).encode()) <= 720000, "Reduce report data projections before embedding")
     return plan, clean
 

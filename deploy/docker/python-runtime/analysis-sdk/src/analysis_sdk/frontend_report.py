@@ -10,7 +10,8 @@ from string import Template
 
 from . import AnalysisError, charts, read_table, tables
 from .dashboard import read_regular
-from .frontend_chart import REPORT_INTENTS, THEMES, TYPES, VISUAL, bound_number, financial_script, label, prepare, publish, require
+from .report_spec import PreflightError
+from .frontend_chart import REPORT_INTENTS, THEMES, TYPES, VISUAL, OutputConflict, bound_number, financial_script, label, prepare, publish, require
 
 
 def prose(value):
@@ -111,6 +112,12 @@ def revision(request):
                 and isinstance(change.get("set"), dict) and change["set"], "Use section, optional chart and set")
         require("chart" not in change or "section" in change, "Select a section for this chart")
         target = spec
+        if (spec.get("version") == 2 and type(change.get("section")) is int
+                and change["section"] == len(spec["sections"]) + 1 and "chart" not in change
+                and label(change["set"].get("title"))):
+            require(len(spec["sections"]) < 20, "Report already has 20 sections")
+            spec["sections"].append(dict(change["set"]))
+            continue
         for field, collection in (("section", "sections"), ("chart", "charts")):
             if field not in change:
                 continue
@@ -446,7 +453,8 @@ def generate(spec):
     require(isinstance(spec, dict) and not set(spec)-{"version","layout","scene","title","summary","sourceNote","sections","theme","tableRef","fileName","metrics"},
             "Use title, summary, sections, theme, tableRef and fileName")
     sections, theme = spec.get("sections"), spec.get("theme", "financial-light")
-    require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
+    if spec.get("version") != 2:
+        require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
     require(isinstance(sections,list) and 1 <= len(sections) <= 20, "Provide 1–20 sections")
     repairs = []
     normalized = []
@@ -476,6 +484,8 @@ def generate(spec):
             frames[ref] = frame
         return frame
 
+    if spec.get("version") == 2:
+        report_spec.preflight(spec, read, repairs)
     plan, spec = report_spec.normalize(spec, read, bindings)
     layout = None
     if plan:
@@ -964,7 +974,16 @@ reportModels.forEach((model,i)=>{{
     bindings_sha = hashlib.sha256(index).hexdigest()
     manifest = publish("work","bindings-"+bindings_sha[:20]+".json",index)
     publish("work", "report-" + key + ".json", recipe)
-    path = publish("output",name,page)
+    try:
+        path = publish("output",name,page)
+    except OutputConflict:
+        if not plan or "fileName" not in spec:
+            raise
+        # Content-address the collision, not the attempt. Atomic link still
+        # rejects a different payload, a symlink or a corrupt target.
+        versioned = name[:-5][:80] + "-" + digest[:16] + ".html"
+        path = publish("output", versioned, page)
+        plan["repairs"].append(dict(action="version file", requested=name, actual=versioned))
     evidence = dict(boundNumbers=len(used_metrics)+len(cells)-len(label_bindings),
                     boundLabels=len(label_bindings), literalNumberSections=literal_sections,
                     tiedExtrema=list(tied.values()), interpretations="not verified")
@@ -1047,7 +1066,11 @@ reportModels.forEach((model,i)=>{{
 if __name__ == "__main__":
     try:
         print(json.dumps(generate(json.load(sys.stdin)),ensure_ascii=False))
+    except PreflightError as exc:
+        print(json.dumps(dict(error=str(exc)[:180], issues=exc.issues,
+                              query="frontend_generate_report"), ensure_ascii=False))
+        sys.exit(1)
     except (ValueError, TypeError, OSError, AnalysisError, OverflowError) as exc:
-        print(json.dumps(dict(error=str(exc)[:180] if type(exc) is ValueError else "Check field mappings, references and paths",
+        print(json.dumps(dict(error=str(exc)[:180] if type(exc) in (ValueError, OutputConflict) else "Check field mappings, references and paths",
                               query="frontend_generate_report")))
         sys.exit(1)

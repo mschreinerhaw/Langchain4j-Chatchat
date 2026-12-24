@@ -205,6 +205,10 @@ def prepare(spec, reader=read_table, *, report_intent=None):
                 options=opts, theme=theme, color=THEMES[theme]), source
 
 
+class OutputConflict(ValueError):
+    """An existing regular file contains a different artifact."""
+
+
 def publish(folder, name, payload):
     Path(folder).mkdir(exist_ok=True)
     root = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -215,7 +219,8 @@ def publish(folder, name, payload):
             try:
                 os.link(src, name, dst_dir_fd=root)
             except FileExistsError:
-                require(read_regular(root, name, 2097152) == payload, "Output conflict. Choose another fileName")
+                if read_regular(root, name, 2097152) != payload:
+                    raise OutputConflict("Output conflict. Choose another fileName")
     finally:
         os.close(root)
     return folder + "/" + name

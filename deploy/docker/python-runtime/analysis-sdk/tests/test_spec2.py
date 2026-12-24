@@ -466,3 +466,56 @@ def test_stat_position_outside_display_is_ambiguous(fixture):
         reports.generate(spec)
     spec["sections"][0]["conclusion"] = "{{stat:max:amount}}"
     assert reports.generate(spec)["charts"] == 1
+
+
+def test_preflight_collects_and_publishes_nothing(fixture):
+    spec = dict(fixture, fileName="../bad", summary="{{cell:3:n}}",sections=[
+        dict(title="A", x="missing", y=["other"], span="wide"),
+        dict(title="B", fields=["absent"],row=0,component="table")])
+    with pytest.raises(report_spec.PreflightError) as caught:
+        reports.generate(spec)
+    diagnostic = str(caught.value)
+    for term in ["filename","summary","missing","other","span","Section 2","absent","selected row"]:
+        assert term in diagnostic
+    assert not Path("output").exists()
+
+
+def test_merge_shared_scope_and_ignore_only_known_unselected_labels(fixture):
+    ref=fixture["tableRef"]
+    section=dict(title="Volume",tableRef=ref,x="k",y=["n"],labels={"k":"Group","n":"Count","hidden":"NOT_A_SELECTED_CAPTION"})
+    spec=dict(version=2,title="T",sections=[section],summary="{{cell:1:n}}")
+    result=reports.generate(spec)
+    repairs=result["evidence"]["reportSpec"]["repairs"]
+    assert {r["action"] for r in repairs} >= {"bind unique report table","ignore unselected labels"}
+    assert "NOT_A_SELECTED_CAPTION" not in Path(result["path"]).read_text("utf8")
+    with pytest.raises(ValueError,match="Set tableRef"):
+        reports.generate(dict(spec,sections=[section,dict(section,tableRef="r_"+"e"*20)]))
+    with pytest.raises(ValueError,match="labels"):
+        reports.generate(dict(spec,sections=[dict(section,labels={"k":"K","typo":"X"})]))
+
+
+def test_append_and_version_without_overwrite(fixture):
+    base=reports.generate(dict(fixture,fileName="example.html"))
+    original=Path(base["path"]).read_bytes()
+    change=dict(section=3,set=dict(title="More",component="table",fields=["k","n"]))
+    request=dict(base=base["revision"],fileName="example.html",changes=[change])
+    appended=reports.generate(request)
+    assert appended["sections"]==3
+    assert appended["path"]=="output/example-"+appended["sha256"][:16]+".html"
+    assert reports.generate(request)["path"]==appended["path"]
+    assert Path(base["path"]).read_bytes()==original
+    assert len(list(Path("output").glob("*.html")))==2
+    for bad in [dict(change,section=4),dict(change,set={"conclusion":"partial"})]:
+        with pytest.raises(ValueError,match="position"):
+            reports.generate(dict(request,changes=[bad]))
+
+
+def test_shared_labels_require_same_source_and_compatible_units(fixture):
+    chart=dict(title="Chart",x="k",y=["amount"],options={"unit":"元"})
+    table=dict(title="Rows",component="table",fields=["k","amount"],labels={"amount":"金额（元）"})
+    for details, expected in [(table,"金额（元）"),(dict(table,tableRef="r_"+"d"*20),"amount"),
+                              (dict(table,units={"amount":"件"}),"amount")]:
+        result=reports.generate(dict(fixture,sections=[chart,details]))
+        page=Path(result["path"]).read_text("utf8")
+        models=json.loads(page.split('id="models">')[1].split("</script>")[0])
+        assert models[0]["names"] == [expected]

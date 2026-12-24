@@ -416,7 +416,7 @@ def generate(spec):
             with localcontext() as ctx:
                 ctx.prec = 768
                 number = {"first": lambda: numbers[0], "last": lambda: numbers[-1],
-                          "countmin": lambda: ties, "countmax": lambda: ties,
+                          "countmin": lambda: Decimal(ties), "countmax": lambda: Decimal(ties),
                           "min": lambda: extreme, "max": lambda: extreme,
                           "min2": lambda: extreme, "max2": lambda: extreme,
                           "sum": lambda: sum(numbers), "delta": lambda: numbers[-1] - numbers[0]}[op]()

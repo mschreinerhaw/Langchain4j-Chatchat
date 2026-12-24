@@ -152,6 +152,8 @@ def test_sections_from_registered_results(tmp_path, monkeypatch):
     assert "total 8" in html and "count 3 \u2013 5" in html and "{{cell:" not in html
     assert result["metrics"] == 4
     frame = pl.DataFrame({"group":["a","b"],"x":[1,2],"v":[5,3],"w":[None,8]})
+    funnel = reports.suggested_section(frame,series,chart_type="funnel",x="group",y=["v"],intent="ranking")
+    assert funnel["charts"][0]["chartType"] == "funnel"
     section = reports.suggested_section(frame,series,x="group",y=["v",4])
     assert section["charts"][0]["y"] == ["v",4]
     assert ":2:3}}" in section["conclusion"] and ":2:4}}" in section["conclusion"]

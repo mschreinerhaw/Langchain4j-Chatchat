@@ -9,7 +9,7 @@ from html import escape
 
 from . import AnalysisError, charts, read_table
 from .dashboard import read_regular
-from .frontend_chart import REPORT_INTENTS, THEMES, VISUAL, financial_script, label, prepare, publish, require
+from .frontend_chart import REPORT_INTENTS, THEMES, TYPES, VISUAL, financial_script, label, prepare, publish, require
 
 
 def prose(value):
@@ -143,8 +143,8 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, 
     import polars as pl
     require(isinstance(name, str) and re.fullmatch(r"r_[a-f0-9]{20}", name)
             and 1 <= frame.height <= 2000, "Use a registered, nonempty result of up to 2000 rows")
-    require(chart_type in (None, "auto", "scatter", "stacked_bar", "mixed", "bar", "line", "area", "horizontal_bar", "pie", "donut"),
-            "Use explicit charts for custom bindings")
+    require(chart_type in (None, "auto") or chart_type in TYPES,
+            "Unknown chartType. Use auto or one of " + ", ".join(TYPES))
     columns = frame.columns
     measures = []
     dimensions = []

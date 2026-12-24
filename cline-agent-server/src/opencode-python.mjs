@@ -87,13 +87,13 @@ const reportTool={
 };
 const specTier=(()=>{try{return readFileSync('/opt/chatchat/report-spec/mode','utf8').trim()}catch{return 'legacy'}})();
 const specSchema=reportTool.inputSchema.properties;
-Object.assign(specSchema,{version:{type:'integer',enum:[1,2]},layout:{enum:['auto','single','paired']},scene:{enum:['analysis','briefing','reconciliation']}});
+Object.assign(specSchema,{version:{type:'integer',enum:[1,2]},layout:{type:'string',enum:['auto','single','paired']},scene:{type:'string',enum:['analysis','briefing','reconciliation']}});
 const fieldsList={type:'array',items:{type:'string'}};
 Object.assign(specSchema.sections.items.properties,{
-  component:{enum:['auto','chart','table','kpi','reconcile','risk','ranking','returns']},
+  component:{type:'string',enum:['auto','chart','table','kpi','reconcile','risk','ranking','returns']},
   fields:{...fieldsList,description:'Select only approved result fields. No x/y needed for a table or kpi.'},
   units:{type:'object'},groups:{type:'object'},totals:fieldsList,compare:fieldsList,detail:fieldsList,
-  span:{enum:['auto','full','half']},link:{type:'string'}
+  span:{type:'string',enum:['auto','full','half']},link:{type:'string'}
 });
 reportTool.description='ReportSpec v2: version:2, scene, layout. Sections accept component, fields, units by field. Use kpi for a one-row summary, table for detail, compare:[actual,reference] for reconciliation. '+(specTier==='quality'?'Read analysis_get_api({query:"ReportSpec"}) for options, examples and quality repair. ':'')+reportTool.description;
 const tableRefs=Boolean(progress && analysisTools.length);
@@ -996,7 +996,8 @@ const shortDescriptions={
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
  analysis_query:'Plan requested outputs by grain, source keys and units. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Omit resultPath unless requested. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
- frontend_generate_report:narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
+ frontend_generate_report:(specTier==='quality'?'ReportSpec v2. Consult runtime_python_analysis_get_api({query:"ReportSpec"}) for component and repair guidance. ':'')+
+  'Use component kpi or table with fields:[selected column names], units:{field:unit}, scene, layout and link for a shared first key. For reconciliation use compare:[actual,reference]. ' +narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
  analysis_explore:'Optional scratch for a specific unresolved question. Check complete previews before exploring. Prefer analysis_query for reusable results. '+combineHint,
  files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
 };
@@ -1047,7 +1048,8 @@ for await (const line of input) {
         } else if (fileInspection && request.params?.name==='files') {
           result = await inspectFiles(request.params.arguments);
         } else if (dashboard && request.params?.name===reportTool.name) {
-          result = await execute(request.params.arguments,'report');
+          const args=request.params.arguments;
+          result = await execute(specTier!=='legacy' && args && !args.base ? {version:2,...args} : args,'report');
         } else if (dashboard && request.params?.name===chartTool.name) {
           result = await execute(request.params.arguments, 'chart');
         } else if (dashboard && request.params?.name==='dashboard') {

@@ -36,7 +36,7 @@ def encode(value):
 
 def normalize(spec, read, bindings):
     tier = mode()
-    version = spec.get("version", 1 if tier == "legacy" else 2)
+    version = spec.get("version", 1)
     require(type(version) is int and version in (1, 2), "Use version 1 or 2")
     if version == 1:
         return None, {k:v for k,v in spec.items() if k != "version"}
@@ -119,7 +119,7 @@ def normalize(spec, read, bindings):
         if kind == "auto" and tier in ("smart","quality") and s.get("chartType") in (None,"auto"):
             magnitudes = [abs(v) for row_values in rows for v in row_values
                           if type(v) in (float,int) and v]
-            if len(rows)==1 and numeric:
+            if len(rows)==1 and numeric and s.get("intent")!="composition":
                 choice="kpi"
             elif "chartType" not in s and "unitField" not in s and not s.get("intent") in ("trend","relationship","composition") and (
                     len(numeric)==1 and len(magnitudes)>2 and max(magnitudes)>100*min(magnitudes)):
@@ -133,7 +133,8 @@ def normalize(spec, read, bindings):
             choice="table"
         if choice=="auto" and s.get("chartType") not in (None,"auto"):
             choice="chart"
-        if "columns" in s and not opts.get("unit") and not opts.get("format"):
+        if ("columns" in s and not opts.get("unit") and not opts.get("format") and s.get("intent")!="composition"
+                and s.get("chartType") in (None,"auto") and choice not in ("chart","reconcile","table")):
             choice="kpi" if len(rows)==1 else "table"
         if choice in ("table","kpi","returns","reconcile","risk") and "charts" not in s:
             for k in ("row","columns","x","y","unitField","chartType","intent","options"):

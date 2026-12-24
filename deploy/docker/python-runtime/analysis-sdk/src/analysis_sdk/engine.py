@@ -150,8 +150,15 @@ def diagnostic(error):
                 'and SQL SELECT * FROM src LIMIT 1. Do not paste tbl: into SQL.')
     if isinstance(error, duckdb.BinderException):
         hint = "Check the named column against input fields and qualify ambiguous names with table aliases."
+        if "does not have a column named" in detail:
+            hint = ("Use the columns projected by this alias. A CTE alias is visible only through "
+                    "that CTE, not through the original table.")
     elif isinstance(error, duckdb.ParserException):
-        hint = "Check syntax near the caret. Double-quote reserved identifiers and single-quote string literals."
+        if any(f'near "{op}"' in detail.splitlines()[0] for op in ("UNION", "EXCEPT", "INTERSECT")):
+            hint = ("Check the preceding SELECT. Put ORDER BY/LIMIT after the entire set operation "
+                    "or parenthesize each locally sorted or limited SELECT.")
+        else:
+            hint = "Check syntax near the caret. Double-quote reserved identifiers and single-quote string literals."
     elif isinstance(error, duckdb.ConversionException):
         hint = "Check source types and invalid values before casting."
     # Keep DuckDB's location and caret even after a long list of candidate columns.

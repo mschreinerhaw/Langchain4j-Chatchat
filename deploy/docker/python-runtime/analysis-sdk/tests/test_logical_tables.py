@@ -352,3 +352,22 @@ def test_scoped_cte_reuse():
         "WITH x AS (SELECT * FROM t) SELECT * FROM x USING SAMPLE 1 ROWS",
     ):
         assert not reusable_select(statement, {"t"}), statement
+
+
+def test_set_operation_diagnostic():
+    import duckdb
+    from analysis_sdk.engine import diagnostic
+
+    with duckdb.connect() as db:
+        for op in ("UNION ALL", "EXCEPT", "INTERSECT"):
+            with pytest.raises(duckdb.ParserException) as exc:
+                db.execute(f"SELECT 1 ORDER BY 1 {op} SELECT 2")
+            note = diagnostic(exc.value)
+            assert "ORDER BY/LIMIT" in note and "parenthesize" in note
+            db.execute(f"(SELECT 1 ORDER BY 1) {op} SELECT 2")
+        with pytest.raises(duckdb.ParserException) as exc:
+            db.execute("SELECT 1 +")
+        assert "ORDER BY/LIMIT" not in diagnostic(exc.value)
+        with pytest.raises(duckdb.BinderException) as exc:
+            db.execute("SELECT a.missing FROM (SELECT 1 AS x) a")
+        assert "projected by this alias" in diagnostic(exc.value)

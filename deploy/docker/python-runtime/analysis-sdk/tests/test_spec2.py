@@ -639,3 +639,15 @@ def test_explicit_bar_with_repeated_categories_keeps_both_rows():
     assert source["categorySuffix"]=="1-based projected row"
     with pytest.raises(ValueError,match="Duplicate categories"):
         prepare(spec,reader=lambda _:frame)
+
+
+def test_clock_cell_is_label_not_numeric(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    frame=pl.DataFrame(dict(k=["09:15:23","23:75:42"],n=[10,15]))
+    monkeypatch.setattr(reports,"read_table",lambda name:frame)
+    fixture["sections"]=[dict(title="Time",component="table",fields=["k","n"],conclusion="Start {{cell:1:k}}")]
+    evidence=reports.generate(fixture)["evidence"]
+    assert evidence["boundLabels"]==1 and evidence["boundNumbers"]==0
+    fixture["sections"][0]["conclusion"]="Start {{cell:2:k}}"
+    with pytest.raises(ValueError,match="finite number"):
+        reports.generate(fixture)

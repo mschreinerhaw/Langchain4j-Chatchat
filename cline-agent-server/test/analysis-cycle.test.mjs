@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {priorBindingHint,reportSections,missingSnapshotBinding,pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
+import {staleSnapshotBinding,priorBindingHint,reportSections,missingSnapshotBinding,pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
 
 function step(observe,k,hash=k){
   return observe(k==='B'?'files':'analysis_query',{sql:k},{content:[{text:JSON.stringify({
@@ -130,6 +130,8 @@ test('recover exactly one missing authorized alias without overriding custom bin
 test('decode string sections without altering references or accepting partial JSON',()=>{
   const s=[{title:'test',conclusion:'a"example"b and c"two"d',x:'column'}];
   assert.equal(reportSections(s),s);
+  assert.deepEqual(reportSections('[{"section":3,"set":{"title":"T"}}}]','changes'),[{section:3,set:{title:'T'}}]);
+  assert.throws(()=>reportSections('[{"set":{"title":"T"}}','changes'),/changes must/);
   assert.deepEqual(reportSections(JSON.stringify(s)),s);
   assert.deepEqual(reportSections(JSON.stringify(s).replaceAll('\\"','"')),s);
   for(const bad of ['[{"title":"x"}','[{"x":"a"name"b"}]','[]','{}','[1]','[{"conclusion":"a","x":"b"c"}]'])
@@ -169,4 +171,17 @@ test('binder hints require a unique verified equivalent with the same filters an
   let cycle;
   for(let i=0;i<3;i++)cycle=observe('analysis_query',input,{isError:true,content:[{text:JSON.stringify({...error,durationMs:i})}]});
   assert.equal(cycle.repeatedErrors,true);
+});
+
+test('only correct a stale UUID inside one exact authorized binding after lookup failure',()=>{
+  const ref='events#template-binding-1-11111111-1111-4111-8111-111111111111:events';
+  const stale=ref.replace('8111','8222');
+  const row={alias:'a',datasetReference:ref};
+  const fix=(v,catalog=[row])=>staleSnapshotBinding({tables:{a:v}},catalog);
+  assert.deepEqual(fix(stale),row);
+  for(const v of [ref,stale.replace('binding-1','binding-2'),stale.replace(':events',':other'),'events'])
+    assert.equal(fix(v),undefined);
+  assert.equal(fix(stale,[row,{...row,alias:'b'}]),undefined);
+  assert.equal(fix(stale,[{...row,alias:'b'}]),undefined);
+  assert.equal(fix(stale,[row,{alias:'b',datasetReference:stale}]),undefined);
 });

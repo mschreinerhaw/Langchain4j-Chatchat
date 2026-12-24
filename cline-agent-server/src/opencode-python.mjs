@@ -70,7 +70,7 @@ const reportTool={
   inputSchema:{type:'object',additionalProperties:false,properties:{
     metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value. Optional percentOf:{field,where} divides the value or difference by that cell and formats as %.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
-    changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',required:['set'],properties:{
+    changes:{type:['array','string'],maxLength:131072,minItems:1,maxItems:32,items:{type:'object',required:['set'],properties:{
       section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
     }},description:'1-based. Append with section = previous section count + 1 and set containing the full new section, including title. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
     title:{type:'string'},summary:{type:'string'},sourceNote:{type:'string',description:'Sources, scope, citations and limitations inside the HTML before preview.'},theme:chartTool.inputSchema.properties.theme,
@@ -669,6 +669,10 @@ async function sdkCall(name,input={},bindingRepair){
     if(bindingRepair)receipt.bindingRepair=bindingRepair;
     if(run.exitCode!==0){
       if(name==='analysis_query'||name==='analysis_explore'){
+        if(!bindingRepair && tableRefs && receipt.code==='DATASET_NOT_FOUND'){
+          const fix=helpers.staleSnapshotBinding(input,await meanings());
+          if(fix)return sdkCall(name,{...input,tables:{...input.tables,[fix.alias]:fix.datasetReference}},fix);
+        }
         if(!bindingRepair && receipt.code==='SQL_EXECUTION_ERROR' && receipt.detail?.startsWith('Catalog Error: Table with name ')){
           const fix=helpers.missingSnapshotBinding(input,receipt,await meanings());
           if(fix)return sdkCall(name,{...input,tables:{...input.tables,[fix.alias]:fix.datasetReference}},fix);
@@ -1429,10 +1433,11 @@ for await (const line of input) {
             break;
           }
           let args=request.params.arguments;
-          if(typeof args?.sections==='string'){
-            try{args={...args,sections:helpers.reportSections(args.sections)};}
-            catch(error){result=fileError(JSON.stringify({code:'INVALID_SECTIONS',error:error.message}));break;}
-          }
+          try{
+            for(const field of ['sections','changes']){
+              if(typeof args?.[field]==='string')args={...args,[field]:helpers.reportSections(args[field],field)};
+            }
+          }catch(error){result=fileError(JSON.stringify({code:'INVALID_REPORT_ARRAY',error:error.message}));break;}
           result = await execute(specTier!=='legacy' && args && !args.base ? {version:2,...args} : args,'report');
         } else if (dashboard && request.params?.name===chartTool.name) {
           result = await execute(request.params.arguments, 'chart');

@@ -933,6 +933,22 @@ export function cycleReceipt(data,cycle,snapshot,canReport,verified=[]){
   return {...data,cycleFeedback:feedback};
 }
 
+// Scope correction to one mounted binding. Never resolve by name alone or
+// replace a valid reference, even when the caller uses a different SQL alias.
+export function staleSnapshotBinding(input,catalog){
+  if(!input.tables || typeof input.tables!=='object'||Array.isArray(input.tables))return;
+  const token=/#template-binding-(\d+)-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}:/i;
+  const key=s=>s.replace(token,'#template-binding-$1-:');
+  const unknown=Object.entries(input.tables).filter(([,v])=>!catalog.some(r=>r.datasetReference===v));
+  if(unknown.length!==1)return;
+  const [alias,value]=unknown[0];
+  if(typeof value!=='string'||!token.test(value))return;
+  const matches=catalog.filter(r=>typeof r.datasetReference==='string' && token.test(r.datasetReference)
+    && key(r.datasetReference)===key(value));
+  if(matches.length===1 && matches[0].alias===alias)
+    return {alias,datasetReference:matches[0].datasetReference};
+}
+
 export function priorBindingHint(input,receipt,prior,keyFor){
   if(receipt.code!=='SQL_EXECUTION_ERROR'||typeof input.sql!=='string'||input.reportPath)return;
   const m=/^Binder Error: Referenced column "([a-z_][a-z0-9_]*)" not found in FROM clause!\nCandidate bindings: ([^\n]+)/i.exec(receipt.detail);
@@ -953,9 +969,10 @@ export function priorBindingHint(input,receipt,prior,keyFor){
 
 // Some native calls carry a JSON string with an unescaped pair of quotes
 // inside a conclusion. Repair prose only, never data bindings or structure.
-export function reportSections(value){
+export function reportSections(value,field='sections'){
   if(typeof value!=='string')return value;
-  const error='sections must be a JSON array of 1-20 objects. Pass an array directly, escape quotes inside text.';
+  const limit=field==='changes'?32:20;
+  const error=field+' must be a JSON array of 1-'+limit+' objects. Pass an array directly, escape quotes inside text.';
   if(value.length>131072)throw Error(error);
   let sections;
   try{sections=JSON.parse(value);}
@@ -963,9 +980,12 @@ export function reportSections(value){
     // Do not cross a property boundary or repair truncated output.
     const repaired=value.replace(/("conclusion"\s*:\s*")((?:[^"\\]|\\.|(?<=[\p{L}\p{N}])"[\p{L}\p{N}][^"\\{}\[\]\r\n:]{0,127}"(?=[\p{L}\p{N}]))*)("(?=\s*[,}]))/gu,
       (_,start,text,end)=>start+text.replace(/\\.|"/gu,x=>x==='"'?'\\"':x)+end);
-    try{sections=JSON.parse(repaired);}catch{throw Error(error);}
+    try{sections=JSON.parse(repaired);}catch{
+      // One surplus final object terminator, without guessing missing content.
+      try{sections=JSON.parse(repaired.replace(/}\s*}\s*\]\s*$/,'}]'));}catch{throw Error(error);}
+    }
   }
-  if(!Array.isArray(sections)||!sections.length||sections.length>20||
+  if(!Array.isArray(sections)||!sections.length||sections.length>limit||
      sections.some(s=>!s||typeof s!=='object'||Array.isArray(s)))throw Error(error);
   return sections;
 }

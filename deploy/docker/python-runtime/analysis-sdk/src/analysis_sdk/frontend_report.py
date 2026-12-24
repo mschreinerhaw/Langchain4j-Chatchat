@@ -754,7 +754,14 @@ def generate(spec):
                         f"Cell outside registered result: {match[0]} in "
                         f"{'summary' if index == 0 else 'sourceNote' if index is None else f'section {index}'}. "
                         f"{ref} has {frame.height} SQL rows (1-based). Display totals are not SQL rows.")
-                number = bound_number(frame[row-1, column_index])
+                raw = frame[row-1, column_index]
+                # Bind clock times as literal labels, never as numeric measures.
+                if plan and isinstance(raw,str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,6})?)?",raw):
+                    cells[match[0]] = raw
+                    label_bindings.add(match[0])
+                    bindings.append(dict(mode="cell",resultTable=ref,row=row,field=frame.columns[column_index],displayed=raw))
+                    return raw
+                number = bound_number(raw)
                 require(type(number) in (int, float, Decimal) and Decimal(str(number)).is_finite(),
                         f"Cell must contain a finite number. Section {index}, {ref}, row {row}, "
                         f"field {frame.columns[column_index]}, type {type(number).__name__}. "

@@ -382,3 +382,13 @@ def test_second_distinct_binding(tmp_path, monkeypatch):
     frame = frame.head(3)
     with pytest.raises(ValueError, match="Second rank"):
         reports.generate(spec)
+
+
+def test_rank_conflicts_are_advisory_and_scoped():
+    models = [dict(values=[[None, 75, 85, 95, 95], [2,4,1,1]])]
+    issues = reports.rank_conflicts("Lowest 95%.", models, 2)
+    assert issues == [dict(section=2,chartInSection=1,series=1,rank="min",statedPercent="95",chartPercent="75")]
+    assert not reports.rank_conflicts("Highest 95%", models, 2)
+    assert not reports.rank_conflicts("not the lowest 95%", models, 2)
+    assert not reports.rank_conflicts("Lowest 95%", models*2, 2)
+    assert not reports.rank_conflicts("Highest 95%", [dict(values=[[.75,.95]],options=dict(format="fraction"))], 1)

@@ -182,6 +182,47 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, 
                 conclusion=" \u00b7 ".join(ranges), charts=[dict(chartType=kind, x=x, y=y)])
 
 
+def rank_conflicts(text, models, section):
+    """Advisory only. Check explicit percentages against an unambiguous series.
+
+    Never infer the subject of a claim, replace prose or treat a match as proof.
+    """
+    if not isinstance(text, str):
+        return []
+    issues = []
+    for clause in re.split(r"[。；;！？!?\n]", text):
+        cues = re.findall(r"次低|次高|最低|最高|最小|最大|\b(?:lowest|highest|minimum|maximum)\b", clause, re.I)
+        if len(cues) != 1 or re.search(r"并非|不是|不低于|不高于|\b(?:not|second)\b", clause, re.I):
+            continue
+        cue = cues[0].lower()
+        low = cue in {"最低", "次低", "最小", "lowest", "minimum"}
+        rank = int(cue in {"次低", "次高"})
+        for literal in re.findall(r"(?<![\w.])([+-]?\d{1,12}(?:\.\d{1,8})?)\s*[%％]", clause, re.ASCII):
+            number = Decimal(literal)
+            candidates = []
+            for chart, model in enumerate(models, 1):
+                opts = model.get("options") or {}
+                if opts.get("unit") not in (None, "", "%", "％"):
+                    continue
+                factor = 100 if opts.get("format") == "fraction" else 1
+                for index, values in enumerate(model["values"], 1):
+                    levels = sorted({Decimal(str(v))*factor for v in values if type(v) in (int, float)},
+                                    reverse=not low)
+                    if number in levels and len(levels) > rank:
+                        candidates.append((chart,index,levels[rank]))
+            if len(candidates) == 1:
+                chart, index, expected = candidates[0]
+                if number != expected and abs(number-expected) >= Decimal(5).scaleb(number.as_tuple().exponent-1):
+                    issues.append(dict(section=section, chartInSection=chart, series=index,
+                                       rank=("min" if low else "max")+("2" if rank else ""),
+                                       statedPercent=literal, chartPercent=str(expected)))
+                    if len(issues) == 4:
+                        break
+        if len(issues) == 4:
+            break
+    return issues
+
+
 def chart_ranks(models):
     """Bounded independent check of distinct ranks, including sparse series."""
     result = []
@@ -302,6 +343,7 @@ def generate(spec):
     tied = {}
     label_bindings = set()
     literal_sections = []
+    conflicts, units_unknown = [], []
 
     def narrative(value, ref=None):
         require(isinstance(value, str), "Expected narrative text")
@@ -454,6 +496,7 @@ def generate(spec):
             literal_sections.append(pos)
         heading = escape(section["title"])
         links.append(f'<a href="#s{pos}">{pos:02} · {heading}</a>')
+        first_chart = len(models)
         figures = []
         items = section.get("charts", [])
         require(isinstance(items,list) and len(models)+len(items)<=12, "Use up to 12 charts per report")
@@ -480,8 +523,10 @@ def generate(spec):
                 row = chart.pop("row", 1 if frame.height == 1 else None)
                 require(type(row) is int and 1 <= row <= frame.height <= 2000,
                         "For columns on multiple rows specify row (1-based) within the registered result")
-                require(all(k in frame.columns and frame.schema[k].is_numeric()
-                        and frame[row-1,k] is not None for k in columns), "Use numeric columns from the selected result row")
+                available = [k for k in frame.columns if frame.schema[k].is_numeric() and frame[row-1,k] is not None]
+                require(all(k in available for k in columns),
+                        f"Use numeric columns from the selected result row. Section {pos}, row {row}, "
+                        f"available fields {str(available[:12])[:200]}. Reuse the tableRef and choose a non-null row.")
                 chart["data"] = dict(categories=columns, series=[dict(name=section["title"],
                                       data=[frame[row-1,k] for k in columns])])
                 projection = dict(mode="table", tableRef="result:" + ref, row=row, columns=columns)
@@ -501,6 +546,9 @@ def generate(spec):
                 raise ValueError(f"Section {pos} chart {j}: {exc}") from exc
             i = len(models)
             model["intent"] = intent
+            if (len(model["values"]) > 1 or (projection and len(projection.get("columns", [])) > 1)) and not (
+                    model["options"].get("unit") or model["options"].get("format") in ("fraction", "percent")):
+                units_unknown.append(i+1)
             models.append(model)
             bindings.append(projection or source)
             name = escape(model["title"] or " / ".join(model["names"]))
@@ -512,6 +560,8 @@ def generate(spec):
                            f'<details id="values-{i}"><summary>查看原始数值</summary><div class="scroll" id="rows-{i}"></div></details></figure>')
             checks.extend([dict(action="chart",selector=f"#chart-{i} canvas"),
                            dict(action="text",selector=f"#validation-{i}",value="数据绑定已核对")])
+        if len(conflicts) < 4 and pos in literal_sections:
+            conflicts.extend(rank_conflicts(conclusion, models[first_chart:], pos))
         wide = len(figures)!=1 or (len(models[-1]["categories"])>12 or len(models[-1]["names"])>3)
         blocks.append(f'<section class="{"wide" if wide else "compact"}" id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
                       + narrative(section.get("conclusion",""), section.get("tableRef", spec.get("tableRef"))) + '<div class="grid">' + "".join(figures) + '</div></section>')
@@ -564,6 +614,12 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
     evidence = dict(boundNumbers=len(used_metrics)+len(cells)-len(label_bindings),
                     boundLabels=len(label_bindings), literalNumberSections=literal_sections,
                     tiedExtrema=list(tied.values()), interpretations="not verified")
+    if conflicts:
+        evidence.update(possibleRankConflicts=conflicts[:4],
+                        check="Review these literal percentages against the indicated chart. Bind values and labels from the correct result or clarify scope.")
+    if units_unknown:
+        evidence.update(unconfirmedSharedAxes=units_unknown,
+                        unitCheck="Confirm a common unit before comparing measures. Split incompatible columns into separate charts or supply units in y order.")
     ties = chart_ties(models)
     if ties:
         evidence.update(chartTies=ties, orderNote="1-based chart rows. Delta = row minus previous. "

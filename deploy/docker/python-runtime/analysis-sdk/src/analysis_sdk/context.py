@@ -367,7 +367,14 @@ class AnalysisContext:
                 except FileExistsError:
                     _safe_path(self.workspace, name, prefix=prefix)
                     with temporary.open("rb") as source:
-                        _verify(target, temporary.stat().st_size, file_digest(source, "sha256").hexdigest())
+                        try:
+                            _verify(target, temporary.stat().st_size, file_digest(source, "sha256").hexdigest())
+                        except AnalysisError as error:
+                            hint = ("Omit resultPath for an automatic destination or choose a new path."
+                                    if prefix == "output" and str(name).endswith((".json", ".parquet"))
+                                    else "Choose a different output path.")
+                            raise AnalysisError(error_code, f"Output already exists with different or unverifiable content: {name}. "
+                                               f"Original preserved. {hint}") from error
             else:
                 temporary.replace(target)
             return target

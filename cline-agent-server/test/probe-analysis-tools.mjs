@@ -142,6 +142,14 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           const subset=await rpc('analysis_query',{sql:'select category, sum(amount) as renamed from '+listing.tables[0].tableName+' group by category'});
           console.log('subset',subset.computation,subset.outerSelect);
           assert.equal(subset.outerSelect.reusedProjection,true);
+          const dest='output/result/group-check.json';
+          const named={sql:'select count(*) as n from '+listing.tables[0].tableName,resultPath:dest};
+          await rpc('analysis_query',named);
+          const saved=readFileSync(dest);
+          const conflict=await rpc('analysis_query',{...named,sql:named.sql.replace('count(*)','sum(amount)')});
+          assert.match(conflict.error,/Omit resultPath/);
+          assert.doesNotMatch(conflict.error,/SCHEMA_MISMATCH/);
+          assert.deepEqual(readFileSync(dest),saved);
           const request={title:'Report',tableRef:r.resultTable,sections:[
             {title:'Comparison',x:'category',y:['amount'],link:'group'},
             {title:'Details',component:'table',fields:['category','amount'],link:'group',totals:['amount']}

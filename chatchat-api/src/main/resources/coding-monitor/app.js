@@ -903,6 +903,10 @@ function renderRunMetrics(panel,row){
   ['输出 Token',t.outputReceipts?((t.outputReceipts<m.requests?'≥ ':'')+number(t.outputTokens)):'未记录'],
   ['输入计量回执',number(t.inputReceipts||0)+' / '+number(m.requests)]]),
   text('p','仅统计查询和探索工具成功返回的计算。重复请求复用指核验后直接返回已有结果，不推断复核意图。≥ 表示记录不完整。','muted'));
+ panel.append(text('h3','重复调用分析'),facts([
+  ['疑似重复周期',number(t.repeatCycles||0)],['周期内工具调用',number(t.cycleCalls||0)],
+  ['重复区间耗时',t.repeatCycles?duration(t.cycleMs):'—'],['区间 Token',t.cycleTokens==null?'—':number(t.cycleTokens)]]),
+  text('p','按同一会话内连续重复的工具序列统计，SQL 仅计复用命中。历史记录缺少参数摘要时按交付目标匹配。区间用量按原生完成时间汇总，含缓存输入，不能直接视为可节省量。','muted'));
  const ratio=(n,total)=>total?((n||0)*100/total).toFixed(1)+'%（'+number(n||0)+' / '+number(total)+'）':'—';
  const knownDocs=(t.docHits||0)+(t.docMisses||0);
  panel.append(text('h3','文档与异常修复'),facts([

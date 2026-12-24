@@ -107,6 +107,15 @@ def normalize(spec, read, bindings):
             mapping = view.get(key,{})
             require(isinstance(mapping,dict) and all(k in fields and isinstance(v,str) and len(v)<=60
                     for k,v in mapping.items()), f"Map {key} by selected field")
+        # options.labels toggles chart annotations. A field map belongs to the section.
+        if isinstance(s.get("options"), dict) and isinstance(s["options"].get("labels"), dict):
+            opts = s["options"].copy()
+            nested = opts.pop("labels")
+            require("labels" not in view or view["labels"] == nested,
+                    f"Section {pos}: conflicting labels. Keep the field map at section level")
+            view["labels"] = nested
+            s["options"] = opts
+            plan["repairs"].append(dict(section=pos, action="options.labels field map -> section labels"))
         labels = view.get("labels", {})
         require(isinstance(labels, dict) and all(
             k in fields and isinstance(v, str) and v.strip() and len(v) <= 60
@@ -204,6 +213,12 @@ def normalize(spec, read, bindings):
             distinct={units[k] for k in ys if units.get(k)}
             if len(distinct)>1 and (opts.get("unit") or opts.get("format") in ("fraction","percent")):
                 raise ValueError("Conflicting shared format. Remove options.unit/format and use per-field units")
+            # Several measures across multiple categories do not define a single
+            # whole. Preserve all values on a grouped axis only with a shared unit.
+            if (s.get("intent") == "composition" and s.get("chartType") in (None, "auto")
+                    and len(ys) > 1 and len(rows) > 1 and opts.get("unit")):
+                s["intent"] = "comparison"
+                plan["repairs"].append(dict(section=pos, action="shared-unit measures by category -> comparison"))
             if len(ys)>1 and not opts.get("unit") and opts.get("format") in (None,"number"):
                 by_unit={}
                 for k in ys:

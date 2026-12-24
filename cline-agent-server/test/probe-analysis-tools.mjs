@@ -155,8 +155,14 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           const renamed=await rpc('analysis_query',other);
           assert.equal(renamed.computation,'reused');
           assert.equal(renamed.resultRef.path,other.resultPath);
+          assert.equal(renamed.reuseSource,'verifiedBytes');
+          const derived={sql:'select n from '+renamed.resultTable,resultPath:'output/result/derived.json'};
+          const product=await rpc('analysis_query',derived);
+          assert.ok(product.resultTable,JSON.stringify(product).slice(0,250));
+          assert.equal((await rpc('analysis_query',derived)).reuseSource,'verifiedDelivery');
           assert.deepEqual(readFileSync(dest),readFileSync(other.resultPath));
           writeFileSync(other.resultPath,'changed');
+          assert.notEqual((await rpc('analysis_query',derived)).reuseSource,'verifiedDelivery');
           assert.match((await rpc('analysis_query',other)).error,/Omit resultPath/);
           const volatile={sql:'SELECT random() AS v FROM '+listing.tables[0].tableName+' LIMIT 1'};
           const unstable=await rpc('analysis_query',volatile);

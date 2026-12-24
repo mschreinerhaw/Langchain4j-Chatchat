@@ -248,3 +248,17 @@ def test_invalid_labels(fixture, labels):
     fixture["sections"][0]["labels"] = labels
     with pytest.raises(ValueError, match="labels"):
         reports.generate(fixture)
+
+def test_multi_category_labels_and_shared_unit_repair(fixture):
+    section = fixture["sections"][1]
+    section.pop("units")
+    section.update(intent="composition", options=dict(unit="kg", labels={"n":"输入","amount":"输出"}))
+    report = reports.generate(fixture)
+    page = Path(report["path"]).read_text("utf8")
+    model = json.loads(page.split('id="models">')[1].split('</script>')[0])[0]
+    assert model["names"] == ["输入","输出"] and model["values"] == [[2,3],[99,103]]
+    assert model["intent"] == "comparison"
+    assert len(report["evidence"]["reportSpec"]["repairs"]) >= 2
+    section["labels"] = {"n":"other"}
+    with pytest.raises(ValueError, match="conflicting labels"):
+        reports.generate(fixture)

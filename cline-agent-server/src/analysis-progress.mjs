@@ -715,3 +715,69 @@ export async function progressStore(directory,draftDir) {
     }
   };
 }
+
+// Observe successful MCP exchanges in this session, across model requests. Never
+// skip a call or use this history to authorize access to a prior output.
+export function cycleObserver(limit=12){
+  const history=[];
+  let active;
+  return (name,input,body)=>{
+    const receipt=body?.content?.[0]?.text;
+    if(typeof receipt!=='string'){
+      history.length=0;active=undefined;return;
+    }
+    let data;
+    try{data=JSON.parse(receipt);}catch{data=null;}
+    const query=['analysis_query','analysis_explore'].includes(name);
+    const failed=body.isError===true;
+    const verified=!failed && query && data?.status==='SUCCEEDED' && data.resultTable && data.resultRef?.sha256;
+    const signature=createHash('sha256').update(JSON.stringify([name,input,failed,
+      verified?[data.resultTable,data.resultRef.sha256]:receipt])).digest('hex');
+    const step={signature,name,failed,table:verified?data.resultTable:undefined};
+    history.push(step);
+    if(history.length>limit*3)history.shift();
+    if(active && signature===active.pattern[active.count%active.pattern.length].signature){
+      active.count++;
+    }else{
+      active=undefined;
+      for(let n=1;n<=limit && n*2<=history.length;n++){
+        const length=n===1?3:n*2;
+        if(history.length<length)continue;
+        const tail=history.slice(-length);
+        if(!tail.slice(n).every((s,i)=>s.signature===tail[i].signature))continue;
+        active={pattern:tail.slice(0,n),count:length};
+        break;
+      }
+    }
+    if(!active)return;
+    return {period:active.pattern.length,cycles:Math.floor(active.count/active.pattern.length),
+      ...(active.pattern.some(s=>s.failed)?{repeatedErrors:true}:{}),
+      tools:[...new Set(active.pattern.map(s=>s.name))],
+      completed:[...new Set(active.pattern.map(s=>s.table).filter(Boolean))]};
+  };
+}
+
+export function cycleReceipt(data,cycle,snapshot,canReport){
+  const rule=snapshot?.platformRule;
+  const observed=snapshot?.observed?.filter(x=>rule?.alternativeFormats.includes(x.path.split('.').at(-1)))??[];
+  const delivery=rule?{minimum:rule.minimumReports,observed:observed.map(x=>x.path),
+    pending:snapshot.partial?undefined:Math.max(0,rule.minimumReports-observed.length),
+    partial:snapshot.partial}:undefined;
+  const next=cycle.repeatedErrors?
+    'The same sequence returned the same errors. Check the failing arguments and tool schema before retrying. Reuse completed results.':
+    delivery?.pending && canReport?
+    'Reports pending. Use runtime_python_frontend_generate_report with the completed tableRefs or custom code. Repeating these calls returns unchanged results.':
+    'Repeated sequence with unchanged results. Check remaining deliverables. Use existing tableRefs, change the operation for new evidence, or finish if complete.';
+  const feedback={cycle,delivery,next};
+  // Compact only a replay with an independent locator. Preserve incomplete
+  // coverage, errors, new file deliveries, and evidence diagnostics in full.
+  if(data.computation==='reused' && data.status==='SUCCEEDED' && data.resultTable && data.resultRef?.sha256 &&
+      !data.sampleScope && !data.scratch && !data.outputs && !data.evidenceNote && !data.reuseCandidates &&
+      data.reuseSource!=='verifiedBytes' && data.tool==='analysis.query'){
+    const {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat}=data;
+    return {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat,
+      ...(canReport?{reportBinding:{tableRef:resultTable,tool:'runtime_python_frontend_generate_report'}}:{}),
+      previewComplete:false,reuseFeedback:{...feedback,read:resultFormat==='parquet'?'Use tableRef':'files content by resultRef.path'}};
+  }
+  return {...data,cycleFeedback:feedback};
+}

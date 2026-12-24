@@ -511,6 +511,7 @@ const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
 // Scoped to this task MCP process. Only the isolated SDK subprocess gets fd 3.
 // A GET follows manifest resolution and byte verification inside the SDK.
 // Task-local only. Never use model-provided paths or SQL text as proof of stability.
+const observeCycle=progress && helpers.cycleObserver();
 const deliveries=new Map();
 function queryKeys(input){
   const {resultPath,title,...calculation}=input;
@@ -655,6 +656,8 @@ async function sdkCall(name,input={}){
     }
     const stableDelivery=receipt._stableDelivery;
     delete receipt._stableDelivery;
+    const parents=receipt._parents??[];
+    delete receipt._parents;
     const registration=receipt._registry;
     const section=receipt._section;
     delete receipt._section;
@@ -688,7 +691,8 @@ async function sdkCall(name,input={}){
         else if(eligible && !run.replayed && Buffer.byteLength(run.stdout)<=8192){
           const {deliveryKey}=queryKeys(input);
           deliveries.delete(deliveryKey);
-          deliveries.set(deliveryKey,run.stdout);
+          const lineage=parents.map(id=>priorResults.find(r=>r.resultTable===id)?.registration);
+          if(lineage.every(Boolean))deliveries.set(deliveryKey,{stdout:run.stdout,lineage});
           if(deliveries.size>128)deliveries.delete(deliveries.keys().next().value);
         }
       }else delete receipt.resultTable;
@@ -799,7 +803,7 @@ async function sdkCall(name,input={}){
         delete receipt.inputSnapshotVersion;
       }
       if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
-        return resultContent({...scope,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,...(run.replayed?{reuseSource:"verifiedDelivery"}:{}),resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,reuseSource:run.replayed?"verifiedDelivery":receipt.reuseSource,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -972,13 +976,14 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
     }
   }
   if(keys && deliveries.has(keys.deliveryKey)){
-    const saved=JSON.parse(deliveries.get(keys.deliveryKey));
+    const {stdout,lineage}=deliveries.get(keys.deliveryKey);
+    const saved=JSON.parse(stdout);
     // recentQueries rechecks the inventory, every artifact and the typed Parquet digest.
     const current=registered.find(r=>r.calculationKey===keys.calculationKey && r.registration &&
       r.resultTable===saved.resultTable && r.resultRef.path===saved.resultRef.path &&
       r.resultRef.sha256===saved.resultRef.sha256 &&
       JSON.stringify(r.registration)===JSON.stringify(saved._registry));
-    if(current){
+    if(current && lineage.every(parent=>JSON.stringify(resultTables[parent.name])===JSON.stringify(parent))){
       delete saved.durationMs;
       saved.computation='reused';
       delete saved.reusedExploration;
@@ -1210,6 +1215,17 @@ for await (const line of input) {
         }
         break;
       default: send({ id: request.id, error: { code: -32601, message: 'Unknown method' } }); continue;
+    }
+    if(observeCycle && request.method==='tools/call'){
+      const cycle=observeCycle(request.params.name,request.params.arguments,result);
+      if(cycle){
+        let data;
+        try{data=JSON.parse(result.content[0].text);}catch{}
+        if(data && typeof data==='object' && !Array.isArray(data)){
+          const feedback=helpers.cycleReceipt(data,cycle,await outputSnapshot(),!!dashboard);
+          result={...result,content:[{...result.content[0],text:JSON.stringify(feedback)},...result.content.slice(1)]};
+        }
+      }
     }
     send({ id: request.id, result });
     if(request.method==='tools/call' && !result.isError &&

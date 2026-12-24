@@ -341,6 +341,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         var calls=new HashSet<List<String>>();
         var reads=new HashSet<String>();
         var analysis=new AnalysisUsage(counts);
+        var cycles=new CycleUsage();
         var ids=turns.stream().map(t->t.get("viewId")).toArray();
         String params=String.join(",",Collections.nCopies(ids.length,"?"));
         jdbc.query("select view_id,sequence,native_type,event_json from runtime_coding_event_view where view_id in ("+params+
@@ -348,6 +349,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             (org.springframework.jdbc.core.RowCallbackHandler) rs->{
                 var event=decode(rs.getString("event_json"));
                 if ("model.request.completed".equals(rs.getString("native_type"))) {
+                    cycles.observe(rs.getString("view_id"),"model.request.completed",event);
                     if(event.get("usage") instanceof Map<?,?> u && u.get("inputTokens") instanceof Number input){
                         counts.merge("inputTokens",input.longValue(),Long::sum);
                         counts.merge("inputReceipts",1L,Long::sum);
@@ -363,6 +365,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                     return;
                 }
                 if ("tool.started".equals(rs.getString("native_type"))) {
+                    cycles.observe(rs.getString("view_id"),"tool.started",event);
                     analysis.observe(rs.getString("view_id"),rs.getLong("sequence"),"tool.started",event);
                     return;
                 }
@@ -370,6 +373,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                 if(!calls.add(List.of(rs.getString("view_id"),CodingMonitorMetrics.string(event.get("sessionId")),
                     call.isBlank()?"#"+rs.getLong("sequence"):call)))return;
                 String tool=CodingMonitorMetrics.string(event.get("tool"));
+                cycles.observe(rs.getString("view_id"),rs.getString("native_type"),event);
                 analysis.observe(rs.getString("view_id"),rs.getLong("sequence"),rs.getString("native_type"),event);
                 if ("runtime_python_analysis_query".equals(tool)) {
                     counts.merge("queryCalls", 1L, Long::sum);
@@ -406,6 +410,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                     }
                 }
             },ids);
+        cycles.addTo(counts);
         return counts;
     }
     private static boolean matches(Map<String,Object> row,Map<String,Object> assessment,String metric,
@@ -523,7 +528,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         if(payload.get("resultBytes") instanceof Number size)result.put("resultBytes",size);
         if(payload.get("docLookup") instanceof String lookup && Set.of("hit","miss","unknown").contains(lookup))
             result.put("docLookup",lookup);
-        for(String key:List.of("retryTarget","failureDigest"))
+        for(String key:List.of("retryTarget","failureDigest","argumentSha256"))
             if(payload.get(key) instanceof String hash && hash.matches("[a-f0-9]{64}"))result.put(key,hash);
         if(payload.get("resultSha256") instanceof String sha256&&sha256.matches("[a-f0-9]{64}"))
             result.put("resultSha256",sha256);

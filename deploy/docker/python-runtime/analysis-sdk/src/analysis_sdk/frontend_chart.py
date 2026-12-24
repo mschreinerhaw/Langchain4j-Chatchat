@@ -127,8 +127,10 @@ def prepare(spec, reader=read_table, *, report_intent=None):
         require(isinstance(mapping,dict) and len(mapping)<=16 and all(label(k) and isinstance(v,str)
                 and (v in ("benchmark","history","auxiliary") if key=="roles" else re.fullmatch("#[0-9a-fA-F]{6}",v))
                 for k,v in mapping.items()), "Use roles by series (benchmark/history/auxiliary) or colors by series (#RRGGBB)")
-    require(opts.get("format", "number") in ("number", "fraction", "percent")
-            and isinstance(opts.get("labels", False), bool), "Use number, fraction (0.15 → 15%) or percent (15 → 15%)")
+    require(isinstance(opts.get("labels", False), bool),
+            "options.labels must be true or false. Put a field-name map in section.labels in ReportSpec v2")
+    require(opts.get("format", "number") in ("number", "fraction", "percent"),
+            "Use number, fraction (0.15 → 15%) or percent (15 → 15%)")
     if "unit" in opts:
         require(label(opts["unit"]) and opts.get("format", "number") == "number", "Do not mix unit with percentage format")
     raw, source = resolve(spec.get("data"), kind, reader)

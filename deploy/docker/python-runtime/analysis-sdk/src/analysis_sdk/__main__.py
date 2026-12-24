@@ -40,6 +40,51 @@ def run_query(ctx, path, *, exploration=False):
     return execute_query(ctx, _decode(raw), exploration=exploration)
 
 
+def _alias_delivery(ctx, key, target, fmt, loaded, refs):
+    """Republish exact bytes for a verified same-format calculation without Arrow conversion."""
+    saved = tables.receipt_bytes(key)
+    if not saved:
+        return
+    prior = json.loads(saved)
+    ref = prior.get("resultRef", {})
+    name = prior.get("resultTable")
+    if (not name or prior.get("scratch") or prior.get("sampleScope") or prior.get("resultFormat") != fmt
+            or prior.get("outputs") != [ref] or ref.get("path") == target
+            or tables._results().get(name) != prior.get("_registry")):
+        return
+    try:
+        _, registry = tables._verified_result_bytes(ctx, name)
+        if target in registry["outputs"]:
+            return
+        with _safe_path(ctx.workspace, ref["path"], prefix="output").open("rb") as stream:
+            raw = stream.read(2097153)
+        if len(raw) != prior["resultBytes"] or sha256(raw).hexdigest() != ref["sha256"]:
+            return
+    except (AnalysisError, OSError):
+        return
+    output = dict(path=target, sha256=ref["sha256"])
+    outputs = dict(registry["outputs"])
+    del outputs[ref["path"]]
+    outputs[target] = output["sha256"]
+    item = {k: v for k, v in registry.items() if k != "name"}
+    item["outputs"] = outputs
+    if len(json.dumps(item).encode()) > 4096:
+        return
+    item["name"] = "r_" + sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()[:20]
+    for field in ("_section", "dashboardInputs", "reusedExploration"):
+        prior.pop(field, None)
+    if fmt == "records" and prior["rows"] and len(raw) <= 1048576:
+        prior["dashboardInputs"] = dict(rowsFile=target, rowsSha256=output["sha256"])
+    prior.update(resultRef=output, outputs=[output], resultTable=item["name"], _registry=item,
+                 computation="reused", reuseSource="verifiedBytes")
+    evidence = [dict(loaded[r][1], cacheHit=True, reader="result") for r in refs]
+    if len(json.dumps([prior, evidence]).encode()) > 7000:
+        return
+    ctx._write(target, lambda: raw, "RESULT_WRITE_ERROR", exclusive=True)
+    tables.receipt_bytes(key, json.dumps(prior, ensure_ascii=False).encode())
+    return dict(prior, inputs=evidence)
+
+
 def _verified_rows(ctx, key, *, scratch):
     """Reuse only registered typed results after checking their full lineage."""
     import pyarrow as pa
@@ -164,6 +209,11 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                             receipt.pop("reusedExploration", None)
                             return dict(receipt, computation="reused", inputs=[loaded[r][1] for r in refs])
             if delivery_key:
+                if request.resultPath and Path(result_path).parent == Path("output/result"):
+                    alias = _alias_delivery(ctx, delivery_key, result_path,
+                                            "parquet" if parquet else request.resultFormat, loaded, refs)
+                    if alias:
+                        return alias
                 rows = _verified_rows(ctx, scratch_key, scratch=True)
     promoted = rows is not None
     if not promoted and delivery_key:
@@ -301,9 +351,12 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         if projected:
             receipt["outerSelect"] = dict(facts, reusedProjection=True, grouped=projection.get("grouped",False))
         # Only the trusted query process may authorize an exact delivery replay.
-        # Derived tables still go through SDK lineage resolution on every request.
-        if delivery_key and "_registry" in receipt and not any(r.startswith("result:") for r in refs):
+        # Derived deliveries also require live, unchanged parent registrations on every replay.
+        if delivery_key and "_registry" in receipt:
             receipt["_stableDelivery"] = True
+            parents = [r[7:] for r in refs if r.startswith("result:")]
+            if parents:
+                receipt["_parents"] = parents
         if cache_key or delivery_key:
             content = json.dumps(receipt, ensure_ascii=False).encode()
             if cache_key:

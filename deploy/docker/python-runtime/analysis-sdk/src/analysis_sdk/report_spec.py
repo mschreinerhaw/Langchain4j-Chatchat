@@ -53,6 +53,8 @@ def normalize(spec, read, bindings):
     for pos, original in enumerate(spec["sections"], 1):
         require(isinstance(original,dict), "Each section must be an object")
         s = dict(original)
+        if s.get("charts")==[] and any(k in s for k in ("x","y","columns")):
+            s.pop("charts")
         view = {k:s.pop(k) for k in ("component","fields","units","groups","totals","compare","span","link","detail") if k in s}
         kind = view.get("component","auto")
         require(kind in ("auto","chart","table","kpi","reconcile","risk","ranking","returns"), "Unknown component")

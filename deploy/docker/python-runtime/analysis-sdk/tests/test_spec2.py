@@ -40,3 +40,9 @@ def test_v1(fixture):
     old=dict(fixture,version=1,sections=[dict(title="A",x="k",y=["n"])])
     assert 'id="report-spec"' not in Path(reports.generate(old)["path"]).read_text('utf8')
 
+
+
+def test_empty_nested_charts_preserve_projection(fixture):
+    fixture["sections"][1]["charts"]=[]
+    result=reports.generate(fixture)
+    assert result["charts"]==2

@@ -139,7 +139,7 @@ const tool = {
 
 const tableHint=tableRefs?' runtime_python_analysis_catalog({}) lists ready tables, possible joins and recent result tables without reading raw rows into context. Query tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
-const combineHint="Use one SELECT for independent checks: SELECT 'A' AS src,count(*) AS n FROM a UNION ALL BY NAME SELECT 'B' AS src,count(*) AS n FROM b. Adapt aliases and measures. CTEs can preaggregate each grain.";
+const combineHint="Use one SELECT for independent checks: SELECT 'A' AS src,count(*) AS n FROM a UNION ALL SELECT 'B',count(*) FROM b. UNION ALL BY NAME needs matching AS aliases in every branch or missing columns become NULL. CTEs can preaggregate each grain.";
 const sheetHint='Use exact aliases. Explicit tables aliases last only one query. When candidateColumns match, query candidateTableName directly. Plain sheet aliases use row 1. Combine related checks in one SELECT with CTEs or UNION ALL. Aggregate each grain before joining.';
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
 const excelTools=[];
@@ -728,6 +728,15 @@ async function sdkCall(name,input={}){
         }
       }
       // Preserve the authoritative result locator and all multi-file deliveries.
+      if(Array.isArray(preview) && preview.length>1 && /\bUNION\s+ALL\s+BY\s+NAME\b/i.test(input.sql||'')){
+        const cells=preview.map(row=>Object.values(row));
+        const blank=cells.filter(row=>row.length && row.every(v=>v===null)).length;
+        const sparse=cells.filter(row=>row.length>=3 && row.filter(v=>v===null).length*2>=row.length).length;
+        if(blank || sparse>=2){
+          const next='Check name alignment before using these rows. UNION ALL BY NAME fills missing aliases with NULL. For matching column positions use UNION ALL without BY NAME, or repeat every AS alias in every branch.';
+          receipt.reuseFeedback={...receipt.reuseFeedback,blankPreviewRows:blank,sparsePreviewRows:sparse,next};
+        }
+      }
       // Only reduce the model-facing view, after evidence and registration are saved.
       if(dashboard && receipt.resultTable && !receipt.scratch && receipt.outputs?.length===1 &&
          receipt.outputs[0].path===resultRef.path && receipt.outputs[0].sha256===resultRef.sha256){

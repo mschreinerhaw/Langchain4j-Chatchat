@@ -1032,6 +1032,20 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
    }
    if(count)panel.append(text('p','代码只返回了 rows（'+receipt.scalar+' 行）。该次回执未包含数据预览、结果表引用和工具建议。','tool-reason'));
   }
+  if(receiptTitle&&last.tool==='runtime_python_analysis_query'){
+   let feedback=receipt.reuseFeedback;
+   let cycles=feedback?.cycle?.cycles;
+   if(typeof feedback==='string'){
+    // Archived redaction can invalidate JSON after the structured cycle header.
+    try{cycles=JSON.parse(feedback)?.cycle?.cycles;}
+    catch{cycles=/^\{"cycle":\{"period":\d+,"cycles":(\d+),/.exec(feedback)?.[1];}
+   }
+   const sql=args.sql?.replace(/\s+/g,' ').trim();
+   receiptTitle.textContent=['SQL',receipt.computation==='reused'?'\u590d\u7528':receipt.computation==='computed'?'\u8ba1\u7b97':null,
+    receipt.rows!=null?receipt.rows+' \u884c':null,cycles?'\u5faa\u73af '+cycles+' \u8f6e':null,
+    sql?sql.slice(0,80)+(sql.length>80?'\u2026':''):null].filter(Boolean).join(' \u00b7 ');
+   if(cycles)receiptTitle.className='error';
+  }
   const brief=reason&&String(reason).split(/\r?\n/)[0];
   const missing=brief?.match(/Referenced (column|table) "([^"]+)" not found/i);
   const syntax=brief?.match(/syntax error at or near "([^"]+)"/i);
@@ -1701,11 +1715,11 @@ function renderDiagnosis(){
     ['同会话后续文件修改',later?.length?later.map(event=>'#'+event.sequence).join('、'):'—']]));
   const title=box.querySelector('summary');
   let receiptTitle;
-  if(row.tool==='execute'||row.tool==='read'){
-   const op=text('strong',row.tool==='read'?'读取 '+(row.paths?.[0]||'文件'):'执行代码');
+  if(['execute','read','runtime_python_analysis_query'].includes(row.tool)){
+   const op=text('strong',row.tool==='read'?'读取 '+(row.paths?.[0]||'文件'):row.tool==='execute'?'执行代码':'SQL 查询');
    title.replaceChildren(op,document.createTextNode(' · '+row.status+' · '+(row.observedAt?'已在实际请求中核对':'送达未确认')));
    title.title=row.toolCallId;
-   if(row.tool==='execute')receiptTitle=op;
+   if(row.tool!=='read')receiptTitle=op;
    box.append(text('small','调用 ID · '+row.toolCallId,'muted'));
   }
   if(row.start||row.end)toolFeedback(box,row.start,row.end,{receiptTitle,prefetch:!!receiptTitle && wrapperBudget-- > 0});

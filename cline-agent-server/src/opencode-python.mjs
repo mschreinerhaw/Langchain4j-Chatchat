@@ -260,7 +260,7 @@ async function inspectFiles(input={},excelOptions={}) {
       return fileError('INVALID_REQUEST: Use content with resultRef.path and optional nextOffset as offset.');
     const page=await progress.queryContent(input.name,input.offset).catch(()=>null);
     if(!page)return fileError('RECEIPT_UNAVAILABLE: Use the exact current SQL JSON resultRef.path or check runtime_python_status.');
-    return page.error?fileError(page.error):resultContent(page);
+    return page.error?fileError(page.error):resultContent(pages.record(page));
   }
   if (!input || typeof input!=='object' || Array.isArray(input)
       || Object.keys(input).some(k=>!['name','full','operation','compareWith','sheet','headerRow'].includes(k))
@@ -524,6 +524,7 @@ const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
 // A GET follows manifest resolution and byte verification inside the SDK.
 // Task-local only. Never use model-provided paths or SQL text as proof of stability.
 const observeCycle=progress && helpers.cycleObserver();
+const pages=progress && helpers.pageCoverage();
 const deliveries=new Map();
 function queryKeys(input){
   const {resultPath,title,...calculation}=input;
@@ -912,9 +913,10 @@ async function sdkCall(name,input={}){
         // A clipped preview does not imply an incomplete registration. Do not
         // collapse distinct queries or assume that equal bytes mean equal scopes.
         const repeated=same.some(r=>r.resultTable===receipt.resultTable);
-        receipt.reuseFeedback={identicalPriorOutputs:same.length,useInSQL:receipt.resultTable,
-          next:(repeated?'Same resultTable and bytes. ':'')+'Only the preview is clipped. Check scope. Use this tableRef directly for the returned rows or derive from it in FROM. Repeating SQL does not page the preview.',
-          ...(fileInspection && resultRef.path?.endsWith('.json') ? {readPage:{tool:'runtime_python_files',operation:'content',name:resultRef.path}}:{})};
+        const allPagesReturned=pages.has(resultRef);
+        receipt.reuseFeedback={identicalPriorOutputs:same.length,useInSQL:receipt.resultTable,allPagesReturned,
+          next:allPagesReturned?'All JSON pages were already returned. The full resultTable is registered. Use FROM '+receipt.resultTable+' for missing calculations or bind it to a report.':(repeated?'Same resultTable and bytes. ':'')+'Only the preview is clipped. Check scope. Use this tableRef directly for the returned rows or derive from it in FROM. Repeating SQL does not page the preview.',
+          ...(!allPagesReturned && fileInspection && resultRef.path?.endsWith('.json') ? {readPage:{tool:'runtime_python_files',operation:'content',name:resultRef.path}}:{})};
       }
       if(same.length && previewComplete && !receipt.sampleScope && !receipt.reuseFeedback){
         const guidance={identicalPriorOutputs:same.length,completeRows:rows,
@@ -1436,7 +1438,14 @@ for await (const line of input) {
         let data;
         try{data=JSON.parse(result.content[0].text);}catch{}
         if(data && typeof data==='object' && !Array.isArray(data)){
-          const feedback=helpers.cycleReceipt(data,cycle,await outputSnapshot(),!!dashboard);
+          const verified=dashboard && specTier==='quality' && data.computation==='reused' && cycle.completed.length?
+            await progress.recentQueries({tables:cycle.completed}).catch(()=>[]):[];
+          const feedback=helpers.cycleReceipt(data,cycle,await outputSnapshot(),!!dashboard,
+            verified.map(r=>({...r,allPagesReturned:pages.has(r.resultRef)})));
+          if(feedback.reuseFeedback?.draft && feedback.reportBinding){
+            feedback.reportBinding.draft=feedback.reuseFeedback.draft;
+            delete feedback.reuseFeedback.draft;
+          }
           result={...result,content:[{...result.content[0],text:JSON.stringify(feedback)},...result.content.slice(1)]};
         }
       }

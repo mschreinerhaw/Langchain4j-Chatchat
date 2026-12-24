@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
+import {pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
 
 function step(observe,k,hash=k){
   return observe(k==='B'?'files':'analysis_query',{sql:k},{content:[{text:JSON.stringify({
@@ -79,6 +79,34 @@ test('compacted grouped replay links to the registered source without copying fi
     computation:'reused',sourceSemantics:[{alias:'s4',displayName:'Shipments',fieldLabels:{code:'Route'}}]},
     {period:3,cycles:4},null,true);
   assert.deepEqual(receipt.reuseFeedback.sources,[{alias:'s4',displayName:'Shipments'}]);
-  assert.match(receipt.reuseFeedback.next,/semantics:"s4"/);
+  assert.match(receipt.reuseFeedback.dictionary,/semantics:"s4"/);
   assert.equal(receipt.reportBinding.tableRef,'r_test');
+});
+
+test('only contiguous verified bytes of one version establish coverage, including UTF-8 boundaries',()=>{
+  const pages=pageCoverage(2);
+  const page={path:'a',sha256:'digest',offset:3,text:'abc',bytes:6};
+  const end=pages.record(page);
+  assert.equal(end.endOfFile,true);
+  assert.equal(end.allPagesReturned,false);
+  pages.record({...page,offset:0,text:'abc'});
+  assert.equal(pages.has(page),false);
+  assert.equal(pages.record(page).allPagesReturned,true);
+  assert.equal(pages.has({...page,sha256:'changed'}),false);
+  assert.equal(pages.has({...page,path:'b'}),false);
+  assert.ok(pages.record({...page,offset:0,path:'c',text:'\u4e00\u4e8c'}).allPagesReturned);
+});
+test('pending report takes precedence over dictionary advice and only binds live results',()=>{
+  const cycle={cycles:3,period:2,completed:['a','b']};
+  const data={tool:'analysis.query',computation:'reused',status:'SUCCEEDED',resultTable:'a',resultRef:{sha256:'abc'},
+    sourceSemantics:[{alias:'s1'}],reuseFeedback:{allPagesReturned:true}};
+  const snapshot={platformRule:{alternativeFormats:['html'],minimumReports:1},observed:[],partial:false};
+  const valid=cycle.completed.map(resultTable=>({resultTable,rows:20,fields:['code','value'],registration:{},kind:'DELIVERY'}));
+  const feedback=(items,view=snapshot)=>cycleReceipt(data,cycle,view,true,items).reuseFeedback;
+  assert.match(feedback(valid).next,/frontend_generate_report/);
+  assert.deepEqual(feedback(valid).draft.sections.map(s=>s.tableRef),cycle.completed);
+  assert.equal(feedback(valid).allPagesReturned,true);
+  assert.equal(feedback(valid.slice(1)).draft,undefined);
+  assert.equal(feedback(valid,{...snapshot,partial:true}).draft,undefined);
+  assert.equal(feedback(valid,{...snapshot,observed:[{path:'output/report.html'}]}).draft,undefined);
 });

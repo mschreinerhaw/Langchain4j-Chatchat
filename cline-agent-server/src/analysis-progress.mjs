@@ -795,6 +795,27 @@ export async function progressStore(directory,draftDir) {
 
 // Observe successful MCP exchanges in this session, across model requests. Never
 // skip a call or use this history to authorize access to a prior output.
+// Track only contiguous, digest-verified pages within this MCP process.
+// A page is not a whole file, and a complete file is not proof of source completeness.
+export function pageCoverage(limit=64){
+  const ends=new Map();
+  const key=r=>JSON.stringify([r.path,r.sha256]);
+  return {
+    has:r=>!!r && ends.get(key(r))?.done===true,
+    record(page){
+      const id=key(page),last=ends.get(id);
+      const end=page.offset+Buffer.byteLength(page.text);
+      if(page.offset<=(last?.end??0) && end>(last?.end??0)){
+        if(!last && ends.size>=limit)ends.delete(ends.keys().next().value);
+        ends.set(id,{end,done:end===page.bytes});
+      }
+      const allPagesReturned=ends.get(id)?.done===true;
+      return {...page,endOfFile:end===page.bytes,allPagesReturned,
+        ...(allPagesReturned?{next:'All JSON bytes returned across pages. complete describes this page only. Use the registered resultTable; do not restart paging.'}:{})};
+    }
+  };
+}
+
 export function cycleObserver(limit=12){
   const history=[];
   let active;
@@ -834,7 +855,7 @@ export function cycleObserver(limit=12){
   };
 }
 
-export function cycleReceipt(data,cycle,snapshot,canReport){
+export function cycleReceipt(data,cycle,snapshot,canReport,verified=[]){
   const rule=snapshot?.platformRule;
   const observed=snapshot?.observed?.filter(x=>rule?.alternativeFormats.includes(x.path.split('.').at(-1)))??[];
   const delivery=rule?{minimum:rule.minimumReports,observed:observed.map(x=>x.path),
@@ -848,7 +869,25 @@ export function cycleReceipt(data,cycle,snapshot,canReport){
   const feedback={cycle,delivery,next};
   if(data.sourceSemantics?.length && data.tool==='analysis.query' && !cycle.repeatedErrors){
     feedback.sources=data.sourceSemantics.map(({alias,displayName})=>({alias,displayName}));
-    feedback.next='These results already exist. For unknown codes consult analysis_catalog({semantics:"'+feedback.sources[0].alias+'"}). A category label is not a code dictionary. Keep unmapped codes as-is, state the gap and continue delivery using completed tableRefs. Repeating filters cannot establish meanings.';
+    feedback.dictionary='Only for unknown codes: analysis_catalog({semantics:"'+feedback.sources[0].alias+'"}). Keep unmapped codes unchanged.';
+  }
+  if(data.reuseFeedback?.allPagesReturned)feedback.allPagesReturned=true;
+  const repeated=cycle.completed??[];
+  if(canReport && delivery?.pending && !cycle.repeatedErrors && data.computation==='reused'
+      && !data.scratch && !data.sampleScope && data.tool==='analysis.query' && repeated.length){
+    const registered=verified.filter(r=>r.kind==='DELIVERY' && r.registration && r.resultTable &&
+      !r.sampleScope && r.rows>0 && r.rows<=2000);
+    const inputs=repeated.map(id=>registered.find(r=>r.resultTable===id));
+    if(inputs.length<=6 && inputs.every(Boolean)){
+      feedback.next='NO NEW DATA. Stop repeating the same SQL. The preview is not the row limit. Use the full registered tables below in FROM for missing measures, or edit the draft and call runtime_python_frontend_generate_report. Check scope and choose safe display fields before delivery.';
+      feedback.completedResults=inputs.map(r=>({tableRef:r.resultTable,rows:r.rows,allPagesReturned:r.allPagesReturned}));
+      feedback.otherResults=registered.filter(r=>!repeated.includes(r.resultTable)).slice(-4)
+        .map(r=>({tableRef:r.resultTable,rows:r.rows,fields:r.fields.slice(0,6)}));
+      if(inputs.every(r=>r.fields?.length && r.fields.every(k=>typeof k==='string' && k.trim() && k.length<=60))){
+        feedback.draft={title:'Analysis',sections:inputs.map((r,i)=>({title:'Result '+(i+1),
+          component:'ledger',tableRef:r.resultTable,fields:r.fields.slice(0,8)}))};
+      }
+    }
   }
   // Compact only a replay with an independent locator. Preserve incomplete
   // coverage, errors, new file deliveries, and evidence diagnostics in full.
@@ -858,7 +897,7 @@ export function cycleReceipt(data,cycle,snapshot,canReport){
     const {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat}=data;
     return {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat,
       ...(canReport?{reportBinding:{tableRef:resultTable,tool:'runtime_python_frontend_generate_report'}}:{}),
-      previewComplete:false,reuseFeedback:{...feedback,read:resultFormat==='parquet'?'Use tableRef':'files content by resultRef.path'}};
+      previewComplete:false,reuseFeedback:{...feedback,read:feedback.allPagesReturned||resultFormat==='parquet'?'Use tableRef':'files content by resultRef.path'}};
   }
   return {...data,cycleFeedback:feedback};
 }

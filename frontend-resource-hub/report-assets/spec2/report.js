@@ -77,6 +77,7 @@ function grid(root,s,index,fields,source,key){
     headers.push({th,b,text});
   }
   if(!s.groups && display.length<3)group.remove();
+  const maxValues=display.map((_,i)=>Math.max(0,...rows.map(r=>typeof r[i]==='number'?Math.abs(r[i]):0)));
   const open=row=>{
     selection=row;drawer.hidden=false;drawer.replaceChildren();
     btn(drawer,'收起明细',()=>{drawer.hidden=true;select(key,null,view)});
@@ -104,6 +105,10 @@ function grid(root,s,index,fields,source,key){
       tr.classList.toggle('selected',row===selection);
       row.forEach((v,i)=>{
         const td=el('td',tr,fmt(v));
+        if(typeof v==='number' && maxValues[i] && rows.length>1 && ['ranking','table','reconcile'].includes(s.kind)){
+          const size=Math.abs(v)/maxValues[i]*88;
+          td.style.backgroundImage='linear-gradient(to right,rgba(20,143,136,.1) '+size+'%, transparent '+size+'%)';
+        }
         if(typeof v==='number' && (s.kind==='returns'||v<0))td.classList.add(v<0?'negative':'positive');
         if(i===fields.length && v!=null && v!==0)td.classList.add('exception');
       });
@@ -130,11 +135,19 @@ function setupChart(i,key){
   if(!chart){issues.push('chart '+i+' unavailable');return}
   charts.push({chart,model,key});
   chart.on('click',p=>select(key,model.categories[p.dataIndex],null));
+  if(model.names.length===1 && model.categories.length<=12 && ['bar','horizontal_bar','line'].includes(model.kind)){
+    const labelUnit=model.options.format==='fraction'||model.options.format==='percent'?'%':model.options.unit||'';
+    const factor=model.options.format==='fraction'?100:1;
+    const labels=model.values[0].map(v=>v==null?'':fmt(Number((v*factor).toPrecision(12)),labelUnit));
+    const maxLen=Math.max(...labels.map(v=>v.length));
+    const show=model.kind==='horizontal_bar'?maxLen<16:maxLen*8<node.clientWidth/model.categories.length;
+    if(show)chart.setOption({series:[{label:{show:true,position:model.kind==='horizontal_bar'?'right':'top',formatter:p=>labels[p.dataIndex],fontWeight:600,color:getComputedStyle(document.body).getPropertyValue('--ink').trim()},labelLayout:{hideOverlap:true}}]});
+  }
   const horizontal=model.kind==='horizontal_bar';
   if(['bar','horizontal_bar','line'].includes(model.kind)){
     const dimension=horizontal?'yAxis':'xAxis';
     const width=Math.max(...model.categories.map(v=>Array.from(String(v)).reduce((n,c)=>n+(/[\x00-\xff]/.test(c)?7:13),0)));
-    const patch={legend:{show:model.names.length>1},grid:{top:model.names.length>1?48:22,bottom:18,left:14,right:28,containLabel:true}};
+    const patch={legend:{show:model.names.length>1},grid:{top:model.names.length>1?48:22,bottom:18,left:14,right:horizontal?106:28,containLabel:true}};
     const room=horizontal?Math.min(200,Math.round(node.clientWidth*.38)):Math.max(36,Math.floor((node.clientWidth-90)/model.categories.length));
     if(width>room)repairs.push('chart '+(i+1)+' labels wrapped');
     patch[dimension]={axisLabel:{width:Math.min(Math.max(48,room),200),overflow:'breakAll',lineHeight:15,hideOverlap:true,interval:horizontal?0:'auto'}};
@@ -142,7 +155,7 @@ function setupChart(i,key){
     chart.setOption(patch);chart.resize();
   }
 }
-const cards=[];
+const cards=Object.entries(spec.metrics||{}).map(([k,v])=>[k,v,'']);
 spec.sections.forEach((s,i)=>{
   const root=$('s'+(i+1)),ids=s.charts,model=models[ids[0]];
   const key=s.link?'link:'+s.link:'section:'+i;
@@ -162,7 +175,7 @@ spec.sections.forEach((s,i)=>{
     fields.forEach((field,j)=>{if(rows[0][j]!=null)measure(band,field,rows[0][j],s.units?.[field]||'')});
   }
   if(s.kind==='kpi'||rows.length===1){
-    fields.forEach((field,j)=>{if(typeof rows[0][j]==='number'&&rows.length===1)cards.push([field,rows[0][j],s.units?.[field]||''])});
+    fields.forEach((field,j)=>{if(typeof rows[0][j]==='number'&&rows.length===1)cards.push([(s.kind==='kpi' && fields.length>1?'':root.querySelector('h2').lastChild.textContent+' · ')+field,rows[0][j],s.units?.[field]||''])});
   }
   grid(root,s,i+1,fields,rows,key);
 });
@@ -173,6 +186,15 @@ if(!cards.length){
       for(const r of s.rows.slice(0,4))cards.push([r[0],r[1],s.units?.[s.fields[1]]||'']);
       break;
     }
+  }
+}
+if(!cards.length){
+  for(const m of models){
+    if(m.names.length!==1||!m.categories.length||m.values[0].some(x=>typeof x!=='number'))continue;
+    const unit=m.options.format==='percent'||m.options.format==='fraction'?'%':m.options.unit||'';
+    const factor=m.options.format==='fraction'?100:1;
+    for(const i of [...new Set([0,m.categories.length-1])])cards.push([String(m.categories[i])+' · '+m.names[0],m.values[0][i]*factor,unit]);
+    if(cards.length>=4)break;
   }
 }
 if(!cards.length)bar.remove();

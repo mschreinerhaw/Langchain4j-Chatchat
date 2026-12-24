@@ -611,6 +611,7 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
 <nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article>{footer}</main>
 {scripts}</body></html>""".encode()
     if plan:
+        plan["metrics"] = values
         style, script = report_spec.assets(plan)
         page = page.decode().replace("<body class=", style+"<body class=",1).removesuffix("</body></html>")
         page = (page+script+"</body></html>").encode()

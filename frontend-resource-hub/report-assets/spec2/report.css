@@ -51,3 +51,10 @@ body main figure details{margin-top:0}body main figure summary{padding:3px 0}
 #spec-quality{font-size:12px;color:var(--sub);margin-top:16px}
 @media(max-width:1030px){body main article section{grid-column:1/-1}}
 @media print{body,body main{background:white!important;color:black!important;padding:0!important}body main article{display:block}body main section{margin-bottom:14px!important}body main nav,.controls,.mast button,.drawer,details{display:none!important}.sheet{overflow:visible;max-height:none}.sheet td,.sheet th{white-space:normal;font-size:9pt;padding:4px}figure,tr,.instruments,h2{break-inside:avoid}header,.measure,.sheet th{print-color-adjust:exact}thead{display:table-header-group}body main header{background:#10394e!important}body main .grid{display:block}}
+
+.financial-light .sheet tbody tr:first-child{position:static;background:transparent}
+body main .sheet thead tr:first-child{position:static}
+body main .sheet td,body main .sheet th{font-variant-numeric:tabular-nums}
+body main .sheet .group th{color:white;background:#19445e}
+body main .sheet tbody tr:first-child td{font-weight:400}
+@media print{body main article section{break-inside:auto!important}body main .sheet tr>:first-child{position:static}body main .sheet thead{position:static}}

@@ -112,16 +112,27 @@ def normalize(spec, read, bindings):
         units = view.get("units",{})
         opts = s.get("options") or {}
         require(isinstance(opts,dict), "options must be an object")
+        if view.get("compare"):
+            a,b = view["compare"]
+            require(not units.get(a) or not units.get(b) or units[a]==units[b], "Compare fields with equivalent units")
         choice = kind
-        if kind == "auto" and tier in ("smart","quality"):
+        if kind == "auto" and tier in ("smart","quality") and s.get("chartType") in (None,"auto"):
+            magnitudes = [abs(v) for row_values in rows for v in row_values
+                          if type(v) in (float,int) and v]
             if len(rows)==1 and numeric:
                 choice="kpi"
+            elif "chartType" not in s and "unitField" not in s and not s.get("intent") in ("trend","relationship","composition") and (
+                    len(numeric)==1 and len(magnitudes)>2 and max(magnitudes)>100*min(magnitudes)):
+                choice="table"
+                plan["repairs"].append(dict(section=pos,action="show full values instead of compressing small marks"))
             elif scene=="reconciliation" or len(rows)>24 or not numeric or len(fields)>5:
                 choice="table"
             elif "x" not in s and "columns" not in s and "charts" not in s:
                 choice="table"
         if choice=="auto" and "fields" in view and not set(s)&{"x","columns","charts"}:
             choice="table"
+        if choice=="auto" and s.get("chartType") not in (None,"auto"):
+            choice="chart"
         if "columns" in s and not opts.get("unit") and not opts.get("format"):
             choice="kpi" if len(rows)==1 else "table"
         if choice in ("table","kpi","returns","reconcile","risk") and "charts" not in s:

@@ -141,7 +141,7 @@ function setupChart(i,key){
     const labels=model.values[0].map(v=>v==null?'':fmt(Number((v*factor).toPrecision(12)),labelUnit));
     const maxLen=Math.max(...labels.map(v=>v.length));
     const show=model.kind==='horizontal_bar'?maxLen<16:maxLen*8<node.clientWidth/model.categories.length;
-    if(show)chart.setOption({series:[{label:{show:true,position:model.kind==='horizontal_bar'?'right':'top',formatter:p=>labels[p.dataIndex],fontWeight:600,color:getComputedStyle(document.body).getPropertyValue('--ink').trim()},labelLayout:{hideOverlap:true}}]});
+    if(show && model.options.labels!==false)chart.setOption({series:[{label:{show:true,position:model.kind==='horizontal_bar'?'right':'top',formatter:p=>labels[p.dataIndex],fontWeight:600,color:model.theme==='financial-light'?'#334155':getComputedStyle(document.body).getPropertyValue('--ink').trim()},labelLayout:{hideOverlap:true}}]});
   }
   const horizontal=model.kind==='horizontal_bar';
   if(['bar','horizontal_bar','line'].includes(model.kind)){

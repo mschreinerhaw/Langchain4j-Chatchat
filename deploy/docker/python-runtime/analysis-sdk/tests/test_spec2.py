@@ -34,7 +34,7 @@ def test_unknown_projection(fixture):
 def test_docs(fixture,monkeypatch):
     monkeypatch.setattr(report_spec,"mode",lambda:"quality")
     doc=docs.lookup(dict(operation="get_api",query="ReportSpec"))
-    assert doc["source"]=="frontend-resource-hub" and len(doc["assets"])==2
+    assert doc["source"]=="frontend-resource-hub" and len(doc["assets"])==3
 
 def test_v1(fixture):
     old=dict(fixture,version=1,sections=[dict(title="A",x="k",y=["n"])])
@@ -99,3 +99,16 @@ def test_tie_binding_repair(fixture,monkeypatch):
         dict(section=hint["section"],set=dict(conclusion=hint["count"]+" rows "+hint["labels"]))]))
     assert "possibleTieConflict" not in changed["evidence"]
     assert "3 rows b, c, d" in Path(changed["path"]).read_text("utf8")
+
+def test_chart_theme_contract(fixture):
+    from analysis_sdk.frontend_chart import prepare
+    spec=dict(chartType="funnel",data=dict(categories=["a","b"],series=[dict(name="size",data=[3,1])]))
+    assert prepare(spec)[0]["kind"]=="funnel"
+    for invalid in ({"semantic":"change"},{"roles":{"size":"unknown"}},{"colors":{"size":"url(x)"}}):
+        with pytest.raises(ValueError):
+            prepare(dict(spec,options=invalid))
+    spec["data"]["series"][0]["data"]=[1,-1]
+    with pytest.raises(ValueError):
+        prepare(spec)
+    opts=dict(semantic="profitLoss",roles={"base":"benchmark"},colors={"size":"#224466"})
+    assert prepare(dict(spec,chartType="line",options=opts))[0]["options"]==opts

@@ -13,8 +13,8 @@ from tempfile import TemporaryDirectory
 from . import AnalysisError, charts, read_table
 from .dashboard import read_regular
 
-TYPES = "line bar horizontal_bar stacked_bar pie donut area scatter heatmap radar mixed candlestick waterfall treemap gauge".split()
-SINGLE = {"pie", "donut", "treemap", "gauge"}
+TYPES = "line bar horizontal_bar stacked_bar pie donut area scatter heatmap radar mixed candlestick waterfall treemap gauge funnel".split()
+SINGLE = {"funnel", "pie", "donut", "treemap", "gauge"}
 THEMES = {"enterprise-blue": "#206bc4", "financial-light": "#245A81", "dashboard-dark": "#60a5fa"}
 VISUAL = Path(__file__).with_name("visual")
 
@@ -118,8 +118,15 @@ def prepare(spec, reader=read_table, *, report_intent=None):
     require(auto or kind in TYPES, "Unsupported chartType")
     title, theme, opts = spec.get("title", ""), spec.get("theme", "enterprise-blue"), spec.get("options", {})
     require(isinstance(title, str) and len(title) <= 160 and theme in THEMES, "Invalid title or theme")
-    require(isinstance(opts, dict) and not set(opts)-{"unit", "format", "labels", "min", "max"},
-            "Allowed options: unit, format, labels, min, max")
+    require(isinstance(opts, dict) and not set(opts)-{"unit", "format", "labels", "min", "max", "semantic", "roles", "colors"},
+            "Allowed options: unit, format, labels, min, max, semantic, roles, colors")
+    require(opts.get("semantic", "neutral") in ("neutral","profitLoss","priceChange"),
+            "Only explicit profitLoss or priceChange enables directional colors")
+    for key in ("roles","colors"):
+        mapping = opts.get(key,{})
+        require(isinstance(mapping,dict) and len(mapping)<=16 and all(label(k) and isinstance(v,str)
+                and (v in ("benchmark","history","auxiliary") if key=="roles" else re.fullmatch("#[0-9a-fA-F]{6}",v))
+                for k,v in mapping.items()), "Use roles by series (benchmark/history/auxiliary) or colors by series (#RRGGBB)")
     require(opts.get("format", "number") in ("number", "fraction", "percent")
             and isinstance(opts.get("labels", False), bool), "Use number, fraction (0.15 → 15%) or percent (15 → 15%)")
     if "unit" in opts:
@@ -175,7 +182,7 @@ def prepare(spec, reader=read_table, *, report_intent=None):
             require(observed, "No numeric observations")
             if kind not in ("line", "bar", "area", "horizontal_bar", "mixed"):
                 require(len(observed) == len(row), "Missing values cannot be displayed in this chart")
-            if kind in ("pie", "donut", "treemap"):
+            if kind in ("pie", "donut", "treemap", "funnel"):
                 require(min(row) >= 0 and max(row) > 0, "Expected nonnegative weights and a positive total")
             if kind in ("radar", "gauge"):
                 require("min" in opts and "max" in opts and opts["min"] < opts["max"]
@@ -201,11 +208,19 @@ def publish(folder, name, payload):
     return folder + "/" + name
 
 
+def financial_script():
+    from .report_spec import ASSETS
+    return (ASSETS/"financial.js").read_text(encoding="utf-8")
+
+
 def generate(spec):
     model, source = prepare(spec)
     payload = json.dumps(model, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
     require(len(payload.encode()) <= 384000, "Chart data too large. Select a smaller scope")
     js = (VISUAL/"generate.js").read_text(encoding="utf-8") + "\n(" + payload + ");"
+    if model["theme"] == "financial-light":
+        js = (financial_script()+"\nconst model="+payload+";\n"+(VISUAL/"generate.js").read_text(encoding="utf-8")
+              +"(model,'',createFinancialTheme([model]));")
     title = html.escape(model["title"] or model["names"][0])
     dark = model["theme"] == "dashboard-dark"
     page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

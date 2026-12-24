@@ -68,3 +68,10 @@ body[class] main .sheet tbody tr:focus-visible{outline:2px solid var(--accent);o
 body[class] main .sheet table{color:var(--ink)}
 body[class] main .grid figure:last-child:nth-child(odd){grid-column:1/-1}
 @media print{body[class] main article section{break-inside:auto!important;box-shadow:none}body[class] main article{display:block}body[class] main nav{display:none}}
+
+body.financial-light main header{background:#F5F8FB;color:#183651;box-shadow:inset 0 3px #245A81}
+body.financial-light main header p{color:#364B60}
+body.financial-light main .mast{color:#245A81}
+body.financial-light main .mast button{color:#245A81;background:#FFF;border-color:#B8C6D3}
+body.financial-light main figcaption{color:#183651}
+body.financial-light main .measure{background:#FFF;border-top-color:#245A81}

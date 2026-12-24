@@ -21,6 +21,7 @@ app.use(express.json({limit:'2mb'}));
 const origin=process.env.HUB_ORIGIN||'http://frontend-resource-hub:8080';
 const localPath=value=>{const u=new URL(value,origin);if(u.origin!==new URL(origin).origin||!/^\/(assets|themes)\/[a-zA-Z0-9_./@-]+$/.test(u.pathname)||u.pathname.includes('..')||u.search)throw Error('Unregistered dependency '+value);return u.pathname};
 async function asset(path){
+ if(['/assets/spec2/financial.js','/assets/spec2/report.js','/assets/spec2/report.css'].includes(path))return readFile('report-assets'+path.slice(7));
  if(path==='/assets/hub/bind.js')return Buffer.from(binder);
  if(path.startsWith('/themes/')){const t=themes.find(t=>path===`/themes/${t.id}.css`);if(!t)throw Error('Unknown theme');return Buffer.from(t.css)}
  return readFile('public'+path);

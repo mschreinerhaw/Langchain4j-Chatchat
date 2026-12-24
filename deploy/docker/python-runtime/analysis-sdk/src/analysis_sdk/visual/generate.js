@@ -1,4 +1,4 @@
-(function renderChart({kind,categories:x,names,values,options:o,theme,color,intent},suffix='') {
+(function renderChart({kind,categories:x,names,values,options:o,theme,color,intent},suffix='',financial) {
   // Build only declarative options from validated inputs.
   const el=document.getElementById('chart'+suffix), status=document.getElementById('validation'+suffix);
   const dark=theme==='dashboard-dark', ink=dark?'#e6edf3':'#182433';
@@ -20,6 +20,10 @@
     option.tooltip.trigger='axis';
   }
   switch(kind) {
+    case 'funnel':
+      Object.assign(series[0],{sort:'none',left:'5%',width:'62%',top:52,bottom:12,gap:2,
+        data:x.map((name,i)=>({name,value:values[0][i]}))});
+      break;
     case 'pie': case 'donut': case 'treemap':
       series[0].data=x.map((name,i)=>({name,value:values[0][i]}));
       if(kind==='treemap'){
@@ -70,38 +74,10 @@
         if(kind==='mixed') s.type=i?'line':'bar';
       });
   }
-  if(theme==='financial-light'){
-    const palette=['#245A81','#168A91','#695AA6','#9B6A27','#507497','#4D7973','#98637F','#617384'];
-    option.color=palette;
-    option.textStyle={fontFamily:'Segoe UI, Microsoft YaHei, sans-serif',color:'#243746'};
-    option.legend={...option.legend,top:12,itemWidth:16,itemHeight:9,itemGap:18};
-    // Keep zero baselines for magnitude encodings, allow close trend lines to separate.
-    if(kind==='line')axis.scale=true;
-    if(intent==='change' && kind==='bar' && names.length===1){
-      option.legend.show=false;
-      option.graphic={type:'text',left:'center',top:12,style:{text:'{pos|●  正值}      {neg|●  负值}',
-        rich:{pos:{fill:palette[0]},neg:{fill:palette[3]}}}};
-    }
-    axis.splitLine={lineStyle:{color:'#E2E8F0',type:'dashed'}};
-    category.axisLine={lineStyle:{color:'#bdcad7'}};
-    category.axisLabel.color='#455e72';
-    category.axisTick={show:false};
+  option.series=series;
+  if(theme==='financial-light' && financial){
     if(kind==='horizontal_bar')category.axisLabel.width=Math.min(155,el.clientWidth*.34);
-    if(kind==='donut'||kind==='pie'){
-      Object.assign(series[0],{itemStyle:{borderWidth:2,borderColor:'#fff'},avoidLabelOverlap:true,
-        label:{show:true,formatter:'{d}%',color:'#243746'},radius:kind==='donut'?['39%','61%']:'61%'});
-    }
-    series.forEach((s,i)=>{
-      if(s.type==='line'){
-        s.lineStyle={width:2.5,type:i%2?'dashed':'solid'};
-        s.symbol=i%2?'diamond':'circle';
-        s.symbolSize=7;s.showSymbol=x.length<=24;
-      }
-      if(s.type==='bar'){
-        s.barMaxWidth=38;
-        if(intent==='change' && kind==='bar' && names.length===1)s.itemStyle={color:p=>p.value==null||p.value===0?'#64748B':p.value>0?'#245A81':'#9B6A27'};
-      }
-    });
+    financial(option,{kind,options:o,categories:x,names,values});
   }
   const projection=items=>JSON.stringify(items.map(({type,name,data})=>[type,name||'',data]));
   const expected=projection(series);

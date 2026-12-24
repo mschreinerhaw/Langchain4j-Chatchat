@@ -170,7 +170,7 @@ def lookup(request):
             return dict(source="frontend-resource-hub",engine="analysis-sdk",version="2",
                         components=[x["id"] for x in items], **topic,
                         assets=[dict(path="/assets/spec2/"+n,sha256=hashlib.sha256((ASSETS/n).read_bytes()).hexdigest())
-                                for n in ("report.js","report.css")])
+                                for n in ("report.js","report.css","financial.js")])
     if operation != "get_api":
         return search(operation, engine, query)
     if not engine or not re.fullmatch(r"[\w. ]+(?:\(\))?", query.strip()):

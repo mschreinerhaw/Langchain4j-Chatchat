@@ -299,7 +299,8 @@ def claim_conflicts(texts, views):
                     continue
                 if type(record[column]) not in (int, float):
                     continue
-                labels.setdefault(name.strip(), {}).setdefault(str(record[column]), (section, row, column+1))
+                unit = view.get("units", {}).get(field) or (view.get("rowUnits") or [""])[row-1 if view.get("rowUnits") else 0]
+                labels.setdefault(name.strip(), {}).setdefault((str(record[column]), unit), (section, row, column+1))
     issues = []
     for index, text in enumerate(texts):
         plain = re.sub(r"\{\{[^{}]*\}\}", " ", text or "")
@@ -309,13 +310,43 @@ def claim_conflicts(texts, views):
             name = next((prefix[-i:] for i in range(min(64,len(prefix)),1,-1) if prefix[-i:] in labels), None)
             if not name or len(labels[name]) != 1:
                 continue
-            actual, location = next(iter(labels[name].items()))
+            (actual, unit), location = next(iter(labels[name].items()))
+            suffix = re.match(r"[a-zA-Z\u4e00-\u9fff]+", plain[match.end():].lstrip())
+            if suffix and (not unit or not suffix[0].startswith(unit)):
+                continue
             claimed = match.group().replace(",", "")
             if len(claimed)>32 or Decimal(actual)==Decimal(claimed):
                 continue
             issues.append(dict(textSection=index, fieldOrLabel=name, claimed=claimed, displayed=actual,
                                sourceSection=location[0], row=location[1], column=location[2]))
             if len(issues)>=5:
+                return issues
+    return issues
+
+
+def equation_conflicts(texts):
+    """Advisory for explicit additive equations, including labels before each operand."""
+    number = r"([+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
+    term = number + r"\s*([A-Za-z%\u4e00-\u9fff]{0,8})"
+    label = r"\s*[^0-9+=\-，。,;；\n]{0,32}"
+    expression = re.compile(r"(?<![0-9.,])" + term + r"\s*([+\-])" + label + term + r"\s*=" + label + term)
+    issues = []
+    for index, text in enumerate(texts):
+        for match in expression.finditer(text or ""):
+            a, u, op, b, v, c, w = match.groups()
+            if max(map(len, (a,b,c))) > 32:
+                continue
+            if len({u,v,w})>1:
+                reason = "check units"
+            else:
+                left, right, total = [Decimal(n.replace(",", "")) for n in (a,b,c)]
+                with localcontext() as ctx:
+                    ctx.prec = 70
+                    if (left+right if op=="+" else left-right)==total:
+                        continue
+                reason = "check total or rounding"
+            issues.append(dict(textSection=index, expression=match[0][:160], check=reason))
+            if len(issues)==4:
                 return issues
     return issues
 
@@ -838,6 +869,9 @@ reportModels.forEach((model,i)=>{{
             evidence.update(tableTies=table_ties[:6], tableOrder="1-based projected rows and columns. Check row order before using adjacentDelta. Bind extreme row counts from a result column via {{stat:countmin:field}} or {{stat:countmax:field}}.")
         if plan["tier"] == "quality":
             texts = [spec.get("summary","")] + [s.get("conclusion","") for s in spec["sections"]]
+            equations = equation_conflicts(texts)
+            if equations:
+                evidence["possibleEquationConflicts"] = equations
             mismatches = claim_conflicts(texts, plan["sections"])
             if mismatches:
                 evidence.update(possibleValueConflicts=mismatches,

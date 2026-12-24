@@ -1040,10 +1040,10 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           delete receipt.report.browserSteps;
           if(rule?.minimumReports===1)receipt.next='Run browserBatch once. If passed and complete, give a brief final answer. No duplicate report files unless requested.';
           if(receipt.report.evidence?.sourceReview)receipt.next='Review evidence.sourceReview before preview. Prefer a verified result table over a literal reconstruction.';
-          if(receipt.report.evidence?.possibleValueConflicts)
-            receipt.next='Check evidence.possibleValueConflicts against the projected cells and units. Use bindings before publishing.';
+          if(receipt.report.evidence?.possibleValueConflicts || receipt.report.evidence?.possibleEquationConflicts)
+            receipt.next='Check evidence for literal values, equations and units against projected cells. Use bindings before publishing.';
           const issue=receipt.report.evidence?.possibleTieConflict;
-          if(issue)receipt.next="Review possibleTieConflict before desktop preview. Claimed "+issue.claimed+" vs observed "+issue.observed+". Verify all matching rows and revise via {base,changes:[{section:1,set:{conclusion:'...'}}]} using the actual section number. Omit fileName.";
+          if(issue)receipt.next="Review possibleTieConflict before desktop preview. Claimed "+issue.claimed+" vs observed "+issue.observed+". Verify matching rows, other evidence warnings and units, then revise via {base,changes:[{section:1,set:{conclusion:'...'}}]} using the actual section number. Omit fileName.";
           receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on desktop.':
             'runtime_browser_test({path}) checks desktop layout, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
         }

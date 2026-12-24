@@ -210,3 +210,12 @@ def test_result_literals():
     assert check("select 'A', 1.23 from a where n>0 union all select 'B', n from a")==[2]
     assert check("with t as (select '1,230', -4::double from a) select * from t")==[1,2]
     assert not check("select 'group', round(n*100,2), sum(n) over () from a where n>2 limit 1")
+
+
+def test_compatible_units_only():
+    views=[dict(fields=["label","value"],numeric=["value"],rows=[["Alpha",2]],units={"value":"kg"})]
+    assert not reports.claim_conflicts(["Alpha 98m"],views)
+    assert reports.claim_conflicts(["Alpha 98kg"],views)
+    assert reports.equation_conflicts(["甲 1,000元 + 乙3笔 = 合计1,003元。"])[0]["check"]=="check units"
+    assert not reports.equation_conflicts(["甲 1,000元 + 乙3元 = 合计1,003元。"])
+    assert reports.equation_conflicts(["55 - 2 = 52"])[0]["check"]=="check total or rounding"

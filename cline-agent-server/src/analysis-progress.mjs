@@ -842,7 +842,9 @@ export function cycleObserver(limit=12){
     const failed=body.isError===true;
     const verified=!failed && query && data?.status==='SUCCEEDED' && data.resultTable && data.resultRef?.sha256;
     const signature=createHash('sha256').update(JSON.stringify([name,input,failed,
-      verified?[data.resultTable,data.resultRef.sha256]:receipt])).digest('hex');
+      verified?[data.resultTable,data.resultRef.sha256]:
+      failed && query && data?.code==='SQL_EXECUTION_ERROR' && typeof data.detail==='string' ?
+        [data.code,data.detail]:receipt])).digest('hex');
     const step={signature,name,failed,table:verified?data.resultTable:undefined};
     history.push(step);
     if(history.length>limit*3)history.shift();
@@ -861,6 +863,7 @@ export function cycleObserver(limit=12){
     }
     if(!active)return;
     return {period:active.pattern.length,cycles:Math.floor(active.count/active.pattern.length),
+      ...(active.count%active.pattern.length?{partialPeriod:true}:{}),
       ...(active.pattern.some(s=>s.failed)?{repeatedErrors:true}:{}),
       tools:[...new Set(active.pattern.map(s=>s.name))],
       completed:[...new Set(active.pattern.map(s=>s.table).filter(Boolean))]};
@@ -907,11 +910,45 @@ export function cycleReceipt(data,cycle,snapshot,canReport,verified=[]){
       !data.sampleScope && !data.scratch && !data.outputs && !data.evidenceNote && !data.reuseCandidates &&
       data.reuseSource!=='verifiedBytes' && data.tool==='analysis.query'){
     const {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat}=data;
+    // Code Mode reads these fields directly. A partial preview is still data.
+    const projection={fields:data.fields,preview:data.preview,previewComplete:data.previewComplete===true};
+    if(feedback.draft && cycle.cycles>=2){
+      // Distinguish a verified replay from a new partial preview. Keep the
+      // machine-readable locator and the first draft, but don't echo the same
+      // layout, dictionary and file advice on every subsequent cycle.
+      const notice='重复查询已命中已有结果，未产生新数据。还有 '+delivery.pending+
+        ' 份报告待交付。可直接用 tableRef 调用 runtime_python_frontend_generate_report，缺少计算时从结果表派生，或自定义代码。';
+      const {completedResults,otherResults,draft}=feedback;
+      const first=cycle.cycles===Math.max(2,Math.ceil(3/cycle.period)) && !cycle.partialPeriod;
+      const reuseFeedback={cycle,delivery,...(first?{completedResults,otherResults}:{}),next:'runtime_python_frontend_generate_report or custom code',
+        ...(feedback.allPagesReturned?{allPagesReturned:true}:{})};
+      return {notice,status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat,...projection,
+        reportBinding:{tableRef:resultTable,tool:'runtime_python_frontend_generate_report',
+          ...(first?{draft}:{})},reuseFeedback};
+    }
     return {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat,
       ...(canReport?{reportBinding:{tableRef:resultTable,tool:'runtime_python_frontend_generate_report'}}:{}),
-      previewComplete:false,reuseFeedback:{...feedback,read:feedback.allPagesReturned||resultFormat==='parquet'?'Use tableRef':'files content by resultRef.path'}};
+      ...projection,reuseFeedback:{...feedback,read:feedback.allPagesReturned||resultFormat==='parquet'?'Use tableRef':'files content by resultRef.path'}};
   }
   return {...data,cycleFeedback:feedback};
+}
+
+export function priorBindingHint(input,receipt,prior,keyFor){
+  if(receipt.code!=='SQL_EXECUTION_ERROR'||typeof input.sql!=='string'||input.reportPath)return;
+  const m=/^Binder Error: Referenced column "([a-z_][a-z0-9_]*)" not found in FROM clause!\nCandidate bindings: ([^\n]+)/i.exec(receipt.detail);
+  if(!m)return;
+  const hits=[];
+  for(const [,candidate] of [...m[2].matchAll(/"([a-z_][a-z0-9_]*)"/gi)].slice(0,8)){
+    // Compare hashes only. Never submit a guessed correction or substitute
+    // another result as the requested answer.
+    const sql=input.sql.replace(new RegExp('\\b'+m[1]+'\\b','g'),candidate);
+    if(sql===input.sql)continue;
+    const key=keyFor({...input,sql}).calculationKey;
+    const r=prior.find(q=>q.registration && q.kind==='DELIVERY' && q.resultTable && !q.sampleScope && q.calculationKey===key);
+    if(r)hits.push({candidate,tableRef:r.resultTable,rows:r.rows});
+  }
+  if(hits.length===1)return {unknown:m[1],...hits[0],
+    next:'\u5df2\u6709\u7ed3\u679c\u4ec5\u5b57\u6bb5\u62fc\u5199\u4e0d\u540c\u3002\u8bf7\u6838\u5b9e\u5b57\u6bb5\u542b\u4e49\uff0c\u5339\u914d\u65f6\u76f4\u63a5\u5f15\u7528 tableRef\uff0c\u65e0\u9700\u91cd\u8dd1\u3002\u5f53\u524d SQL \u672a\u6210\u529f\u3002'};
 }
 
 // Some native calls carry a JSON string with an unescaped pair of quotes

@@ -684,6 +684,10 @@ async function sdkCall(name,input={},bindingRepair){
         }
         if(receipt.code==='SQL_EXECUTION_ERROR' && /one SELECT statement/i.test(receipt.detail))
           receipt.recovery={retry:combineHint};
+        if(name==='analysis_query' && tableRefs){
+          const hint=helpers.priorBindingHint(input,receipt,priorResults,queryKeys);
+          if(hint)return fileError(JSON.stringify({recovery:hint,...receipt}));
+        }
         const error=JSON.stringify(receipt);
         const topic=/binder/i.test(error)?'Binder Error':/parser|syntax/i.test(error)?'Parser Error':
           /conversion|cast/i.test(error)?'Conversion Error':null;
@@ -966,7 +970,7 @@ async function sdkCall(name,input={},bindingRepair){
       }
       if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
         return resultContent({...scope,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,reuseSource:run.replayed?"verifiedDelivery":receipt.reuseSource,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
-          resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
+          resultFormat,preview,previewComplete:previewComplete===true,
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
     }

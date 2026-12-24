@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reportSections,missingSnapshotBinding,pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
+import {priorBindingHint,reportSections,missingSnapshotBinding,pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
 
 function step(observe,k,hash=k){
   return observe(k==='B'?'files':'analysis_query',{sql:k},{content:[{text:JSON.stringify({
@@ -25,7 +25,9 @@ test('compact only verified replays and distinguish unknown delivery coverage',(
     computation:'reused',preview:[1],rows:1};
   const rule={minimumReports:1,alternativeFormats:['html']};
   const compact=data=>cycleReceipt(data,{period:2},{platformRule:rule,observed:[],partial:false},true);
-  assert.equal(compact(result).preview,undefined);
+  assert.deepEqual(compact(result).preview,[1]);
+  assert.equal(compact(result).previewComplete,false);
+  assert.equal(compact({...result,previewComplete:true}).previewComplete,true);
   assert.equal(compact(result).resultRef,result.resultRef);
   assert.equal(compact(result).reuseFeedback.delivery.pending,1);
   for(const extra of [{sampleScope:{}},{scratch:true},{computation:'computed'},{outputs:[{}]},{evidenceNote:'risk'}])
@@ -104,7 +106,9 @@ test('pending report takes precedence over dictionary advice and only binds live
   const valid=cycle.completed.map(resultTable=>({resultTable,rows:20,fields:['code','value'],registration:{},kind:'DELIVERY'}));
   const feedback=(items,view=snapshot)=>cycleReceipt(data,cycle,view,true,items).reuseFeedback;
   assert.match(feedback(valid).next,/frontend_generate_report/);
-  assert.deepEqual(feedback(valid).draft.sections.map(s=>s.tableRef),cycle.completed);
+  const first=cycleReceipt(data,{...cycle,cycles:2},snapshot,true,valid);
+  assert.deepEqual(first.reportBinding.draft.sections.map(s=>s.tableRef),cycle.completed);
+  assert.equal(feedback(valid).draft,undefined);
   assert.equal(feedback(valid).allPagesReturned,true);
   assert.equal(feedback(valid.slice(1)).draft,undefined);
   assert.equal(feedback(valid,{...snapshot,partial:true}).draft,undefined);
@@ -130,4 +134,39 @@ test('decode string sections without altering references or accepting partial JS
   assert.deepEqual(reportSections(JSON.stringify(s).replaceAll('\\"','"')),s);
   for(const bad of ['[{"title":"x"}','[{"x":"a"name"b"}]','[]','{}','[1]','[{"conclusion":"a","x":"b"c"}]'])
     assert.throws(()=>reportSections(bad),/sections must/);
+});
+
+test('replay prioritizes pending delivery and avoids stale previews or repetitive drafts',()=>{
+  const data={tool:'analysis.query',status:'SUCCEEDED',resultTable:'r',computation:'reused',resultRef:{sha256:'abc'},preview:[{amount:42}],fields:['amount']};
+  const snapshot={platformRule:{alternativeFormats:['html'],minimumReports:1},observed:[],partial:false};
+  const verified=[{resultTable:'r',kind:'DELIVERY',registration:{},rows:10,fields:['amount']}];
+  const replay=cycles=>cycleReceipt(data,{period:2,cycles,completed:['r']},snapshot,true,verified);
+  assert.ok(replay(2).reportBinding.draft);
+  const observe=cycleObserver();
+  const hit=[...'ACACA'].map(k=>step(observe,k));
+  assert.equal(hit[3].partialPeriod,undefined);
+  assert.equal(hit[4].partialPeriod,true);
+  assert.ok(replay(3).notice);
+  assert.deepEqual(replay(3).preview,data.preview);
+  assert.deepEqual(replay(3).fields,data.fields);
+  assert.equal(replay(3).reportBinding.draft,undefined);
+  assert.equal(replay(3).previewComplete,false);
+  assert.equal(replay(3).resultRef.sha256,'abc');
+  assert.equal(replay(3).reuseFeedback.delivery.pending,1);
+});
+
+test('binder hints require a unique verified equivalent with the same filters and parameters',()=>{
+  const input={sql:'select tm from t where a=?',parameters:[1]};
+  const keyFor=v=>({calculationKey:JSON.stringify(v)});
+  const row=col=>({kind:'DELIVERY',registration:{},resultTable:'r',...keyFor({...input,sql:input.sql.replace('tm',col)})});
+  const error={code:'SQL_EXECUTION_ERROR',detail:'Binder Error: Referenced column "tm" not found in FROM clause!\nCandidate bindings: "time", "amt"'};
+  const hint=(rows,i=input)=>priorBindingHint(i,error,rows,keyFor);
+  assert.equal(hint([row('time')]).candidate,'time');
+  assert.equal(hint([row('time'),row('amt')]),undefined);
+  assert.equal(hint([row('time')],{...input,parameters:[2]}),undefined);
+  assert.equal(hint([{...row('time'),registration:null}]),undefined);
+  const observe=cycleObserver();
+  let cycle;
+  for(let i=0;i<3;i++)cycle=observe('analysis_query',input,{isError:true,content:[{text:JSON.stringify({...error,durationMs:i})}]});
+  assert.equal(cycle.repeatedErrors,true);
 });

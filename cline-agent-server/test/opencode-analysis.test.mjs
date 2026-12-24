@@ -323,6 +323,9 @@ test('Code Mode flags count-only query projection without changing other returns
   };
   assert.match(run('r.rows'),/^16\n.*count only.*pastQueryReceipts/);
   assert.equal(run('r.preview'),'16');
+  assert.match(run('r.preview','[{"n":2}]'),/^\[\{"n":2\}\]\n.*preview only.*pastQueryReceipts/);
+  assert.equal(run('other.preview','[]'),'[]');
+  assert.equal(run('r.preview','[]',true),'[]');
   assert.equal(run('other.rows'),'16');
   assert.equal(run('r.rows','16',true),'16');
   assert.equal(run('r.rows','[]'),'[]');

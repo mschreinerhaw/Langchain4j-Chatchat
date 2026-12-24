@@ -1411,6 +1411,27 @@ class ToolRuntimeServiceTest {
     }
 
     @Test
+    void legacyWorkflowStepBudgetDoesNotCountIndependentToolCalls() {
+        ToolRegistry registry = mock(ToolRegistry.class);
+        String tool = "query_customer_basic_info";
+        when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder().id(tool).title("Lookup").build());
+        when(registry.executeEnhancedTool(any(), any())).thenReturn(ToolOutput.success("ok"));
+        ToolRuntimeService service = new ToolRuntimeService(registry, new ObjectMapper(), properties(),
+            new McpPolicyProperties(), new McpWorkflowProperties(), List.of(), List.of());
+        for (String key : List.of("maxSteps", "max_steps")) {
+            var workflow = Map.of("enabled", true, "workflow", "lookup_" + key,
+                "executionStrategy", Map.of(key, 6, "stopOnError", true),
+                "steps", List.of(Map.of("step", 1, "tool", tool, "required", true)));
+            for (int i = 0; i < 8; i++) {
+                var request = agentWorkflowRequest(tool, workflow);
+                request.getToolInput().setParameters(Map.of("index", i));
+                assertThat(service.execute(request).output().isSuccess()).as("%s call %d", key, i+1).isTrue();
+            }
+        }
+        verify(registry, times(16)).executeEnhancedTool(any(), any());
+    }
+
+    @Test
     void workflowDeniesSkippedRequiredStepAndAllowsAfterDependencyCompletes() {
         ToolRegistry toolRegistry = mock(ToolRegistry.class);
         when(toolRegistry.getToolMetadata("query_customer_basic_info")).thenReturn(ToolMetadata.builder()

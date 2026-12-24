@@ -417,7 +417,6 @@ mcp-workflow:
       execution-strategy:
         mode: sequential
         stop-on-error: true
-        max-steps: 6
         allow-parallel: false
       steps:
         - step: 1

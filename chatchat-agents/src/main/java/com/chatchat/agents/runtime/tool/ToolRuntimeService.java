@@ -2910,9 +2910,6 @@ public class ToolRuntimeService {
         if (normalized.contains("required previous steps") || normalized.contains("dependency not completed")) {
             return "workflow_dependency_unsatisfied";
         }
-        if (normalized.contains("max_steps")) {
-            return "workflow_execution_budget_exhausted";
-        }
         if (normalized.contains("condition is not satisfied")) {
             return "workflow_condition_unsatisfied";
         }
@@ -3460,11 +3457,6 @@ public class ToolRuntimeService {
         McpWorkflowProperties.ExecutionStrategy strategy = workflow == null
             ? new McpWorkflowProperties.ExecutionStrategy()
             : workflow.getExecutionStrategy();
-        int maxSteps = strategy == null ? 0 : strategy.getMaxSteps();
-        if (maxSteps > 0 && attemptState.attemptedSteps.get() + 1 > maxSteps) {
-            return new WorkflowDecision(true, workflowName, stateKey, ToolRuntimeAction.DENY,
-                "MCP workflow exceeded max_steps=" + maxSteps, matchedRules);
-        }
         boolean dagOwnsFailureIsolation = "interpretation_plan".equals(request.getRuntimeMode())
             && request.getAttributes() != null
             && Boolean.TRUE.equals(request.getAttributes().get("dagDependencyIsolation"))
@@ -3848,7 +3840,6 @@ public class ToolRuntimeService {
             ),
             ignored -> new WorkflowState()
         );
-        attemptState.attemptedSteps.incrementAndGet();
         attemptState.attemptedTools.add(toolName);
         if (success) {
             state.completedTools.add(toolName);
@@ -4496,10 +4487,6 @@ public class ToolRuntimeService {
         Boolean stopOnError = booleanValue(firstPresent(values.get("stopOnError"), values.get("stop_on_error")));
         if (stopOnError != null) {
             strategy.setStopOnError(stopOnError);
-        }
-        Integer maxSteps = integerValue(firstPresent(values.get("maxSteps"), values.get("max_steps")));
-        if (maxSteps != null) {
-            strategy.setMaxSteps(Math.max(0, maxSteps));
         }
         Boolean allowParallel = booleanValue(firstPresent(values.get("allowParallel"), values.get("allow_parallel")));
         if (allowParallel != null) {
@@ -5808,7 +5795,6 @@ public class ToolRuntimeService {
         private final Set<String> completedTools = ConcurrentHashMap.newKeySet();
         private final Set<String> completedFacts = ConcurrentHashMap.newKeySet();
         private final Set<String> attemptedTools = ConcurrentHashMap.newKeySet();
-        private final AtomicInteger attemptedSteps = new AtomicInteger();
         private final AtomicBoolean failed = new AtomicBoolean(false);
     }
 

@@ -1,11 +1,11 @@
 """Stateless presentation helpers. Call only with actual change data, not balances."""
 from decimal import Decimal, InvalidOperation
 
-RED = "#C62828"
-GREEN = "#16845B"
-FLAT = "#64748B"
-SERIES = ("#245A81", "#168A91", "#695AA6", "#9B6A27")
-TEXT = "#243746"
+RED = "#C94A4A"
+GREEN = "#26866A"
+FLAT = "#94A3B8"
+SERIES = ("#245A81", "#39858A", "#6486A6", "#B58B4A")
+TEXT = "#334155"
 GRID = "#E2E8F0"
 BACKGROUND = "#FFFFFF"
 

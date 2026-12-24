@@ -41,7 +41,7 @@ test('financial scene resources are image-owned and delivered through the existi
  const pkg=taskSkillPackages().find(p=>p.card.id==='builtin:financial-visualization');
  assert(pkg);assert.equal(pkg.card.version,'1.0.1');
  assert.match(imageSkillBytes(pkg).toString(),/financial-auto/);
- assert.match(imageSkillBytes(pkg,'references/style-guide.md').toString(),/#C62828/);
+ assert.match(imageSkillBytes(pkg,'references/style-guide.md').toString(),/#C94A4A/);
  assert.match(imageSkillBytes(pkg,'references/financial_style.py').toString(),/def change_color/);
  assert.throws(()=>imageSkillBytes(pkg,'references/private.py'),/outside the delivery manifest/);
 });

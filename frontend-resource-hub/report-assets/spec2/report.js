@@ -150,7 +150,7 @@ function setupChart(i,key){
     const patch={legend:{show:model.names.length>1},grid:{top:model.names.length>1?48:22,bottom:18,left:14,right:horizontal?106:28,containLabel:true}};
     const room=horizontal?Math.min(200,Math.round(node.clientWidth*.38)):Math.max(36,Math.floor((node.clientWidth-90)/model.categories.length));
     if(width>room)repairs.push('chart '+(i+1)+' labels wrapped');
-    patch[dimension]={axisLabel:{width:Math.min(Math.max(48,room),200),overflow:'breakAll',lineHeight:15,hideOverlap:true,interval:horizontal?0:'auto'}};
+    patch[dimension]={axisLabel:{width:Math.min(Math.max(48,room),200),overflow:'breakAll',lineHeight:15,hideOverlap:true,interval:horizontal||(model.theme==='financial-light'&&width+12<=room)?0:'auto'}};
     if(horizontal)node.style.height=Math.min(1100,Math.max(205,model.categories.length*Math.max(32,Math.ceil(width/room)*17+6)+65))+'px';
     chart.setOption(patch);chart.resize();
   }

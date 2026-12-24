@@ -29,7 +29,7 @@ function createFinancialTheme(models) {
       colors.set(name,color);used.add(color);
     }
   }
-  return function apply(option,{kind,options:o={},categories:x,names,values}){
+  return function apply(option,{kind,options:o={},categories:x,names}){
     const series=option.series;
     option.color=palette.slice();
     option.backgroundColor='#FFFFFF';
@@ -65,8 +65,11 @@ function createFinancialTheme(models) {
         s.symbol=benchmark?'diamond':'circle';
         s.symbolSize=7;s.showSymbol=x.length<=24;
         if(directional){
+          // Finite endpoints are necessary for ECharts to order the line
+          // gradient correctly across zero, independent of marker colors.
+          const bound=s.data.reduce((m,v)=>Math.max(m,Math.abs(v??0)),0)||1;
           (option.visualMap??=[]).push({show:false,seriesIndex:i,dimension:1,type:'piecewise',
-            pieces:[{lt:0,color:negative},{value:0,color:reference},{gt:0,color:positive}]});
+            pieces:[{gte:-bound,lt:0,color:negative},{value:0,color:reference},{gt:0,lte:bound,color:positive}]});
         }else{
           s.itemStyle={color:base};s.lineStyle.color=base;
         }

@@ -55,3 +55,13 @@ Hub 的 /api/v1/components?q=ReportSpec 和 /api/v1/components/ReportSpec.table 
 ## 验证
 
 在 Worker 镜像内运行 analysis-sdk/tests/test_spec2.py。浏览器验收脚本随实验交付，记录 1440 × 960 桌面渲染、错误、外部请求、搜索、排序、明细、导出与打印。实验脚本和评判数据不注入模型工作区。
+
+## 金融图表主题
+
+financial-light 默认启用浅色页首、白色卡片和金融蓝图表。通过 options.roles 按系列名声明 benchmark、history、auxiliary。只有 benchmark 折线默认使用虚线，普通多系列按同一份报告内的系列名复用颜色。options.colors 支持按系列名指定 #RRGGBB 色值，显式样式优先。保留 enterprise-blue、dashboard-dark 和自定义前端入口。
+
+仅在源数据明确表示涨跌或盈亏时声明 options.semantic 为 priceChange 或 profitLoss，正值为红、负值为绿、零为中性。普通增减、负数、百分比和 intent change 均不自动推断涨跌。K 线以收盘与开盘比较。普通热图单色，带语义的热图以零为中点。漏斗图 chartType 为 funnel，按输入顺序展示单个非负系列。下面是复用同一结果表的章节示例。
+
+```json
+{"title":"指标与基准","chartType":"line","tableRef":"<resultTable>","x":"period","y":["current","reference"],"options":{"unit":"元","roles":{"reference":"benchmark"},"colors":{"current":"#245A81"}}}
+```

@@ -12,11 +12,12 @@ There is no universal financial hexadecimal palette. This project's chosen acces
 
 | Role | Color |
 | --- | --- |
-| Direction red | `#C62828` |
-| Direction green | `#16845B` |
-| Zero/flat/benchmark | `#64748B` |
-| Comparison series | `#245A81`, `#168A91`, `#695AA6`, `#9B6A27` |
-| Body/axis text | `#243746` |
+| Direction red | `#C94A4A` |
+| Direction green | `#26866A` |
+| Zero/flat/benchmark | `#94A3B8` |
+| Comparison series | `#245A81`, `#39858A`, `#6486A6`, `#B58B4A` |
+| Data labels | `#334155` |
+| Axis text | `#64748B` |
 | Grid | `#E2E8F0` |
 | Background | `#FFFFFF` |
 

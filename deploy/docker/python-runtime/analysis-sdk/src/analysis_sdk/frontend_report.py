@@ -250,7 +250,9 @@ def generate(spec):
     key = hashlib.sha256(recipe).hexdigest()
     values = metric_values(spec, read, bindings)
     cells = {}
-    tied = []
+    used_metrics = set()
+    tied = {}
+    label_bindings = set()
     literal_sections = []
 
     def narrative(value, ref=None):
@@ -258,6 +260,7 @@ def generate(spec):
         def substitute(match):
             name = match[1]
             require(name in values, f"Unknown metric {name}")
+            used_metrics.add(name)
             return values[name]
         def local_ref():
             require(isinstance(ref, str) and re.fullmatch(r"(?:result:)?r_[a-f0-9]{20}", ref),
@@ -291,9 +294,15 @@ def generate(spec):
             require(raw and all(v is not None and Decimal(str(v)).is_finite() for v in raw),
                     "Statistic needs finite values. Check missing endpoints or handle nulls in SQL")
             numbers = [Decimal(str(v)) for v in raw]
+            if op in ("min", "max", "argmin", "argmax"):
+                operation = op.removeprefix("arg")
+                extreme = (max if operation == "max" else min)(numbers)
+                ties = numbers.count(extreme)
+                if ties > 1:
+                    tied[name, operation, field] = dict(resultTable=name, operation=operation,
+                                                        field=field, rows=ties)
             if dimension is not None:
                 label_field = column(frame, dimension)
-                extreme = (max if op == "argmax" else min)(numbers)
                 hits = [i for i,v in enumerate(series) if v is not None and Decimal(str(v)) == extreme]
                 labels = [frame[label_field][i] for i in hits]
                 require(all(v is not None and str(v).strip() and "{" not in str(v) and "}" not in str(v)
@@ -301,8 +310,7 @@ def generate(spec):
                         "Use nonempty scalar labels without template braces")
                 text = ", ".join(dict.fromkeys(map(str, labels)))
                 require(len(text) <= 1000, "Too many tied labels. Summarize ties in SQL")
-                if len(hits) > 1:
-                    tied.append(dict(operation=op, field=field, rows=len(hits)))
+                label_bindings.add(key)
                 cells[key] = text
                 bindings.append(dict(mode="stat", resultTable=name, field=field, operation=op,
                                      labelField=label_field, matchedRows=[i+1 for i in hits], displayed=text))
@@ -478,8 +486,9 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
     manifest = publish("work","bindings-"+hashlib.sha256(index).hexdigest()[:20]+".json",index)
     publish("work", "report-" + key + ".json", recipe)
     path = publish("output",name,page)
-    evidence = dict(boundNumbers=len(values)+len(cells), literalNumberSections=literal_sections,
-                    tiedExtrema=tied, interpretations="not verified")
+    evidence = dict(boundNumbers=len(used_metrics)+len(cells)-len(label_bindings),
+                    boundLabels=len(label_bindings), literalNumberSections=literal_sections,
+                    tiedExtrema=list(tied.values()), interpretations="not verified")
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
                 chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)

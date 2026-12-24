@@ -110,6 +110,8 @@ def test_bound_metrics(tmp_path, monkeypatch):
                                    metrics=dict(delta=gap, ratio=ratio)))
     assert "Cell 475.565 / 159.6%" in Path(linked["path"]).read_text(encoding="utf8")
     assert linked["metrics"] == 3
+    unused = reports.generate(dict(spec, summary="Scope only"))
+    assert unused["evidence"]["boundNumbers"] == 1
     for coordinates in [":3:2", ":1:1", ":0:2", ":1:99", ":3"]:
         with pytest.raises(ValueError):
             reports.generate(dict(spec, summary="{{cell:"+name+coordinates+"}}"))
@@ -296,7 +298,11 @@ def test_extreme_labels(tmp_path, monkeypatch):
     spec = dict(title="T", tableRef="r_" + "b"*20, sections=[dict(title="S",
                 conclusion="{{stat:max:v}} at {{stat:argmax:v:key}} low {{stat:argmin:2:1}}")])
     tied_result = reports.generate(spec)
-    assert tied_result["evidence"]["tiedExtrema"] == [dict(operation="argmax", field="v", rows=2)]
+    assert tied_result["evidence"]["tiedExtrema"] == [dict(resultTable=name, operation="max", field="v", rows=2)]
+    assert tied_result["evidence"]["boundNumbers"] == 1
+    assert tied_result["evidence"]["boundLabels"] == 2
+    without_label = reports.generate(dict(spec, sections=[dict(title="T", conclusion="{{stat:max:v}}")]))
+    assert without_label["evidence"]["tiedExtrema"] == tied_result["evidence"]["tiedExtrema"]
     html = Path(tied_result["path"]).read_text(encoding="utf8")
     assert "7 at &lt;A&gt;, D low C" in html
     for token in ("argmin:v", "argmax:v:bad", "max:v:key", "argmin:key:v"):

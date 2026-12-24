@@ -389,8 +389,8 @@ def generate(spec):
             require(raw and all(v is not None and Decimal(str(v)).is_finite() for v in raw),
                     "Statistic needs finite values. Check missing endpoints or handle nulls in SQL")
             numbers = [Decimal(str(v)) for v in raw]
-            if op in ("min", "max", "argmin", "argmax", "min2", "max2", "argmin2", "argmax2"):
-                operation = op.removeprefix("arg")
+            if op in ("countmin", "countmax", "min", "max", "argmin", "argmax", "min2", "max2", "argmin2", "argmax2"):
+                operation = op.removeprefix("arg").removeprefix("count")
                 ranked = sorted(set(numbers), reverse=operation.startswith("max"))
                 position = int(operation.endswith("2"))
                 require(position < len(ranked), "Second rank needs at least two distinct non-null values")
@@ -416,6 +416,7 @@ def generate(spec):
             with localcontext() as ctx:
                 ctx.prec = 768
                 number = {"first": lambda: numbers[0], "last": lambda: numbers[-1],
+                          "countmin": lambda: ties, "countmax": lambda: ties,
                           "min": lambda: extreme, "max": lambda: extreme,
                           "min2": lambda: extreme, "max2": lambda: extreme,
                           "sum": lambda: sum(numbers), "delta": lambda: numbers[-1] - numbers[0]}[op]()
@@ -439,7 +440,7 @@ def generate(spec):
                 bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column-1],
                                      displayed=cells[match[0]]))
             return cells[match[0]]
-        value = re.sub(r"\{\{stat:(first|last|min|max|sum|delta|min2|max2|argmin2?|argmax2?):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}", statistic, value)
+        value = re.sub(r"\{\{stat:(first|last|countmin|countmax|min|max|sum|delta|min2|max2|argmin2?|argmax2?):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}", statistic, value)
         require("{{stat:" not in value, "Use {{stat:min:2}} or {{stat:argmin:2:1}} for labels")
         value = re.sub(r"\{\{cell:(\d{1,4}):(\d{1,4})\}\}",
                        lambda m: "{{cell:" + local_ref() + ":" + m[1] + ":" + m[2] + "}}", value)
@@ -648,6 +649,22 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
         evidence["review"] = ("Numbers in prose are not all bound. Check definitions against source fields. "
                               "A difference alone cannot explain its cause or use. Revise unsupported claims.")
     if plan:
+        table_ties = []
+        for index, view in enumerate(plan["sections"], 1):
+            if view["charts"] or len(view.get("rows", [])) < 3:
+                continue
+            for field in view["numeric"]:
+                col = view["fields"].index(field)
+                for tie in chart_ties([dict(values=[[row[col] for row in view["rows"]]])]):
+                    tie.pop("chart")
+                    tie.pop("series")
+                    table_ties.append(dict(section=index, column=col+1, **tie))
+                if len(table_ties) >= 6:
+                    break
+            if len(table_ties) >= 6:
+                break
+        if table_ties:
+            evidence.update(tableTies=table_ties[:6], tableOrder="1-based projected rows and columns. Check row order before using adjacentDelta. Bind extreme row counts from a result column via {{stat:countmin:field}} or {{stat:countmax:field}}.")
         evidence["reportSpec"] = dict(version=2, mode=plan["tier"], repairs=plan["repairs"],
                                       components=[v["kind"] for v in plan["sections"]])
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),

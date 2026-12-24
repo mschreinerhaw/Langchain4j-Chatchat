@@ -233,7 +233,15 @@ function audit(){
   window.reportQuality={errors,repairs:[...new Set(repairs)]};
   status.textContent=errors.length?'需复核 · '+errors.join(', '):'检查通过 · '+spec.sections.length+' 个章节 · 点击表格行查看明细';
 }
-audit();requestAnimationFrame(audit);
-window.addEventListener('resize',audit);
+// ResizeObserver updates the canvas after the layout pass. Check settled
+// geometry on the next paint so stale canvas dimensions do not fail a report.
+let scheduled=0;
+function scheduleAudit(){
+  cancelAnimationFrame(scheduled);
+  scheduled=requestAnimationFrame(()=>{scheduled=requestAnimationFrame(audit)});
+}
+audit();scheduleAudit();
+window.addEventListener('resize',scheduleAudit);
+if(document.fonts)document.fonts.ready.then(scheduleAudit);
 window.addEventListener('beforeprint',()=>charts.forEach(c=>c.chart.resize()));
 })();

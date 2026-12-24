@@ -46,7 +46,7 @@ ReportSpec 仍接受 title、summary、sourceNote、metrics、theme、fileName�
 - 可选组件包括 auto、chart、table、kpi、returns、ranking、reconcile、risk。同比、环比、收益率等比率由授权 SQL 先计算，展示层不预设分母或正负业务含义。单行指标用 kpi 或 returns 与 row。金额、人数和次数分图，长表可使用 unitField。总计只指定可加字段，compare 仅限同单位的两列，差异为左减右。展示层差异与筛选汇总采用浏览器数值，仅作辅助。正式金额勾稽应使用 SQL Decimal 与绑定单元格。
 - 同一 link 仅用于首列键含义相同的图表或表格。点击图形高亮关联数据，点击表格行查看本行投影和来源，搜索、排序、重置与导出可离线使用。明细不跨权限读取新数据。不要将聚合表的点击解释为已取得原始交易流水。
 - 展示层按原表顺序保留所有明细。时间序列、构成、变化、排名和关联图形复用现有 ECharts 选择器。自动模式接收单行、列数、记录数和数值量级等信息，建议指标或表格；显式图型具有优先权。自动布局对长表、多图及不平衡高度选择通栏。单个报告最多 20 节、12 张图、每个投影 2000 行及 32 列，视图数据上限 720000 字节，离线页面总上限 2 MiB。超出时先按问题选择列、粒度或分页。
-- 报告绑定会核对快照、字段、统计量及标签，保留并列值。文字排名检查只对可唯一匹配的百分比给出提示，不能验证全部自然语言或原因。查看 evidence 中的 possibleRankConflicts、unconfirmedSharedAxes、chartRanks、chartTies 及 reportSpec。D 模式检查桌面布局和绑定，自动换行及重排仅改变显示，语义冲突交由模型修订。浏览器通过不代表业务正确。
+- 报告绑定会核对快照、字段、统计量及标签，保留并列值。文字排名检查只对可唯一匹配的百分比给出提示，不能验证全部自然语言或原因。表格的 tableTies 反馈原始投影行序下的并列极值与相邻差值。可用 {{stat:countmin:field}} 和 {{stat:countmax:field}} 绑定极值所在行数，空值不计入，统计范围为整个引用结果。相邻差值的次数先在有明确顺序的 SQL 中计算差值列。相同 HTML 的近期回执提示复用，不阻止重试或改写。查看 evidence 中的 possibleRankConflicts、unconfirmedSharedAxes、chartRanks、chartTies 及 reportSpec。D 模式检查桌面布局和绑定，自动换行及重排仅改变显示，语义冲突交由模型修订。浏览器通过不代表业务正确。
 
 ## 组件服务
 

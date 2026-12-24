@@ -98,7 +98,7 @@
   {
     "id": "ReportSpec.quality",
     "scenario": "error overflow repair 排错",
-    "documentation": "Inspect reported issues. Select valid non-null fields for row snapshots. Use table for wide ranges, full span for long labels. Resolve rank and unit warnings against SQL evidence. For a revision pass the previous revision as base plus changes. Re-run desktop checks. Do not treat rendering as validation of prose.",
+    "documentation": "Bind extreme row counts with {{stat:countmin:field}} and {{stat:countmax:field}}. Use SQL for ordered changes before binding. Inspect reported issues. Select valid non-null fields for row snapshots. Use table for wide ranges, full span for long labels. Resolve rank and unit warnings against SQL evidence. For a revision pass the previous revision as base plus changes. Re-run desktop checks. Do not treat rendering as validation of prose.",
     "example": {
       "base": "<revision>",
       "changes": [

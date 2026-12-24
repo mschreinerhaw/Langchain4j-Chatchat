@@ -46,3 +46,13 @@ def test_empty_nested_charts_preserve_projection(fixture):
     fixture["sections"][1]["charts"]=[]
     result=reports.generate(fixture)
     assert result["charts"]==2
+
+def test_bound_extreme_counts_and_table_ties(fixture,monkeypatch):
+    frame=pl.DataFrame(dict(k=list("abcd"),n=[9,7,5,5]))
+    monkeypatch.setattr(reports,"read_table",lambda name:frame)
+    fixture["sections"]=[dict(title="Ranks",component="table",fields=["k","n"],
+        conclusion="Lowest {{stat:countmin:n}} rows: {{stat:argmin:n:k}}, highest {{stat:countmax:n}} row")]
+    result=reports.generate(fixture)
+    assert "Lowest 2 rows: c, d, highest 1 row" in Path(result["path"]).read_text("utf8")
+    assert any(t["kind"]=="adjacentDelta" and t["endRows"]==[2,3]
+               for t in result["evidence"]["tableTies"])

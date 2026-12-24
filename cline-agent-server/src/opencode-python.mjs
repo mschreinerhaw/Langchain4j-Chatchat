@@ -905,7 +905,9 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
         if(render==='report' && receipt.report){
           const request=JSON.stringify([input,progress.reportDependencies(input.base)]);
           const resultDependencies=Object.keys(resultTables).filter(name=>request.includes(name));
+          const repeated=progress.checks(receipt.report.sha256,true);
           progress.save({...receipt,resultDependencies});
+          if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
         }else progress.save(receipt);
       } catch { receipt.progressSaved=false; }
       if (render) {

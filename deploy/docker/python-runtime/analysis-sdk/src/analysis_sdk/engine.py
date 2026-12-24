@@ -122,7 +122,7 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                     if expr.get("class") == "CAST":
                         return numeric_literal(expr.get("child") or {})
                     if expr.get("function_name") in ("+", "-"):
-                        args = expr.get("children") or [a["expression"] for a in expr.get("arguments", [])]
+                        args = expr.get("children") or [a["expression"] for a in expr.get("arguments") or []]
                         return len(args) == 1 and numeric_literal(args[0])
                     if expr.get("class") != "CONSTANT":
                         return False
@@ -187,6 +187,10 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                         facts["operandsByIndex"] = operands
         if not stable(tree):
             return False
+        if facts is not None and node.get("type") == "SELECT_NODE" and not order_sensitive:
+            pairs = _extrema_pairs(node)
+            if pairs:
+                facts["extremaPairs"] = pairs
         if fingerprint is not None:
             from hashlib import sha256
 
@@ -218,6 +222,33 @@ def _without_locations(node):
         return {k: _without_locations(v) for k, v in node.items()
                 if not (k in ("query_location", "query_location_length") and type(v) is int)}
     return node
+
+
+def _extrema_pairs(node):
+    """Prove MIN/MAX pairs over identical arguments, filters and scalar-subquery scopes."""
+    import json
+    by_scope = {}
+    for expr in node.get("select_list", [])[:32]:
+        alias = expr.get("alias")
+        if not alias or len(alias) > 64:
+            continue
+        scope = None
+        if expr.get("subquery_type") == "SCALAR":
+            scope = expr["subquery"]["node"]
+            if (scope.get("type") != "SELECT_NODE" or len(scope["select_list"]) != 1
+                    or scope.get("group_expressions") or scope.get("having") or scope.get("modifiers")):
+                continue
+            expr = scope["select_list"][0]
+            scope = dict(scope, select_list=[])
+        fn = expr.get("function_name")
+        args = expr.get("children") or [a.get("expression") or {} for a in expr.get("arguments", [])]
+        if (fn not in {"min", "max"} or len(args) != 1 or args[0].get("class") != "COLUMN_REF"
+                or expr.get("class") != "FUNCTION"):
+            continue
+        signature = json.dumps(_without_locations([scope, dict(expr, alias="", function_name="", qualified_name={})]))
+        by_scope.setdefault(signature, {}).setdefault(fn, []).append(alias)
+    return [[pair["min"][0], pair["max"][0]] for pair in by_scope.values()
+            if len(pair.get("min", [])) == len(pair.get("max", [])) == 1][:4]
 
 
 def _group_source(node, *, producer):

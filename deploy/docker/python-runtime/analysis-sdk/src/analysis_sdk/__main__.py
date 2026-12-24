@@ -303,6 +303,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             if withheld:
                 extra["sampleScope"]["delivery"] = "NOT_WRITTEN: requested outputs withheld. Scratch JSON only; no report or result delivered."
         extra.update(resultRef=outputs[0], resultFormat="parquet" if parquet else request.resultFormat)
+        if rows.num_rows != 1 or sampled:
+            facts.pop("extremaPairs", None)
         if facts:
             functions = facts.pop("functionsByIndex", {})
             if functions:
@@ -354,6 +356,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         if not sampled and os.getenv("SDK_FRAME_CHANNEL") == "3" and os.getenv("SDK_REGISTER_RESULTS") == "1":
             try:
                 item = tables.register_result(ctx, rows, refs, outputs[0])
+                if item and facts.get("extremaPairs"):
+                    item["extremaPairs"] = facts["extremaPairs"]
                 if item and len(json.dumps([receipt, item, [loaded[r][1] for r in refs]]).encode()) < 7000:
                     receipt.update(resultTable=item["name"], _registry=item)
                     if (os.getenv("SDK_REPORT_SECTIONS") == "1" and 0 < rows.num_rows <= 2000

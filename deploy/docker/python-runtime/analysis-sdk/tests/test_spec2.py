@@ -362,3 +362,25 @@ def test_projection_binds_order_position_to_expression():
     assert wide != scope("sum(v+v) as x, count(*) as cnt", "2 desc")
     assert wide != scope("count(*) as cnt", "2 asc")
     assert wide != scope("count(*) as cnt", "2 desc nulls first")
+
+
+def test_single_row_range_uses_only_proven_pairs(fixture, monkeypatch):
+    from analysis_sdk.engine import reusable_select
+    facts = {}
+    sql = "select (select min(v) from t) as lo,(select max(v) from t) as hi"
+    assert reusable_select(sql, {"t"}, facts)
+    assert facts["extremaPairs"] == [["lo", "hi"]]
+    different = {}
+    assert reusable_select(sql.replace("max(v) from t", "max(v) from t where v>0"), {"t"}, different)
+    assert "extremaPairs" not in different
+    ref = fixture["tableRef"]
+    monkeypatch.setattr(tables, "_results", lambda:{ref: facts})
+    monkeypatch.setattr(reports, "read_table", lambda _:pl.DataFrame(dict(lo=[2],hi=[31])))
+    fixture["sections"] = [dict(title="Range", component="kpi", fields=["lo","hi"],
+                                conclusion="Range {{stat:min:2}}–{{stat:max:2}}")]
+    result = reports.generate(fixture)
+    assert "Range 2–31" in Path(result["path"]).read_text("utf8")
+    assert result["evidence"]["appliedRangeRepairs"][0]["fields"] == ["lo","hi"]
+    monkeypatch.setattr(tables, "_results", lambda:{ref:{}})
+    untouched = reports.generate(dict(fixture, title="Other"))
+    assert "Range 31–31" in Path(untouched["path"]).read_text("utf8")

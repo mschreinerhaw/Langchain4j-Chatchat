@@ -725,6 +725,8 @@ async function sdkCall(name,input={}){
           const field=fields[numericColumn-1];
           if(typeof field==='string' && /^[^:{}\x00-\x1f]{1,48}$/u.test(field) && !/^[0-9]+$/.test(field))
             receipt.reportBinding.localExample=field+' {{cell:1:'+field+'}}';
+          if(rows===1 && receipt.outerSelect?.extremaPairs)
+            receipt.reportBinding.rangeHint='Single aggregate row. Use {{cell:1:field}} for each distinct MIN/MAX field in outerSelect.extremaPairs, not stat:min/max across one row.';
           const separate=receipt.outerSelect?.separateBranchRow;
           if(separate){
             receipt.reportBinding.groupScope={separateRow:separate,groupRows:rows-1,

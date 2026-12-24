@@ -7,7 +7,7 @@ import sys
 from decimal import Decimal, localcontext
 from html import escape
 
-from . import AnalysisError, charts, read_table
+from . import AnalysisError, charts, read_table, tables
 from .dashboard import read_regular
 from .frontend_chart import REPORT_INTENTS, THEMES, TYPES, VISUAL, financial_script, label, prepare, publish, require
 
@@ -572,6 +572,7 @@ def generate(spec):
         cells[token]=text
         return text
 
+    range_repairs = []
     rendered_texts = [""] * (len(sections)+1)
 
     def narrative(value, ref=None, index=None):
@@ -651,6 +652,29 @@ def generate(spec):
                                  rows=frame.height, displayed=cells[key]))
             return cells[key]
 
+        def scalar_range(match):
+            # A range over one preaggregated column collapses to the same value.
+            # Only repair an explicit pair with verified SQL provenance and distinct endpoints.
+            name = local_ref()
+            pairs = tables._results().get(name, {}).get("extremaPairs", [])
+            if not pairs:
+                return match[0]
+            frame = read("result:" + name)
+            if frame.height != 1:
+                return match[0]
+            target = column(frame, match[1])
+            for low, high in pairs:
+                if target not in (low, high) or not all(
+                        k in frame.columns and frame[k].dtype.is_numeric() for k in (low, high)):
+                    continue
+                a, b = frame[0, low], frame[0, high]
+                if a is None or b is None or not a < b:
+                    continue
+                i, j = frame.columns.index(low)+1, frame.columns.index(high)+1
+                range_repairs.append(dict(textSection=index, resultTable=name, fields=[low, high]))
+                return "{{cell:1:" + str(i) + "}}" + match[2] + "{{cell:1:" + str(j) + "}}"
+            return match[0]
+
         def exact_cell(match):
             ref, row, field = match.groups()
             row = int(row)
@@ -667,6 +691,8 @@ def generate(spec):
                 bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column_index],
                                      displayed=cells[match[0]]))
             return cells[match[0]]
+        value = re.sub(r"\{\{stat:min:([^:{}]{1,128})\}\}(\s*(?:[-–—~～至]|to)\s*)\{\{stat:max:\1\}\}",
+                       scalar_range, value)
         value = re.sub(r"\{\{stat:(first|last|countmin|countmax|min|max|sum|delta|min2|max2|argmin2?|argmax2?):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}", statistic, value)
         require("{{stat:" not in value, "Use {{stat:min:2}} or {{stat:argmin:2:1}} for labels")
         value = re.sub(r"\{\{cell:(\d{1,4}):([^:{}]{1,128})\}\}",
@@ -888,6 +914,8 @@ reportModels.forEach((model,i)=>{{
     evidence = dict(boundNumbers=len(used_metrics)+len(cells)-len(label_bindings),
                     boundLabels=len(label_bindings), literalNumberSections=literal_sections,
                     tiedExtrema=list(tied.values()), interpretations="not verified")
+    if range_repairs:
+        evidence["appliedRangeRepairs"] = range_repairs[:8]
     if conflicts:
         evidence.update(possibleRankConflicts=conflicts[:4],
                         check="Review these literal percentages against the indicated chart. Bind values and labels from the correct result or clarify scope.")

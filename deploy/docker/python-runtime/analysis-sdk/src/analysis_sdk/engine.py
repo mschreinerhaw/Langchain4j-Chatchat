@@ -485,10 +485,15 @@ def _aggregate_projection(node, *, expressions=False):
     for expr in node.get("select_list", []):
         if expr.get("class")=="COLUMN_REF" and len(expr.get("column_names",[]))==1:
             key = expr["column_names"][0]
-            if key not in keys or expr.get("alias") or key in fields:
+            output = expr.get("alias") or key
+            # Positional GROUP BY resolves to the selected expression itself, including
+            # its alias. Keep it in both the scope and the registered column mapping.
+            if (key not in keys or key in selected_keys
+                    or (expr.get("alias") and (not expressions or expr not in groups))
+                    or output.casefold() in {k.casefold() for k in fields}):
                 return {}
             selected_keys.add(key)
-            fields[key] = sha256(json.dumps(expr).encode()).hexdigest()
+            fields[output] = sha256(json.dumps(expr).encode()).hexdigest()
             continue
         alias = expr.get("alias")
         args = expr.get("children") or [a.get("expression") or {} for a in expr.get("arguments") or []]

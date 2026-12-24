@@ -573,6 +573,7 @@ def generate(spec):
         return text
 
     range_repairs = []
+    arithmetic_repairs = []
     rendered_texts = [""] * (len(sections)+1)
 
     def narrative(value, ref=None, index=None):
@@ -697,6 +698,29 @@ def generate(spec):
         require("{{stat:" not in value, "Use {{stat:min:2}} or {{stat:argmin:2:1}} for labels")
         value = re.sub(r"\{\{cell:(\d{1,4}):([^:{}]{1,128})\}\}",
                        lambda m: "{{cell:" + local_ref() + ":" + m[1] + ":" + m[2] + "}}", value)
+        # In a standalone same-field equation the model can accidentally repeat
+        # the first cell on the RHS. Derive that value from the two bound cells.
+        def repeated_operand(match):
+            before = value[:match.start()].rstrip()
+            after = value[match.end():].lstrip()
+            if ((before and before[-1] in "+−-*/×÷=") or (after and after[0] in "+−-*/×÷=")):
+                return match[0]
+            parts = list(re.finditer(r"\{\{cell:(r_[a-f0-9]{20}):(\d{1,4}):([^:{}]{1,128})\}\}", match[0]))
+            left, right = [exact_cell(m) for m in parts[:2]]
+            with localcontext() as ctx:
+                ctx.prec = 768
+                a, b = (Decimal(v.replace(",", "")) for v in (left, right))
+                result = format(a+b if match[4]=="+" else a-b, ",f")
+            if result != left:
+                repair = dict(textSection=index, resultTable=match[1], rows=[int(match[2]), int(match[5])],
+                              field=match[3], operation=match[4], displayed=result)
+                arithmetic_repairs.append(repair)
+                bindings.append(dict(mode="arithmetic", **repair))
+            return left + match[4] + right + "=" + result
+
+        value = re.sub(r"\{\{cell:(r_[a-f0-9]{20}):(\d{1,4}):([^:{}]{1,128})\}\}\s*([+−-])\s*"
+                       r"\{\{cell:\1:(\d{1,4}):\3\}\}\s*=\s*\{\{cell:\1:\2:\3\}\}",
+                       repeated_operand, value)
         value = re.sub(r"\{\{cell:(r_[a-f0-9]{20}):(\d{1,4}):([^:{}]{1,128})\}\}", exact_cell, value)
         require("{{cell:" not in value, "Malformed cell placeholder")
         text = re.sub(r"\{\{metric:([\w-]+)\}\}", substitute, value)
@@ -914,6 +938,8 @@ reportModels.forEach((model,i)=>{{
     evidence = dict(boundNumbers=len(used_metrics)+len(cells)-len(label_bindings),
                     boundLabels=len(label_bindings), literalNumberSections=literal_sections,
                     tiedExtrema=list(tied.values()), interpretations="not verified")
+    if arithmetic_repairs:
+        evidence["appliedArithmeticRepairs"] = arithmetic_repairs[:8]
     if range_repairs:
         evidence["appliedRangeRepairs"] = range_repairs[:8]
     if conflicts:

@@ -98,8 +98,18 @@ def normalize(spec, read, bindings):
             elif "charts" in s:
                 continue
             else:
-                require(kind in ("auto","chart","risk","ranking"), "Choose fields explicitly for a table or KPI")
-                continue
+                if kind in ("auto","chart","risk","ranking"):
+                    continue
+                # Only project explicitly named columns. Never expand to the whole table.
+                labels = view.get("labels", {})
+                compare = view.get("compare", [])
+                detail = view.get("detail", [])
+                require(isinstance(labels, dict) and isinstance(compare, list) and isinstance(detail, list)
+                        and all(isinstance(k, str) for k in compare + detail),
+                        f"Section {pos}: supply a labels map and field names in compare/detail")
+                fields = list(dict.fromkeys([*labels, *compare, *detail]))
+                require(fields, f"Section {pos} ({kind}): set fields to the exact result column names to display")
+                plan["repairs"].append(dict(section=pos, action="project named labels, compare and detail fields"))
         require(isinstance(fields,list) and 1 <= len(fields) <= 32, "Choose 1–32 fields")
         fields = list(map(field,fields))
         require(len(set(fields))==len(fields), "Choose distinct fields")

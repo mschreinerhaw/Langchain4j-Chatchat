@@ -237,6 +237,13 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           const recovery=JSON.parse(invalid.error).recovery;
           assert.equal(recovery.unresolved[0].location,'section 1');
           assert.match(recovery.retry,/analysis_query/);
+          const malformed=await rpc('frontend_generate_report',{title:'Check',version:2,
+            metrics:{v:{field:'amount',where:"category='x'"}},
+            sections:[{title:'Result',component:'table',tableRef:joined.resultTable,fields:['category'],conclusion:'{{cell:1:missing}}'}]});
+          const fixes=JSON.parse(malformed.error).recovery;
+          assert.deepEqual(fixes.missingMetricRef,['v']);
+          assert.deepEqual(fixes.invalidFilters,['v']);
+          assert.equal(fixes.missingLocalFields[0].field,'missing');
           const synthetic=await rpc('analysis_query',{sql:"select 'X' as label, 123.4 as amount from "+r.resultTable+" limit 1"});
           assert.deepEqual(synthetic.outerSelect?.resultLiteralPositions,[2],JSON.stringify(synthetic).slice(0,320));
           assert.match(synthetic.evidenceNote,/WHERE/);

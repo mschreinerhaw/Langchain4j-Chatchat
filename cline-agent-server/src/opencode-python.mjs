@@ -871,10 +871,10 @@ function bindReport(input,registered){
       }
     }
   }
-  return {repairs,results,unresolved};
+  return {repairs,results,unresolved,input};
 }
 
-function reportFailure(text,{results,unresolved}){
+function reportFailure(text,{results,unresolved,input}){
   let issue;
   try{issue=JSON.parse(text);}catch{return text;}
   if(/check section .*chart .*keys/i.test(issue?.error))
@@ -883,6 +883,27 @@ function reportFailure(text,{results,unresolved}){
     issue.recovery={unresolved,
       retry:'Replace every listed tableRef. Writing JSON or rerunning a Python script cannot register a table. Use the resultTable returned by analysis_query. For reshaping, SELECT source columns FROM an existing r_ table (e.g. UNPIVOT), compute derived values there and use the new resultTable. Do not copy observed numbers as constants.',
       available:results.slice(-6).map(r=>({tableRef:r.resultTable,fields:r.fields.slice(0,6).map(k=>k.slice(0,32))}))};
+  }
+  if(!issue.recovery && !input?.base && /metric|field|tableRef|column|filter/i.test(issue?.error)){
+    const missing=[],filters=[],cells=[];
+    for(const [key,m] of Object.entries(input?.metrics||{})){
+      if(!m?.tableRef && !input.tableRef)missing.push(key.slice(0,48));
+      if([m?.where,m?.minusWhere,m?.percentOf?.where].some(v=>v!=null && (typeof v!=='object'||Array.isArray(v))))
+        filters.push(key.slice(0,48));
+    }
+    if(Array.isArray(input?.sections))input.sections.forEach((s,i)=>{
+      if(typeof s?.conclusion!=='string')return;
+      const row=results.find(r=>r.resultTable===(s.tableRef||input.tableRef));
+      if(!row || !row.fields || row.fields.length>=12)return;
+      for(const [,field] of s.conclusion.matchAll(/\{\{cell:\d{1,4}:([^:{}]{1,128})\}\}/gu)){
+        if(!/^\d+$/.test(field) && !row.fields.includes(field) && cells.length<5)
+          cells.push({section:i+1,field:field.slice(0,48),tableRef:row.resultTable});
+      }
+    });
+    if(missing.length||filters.length||cells.length)issue.recovery={
+      retry:'Fix all listed bindings together. Each metric needs tableRef here or on the report. Use where:{field:"value"} for one row, never SQL. For totals use a verified aggregate cell or {{stat:sum:field}} on disjoint rows. For another result use {{cell:resultTable:row:field}}. Check row order.',
+      missingMetricRef:missing.slice(0,12),invalidFilters:filters.slice(0,12),missingLocalFields:cells,
+      results:results.slice(-6).map(r=>({tableRef:r.resultTable,fields:r.fields.slice(0,9).map(k=>k.slice(0,36))}))};
   }
   if(issue.recovery)return JSON.stringify(issue);
   if(!results.length || !/tableRef|resultTable|numeric columns|field|registered result/i.test(issue?.error))return text;
@@ -1192,7 +1213,7 @@ function advertise(t){
   const inputSchema=JSON.parse(JSON.stringify(t.inputSchema,(key,value)=>
     key==='description' && typeof value==='string' && value.length>120 ? undefined : value));
   if(t.name==='frontend_generate_report')inputSchema.properties.metrics.description=
-    'Use {{metric:id}} with {id:{field,label?,where,minusWhere?,percentOf?,decimals?}}. Each filter selects one row.';
+    'Use {{metric:id}} with {id:{tableRef,field,where:{key:"A"}}}. Use exact object filters, not SQL. Select one row. Omit where for a scalar. For multiple sources specify each tableRef. Optional label, minusWhere, percentOf, decimals.';
   return {...t,inputSchema,description:short+hint};
 }
 

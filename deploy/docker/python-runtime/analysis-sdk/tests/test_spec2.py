@@ -384,3 +384,31 @@ def test_single_row_range_uses_only_proven_pairs(fixture, monkeypatch):
     monkeypatch.setattr(tables, "_results", lambda:{ref:{}})
     untouched = reports.generate(dict(fixture, title="Other"))
     assert "Range 31–31" in Path(untouched["path"]).read_text("utf8")
+
+
+def test_positional_group_alias_preserves_source_identity():
+    from analysis_sdk.engine import reusable_select
+    def shape(sql):
+        groups = {}
+        assert reusable_select(sql, {"t"}, fingerprint={}, groups=groups)
+        return groups
+    wide = shape("select k as dim,count(*) as n,sum(v) as z from t group by 1 order by 2 desc")["produce"]
+    narrow = "with s as (select k as dim,count(*) as cnt from t group by 1) select sum(cnt) from s"
+    use = shape(narrow)["consume"]
+    assert use["scope"] == wide["scope"]
+    assert use["fields"]["dim"] == wide["fields"]["dim"]
+    assert use["fields"]["cnt"] == wide["fields"]["n"]
+    assert shape(narrow.replace("k as", "other as"))["consume"]["scope"] != wide["scope"]
+    assert not shape("select k as dim,sum(v) as dim from t group by 1")
+
+
+def test_first_pass_named_reconciliation_and_bound_difference(fixture):
+    fixture["sections"] = [dict(title="Diff", component="reconcile", compare=["amount","n"],
+        labels={"k":"ID"}, detail=["n"], conclusion="{{cell:2:n}}−{{cell:1:n}}={{cell:2:n}}")]
+    result = reports.generate(fixture)
+    page = Path(result["path"]).read_text("utf8")
+    assert "3−2=1" in page and "HIDDEN" not in page and "SECRET" not in page
+    assert result["evidence"]["appliedArithmeticRepairs"][0]["displayed"] == "1"
+    fixture["sections"][0]["detail"] = ["unknown"]
+    with pytest.raises(ValueError, match="Section 1"):
+        reports.generate(fixture)

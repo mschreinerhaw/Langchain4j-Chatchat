@@ -160,6 +160,20 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           assert.equal(nextGroupQuery.outerSelect?.reusedGroupedCTE,true,JSON.stringify(nextGroupQuery).slice(0,450));
           const modified=await rpc('analysis_query',{sql:follow.replace('amount+amount','amount-amount')});
           assert.ok(!modified.error && !modified.outerSelect?.reusedGroupedCTE);
+          const narrower=await rpc('analysis_query',{sql:'select category,count(*) as num,sum(amount+amount) as doubled from '+source+' group by 1 order by 2 desc'});
+          assert.equal(narrower.outerSelect?.reusedProjection,true,JSON.stringify(narrower).slice(0,300));
+          const mixedPrefix='with src as (select category,amount from '+source+'), ';
+          const mixed=await rpc('analysis_query',{sql:mixedPrefix+
+            'g as (select category,sum(amount) as x,count(*) as n from src group by category), '+
+            "t as (select 'all' as category,sum(amount) as x from src) "+
+            'select a.category,a.x,round(a.n,2) as rounded from g a,t b union all select category,x,0 from t'});
+          assert.ok(mixed.outerSelect?.separateBranchRow,JSON.stringify(mixed).slice(0,500));
+          assert.ok(mixed.reportBinding?.groupScope && mixed.reportBinding.localExample);
+          const queryGroup=measure=>mixedPrefix+'h as (select category,'+measure+' as value1 from src group by category) select sum(value1) as combined from h';
+          const reusedArm=await rpc('analysis_query',{sql:queryGroup('sum(amount)')});
+          assert.equal(reusedArm.outerSelect?.reusedGroupedCTE,true);
+          const rounded=await rpc('analysis_query',{sql:queryGroup('count(*)')});
+          assert.ok(!rounded.error && !rounded.outerSelect?.reusedGroupedCTE);
           const dest='output/result/group-check.json';
           const named={sql:'select count(*) as n from '+listing.tables[0].tableName,resultPath:dest};
           const t0=Date.now();

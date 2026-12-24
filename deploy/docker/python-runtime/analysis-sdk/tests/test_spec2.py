@@ -219,6 +219,8 @@ def test_compatible_units_only():
     assert reports.equation_conflicts(["甲 1,000元 + 乙3笔 = 合计1,003元。"])[0]["check"]=="check units"
     assert not reports.equation_conflicts(["甲 1,000元 + 乙3元 = 合计1,003元。"])
     assert reports.equation_conflicts(["55 - 2 = 52"])[0]["check"]=="check total or rounding"
+    assert not reports.equation_conflicts(["4 + 6 = 10 条记录按类别汇总"])
+    assert reports.equation_conflicts(["4 + 6 = 11 条记录"])[0]["check"]=="check total or rounding"
 
 def test_reader_labels_preserve_bindings_and_revision(fixture, monkeypatch):
     monkeypatch.setattr(reports, "read_table", lambda _: pl.DataFrame({"v1":[12], "v2":[4]}))
@@ -303,3 +305,60 @@ def test_only_complete_passthrough_can_publish_a_group():
         groups = {}
         reusable_select(cte + suffix, {"t"}, fingerprint={}, groups=groups)
         assert ("produce" in groups) == eligible, suffix
+
+
+def test_bind_named_cells_in_first_assembly(fixture):
+    fixture["summary"] = "Amount {{cell:2:amount}}"
+    fixture["sections"][0]["conclusion"] = "Count {{cell:1:n}}"
+    fixture["sections"][1]["conclusion"] = "Same {{cell:" + fixture["tableRef"] + ":2:amount}}"
+    result = reports.generate(fixture)
+    page = Path(result["path"]).read_text("utf8")
+    assert "Amount 103" in page and "Count 2" in page and "Same 103" in page
+    assert result["evidence"]["boundNumbers"] == 2
+    assert not result["evidence"]["literalNumberSections"]
+    for bad in ("{{cell:1:missing}}", "{{cell:1:k}}", "{{cell:3:n}}"):
+        with pytest.raises(ValueError):
+            reports.generate(dict(fixture, summary=bad))
+
+
+def test_mixed_reduction_provenance_and_type_safety():
+    from analysis_sdk.engine import reusable_select, query
+    prefix = "with g as (select k, sum(v) as x from t group by k) "
+    data = pl.DataFrame({"k":["Z","B","Z"], "v":[1,2,3]})
+    for arms, excluded in [(("select k,x from g", "select 'Z',6"), 2),
+                            (("select 'Z',6", "select k,x from g"), 0)]:
+        sql = prefix + " union all ".join(arms)
+        groups = {}
+        assert reusable_select(sql, {"t"}, fingerprint={}, groups=groups)
+        candidate = groups["produce"]
+        tagged = query(sql, tables={"t":data}, _group=candidate)
+        assert tagged.equals(query(sql, tables={"t":data}))
+        assert candidate["excluded"] == excluded
+        assert tagged.num_columns == 2
+    for suffix in ("select k,x from g where x>2 union all select 'X',0",
+                   "select k,x from g union select 'X',0",
+                   "select k,x from g union all select 'X',0 limit 2",
+                   "select k,x from g cross join t union all select 'X',0"):
+        groups = {}
+        reusable_select(prefix+suffix, {"t"}, fingerprint={}, groups=groups)
+        assert "produce" not in groups
+    sql = prefix + "select k,x from g union all select 'X',1::double"
+    groups = {}
+    assert reusable_select(sql, {"t"}, fingerprint={}, groups=groups)
+    candidate = groups["produce"]
+    query(sql, tables={"t":data}, _group=candidate)
+    assert candidate["tagged"][1] is None
+
+
+def test_projection_binds_order_position_to_expression():
+    from analysis_sdk.engine import reusable_select
+    def scope(columns, order):
+        info = {}
+        sql = f"select k,{columns} from t group by 1 order by {order}"
+        assert reusable_select(sql, {"t"}, fingerprint={}, projection=info)
+        return info["scope"]
+    wide = scope("count(*) as n, sum(v+v) as x, max(v) as m", "2 desc")
+    assert wide == scope("sum(v+v) as x, count(*) as cnt", "3 desc")
+    assert wide != scope("sum(v+v) as x, count(*) as cnt", "2 desc")
+    assert wide != scope("count(*) as cnt", "2 asc")
+    assert wide != scope("count(*) as cnt", "2 desc nulls first")

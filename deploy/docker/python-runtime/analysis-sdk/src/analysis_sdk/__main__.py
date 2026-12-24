@@ -88,13 +88,19 @@ def _alias_delivery(ctx, key, target, fmt, loaded, refs):
 def _group_match(ctx, key, shape):
     """Search a bounded set of verified deliveries, keeping only the required columns."""
     required = shape["fields"]
-    for locator, columns in json.loads(tables.receipt_bytes(key) or b"[]"):
+    for locator, columns, *excluded in json.loads(tables.receipt_bytes(key) or b"[]"):
         positions = {digest: i for i, digest in enumerate(columns)}
         indices = [positions.get(digest) for digest in required.values()]
         if None in indices:
             continue
         prior = _verified_rows(ctx, bytes.fromhex(locator), scratch=False)
         if prior is not None and prior.num_columns == len(columns):
+            if excluded:
+                import pyarrow as pa
+                i = excluded[0]
+                if not 0 <= i < prior.num_rows:
+                    continue
+                prior = pa.concat_tables([prior.slice(0, i), prior.slice(i+1)])
             return dict(rows=prior.select(indices).rename_columns(list(required)), index=shape["index"])
     return None
 
@@ -256,6 +262,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     if rows is None:
         if group_key and "consume" in groups:
             group = _group_match(ctx, group_key, groups["consume"])
+        elif group_key and grouped.get("mixed"):
+            group = grouped
         frames = {ref: pair[0]() for ref, pair in loaded.items()}
         rows = ctx.query(request.sql, tables={alias: frames[ref] for alias, ref in request.tables.items()},
                          parameters=request.parameters, max_rows=request.maxRows,
@@ -370,6 +378,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             except (AnalysisError, OSError, ValueError, TypeError, OverflowError, NotImplementedError):
                 # An optional cache must not invalidate an already written artifact.
                 pass
+        if group and "excluded" in group:
+            receipt["outerSelect"] = dict(receipt.get("outerSelect", {}), separateBranchRow=group["excluded"]+1)
         if group and group.get("used"):
             receipt["outerSelect"] = dict(receipt.get("outerSelect", {}), reusedGroupedCTE=True,
                                           reusedFields=len(groups["consume"]["fields"]))
@@ -388,8 +398,13 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 tables.receipt_bytes(cache_key, content)
             if delivery_key and "_registry" in receipt:
                 tables.receipt_bytes(delivery_key, content)
-                if group_key and "produce" in groups and rows.column_names == list(grouped["fields"]):
-                    entry = [delivery_key.hex(), list(grouped["fields"].values())]
+                entry = None
+                if group_key and "produce" in groups:
+                    if group and "excluded" in group:
+                        entry = [delivery_key.hex(), group["tagged"], group["excluded"]]
+                    elif "mixed" not in grouped and rows.column_names == list(grouped["fields"]):
+                        entry = [delivery_key.hex(), list(grouped["fields"].values())]
+                if entry:
                     others = json.loads(tables.receipt_bytes(group_key) or b"[]")
                     entries = [entry] + [e for e in others if e[0] != entry[0]][:2]
                     tables.receipt_bytes(group_key, json.dumps(entries).encode())

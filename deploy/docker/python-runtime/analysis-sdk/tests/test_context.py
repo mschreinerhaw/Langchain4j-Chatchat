@@ -432,8 +432,12 @@ def test_read_table_and_query_preview(tmp_path):
     assert result["previewComplete"] and result["preview"] == [{"n": 22}]
     assert result["preview"] == json.loads((tmp_path / result["resultRef"]["path"]).read_text())
     request.update(sql="SELECT v FROM a CROSS JOIN b ORDER BY v", resultFormat="arrays")
+    compact = execute_query(ctx, request, direct=True)
+    assert compact["preview"] == [[2], [2], [4], [4]] and compact["previewComplete"]
+    # Four padded rows exceed the encoded preview budget. Three still fit.
+    request.update(sql="SELECT v,repeat('x',270) FROM a CROSS JOIN b ORDER BY v")
     limited = execute_query(ctx, request, direct=True)
-    assert limited["preview"] == [[2], [2], [4]] and not limited["previewComplete"]
+    assert limited["preview"] == [[v, "x"*270] for v in (2, 2, 4)] and not limited["previewComplete"]
     request.update(sql="SELECT repeat('x', 3000) AS item FROM a")
     assert "preview" not in execute_query(ctx, request, direct=True)
     for invalid in ("../events.jsonl", ref + "x", ""):

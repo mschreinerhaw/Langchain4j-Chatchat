@@ -63,7 +63,7 @@ const chartTool={
     options:{type:'object',description:'unit, labels, format (number, fraction 0.15→15%, percent 15→15%), min/max for gauge or radar, semantic (priceChange or profitLoss only for explicit market data), roles by series (benchmark/history/auxiliary), colors by series (#RRGGBB)'}
   }}
 };
-const narrativeHint='Reuse {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}} in summary and conclusion (1-based chart:operation:series, ordered end labels). Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
+const narrativeHint='First pass: include scope, methods, summary and findings together. Set y in reading order. Compare multiple measures by category with comparison, reserve composition for parts. Bind numbers directly, e.g. {{cell:1:field}} (original 1-based row, exact numeric field on tableRef). Reuse {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}} in summary and conclusion (1-based chart:operation:series, ordered end labels). Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
 const reportTool={
   name:'frontend_generate_report',
   description:narrativeHint+' Offline HTML with financial-light theme. Set section intent and omit chartType for automatic selection. Explicit chartType overrides intent. Use composition only for non-overlapping parts of a whole, ranking in supplied order, relationship with numeric x. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (reuse the same result across sections). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; For a snapshot of a multi-row result set row (1-based). For one row use multiple {title,tableRef,columns:["field","field2"]} sections with the same resultTable, grouped by unit, without SQL reshaping. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
@@ -720,7 +720,17 @@ async function sdkCall(name,input={}){
           receipt.reportBinding.rowRange=[1,rows];
           receipt.reportBinding.hint='Reuse this resultTable across sections. For a snapshot use {title,row:1,columns:["fieldA","fieldB"]} with actual 1-based row and numeric names, no x/y. For series use x,y. Set tableRef once on report. No separate SQL per chart.';
         }
-        if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
+        if(numericColumn){
+          receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
+          const field=fields[numericColumn-1];
+          if(typeof field==='string' && /^[^:{}\x00-\x1f]{1,48}$/u.test(field) && !/^[0-9]+$/.test(field))
+            receipt.reportBinding.localExample=field+' {{cell:1:'+field+'}}';
+          const separate=receipt.outerSelect?.separateBranchRow;
+          if(separate){
+            receipt.reportBinding.groupScope={separateRow:separate,groupRows:rows-1,
+              hint:'1-based UNION ALL branch. Verify its meaning separately. Exclude it from group shares, rankings and ties. For SQL reuse the same grouped CTE or filter this resultTable.'};
+          }
+        }
         if(rows>1 && fields.length===2 && previewComplete && resultFormat==='records'){
           const measures=fields.filter(f=>f.length<=48 && preview.every(r=>typeof r[f]==='number'));
           if(measures.length===1){
@@ -1058,6 +1068,11 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
         if(render==='report'){
           delete receipt.report.browserSteps;
           if(rule?.minimumReports===1)receipt.next='Run browserBatch once. If passed and complete, give a brief final answer. No duplicate report files unless requested.';
+          const evidence=receipt.report.evidence;
+          if(rule?.minimumReports===1 && evidence && !Object.keys(evidence).some(k=>k.startsWith('possible') ||
+              ['missingLabels','sourceReview','unconfirmedSharedAxes'].includes(k))){
+            receipt.next='Check requested coverage and any literal claims. Ties and ranks are reference data. If correct, proceed to browserBatch without a wording-only revision.';
+          }
           if(receipt.report.evidence?.sourceReview)receipt.next='Review evidence.sourceReview before preview. Prefer a verified result table over a literal reconstruction.';
           if(receipt.report.evidence?.possibleValueConflicts || receipt.report.evidence?.possibleEquationConflicts)
             receipt.next='Check evidence for literal values, equations and units against projected cells. Use bindings before publishing.';
@@ -1065,6 +1080,10 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           if(issue)receipt.next="Review possibleTieConflict before desktop preview. Claimed "+issue.claimed+" vs observed "+issue.observed+". Verify matching rows, other evidence warnings and units, then revise via {base,changes:[{section:1,set:{conclusion:'...'}}]} using the actual section number. Omit fileName.";
           if(receipt.report.evidence?.missingLabels)
             receipt.next=(receipt.next||'')+' Before preview, fix evidence.missingLabels using base and changes with section set.labels or metrics[id].label. Use verified meanings. Reuse results without SQL.';
+          if(evidence?.reportSpec?.repairs?.length)
+            receipt.next=(receipt.next||'')+' reportSpec.repairs are already applied. Do not resubmit to repeat them.';
+          if(receipt.report.revision)
+            receipt.next=(receipt.next||'')+' For a real correction, use base + changes and omit fileName. Existing outputs cannot be overwritten.';
           receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on desktop.':
             'runtime_browser_test({path}) checks desktop layout, charts and expandable values. For manual checks click #values-0 summary before reading #rows-0 table (zero-based).';
         }

@@ -196,10 +196,12 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
             if projection is not None:
                 node = json.loads(parsed)["statements"][0]["node"]
                 projection.update(_aggregate_projection(node))
+                if not projection and not order_sensitive and node.get("modifiers"):
+                    projection.update(_ordered_projection(node))
             if groups is not None:
                 node = json.loads(parsed)["statements"][0]["node"]
                 entries = node.get("cte_map", {}).get("map", [])
-                if entries and node.get("type") == "SELECT_NODE":
+                if entries and node.get("type") in {"SELECT_NODE", "SET_OPERATION_NODE"}:
                     if not order_sensitive:
                         groups.update(_cte_groups(node, entries))
                 elif shape := _group_source(node, producer=True):
@@ -240,6 +242,32 @@ def _group_source(node, *, producer):
     return _aggregate_projection(dict(node, group_expressions=resolved, modifiers=[]), expressions=True)
 
 
+def _ordered_projection(node):
+    """Resolve ORDER BY positions before comparing projections with different columns."""
+    import json
+    from hashlib import sha256
+
+    shape = _group_source(node, producer=True)
+    if not shape:
+        return {}
+    fields = list(shape["fields"].values())
+    order = []
+    for modifier in node["modifiers"]:
+        for item in modifier.get("orders", []):
+            expr = item.get("expression") or {}
+            literal = expr.get("literal", {})
+            if expr.get("class") != "CONSTANT" or literal.get("kind") != "INTEGER":
+                return {}
+            index = int(literal["text"])
+            if not 1 <= index <= len(fields):
+                return {}
+            order.append(dict(item, expression=fields[index-1]))
+    if not order:
+        return {}
+    shape["scope"] = sha256(json.dumps([shape["scope"], order]).encode()).hexdigest()
+    return shape
+
+
 def _cte_groups(node, entries):
     """A plain SELECT * wrapper can publish a reduction, including its full upstream scope."""
     import json
@@ -265,8 +293,52 @@ def _cte_groups(node, entries):
         if index:
             shape["scope"] = sha256(json.dumps([entries[:index], shape["scope"]]).encode()).hexdigest()
         shape["index"] = index
+        if node["type"] == "SET_OPERATION_NODE":
+            mixed = _mixed_projection(node, entries, entry["key"], shape["fields"])
+            if mixed:
+                shape["mixed"] = mixed
+                publish = True
         return {"produce" if publish else "consume": shape}
     return {}
+
+
+def _mixed_projection(node, entries, name, fields):
+    """Find a complete grouped arm. Never infer a subtotal from a label or row order."""
+    arms = node.get("children", [])
+    if (node.get("setop_type") != "UNION" or not node.get("setop_all")
+            or node.get("modifiers") or len(arms) != 2):
+        return
+    for i, arm in enumerate(arms):
+        if (arm.get("type") != "SELECT_NODE" or arm.get("cte_map", {}).get("map")
+                or any(arm.get(k) for k in ("modifiers", "where_clause", "group_expressions",
+                                            "group_sets", "having", "qualify", "sample"))):
+            continue
+        source = arm.get("from_table") or {}
+        if source.get("type") == "JOIN":
+            # Only a Cartesian product with a guaranteed single aggregate row preserves groups.
+            right = source.get("right") or {}
+            totals = next((e["value"]["query_node"] for e in entries if e["key"] == right.get("table_name")), {})
+            if (source.get("ref_type") != "CROSS" or source.get("condition")
+                    or right.get("type") != "BASE_TABLE" or totals.get("type") != "SELECT_NODE"
+                    or totals.get("aggregate_handling") != "STANDARD_HANDLING"
+                    or any(totals.get(k) for k in ("modifiers", "group_sets", "group_expressions",
+                                                   "qualify", "having", "sample"))
+                    or not any(expr.get("function_name") in {"count", "count_star", "sum", "min", "max", "avg"}
+                               for expr in totals.get("select_list", []))):
+                continue
+            source = source["left"]
+        if (source.get("type") != "BASE_TABLE" or source.get("table_name") != name
+                or source.get("column_name_alias") or source.get("at_clause")):
+            continue
+        alias = source.get("alias") or name
+        direct = {}
+        for pos, expr in enumerate(arm["select_list"]):
+            path = expr.get("column_names", [])
+            if (expr.get("class") == "COLUMN_REF" and path and path[-1] in fields
+                    and (path == [alias, path[-1]] or len(path) == 1)):
+                direct[pos] = path[-1]
+        if direct:
+            return dict(arm=i, direct=direct)
 
 
 def _reuse_group(connection, sql, original, candidate):
@@ -287,6 +359,31 @@ def _reuse_group(connection, sql, original, candidate):
         entry = entries[index]["value"]
         source = dict(entry["query_node"], cte_map={"map": entries[:index]})
         rel = connection.sql(render({"error": False, "statements": [{"node": source}]}))
+        if "mixed" in candidate:
+            # Add a private provenance column to both arms, then remove it before delivery.
+            # Keep only untransformed fields whose DuckDB types survived UNION coercion.
+            node = tree["statements"][0]["node"]
+            mixed = candidate["mixed"]
+            if any(len(a.get("select_list", [])) != len(original.columns) for a in node["children"]):
+                return original
+            columns = [None] * len(original.columns)
+            for pos, name in mixed["direct"].items():
+                if rel.types[rel.columns.index(name)] == original.types[pos]:
+                    columns[pos] = candidate["fields"][name]
+            if not any(columns):
+                return original
+            marker = "branch_" + uuid4().hex
+            for i, arm in enumerate(node["children"]):
+                tag = parse(f"SELECT {int(i == mixed['arm'])} AS {marker}")
+                arm["select_list"].append(tag["statements"][0]["node"]["select_list"][0])
+            updated = render(tree)
+            if _without_locations(parse(updated)) != _without_locations(tree):
+                return original
+            tagged = connection.sql(updated)
+            if tagged.columns != original.columns + [marker] or tagged.types[:-1] != original.types:
+                return original
+            candidate["tagged"] = columns
+            return tagged
         frame = candidate["rows"]
         if rel.columns != frame.column_names:
             return original
@@ -556,8 +653,14 @@ def query(sql: str, *, tables: Mapping[str, pl.DataFrame | pa.Table],
                             "RESOURCE_LIMIT", f"Query output exceeds {max_rows} rows. Check join multiplicity. "
                             "Independent scalar subqueries need no outer FROM. "
                             "Aggregate for totals or use LIMIT for a sample only.")
-                    return rows
-                return result.to_arrow_table()
+                else:
+                    rows = result.to_arrow_table()
+                if _group and _group.get("tagged"):
+                    tags = rows.column(-1).to_pylist()
+                    rows = rows.remove_column(rows.num_columns - 1)
+                    if tags.count(0) == 1 and len(tags) > 1:
+                        _group["excluded"] = tags.index(0)
+                return rows
     except duckdb.InterruptException as error:
         raise AnalysisError("RESOURCE_LIMIT", "Query interrupted. Reduce the join or input range") from error
     except (duckdb.OutOfMemoryException, MemoryError) as error:

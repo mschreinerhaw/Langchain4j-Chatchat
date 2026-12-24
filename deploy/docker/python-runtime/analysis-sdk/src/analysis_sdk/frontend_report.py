@@ -370,7 +370,9 @@ def equation_conflicts(texts):
             a, u, op, b, v, c, w = match.groups()
             if max(map(len, (a,b,c))) > 32:
                 continue
-            if len({u,v,w})>1:
+            # An equation can state its common unit only once, after the result.
+            # Do not parse a trailing sentence as a mismatch between bare operands.
+            if (u or v) and len({u,v,w})>1:
                 reason = "check units"
             else:
                 left, right, total = [Decimal(n.replace(",", "")) for n in (a,b,c)]
@@ -650,25 +652,26 @@ def generate(spec):
             return cells[key]
 
         def exact_cell(match):
-            ref, row, column = match.groups()
-            row, column = int(row), int(column)
+            ref, row, field = match.groups()
+            row = int(row)
             require(len(values) + len(cells) < 48 or match[0] in cells, "Use at most 48 report metrics")
             if match[0] not in cells:
                 frame = read("result:" + ref)
-                require(1 <= row <= frame.height <= 2000 and 1 <= column <= frame.width,
+                column_index = frame.columns.index(column(frame, field))
+                require(1 <= row <= frame.height <= 2000,
                         "Cell outside registered result")
-                number = frame[row-1, column-1]
+                number = frame[row-1, column_index]
                 require(type(number) in (int, float, Decimal) and Decimal(str(number)).is_finite(),
                         "Cell must contain a finite number")
                 cells[match[0]] = format(Decimal(str(number)), ",f")
-                bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column-1],
+                bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column_index],
                                      displayed=cells[match[0]]))
             return cells[match[0]]
         value = re.sub(r"\{\{stat:(first|last|countmin|countmax|min|max|sum|delta|min2|max2|argmin2?|argmax2?):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}", statistic, value)
         require("{{stat:" not in value, "Use {{stat:min:2}} or {{stat:argmin:2:1}} for labels")
-        value = re.sub(r"\{\{cell:(\d{1,4}):(\d{1,4})\}\}",
+        value = re.sub(r"\{\{cell:(\d{1,4}):([^:{}]{1,128})\}\}",
                        lambda m: "{{cell:" + local_ref() + ":" + m[1] + ":" + m[2] + "}}", value)
-        value = re.sub(r"\{\{cell:(r_[a-f0-9]{20}):(\d{1,4}):(\d{1,4})\}\}", exact_cell, value)
+        value = re.sub(r"\{\{cell:(r_[a-f0-9]{20}):(\d{1,4}):([^:{}]{1,128})\}\}", exact_cell, value)
         require("{{cell:" not in value, "Malformed cell placeholder")
         text = re.sub(r"\{\{metric:([\w-]+)\}\}", substitute, value)
         require("{{metric:" not in text, "Malformed metric placeholder")
@@ -905,7 +908,7 @@ reportModels.forEach((model,i)=>{{
             evidence.update(chartRanks=ranks, rankKey="[raw value, tie count, first 1-based rows]. "
                             "Distinct ranks excluding nulls. Bind second lowest via {{stat:min2:2}} "
                             "and {{stat:argmin2:2:1}}, likewise max2.")
-        evidence["review"] = ("Numbers in prose are not all bound. Check definitions against source fields. "
+        evidence["review"] = ("Literal numbers are not proof of a mismatch. Check scope, units and definitions. "
                               "A difference alone cannot explain its cause or use. Revise unsupported claims.")
     if plan:
         table_ties = []

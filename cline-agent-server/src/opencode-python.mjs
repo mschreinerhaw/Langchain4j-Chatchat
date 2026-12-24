@@ -714,6 +714,14 @@ async function sdkCall(name,input={}){
         receipt.evidenceNote='Numeric SELECT without FROM detected. A supplied table or unused CTE does not ground these numbers. For measured values query FROM the earlier resultTable directly, e.g. use lag(value) OVER (ORDER BY position) for adjacent comparisons. Constants are valid for parameters or labels.';
       // Equal bytes are evidence about output only, never equivalent source scope.
       const same=priorResults.filter(r=>resultRef.sha256 && r.resultRef?.sha256===resultRef.sha256);
+      if(!previewComplete && receipt.resultTable && !receipt.scratch && !receipt.sampleScope && rows>0){
+        // A clipped preview does not imply an incomplete registration. Do not
+        // collapse distinct queries or assume that equal bytes mean equal scopes.
+        const repeated=same.some(r=>r.resultTable===receipt.resultTable);
+        receipt.reuseFeedback={identicalPriorOutputs:same.length,useInSQL:receipt.resultTable,
+          next:(repeated?'Same resultTable and bytes. ':'')+'Only the preview is clipped. Check scope. Use this tableRef directly for the returned rows or derive from it in FROM. Repeating SQL does not page the preview.',
+          ...(fileInspection && resultRef.path?.endsWith('.json') ? {readPage:{tool:'runtime_python_files',operation:'content',name:resultRef.path}}:{})};
+      }
       if(same.length && previewComplete && !receipt.sampleScope){
         const guidance={identicalPriorOutputs:same.length,completeRows:rows,
           next:'Full result shown. Renaming the file or changing maxRows does not extend this complete preview. Check scope, then move to remaining questions or assemble the requested report.',

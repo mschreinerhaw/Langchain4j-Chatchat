@@ -189,6 +189,11 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           console.log('PASS ReportSpec MCP, query and components',help.components.length,receipt.report.charts);
           const joined=await rpc('analysis_query',{sql:'select x.category from '+listing.tables[0].tableName+' x join '+listing.tables[0].tableName+' y on x.category like y.category'});
           assert.equal(joined.outerSelect.patternJoin,true);
+          const invalid=await rpc('frontend_generate_report',{title:'Review',version:2,
+            sections:[{title:'Invalid',component:'table',fields:['amount'],tableRef:'output/result/unregistered.json'}]});
+          const recovery=JSON.parse(invalid.error).recovery;
+          assert.equal(recovery.unresolved[0].location,'section 1');
+          assert.match(recovery.retry,/analysis_query/);
           const synthetic=await rpc('analysis_query',{sql:"select 'X' as label, 123.4 as amount from "+r.resultTable+" limit 1"});
           assert.deepEqual(synthetic.outerSelect?.resultLiteralPositions,[2],JSON.stringify(synthetic).slice(0,320));
           assert.match(synthetic.evidenceNote,/WHERE/);

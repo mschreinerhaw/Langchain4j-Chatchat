@@ -819,8 +819,8 @@ async function sdkCall(name,input={}){
 // Never guess the intended dataset from a title, column overlap or recency.
 function bindReport(input,registered){
   const results=registered.filter(r=>r.registration && r.kind==='DELIVERY' && !r.sampleScope && r.rows>0);
-  const repairs=[];
-  function normalize(node){
+  const repairs=[],unresolved=[];
+  function normalize(node,location){
     if(!node || typeof node!=='object')return;
     const ref=node.tableRef;
     if(typeof ref==='string' && !/^r_[a-f0-9]{20}$/.test(ref)){
@@ -829,15 +829,19 @@ function bindReport(input,registered){
       if(matches.length===1){
         node.tableRef=matches[0].resultTable;
         repairs.push({from:ref,to:node.tableRef});
+      }else if(unresolved.length<6){
+        unresolved.push({location,ref:ref.slice(0,160)});
       }
     }
   }
   if(!input?.base && Array.isArray(input?.sections)){
-    normalize(input);
-    for(const section of input.sections){
-      normalize(section);
-      if(Array.isArray(section?.charts))for(const chart of section.charts){
-        normalize(chart);
+    normalize(input,'report');
+    if(input.metrics && typeof input.metrics==='object')
+      for(const [name,item] of Object.entries(input.metrics))normalize(item,'metric '+name.slice(0,48));
+    for(const [i,section] of input.sections.entries()){
+      normalize(section,'section '+(i+1));
+      if(Array.isArray(section?.charts))for(const [j,chart] of section.charts.entries()){
+        normalize(chart,'section '+(i+1)+' chart '+(j+1));
         // The dashboard and report SDKs use different keys for the same chart enum.
         if(typeof chart?.type==='string' && chart.chartType===undefined){
           chart.chartType=chart.type;
@@ -846,14 +850,19 @@ function bindReport(input,registered){
       }
     }
   }
-  return {repairs,results};
+  return {repairs,results,unresolved};
 }
 
-function reportFailure(text,results){
+function reportFailure(text,{results,unresolved}){
   let issue;
   try{issue=JSON.parse(text);}catch{return text;}
   if(/check section .*chart .*keys/i.test(issue?.error))
     issue.recovery={retry:'Use chartType, title, x, y, options with a verified tableRef on the chart, section or report. For inline values supply data.'};
+  if(unresolved.length && /tableRef|resultTable|registered result/i.test(issue?.error)){
+    issue.recovery={unresolved,
+      retry:'Replace every listed tableRef. Writing JSON or rerunning a Python script cannot register a table. Use the resultTable returned by analysis_query. For reshaping, SELECT source columns FROM an existing r_ table (e.g. UNPIVOT), compute derived values there and use the new resultTable. Do not copy observed numbers as constants.',
+      available:results.slice(-6).map(r=>({tableRef:r.resultTable,fields:r.fields.slice(0,6).map(k=>k.slice(0,32))}))};
+  }
   if(issue.recovery)return JSON.stringify(issue);
   if(!results.length || !/tableRef|resultTable|numeric columns|field|registered result/i.test(issue?.error))return text;
   const sections=results.filter(r=>r.reportShape).slice(-3).map(r=>({tableRef:r.resultTable,...r.reportShape}));
@@ -1033,7 +1042,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
         }else progress.save(receipt);
       } catch { receipt.progressSaved=false; }
       if (render) {
-        if (failure) return fileError(binding ? reportFailure(stdout.text || failure,binding.results) : stdout.text || failure);
+        if (failure) return fileError(binding ? reportFailure(stdout.text || failure,binding) : stdout.text || failure);
         if(binding?.repairs.length)receipt.correctedRefs=binding.repairs.slice(0,12);
         // Keep per-chart steps in the progress store, out of the model context.
         if(render==='report'){

@@ -189,6 +189,13 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           console.log('PASS ReportSpec MCP, query and components',help.components.length,receipt.report.charts);
           const joined=await rpc('analysis_query',{sql:'select x.category from '+listing.tables[0].tableName+' x join '+listing.tables[0].tableName+' y on x.category like y.category'});
           assert.equal(joined.outerSelect.patternJoin,true);
+          const synthetic=await rpc('analysis_query',{sql:"select 'X' as label, 123.4 as amount from "+r.resultTable+" limit 1"});
+          assert.deepEqual(synthetic.outerSelect?.resultLiteralPositions,[2],JSON.stringify(synthetic).slice(0,320));
+          assert.match(synthetic.evidenceNote,/WHERE/);
+          const flagged=await rpc('frontend_generate_report',{title:'Review',version:2,sections:[
+            {title:'Review',component:'table',tableRef:synthetic.resultTable,fields:['label','amount']},
+            {title:'Note',markdown:'<b>Test</b>'}]});
+          assert.deepEqual(flagged.report?.evidence?.sourceReview?.[0]?.selectItems,[2],JSON.stringify(flagged).slice(0,340));
           continue;
         }
         const docs=await rpc('status',{describe:'runtime_python_dashboard'});

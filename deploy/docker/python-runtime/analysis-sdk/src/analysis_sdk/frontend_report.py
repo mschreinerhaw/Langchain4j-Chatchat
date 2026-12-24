@@ -282,6 +282,44 @@ def chart_ties(models):
     return result
 
 
+def claim_conflicts(texts, views):
+    """Review literal label/value pairs against unambiguous, displayed cells only."""
+    labels = {}
+    for section, view in enumerate(views, 1):
+        fields, rows = view.get("fields", []), view.get("rows", [])
+        numeric = view.get("numeric", [])
+        if not fields or not rows:
+            continue
+        for column, field in enumerate(fields):
+            if field not in numeric:
+                continue
+            for row, record in enumerate(rows, 1):
+                name = field if len(rows)==1 else record[0] if len(numeric)==1 else None
+                if not isinstance(name, str) or not 2 <= len(name.strip()) <= 64:
+                    continue
+                if type(record[column]) not in (int, float):
+                    continue
+                labels.setdefault(name.strip(), {}).setdefault(str(record[column]), (section, row, column+1))
+    issues = []
+    for index, text in enumerate(texts):
+        plain = re.sub(r"\{\{[^{}]*\}\}", " ", text or "")
+        for match in re.finditer(r"(?<![\d.,])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\d.,%％万亿千])", plain):
+            prefix = re.sub(r"[\s:：=]*$", "", plain[max(0, match.start()-80):match.start()])
+            prefix = re.sub(r"(?:为|是|共计|合计|达到)$", "", prefix).rstrip() if prefix not in labels else prefix
+            name = next((prefix[-i:] for i in range(min(64,len(prefix)),1,-1) if prefix[-i:] in labels), None)
+            if not name or len(labels[name]) != 1:
+                continue
+            actual, location = next(iter(labels[name].items()))
+            claimed = match.group().replace(",", "")
+            if len(claimed)>32 or Decimal(actual)==Decimal(claimed):
+                continue
+            issues.append(dict(textSection=index, fieldOrLabel=name, claimed=claimed, displayed=actual,
+                               sourceSection=location[0], row=location[1], column=location[2]))
+            if len(issues)>=5:
+                return issues
+    return issues
+
+
 def possible_tie_conflicts(text, ties):
     """Advisory only for a literal magnitude with one unambiguous tied count."""
     digits = dict(zip("一二两三四五六七八九十", (1,2,2,3,4,5,6,7,8,9,10)))
@@ -292,7 +330,7 @@ def possible_tie_conflicts(text, ties):
         # A second range in the same sentence has its own count and value.
         prefix = re.search(r"前([0-9]{1,4}|[一二两三四五六七八九十])(?:个)?(?:步|段|项|组|行|环节)",clause)
         if prefix:
-            clause = re.split(r"[，,]\s*(?:后|其余|剩余)",clause[prefix.start():],1)[0]
+            clause = re.split(r"[，,]\s*(?:后|其余|剩余|[^，,]{1,20}后)",clause[prefix.start():],1)[0]
         marked = [prefix[1]] if prefix else re.findall(r"(?<![0-9一二两三四五六七八九十])([0-9]{1,4}|[一二两三四五六七八九十])\s*(?:个|项|处|次|组|行)", clause)
         if len(marked) != 1:
             continue
@@ -336,13 +374,27 @@ def generate(spec):
     if isinstance(spec, dict) and "base" in spec:
         spec = revision(spec)
     from . import report_spec
-    original_spec = spec
     require(isinstance(spec,dict), "Use a ReportSpec object")
     require(isinstance(spec, dict) and not set(spec)-{"version","layout","scene","title","summary","sourceNote","sections","theme","tableRef","fileName","metrics"},
             "Use title, summary, sections, theme, tableRef and fileName")
     sections, theme = spec.get("sections"), spec.get("theme", "financial-light")
     require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
     require(isinstance(sections,list) and 1 <= len(sections) <= 20, "Provide 1–20 sections")
+    repairs = []
+    normalized = []
+    for pos, section in enumerate(sections, 1):
+        require(isinstance(section, dict), f"Section {pos}: use an object with title and conclusion or charts")
+        section = dict(section)
+        aliases = set(section).intersection(("markdown", "text", "content"))
+        if aliases:
+            require(len(aliases)==1 and "conclusion" not in section,
+                    f"Section {pos}: conflicting text fields {sorted(aliases | (set(section) & {'conclusion'}))}. Merge into conclusion only.")
+            key = aliases.pop()
+            require(isinstance(section[key], str), f"Section {pos}: {key} must be plain text. Use conclusion for prose.")
+            section["conclusion"] = section.pop(key)
+            repairs.append(dict(section=pos, action=key+" -> conclusion (plain text)"))
+        normalized.append(section)
+    original_spec = spec = dict(spec, sections=normalized)
     models, blocks, links, checks, bindings = [], [], [], [], []
     frames = {}
 
@@ -357,6 +409,8 @@ def generate(spec):
         return frame
 
     plan, spec = report_spec.normalize(spec, read, bindings)
+    if plan:
+        plan["repairs"][:0] = repairs
     sections = spec["sections"]
     # Expand shorthand before saving, so a later chart edit has a concrete target.
     expanded = []
@@ -598,8 +652,9 @@ def generate(spec):
                 yield chart, (key, unit, frame.filter(frame[key] == unit))
 
     for pos, section in enumerate(sections, 1):
-        require(isinstance(section,dict) and not set(section)-{"title","conclusion","charts","tableRef"}
-                and label(section.get("title")), f"Check section {pos} title and keys")
+        unknown = set(section)-{"title","conclusion","charts","tableRef"}
+        require(not unknown, f"Section {pos}: unknown keys {str(sorted(unknown))[:120]}. Use title, conclusion (plain text), charts, tableRef.")
+        require(label(section.get("title")), f"Section {pos}: supply a nonempty title up to 120 characters")
         conclusion = section.get("conclusion", "")
         if isinstance(conclusion, str) and re.search(r"\d", re.sub(r"\{\{[^{}]*\}\}", "", conclusion)):
             literal_sections.append(pos)
@@ -754,6 +809,8 @@ reportModels.forEach((model,i)=>{{
                         "Check that order is meaningful before comparing. Include all ties.")
     if re.search(r"\d",re.sub(r"\{\{[^{}]*\}\}", "",spec.get("summary",""))):
         evidence["literalSummary"]=True
+    if repairs and not plan:
+        evidence["repairs"] = repairs
     if literal_sections or evidence.get("literalSummary"):
         ranks = chart_ranks(models)
         if ranks:
@@ -779,8 +836,12 @@ reportModels.forEach((model,i)=>{{
                 break
         if table_ties:
             evidence.update(tableTies=table_ties[:6], tableOrder="1-based projected rows and columns. Check row order before using adjacentDelta. Bind extreme row counts from a result column via {{stat:countmin:field}} or {{stat:countmax:field}}.")
-        if plan["tier"] == "quality" and (ties or table_ties):
+        if plan["tier"] == "quality":
             texts = [spec.get("summary","")] + [s.get("conclusion","") for s in spec["sections"]]
+            mismatches = claim_conflicts(texts, plan["sections"])
+            if mismatches:
+                evidence.update(possibleValueConflicts=mismatches,
+                                valueCheck="textSection 0 is summary. Check units and scope against the displayed 1-based cells; bind the verified source.")
             conflict = possible_tie_conflicts("\n".join(filter(None,texts)), ties+table_ties)
             if conflict:
                 repair = tie_repair(conflict, plan["sections"])

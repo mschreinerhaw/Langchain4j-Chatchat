@@ -176,3 +176,37 @@ def test_pattern_join_warning():
     facts={}
     reusable_select("select a.k from a join b on a.k=b.id",{"a","b"},facts)
     assert "patternJoin" not in facts
+
+
+def test_section_text_repair(fixture):
+    fixture["sections"].append(dict(title="Note",markdown="<em>plain</em>"))
+    result=reports.generate(fixture)
+    assert "&lt;em&gt;plain" in Path(result["path"]).read_text("utf8")
+    assert result["evidence"]["reportSpec"]["repairs"][0]["section"]==3
+    fixture["sections"][-1]["conclusion"]="Conflict"
+    with pytest.raises(ValueError,match="Section 3: conflicting"):
+        reports.generate(fixture)
+    fixture["sections"][-1]=dict(title="Note",customKey="oops")
+    with pytest.raises(ValueError,match="Section 3.*customKey"):
+        reports.generate(fixture)
+
+
+def test_evidence_label_review(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    monkeypatch.setattr(reports,"read_table",lambda name:pl.DataFrame(dict(item=["Alpha","Beta"],v=[1111,2222])))
+    fixture.update(summary="Alpha: 1,112",sections=[dict(title="Rows",component="table",fields=["item","v"],conclusion="Beta: 2,222")])
+    issues=reports.generate(fixture)["evidence"]["possibleValueConflicts"]
+    assert len(issues)==1 and issues[0]["textSection"]==0 and issues[0]["displayed"]=="1111"
+    assert reports.possible_tie_conflicts("前四步每步减少12个，为并列最大，之后减少6个。",
+        [dict(value="-12",count=5),dict(value="-6",count=2)])["observed"]==5
+
+
+def test_result_literals():
+    from analysis_sdk.engine import reusable_select
+    def check(sql):
+        facts={}
+        reusable_select(sql,{"a":"result:r_"+"a"*20},facts)
+        return facts.get("resultLiteralPositions")
+    assert check("select 'A', 1.23 from a where n>0 union all select 'B', n from a")==[2]
+    assert check("with t as (select '1,230', -4::double from a) select * from t")==[1,2]
+    assert not check("select 'group', round(n*100,2), sum(n) over () from a where n>2 limit 1")

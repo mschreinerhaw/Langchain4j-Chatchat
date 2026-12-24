@@ -734,13 +734,16 @@ async function sdkCall(name,input={}){
         receipt.evidenceNote='Numeric SELECT without FROM detected. A supplied table or unused CTE does not ground these numbers. For measured values query FROM the earlier resultTable directly, e.g. use lag(value) OVER (ORDER BY position) for adjacent comparisons. Constants are valid for parameters or labels.';
       if(receipt.outerSelect?.patternJoin)
         receipt.evidenceNote='Pattern join detected. Verify an exact bridge key via analysis_catalog, row cardinality and population filters before counting. When repairing joins preserve original status and date predicates.';
-      if(receipt.outerSelect?.literalProjection || receipt.outerSelect?.numericValues){
+      if(receipt.outerSelect?.resultLiteralPositions)
+        receipt.evidenceNote='Numeric constants in SELECT item(s) '+receipt.outerSelect.resultLiteralPositions.join(',')+
+          ' (1-based, including nested SELECTs). FROM or WHERE alone does not bind them. Keep intentional parameters or codes. For observed measures project result columns or compute expressions from them.';
+      if(receipt.outerSelect?.resultLiteralPositions || receipt.outerSelect?.literalProjection || receipt.outerSelect?.numericValues){
         const observed=new Set((preview||[]).flatMap(row=>Object.values(row||{}))
           .filter(v=>typeof v==='number' || (typeof v==='string' && /^-?\d+(\.\d+)?$/.test(v))).map(String));
         const candidates=[];
         for(const r of priorResults){
           if(!r.registration || r.kind!=='DELIVERY' || !r.previewComplete || !r.preview ||
-             r.sampleScope || r.outerSelect?.literalProjection || r.outerSelect?.numericValues)continue;
+             r.sampleScope || r.outerSelect?.resultLiteralPositions || r.outerSelect?.literalProjection || r.outerSelect?.numericValues)continue;
           const matched=new Set(r.preview.flatMap(row=>Object.values(row||{})).filter(v=>observed.has(String(v))).map(String));
           if(matched.size>=2)candidates.push({tableRef:r.resultTable,overlap:matched.size,fields:r.fields.slice(0,6).map(k=>k.slice(0,48))});
         }
@@ -861,6 +864,57 @@ function reportFailure(text,results){
   return JSON.stringify({...issue,recovery});
 }
 
+function startPython({entry,args,sdk,needsTables,queryProcess,exchange,resultTables,pipe,docs,idle}){
+  return spawn(python, ['-I', '-B', ...entry, ...args], {
+      cwd: workspace, env: {
+        ...(tableRefs && (sdk || needsTables || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
+        ...(queryProcess && dashboard ? {SDK_REPORT_SECTIONS:'1'} : {}),
+        ...(exchange ? {SDK_FRAME_CHANNEL:'3',SDK_REGISTER_RESULTS:'1'} : {}),
+        ...(Object.keys(resultTables).length ? {SDK_RESULT_TABLES:JSON.stringify(resultTables)} : {}),
+        ...(textAnalysis && sdk?.[0]==='--query-stdin' ? {SDK_TEXT_ANALYSIS:'1'} : {}),
+        PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
+        MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
+        OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
+        POLARS_MAX_THREADS: poolSize, RAYON_NUM_THREADS: poolSize,
+        ...(limits?{ANALYSIS_DUCK_THREADS:String(limits[1]),ANALYSIS_DUCK_MEMORY_MIB:String(limits[2]),
+          ANALYSIS_DUCK_TEMP_MIB:String(limits[3])}:{}),
+      },
+    stdio: [pipe?'pipe':'ignore','pipe','pipe',exchange?'pipe':'ignore'], timeout: idle ? 0 : docs ? 8000 : queryProcess ? 30000 : 120000, killSignal: 'SIGKILL',
+  });
+}
+
+// Import the SDK once while the model reviews the inventory. No SQL, input reads,
+// table registrations or mutable interpreter state are shared between calls.
+let idleQuery, firstQueryPending=true;
+function takeIdleQuery(){
+  const item=idleQuery;
+  if(!item)return null;
+  clearTimeout(item.timer);
+  idleQuery=null;
+  const child=item.child;
+  return child.exitCode===null && !child.signalCode && !child.killed && child.stdin.writable ? child : null;
+}
+function dropIdleQuery(){
+  takeIdleQuery()?.kill('SIGKILL');
+}
+function prepareFirstQuery(){
+  if(!firstQueryPending || idleQuery || !dashboard || !tableRefs)return;
+  const sdk=['--query-stdin'];
+  try{
+    const child=startPython({args:['-m','analysis_sdk',...sdk],entry:[],sdk,exchange:true,
+      queryProcess:true,pipe:true,resultTables:{},idle:true});
+    const clear=()=>{
+      if(idleQuery?.child===child){
+        clearTimeout(idleQuery.timer);
+        idleQuery=null;
+      }
+    };
+    child.once('error',clear);
+    child.once('close',clear);
+    idleQuery={child,timer:setTimeout(dropIdleQuery,15000)};
+  }catch{} // A failed prelaunch must not prevent the normal on-demand path.
+}
+
 async function execute(input, render=false, sdk=null, candidates=null, priorResults=null) {
   let args;
   try {
@@ -899,6 +953,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
     return fileError('Too many result dependencies for one call. Select fewer explicit references.');
   // Enforce the wall clock outside the sandbox process even when no thread slots remain.
   const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
+  if(queryProcess)firstQueryPending=false;
   if(queryProcess && priorResults)priorResults.push(...registered);
   if(queryProcess && dashboard && candidates){
     for(const r of registered){
@@ -930,22 +985,13 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
       ...(binding?.repairs.length?{correctedRefs:binding.repairs.slice(0,12)}:{}),
       next:'This exact request is complete. HTML, recipe, bindings and inputs were verified. Repeating it returns this file. Review evidence, use base + changes for corrections, otherwise run desktop preview if pending and finish.'});
   }
-  const child = spawn(python, ['-I', '-B', ...entry, ...args], {
-      cwd: workspace, env: {
-        ...(tableRefs && (sdk || needsTables || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
-        ...(queryProcess && dashboard ? {SDK_REPORT_SECTIONS:'1'} : {}),
-        ...(exchange ? {SDK_FRAME_CHANNEL:'3',SDK_REGISTER_RESULTS:'1'} : {}),
-        ...(Object.keys(resultTables).length ? {SDK_RESULT_TABLES:JSON.stringify(resultTables)} : {}),
-        ...(textAnalysis && sdk?.[0]==='--query-stdin' ? {SDK_TEXT_ANALYSIS:'1'} : {}),
-        PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', LANG: 'C.UTF-8',
-        MPLBACKEND: 'Agg', MPLCONFIGDIR: '/tmp/matplotlib', MATPLOTLIBRC: '/opt/chatchat/matplotlib',
-        OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1',
-        POLARS_MAX_THREADS: poolSize, RAYON_NUM_THREADS: poolSize,
-        ...(limits?{ANALYSIS_DUCK_THREADS:String(limits[1]),ANALYSIS_DUCK_MEMORY_MIB:String(limits[2]),
-          ANALYSIS_DUCK_TEMP_MIB:String(limits[3])}:{}),
-      },
-    stdio: [pipe?'pipe':'ignore','pipe','pipe',exchange?'pipe':'ignore'], timeout: docs ? 8000 : queryProcess ? 30000 : 120000, killSignal: 'SIGKILL',
-  });
+  const warm=queryProcess && keys && !Object.keys(resultTables).length ? takeIdleQuery() : null;
+  if(queryProcess)dropIdleQuery();
+  const child=warm ?? startPython({entry,args,sdk,needsTables,queryProcess,exchange,resultTables,pipe,docs});
+  if(warm){
+    const timeout=setTimeout(()=>child.kill('SIGKILL'),30000);
+    child.once('close',()=>clearTimeout(timeout));
+  }
   try {
     if(exchange)serveFrames(child.stdio[3]);
     if(pipe){
@@ -978,9 +1024,9 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           const request=JSON.stringify([input,progress.reportDependencies(input.base)]);
           const resultDependencies=Object.keys(resultTables).filter(name=>request.includes(name));
           const reviewSources=registered.filter(r=>resultDependencies.includes(r.resultTable) &&
-            (r.outerSelect?.literalProjection || r.outerSelect?.numericValues || r.outerSelect?.patternJoin));
+            (r.outerSelect?.resultLiteralPositions || r.outerSelect?.literalProjection || r.outerSelect?.numericValues || r.outerSelect?.patternJoin));
           if(reviewSources.length)receipt.report.evidence.sourceReview=reviewSources.slice(0,6).map(r=>({
-            tableRef:r.resultTable,check:r.outerSelect.patternJoin?'Verify pattern join, exact keys and filters':'Verify literal measures against original result tables'}));
+            tableRef:r.resultTable,selectItems:r.outerSelect.resultLiteralPositions,check:r.outerSelect.patternJoin?'Verify pattern join, exact keys and filters':'Verify literal measures against original result tables'}));
           const repeated=progress.checks(receipt.report.sha256,true);
           progress.save({...receipt,resultDependencies,reportKey:replay.key});
           if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
@@ -994,6 +1040,8 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           delete receipt.report.browserSteps;
           if(rule?.minimumReports===1)receipt.next='Run browserBatch once. If passed and complete, give a brief final answer. No duplicate report files unless requested.';
           if(receipt.report.evidence?.sourceReview)receipt.next='Review evidence.sourceReview before preview. Prefer a verified result table over a literal reconstruction.';
+          if(receipt.report.evidence?.possibleValueConflicts)
+            receipt.next='Check evidence.possibleValueConflicts against the projected cells and units. Use bindings before publishing.';
           const issue=receipt.report.evidence?.possibleTieConflict;
           if(issue)receipt.next="Review possibleTieConflict before desktop preview. Claimed "+issue.claimed+" vs observed "+issue.observed+". Verify all matching rows and revise via {base,changes:[{section:1,set:{conclusion:'...'}}]} using the actual section number. Omit fileName.";
           receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on desktop.':
@@ -1152,7 +1200,10 @@ for await (const line of input) {
       default: send({ id: request.id, error: { code: -32601, message: 'Unknown method' } }); continue;
     }
     send({ id: request.id, result });
+    if(request.method==='tools/call' && !result.isError &&
+       ['analysis_catalog','analysis_profile','excel_inspect'].includes(request.params?.name))prepareFirstQuery();
   } catch {
     if (request?.id !== undefined) send({ id: request.id, error: { code: -32602, message: 'Python tool request rejected' } });
   }
 }
+dropIdleQuery();

@@ -237,6 +237,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                     facts.pop(key, None)
             if len(json.dumps(facts, ensure_ascii=False).encode()) <= 512:
                 extra["outerSelect"] = facts
+            elif facts.get("resultLiteralPositions"):
+                extra["outerSelect"] = {"resultLiteralPositions": facts["resultLiteralPositions"]}
         # Preview only the computed result, using the artifact's exact JSON conventions.
         # Keep wide values out of the model context and preserve the receipt envelope.
         sizes = [3]
@@ -419,6 +421,9 @@ def main():
         return 0
     tool = ("analysis.explore" if args.explore else "analysis.query" if args.query_request else "analysis.discover" if args.discover else
             "analysis.profile" if args.dataset or args.dataset_path or args.profile_all else "analysis.describe")
+    # A prelaunched CLI blocks before opening the authorized task snapshot.
+    if DIRECT and args.query_stdin:
+        sys.stdin.buffer.peek(1)
     started = perf_counter_ns()
     result = {"schemaVersion": "analysis-tool-receipt.v1", "tool": tool, "sdkVersion": __version__}
     try:

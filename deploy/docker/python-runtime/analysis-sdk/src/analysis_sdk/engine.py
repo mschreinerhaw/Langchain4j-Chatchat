@@ -105,6 +105,38 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                 return any(expr.get("class") == "CONSTANT" and (
                     (expr.get("literal") or {}).get("kind") in {"INTEGER", "DECIMAL", "FLOAT", "DOUBLE"}
                     or type((expr.get("value") or {}).get("value")) in (int, float)) for expr in items)
+            # A WHERE/JOIN reference cannot establish provenance for a literal SELECT item.
+            # This is advisory: numeric codes and scenario parameters can be intentional.
+            if any(str(v).startswith("result:") for v in (aliases.values() if isinstance(aliases, Mapping) else aliases)):
+                import re
+                positions = set()
+
+                def numeric_literal(expr):
+                    if expr.get("class") == "CAST":
+                        return numeric_literal(expr.get("child") or {})
+                    if expr.get("function_name") in ("+", "-"):
+                        args = expr.get("children") or [a["expression"] for a in expr.get("arguments", [])]
+                        return len(args) == 1 and numeric_literal(args[0])
+                    if expr.get("class") != "CONSTANT":
+                        return False
+                    raw = (expr.get("literal") or {}).get("text", (expr.get("value") or {}).get("value"))
+                    return raw is not None and re.fullmatch(
+                        r"[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?%?", str(raw).strip())
+
+                def projections(part):
+                    if isinstance(part, list):
+                        for row in part:
+                            projections(row)
+                    elif isinstance(part, dict):
+                        if part.get("type") == "SELECT_NODE":
+                            for index, expr in enumerate(part.get("select_list", []), 1):
+                                if numeric_literal(expr):
+                                    positions.add(index)
+                        for child in part.values():
+                            projections(child)
+                projections(node)
+                if positions:
+                    facts["resultLiteralPositions"] = sorted(positions)[:8]
             if literal_projection(node):
                 facts["literalProjection"] = True
             if numeric_rows(node):

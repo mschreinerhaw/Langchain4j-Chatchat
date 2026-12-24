@@ -156,3 +156,23 @@ def test_mixed_category_units(fixture,monkeypatch):
     assert reports.generate(fixture)["charts"]==0
     fixture["sections"][0]["chartType"]="bar"
     assert reports.generate(fixture)["evidence"]["unconfirmedSharedAxes"]==[1]
+
+def test_explicit_row_units(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    frame=pl.DataFrame(dict(k=["weight_kg","length_m"],n=[40,12]))
+    item=dict(title="Test",x="k",y=["n"],units={"n":"kg/m"})
+    plan,_=report_spec.normalize(dict(fixture,sections=[item]),lambda _:frame,[])
+    assert plan["sections"][0]["rowUnits"]==["kg","m"]
+    assert plan["sections"][0]["kind"]=="table"
+    rates=pl.DataFrame(dict(k=["a","b"],n=[40,12]))
+    plan,_=report_spec.normalize(dict(fixture,sections=[item]),lambda _:rates,[])
+    assert "rowUnits" not in plan["sections"][0]
+
+def test_pattern_join_warning():
+    from analysis_sdk.engine import reusable_select
+    facts={}
+    reusable_select("select a.k from a join b on a.k like b.id",{"a","b"},facts)
+    assert facts["patternJoin"]
+    facts={}
+    reusable_select("select a.k from a join b on a.k=b.id",{"a","b"},facts)
+    assert "patternJoin" not in facts

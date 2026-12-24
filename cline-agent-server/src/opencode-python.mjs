@@ -712,6 +712,21 @@ async function sdkCall(name,input={}){
         receipt.evidenceNote='Numeric VALUES detected. Constants may define labels or parameters. Derive observed measures from verified tables or prior resultTable, not copied totals.';
       if(receipt.outerSelect?.literalProjection)
         receipt.evidenceNote='Numeric SELECT without FROM detected. A supplied table or unused CTE does not ground these numbers. For measured values query FROM the earlier resultTable directly, e.g. use lag(value) OVER (ORDER BY position) for adjacent comparisons. Constants are valid for parameters or labels.';
+      if(receipt.outerSelect?.patternJoin)
+        receipt.evidenceNote='Pattern join detected. Verify an exact bridge key via analysis_catalog, row cardinality and population filters before counting. When repairing joins preserve original status and date predicates.';
+      if(receipt.outerSelect?.literalProjection || receipt.outerSelect?.numericValues){
+        const observed=new Set((preview||[]).flatMap(row=>Object.values(row||{}))
+          .filter(v=>typeof v==='number' || (typeof v==='string' && /^-?\d+(\.\d+)?$/.test(v))).map(String));
+        const candidates=[];
+        for(const r of priorResults){
+          if(!r.registration || r.kind!=='DELIVERY' || !r.previewComplete || !r.preview ||
+             r.sampleScope || r.outerSelect?.literalProjection || r.outerSelect?.numericValues)continue;
+          const matched=new Set(r.preview.flatMap(row=>Object.values(row||{})).filter(v=>observed.has(String(v))).map(String));
+          if(matched.size>=2)candidates.push({tableRef:r.resultTable,overlap:matched.size,fields:r.fields.slice(0,6).map(k=>k.slice(0,48))});
+        }
+        if(candidates.length)receipt.reuseCandidates={tables:candidates.sort((a,b)=>b.overlap-a.overlap).slice(0,3),
+          next:'Coincident values are not proof. Verify the row grain and filters, then bind existing result cells directly or SELECT from these tables instead of literal measures.'};
+      }
       // Equal bytes are evidence about output only, never equivalent source scope.
       const same=priorResults.filter(r=>resultRef.sha256 && r.resultRef?.sha256===resultRef.sha256);
       if(!previewComplete && receipt.resultTable && !receipt.scratch && !receipt.sampleScope && rows>0){
@@ -760,7 +775,7 @@ async function sdkCall(name,input={}){
         delete receipt.inputSnapshotVersion;
       }
       if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
-        return resultContent({...scope,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -927,6 +942,10 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
         if(render==='report' && receipt.report){
           const request=JSON.stringify([input,progress.reportDependencies(input.base)]);
           const resultDependencies=Object.keys(resultTables).filter(name=>request.includes(name));
+          const reviewSources=registered.filter(r=>resultDependencies.includes(r.resultTable) &&
+            (r.outerSelect?.literalProjection || r.outerSelect?.numericValues || r.outerSelect?.patternJoin));
+          if(reviewSources.length)receipt.report.evidence.sourceReview=reviewSources.slice(0,6).map(r=>({
+            tableRef:r.resultTable,check:r.outerSelect.patternJoin?'Verify pattern join, exact keys and filters':'Verify literal measures against original result tables'}));
           const repeated=progress.checks(receipt.report.sha256,true);
           progress.save({...receipt,resultDependencies,reportKey:replay.key});
           if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
@@ -939,6 +958,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
         if(render==='report'){
           delete receipt.report.browserSteps;
           if(rule?.minimumReports===1)receipt.next='Run browserBatch once. If passed and complete, give a brief final answer. No duplicate report files unless requested.';
+          if(receipt.report.evidence?.sourceReview)receipt.next='Review evidence.sourceReview before preview. Prefer a verified result table over a literal reconstruction.';
           const issue=receipt.report.evidence?.possibleTieConflict;
           if(issue)receipt.next="Review possibleTieConflict before desktop preview. Claimed "+issue.claimed+" vs observed "+issue.observed+". Verify all matching rows and revise via {base,changes:[{section:1,set:{conclusion:'...'}}]} using the actual section number. Omit fileName.";
           receipt.report.checks=receipt.report.charts===0?'runtime_browser_test({path}) checks section navigation on desktop.':

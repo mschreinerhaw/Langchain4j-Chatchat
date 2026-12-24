@@ -133,6 +133,39 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(tools.some(t=>t.name===name),authorized===true);
       if(authorized!==true){assert.ok((await rpc(name)).error);continue;}
       if(csvProbe){
+        if(process.argv.includes('--reuse-report')){
+
+          const help=await rpc('analysis_get_api',{query:'ReportSpec'});
+          assert.equal(help.source,'frontend-resource-hub',JSON.stringify(help).slice(0,140));
+          const listing=await rpc('analysis_catalog');
+          const r=await rpc('analysis_query',{sql:'select category, sum(amount) as amount from '+listing.tables[0].tableName+' group by category'});
+          const subset=await rpc('analysis_query',{sql:'select category, sum(amount) as renamed from '+listing.tables[0].tableName+' group by category'});
+          console.log('subset',subset.computation,subset.outerSelect);
+          assert.equal(subset.outerSelect.reusedProjection,true);
+          const request={title:'Report',tableRef:r.resultTable,sections:[
+            {title:'Comparison',x:'category',y:['amount'],link:'group'},
+            {title:'Details',component:'table',fields:['category','amount'],link:'group',totals:['amount']}
+          ]};
+          const start=Date.now();
+          const receipt=await rpc(report,request);
+          const rendered=Date.now();
+          const repeated=await rpc(report,request);
+          console.log('renderMs',rendered-start,'repeatMs',Date.now()-rendered,repeated.computation);
+          assert.equal(repeated.computation,'reused',JSON.stringify(repeated).slice(0,320));
+          assert.equal(receipt.report.sha256,repeated.report.sha256);
+          const edit=await rpc(report,{...request,title:'Changed title'});
+          assert.notEqual(edit.report.sha256,repeated.report.sha256);
+          const {unlinkSync}=await import('node:fs');
+          unlinkSync(receipt.report.path);
+          const recovered=await rpc(report,request);
+          assert.notEqual(recovered.computation,'reused');
+          assert.equal(recovered.report.sha256,receipt.report.sha256);
+          assert.equal(receipt.report?.evidence.reportSpec.mode,'quality',JSON.stringify(receipt).slice(0,240));
+          console.log('PASS ReportSpec MCP, query and components',help.components.length,receipt.report.charts);
+          const joined=await rpc('analysis_query',{sql:'select x.category from '+listing.tables[0].tableName+' x join '+listing.tables[0].tableName+' y on x.category like y.category'});
+          assert.equal(joined.outerSelect.patternJoin,true);
+          continue;
+        }
         const docs=await rpc('status',{describe:'runtime_python_dashboard'});
         assert.equal(docs.name,'dashboard');
         assert.ok(docs.description.length>tools.find(t=>t.name==='dashboard').description.length);

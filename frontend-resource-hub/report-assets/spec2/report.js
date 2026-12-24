@@ -71,7 +71,7 @@ function grid(root,s,index,fields,source,key){
     let name=Object.hasOwn(s.groups||{},k)?s.groups[k]:i===0?'维度':i===display.length-1 && s.compare?.length?'核对':'指标';
     if(name!==prev){el('th',group,name);prev=name}else group.lastChild.colSpan++;
     const th=el('th',labels);
-    const u=Object.hasOwn(units,k)?units[k]:'';
+    const u=s.rowUnits && i===1?'':Object.hasOwn(units,k)?units[k]:'';
     const text=k+(u?' ('+u+')':'');
     const b=btn(th,text,()=>{dir=sort===i?-dir:1;sort=i;render()});
     headers.push({th,b,text});
@@ -83,7 +83,7 @@ function grid(root,s,index,fields,source,key){
     btn(drawer,'收起明细',()=>{drawer.hidden=true;select(key,null,view)});
     const dl=el('dl',drawer);
     display.forEach((k,i)=>{
-      const wrap=el('div',dl);el('dt',wrap,k);el('dd',wrap,fmt(row[i],Object.hasOwn(units,k)?units[k]:''));
+      const wrap=el('div',dl);el('dt',wrap,k);el('dd',wrap,fmt(row[i],s.rowUnits && i===1?s.rowUnits[rows.indexOf(row)]:Object.hasOwn(units,k)?units[k]:''));
     });
     if(s.ref)el('div',drawer,'计算结果 · '+s.ref+'  /  行 '+(rows.indexOf(row)+1),'origin');
     select(key,row[0],view);
@@ -104,8 +104,8 @@ function grid(root,s,index,fields,source,key){
       tr.onkeydown=e=>{if(e.key==='Enter')open(row)};
       tr.classList.toggle('selected',row===selection);
       row.forEach((v,i)=>{
-        const td=el('td',tr,fmt(v));
-        if(typeof v==='number' && maxValues[i] && rows.length>1 && ['ranking','table','reconcile'].includes(s.kind)){
+        const td=el('td',tr,fmt(v,s.rowUnits && i===1?s.rowUnits[rows.indexOf(row)] : ''));
+        if(!s.rowUnits && typeof v==='number' && maxValues[i] && rows.length>1 && ['ranking','table','reconcile'].includes(s.kind)){
           const size=Math.abs(v)/maxValues[i]*88;
           td.style.backgroundImage='linear-gradient(to right,rgba(20,143,136,.1) '+size+'%, transparent '+size+'%)';
         }
@@ -183,7 +183,7 @@ if(!cards.length){
   for(const s of spec.sections){
     if(!s.rows?.length||s.rows.length>10||s.fields.length!==2)continue;
     if(s.rows.every(r=>typeof r[0]==='string'&&typeof r[1]==='number')){
-      for(const r of s.rows.slice(0,4))cards.push([r[0],r[1],s.units?.[s.fields[1]]||'']);
+      for(const r of s.rows.slice(0,4))cards.push([r[0],r[1],s.rowUnits?.[s.rows.indexOf(r)]||s.units?.[s.fields[1]]||'']);
       break;
     }
   }

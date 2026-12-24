@@ -125,11 +125,26 @@ def normalize(spec, read, bindings):
         if view.get("compare"):
             a,b = view["compare"]
             require(not units.get(a) or not units.get(b) or units[a]==units[b], "Compare fields with equivalent units")
+        # A slash in a unit may mean a rate. Split only when every label
+        # explicitly declares a suffix and all declared alternatives occur.
+        if len(fields)==2 and numeric==fields[1:] and rows:
+            unit = units.get(fields[1],"")
+            parts = {part.strip() for part in re.split(r"[/／|]",unit) if part.strip()}
+            if len(parts)>1:
+                tags = [next((u for u in sorted(parts,key=len,reverse=True)
+                        if str(row[0]).endswith(("_"+u,"("+u+")","（"+u+"）","["+u+"]"))),None)
+                        for row in rows]
+                if set(tags)==parts:
+                    require(not view.get("totals"), "Aggregate by unit before requesting totals")
+                    view["rowUnits"]=tags
+                    plan["repairs"].append(dict(section=pos,action="distinct row units; avoid shared scale"))
         choice = kind
         if kind == "auto" and tier in ("smart","quality") and s.get("chartType") in (None,"auto"):
             magnitudes = [abs(v) for row_values in rows for v in row_values
                           if type(v) in (float,int) and v]
-            if (len(numeric)==1 and fields[0] not in numeric and "unitField" not in s
+            if view.get("rowUnits"):
+                choice="table"
+            elif (len(numeric)==1 and fields[0] not in numeric and "unitField" not in s
                     and not opts.get("unit") and not opts.get("format") and not units
                     and mixed_annotations([r[0] for r in rows])):
                 choice="table"

@@ -65,6 +65,17 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
             return False
         if facts is not None:
             node = tree["statements"][0]["node"]
+            def pattern_join(part, condition=False):
+                if isinstance(part,list):
+                    return any(pattern_join(x,condition) for x in part)
+                if not isinstance(part,dict):
+                    return False
+                if condition and part.get("function_name") in ("~~","~~*","contains","regexp_matches"):
+                    return True
+                return any(pattern_join(v,condition or (part.get("type")=="JOIN" and k=="condition"))
+                           for k,v in part.items())
+            if pattern_join(node):
+                facts["patternJoin"]=True
             # A VALUES relation can be a legitimate dimension. Flag numeric inputs
             # for review without treating them as measured data or blocking SQL.
             def numeric_rows(part):

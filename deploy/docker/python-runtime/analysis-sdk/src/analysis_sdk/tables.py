@@ -480,7 +480,7 @@ def _referenced_tables(tree):
     return names
 
 
-def bindings(workspace, statement):
+def _statement_names(statement):
     from .engine import diagnostic, engine_limits
     try:
         with duckdb.connect(":memory:", config={**engine_limits(parsing=True), "enable_external_access": "false",
@@ -497,6 +497,22 @@ def bindings(workspace, statement):
             names = sorted(_referenced_tables(tree))
     except duckdb.Error as error:
         raise AnalysisError("SQL_EXECUTION_ERROR", diagnostic(error)) from error
+    return names
+
+
+def mixed_results(statement, explicit, dataset_ids):
+    # An explicit source map may coexist with live result names. Only bind
+    # actual references from the DuckDB tree, never comments, CTEs or strings.
+    if not re.search(r"\br_[a-f0-9]{20}\b", statement, re.I):
+        return {}
+    omitted = set(_results()).difference(k.lower() for k in explicit).difference(dataset_ids)
+    if not omitted:
+        return {}
+    return {n: n for n in _statement_names(statement) if n in omitted and re.fullmatch(r"r_[a-f0-9]{20}", n)}
+
+
+def bindings(workspace, statement):
+    names = _statement_names(statement)
     if not 1 <= len(names) <= 32 or not all(_valid_name(n) for n in names):
         raise AnalysisError("INVALID_REQUEST", "Use tableName from analysis_catalog or supply explicit tables")
     return _resolve_names(workspace, names)

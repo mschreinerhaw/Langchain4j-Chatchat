@@ -146,6 +146,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         # A dataset ID wins collisions. Logical identifiers are resolved only
         # against the current mount and the task's live result registry.
         dataset_ids = {e.id for e in ctx.list_datasets()}
+        extras = tables.mixed_results(request.sql, request.tables, dataset_ids)
+        if extras:
+            request = QueryRequest.model_validate(dict(payload, tables={**request.tables, **extras}))
         names = {v for v in request.tables.values() if v not in dataset_ids and tables._valid_name(v)}
         if names:
             resolved = tables._resolve_names(ctx.workspace, names)

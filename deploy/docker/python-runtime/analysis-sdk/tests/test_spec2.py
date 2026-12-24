@@ -617,3 +617,14 @@ def test_stat_label_uses_only_explicit_axis_without_collision(fixture):
         item=dict(title="Test",x="k",y=["n"],conclusion="{{stat:argmax:n:label}}")
         report_spec.preflight(dict(fixture,sections=[item]),lambda _:frame,[])
         assert item["conclusion"]==("{{stat:argmax:n:label}}" if collision else "{{stat:argmax:n:k}}")
+
+
+def test_live_result_next_to_explicit_dataset(monkeypatch):
+    ref = "r_" + "b"*20
+    monkeypatch.setattr(tables,"_results",lambda:{ref:{}})
+    sql=f"WITH prior AS (SELECT * FROM {ref}) SELECT * FROM prior CROSS JOIN src"
+    assert tables.mixed_results(sql,{"src":"source"},set())=={ref:ref}
+    assert not tables.mixed_results(sql,{ref.upper():"source"},set())
+    assert not tables.mixed_results(sql,{"src":"source"},{ref})
+    assert not tables.mixed_results(f"SELECT '{ref}' FROM src -- {ref}",{},set())
+    assert not tables.mixed_results(f"WITH {ref} AS (SELECT 1) SELECT * FROM {ref}",{},set())

@@ -271,6 +271,26 @@ def chart_ties(models):
     return result
 
 
+def possible_tie_conflicts(text, ties):
+    """Advisory only for a literal magnitude with one unambiguous tied count."""
+    digits = dict(zip("一二两三四五六七八九十", (1,2,2,3,4,5,6,7,8,9,10)))
+    for clause in re.split(r"[。；;！？!?\n]", text):
+        if "并列" not in clause or re.search("并非|不是|未并列", clause):
+            continue
+        marked = re.findall(r"(?<![0-9一二两三四五六七八九十])([0-9]{1,4}|[一二两三四五六七八九十])\s*(?:个|项|处|次|组|行)", clause)
+        if len(marked) != 1:
+            continue
+        claimed = digits.get(marked[0]) or int(marked[0])
+        nums = {Decimal(n) for n in re.findall(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])", clause)}
+        matches = {(abs(Decimal(t["value"])), t["count"]) for t in ties
+                   if abs(Decimal(t["value"])) in nums - {claimed}}
+        if len(matches)==1:
+            magnitude, count = matches.pop()
+            if claimed != count:
+                return dict(claimed=claimed, magnitude=str(magnitude), observed=count,
+                            action="Check tied row count against evidence and row order. Bind an SQL result before publishing.")
+
+
 def generate(spec):
     if isinstance(spec, dict) and "base" in spec:
         spec = revision(spec)
@@ -665,6 +685,11 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
                 break
         if table_ties:
             evidence.update(tableTies=table_ties[:6], tableOrder="1-based projected rows and columns. Check row order before using adjacentDelta. Bind extreme row counts from a result column via {{stat:countmin:field}} or {{stat:countmax:field}}.")
+        if plan["tier"] == "quality" and (ties or table_ties):
+            texts = [spec.get("summary","")] + [s.get("conclusion","") for s in spec["sections"]]
+            conflict = possible_tie_conflicts("\n".join(filter(None,texts)), ties+table_ties)
+            if conflict:
+                evidence["possibleTieConflict"] = conflict
         evidence["reportSpec"] = dict(version=2, mode=plan["tier"], repairs=plan["repairs"],
                                       components=[v["kind"] for v in plan["sections"]])
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),

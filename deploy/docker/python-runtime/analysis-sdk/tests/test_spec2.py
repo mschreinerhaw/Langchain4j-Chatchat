@@ -56,3 +56,11 @@ def test_bound_extreme_counts_and_table_ties(fixture,monkeypatch):
     assert "Lowest 2 rows: c, d, highest 1 row" in Path(result["path"]).read_text("utf8")
     assert any(t["kind"]=="adjacentDelta" and t["endRows"]==[2,3]
                for t in result["evidence"]["tableTies"])
+
+def test_possible_tie_conflict():
+    ties=[dict(value="-7",count=3)]
+    check=reports.possible_tie_conflicts
+    assert check("下降 7，两个项目并列。",ties)["observed"]==3
+    assert not check("下降 7，三个项目并列。",ties)
+    assert not check("下降 7，两个项目并列。",ties+[dict(value="7",count=2)])
+    assert not check("下降 8，两个项目并列。",ties)

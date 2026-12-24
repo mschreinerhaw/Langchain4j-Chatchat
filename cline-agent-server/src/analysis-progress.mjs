@@ -383,7 +383,7 @@ export function dashboardHistory() {
         passed.set(key(view),{at:Date.now(),entry:project.path,projectSha256:project.projectSha256,
           dependencies:portable?[]:names.filter(name=>used.has(name)).map(name=>[name,fingerprints.get(name)]),
           summary:{status:'PASSED',viewport:view,verifiedSteps:stepsFor(view).length,
-            width:r.width,height:r.height,overflow:r.overflow}});
+            width:r.width,height:r.height,overflow:r.overflow,...(r.reportQuality?{reportQuality:r.reportQuality}:{})}});
       }
     }
     if(!batch)return reports.get(views[0]);

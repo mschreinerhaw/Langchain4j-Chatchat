@@ -2,16 +2,18 @@ import express from 'express';
 import {readFile} from 'node:fs/promises';
 import {themes,templates,components,binder} from './catalog.mjs';
 const app=express(), resources=JSON.parse(await readFile('public/resources.json'));
+const bundle=JSON.parse(await readFile('report-assets/spec2/manifest.json','utf8'));
+app.get('/api/v1/report-spec',(_,res)=>res.json(bundle));
 const reportComponents=JSON.parse(await readFile('report-assets/spec2/components.json','utf8'));
-components.push(...reportComponents.map(item=>({...item,version:2,dependencies:['echarts'],
-  files:['report.css','report.js','financial.js'].map(file=>'/assets/spec2/'+file)})));
+components.push(...reportComponents.map(item=>({...item,version:2,resourceVersion:bundle.resourceVersion,dependencies:['echarts'],
+  files:Object.keys(bundle.files).map(file=>'/assets/spec2/'+file)})));
 app.use('/assets/spec2',express.static('report-assets/spec2',{dotfiles:'deny',index:false}));
 let requests=0;
 app.use((req,res,next)=>{requests++;next()});
 app.get('/metrics',(_,res)=>res.type('text/plain').send(`frontend_hub_requests_total ${requests}\nfrontend_hub_resources ${resources.length}\n`));
 app.disable('x-powered-by');
 app.use((req,res,next)=>{const start=Date.now();res.on('finish',()=>console.log(JSON.stringify({method:req.method,path:req.path,status:res.statusCode,ms:Date.now()-start})));next()});
-app.get('/api/v1/health',(_,res)=>res.json({status:'ok',version:'1.0.0'}));
+app.get('/api/v1/health',(_,res)=>res.json({status:'ok',version:'1.0.0',reportSpec:bundle.resourceVersion}));
 app.use('/assets',express.static('public/assets',{immutable:true,maxAge:'1y',dotfiles:'deny'}));
 app.get('/assets/hub/bind.js',(_,res)=>res.type('js').send(binder));
 app.get('/themes/:id.css',(req,res)=>{const t=themes.find(t=>t.id===req.params.id);t?res.type('css').send(t.css):res.sendStatus(404)});

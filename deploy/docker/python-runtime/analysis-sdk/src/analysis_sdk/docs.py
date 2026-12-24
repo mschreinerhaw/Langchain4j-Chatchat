@@ -155,10 +155,10 @@ def lookup(request):
     if operation not in KINDS or not isinstance(query, str) or not query.strip() or len(query) > limit:
         raise ValueError()
     if engine in (None,"analysis-sdk") and "reportspec" in query.lower():
-        from .report_spec import ASSETS, mode
+        from .report_spec import ASSETS, mode, bundle
         if mode() == "quality":
             import json
-            import hashlib
+            manifest = bundle()
             items = json.loads((ASSETS/"components.json").read_text("utf8"))
             key = query.strip().lower()
             topic = next((x for x in items if x["id"].lower()==key), None)
@@ -168,8 +168,10 @@ def lookup(request):
                 topic = next((x for x in items[1:] if any(w in x["scenario"].lower()
                               for w in key.split() if w != "reportspec")),items[0])
             return dict(source="frontend-resource-hub",engine="analysis-sdk",version="2",
+                        resourceVersion=manifest["resourceVersion"],manifest="/assets/spec2/manifest.json",
+                        docsSha256=manifest["files"]["components.json"],
                         components=[x["id"] for x in items], **topic,
-                        assets=[dict(path="/assets/spec2/"+n,sha256=hashlib.sha256((ASSETS/n).read_bytes()).hexdigest())
+                        assets=[dict(path="/assets/spec2/"+n,sha256=manifest["files"][n])
                                 for n in ("report.js","report.css","financial.js")])
     if operation != "get_api":
         return search(operation, engine, query)

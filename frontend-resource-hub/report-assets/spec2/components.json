@@ -2,7 +2,7 @@
   {
     "id": "ReportSpec",
     "scenario": "ReportSpec v2",
-    "documentation": "frontend_generate_report version:2. Use scene briefing, analysis or reconciliation, layout auto, paired or single. Start with core metrics. Bind summary and conclusion to the same plotted series: {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}}. Use min/max for extremes, Delta for ordered adjacent changes and end labels. Use unitField for mixed long-form units. Map codes and aliases to readable names using section labels: {rawField:displayName}. Use metrics[id].label for named cards. Verify meanings against field declarations or SQL. Keep raw field keys in bindings and units. Revise missingLabels via base and changes without querying again. For comparisons use auto + fields [unique label, measure] or intent + x,y. Check population filters before aggregation and verify all tied labels. Each section needs title and selected tableRef. Use component table or kpi + fields, or intent and x,y. Select explicit units by field. Reuse the same result, only authorized displayed fields. Compare sets using SQL. Rank with {{stat:argmin:2:1}} and {{stat:min:2}}, min2 and max2 for second distinct rank. Check possibleRankConflicts and unconfirmedSharedAxes, revise from base, then run browserBatch.",
+    "documentation": "Use ReportSpec.components for the compact catalog and ReportSpec.<id> for parameters and examples. frontend_generate_report version:2. Use scene briefing, analysis or reconciliation, layout auto, paired or single. Start with core metrics. Bind summary and conclusion to the same plotted series: {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}}. Use min/max for extremes, Delta for ordered adjacent changes and end labels. Use unitField for mixed long-form units. Map codes and aliases to readable names using section labels: {rawField:displayName}. Use metrics[id].label for named cards. Verify meanings against field declarations or SQL. Keep raw field keys in bindings and units. Revise missingLabels via base and changes without querying again. For comparisons use auto + fields [unique label, measure] or intent + x,y. Check population filters before aggregation and verify all tied labels. Each section needs title and selected tableRef. Use component table or kpi + fields, or intent and x,y. Select explicit units by field. Reuse the same result, only authorized displayed fields. Compare sets using SQL. Rank with {{stat:argmin:2:1}} and {{stat:min:2}}, min2 and max2 for second distinct rank. Check possibleRankConflicts and unconfirmedSharedAxes, revise from base, then run browserBatch.",
     "example": {
       "version": 2,
       "scene": "briefing",
@@ -60,7 +60,16 @@
         "expected"
       ],
       "link": "period"
-    }
+    },
+    "parameters": [
+      "fields",
+      "labels",
+      "groups",
+      "units",
+      "totals",
+      "detail",
+      "link"
+    ]
   },
   {
     "id": "ReportSpec.chart",
@@ -76,7 +85,16 @@
         "format": "percent"
       },
       "span": "full"
-    }
+    },
+    "parameters": [
+      "x",
+      "y",
+      "intent",
+      "chartType",
+      "options",
+      "unitField",
+      "link"
+    ]
   },
   {
     "id": "ReportSpec.kpi",
@@ -93,6 +111,191 @@
         "yoy": "%",
         "mom": "%"
       }
+    },
+    "parameters": [
+      "fields",
+      "labels",
+      "units",
+      "row"
+    ]
+  },
+  {
+    "id": "ReportSpec.components",
+    "scenario": "component catalog 组件列表 参数",
+    "documentation": "Use runtime_python_frontend_generate_report version 2. Choose section.component, title and tableRef. Inspect ReportSpec.<component> for details. Supply only selected SQL fields. Chart intent and component are separate.",
+    "parameters": {
+      "table": [
+        "fields",
+        "labels",
+        "groups",
+        "units",
+        "totals",
+        "detail",
+        "link"
+      ],
+      "chart": [
+        "x",
+        "y",
+        "intent",
+        "chartType",
+        "options",
+        "unitField",
+        "link"
+      ],
+      "kpi": [
+        "fields",
+        "labels",
+        "units",
+        "row"
+      ],
+      "ranking": [
+        "x",
+        "y",
+        "labels",
+        "units"
+      ],
+      "reconcile": [
+        "fields",
+        "compare",
+        "totals",
+        "labels",
+        "units",
+        "detail"
+      ],
+      "risk": [
+        "fields",
+        "labels",
+        "conclusion"
+      ],
+      "returns": [
+        "fields",
+        "units",
+        "labels",
+        "row"
+      ],
+      "auto": [
+        "fields",
+        "labels",
+        "units"
+      ]
+    },
+    "example": {
+      "title": "Overview",
+      "tableRef": "<resultTable>",
+      "component": "auto",
+      "fields": [
+        "group",
+        "amount"
+      ]
+    }
+  },
+  {
+    "id": "ReportSpec.ranking",
+    "scenario": "排名比较 ranking",
+    "documentation": "Use preordered results and include ties.",
+    "parameters": [
+      "x",
+      "y",
+      "labels",
+      "units"
+    ],
+    "example": {
+      "title": "排名比较",
+      "tableRef": "<resultTable>",
+      "component": "ranking",
+      "x": "group",
+      "y": [
+        "amount"
+      ]
+    }
+  },
+  {
+    "id": "ReportSpec.reconcile",
+    "scenario": "差异核对 reconcile",
+    "documentation": "Use compare only for two distinct numeric fields measuring the same quantity at the same grain and unit, e.g. actual and reference. Difference is first minus second. For grouped summaries use table and totals. Never compare a column to itself. Check the differences before claiming agreement.",
+    "parameters": [
+      "fields",
+      "compare",
+      "totals",
+      "labels",
+      "units",
+      "detail"
+    ],
+    "example": {
+      "title": "差异核对",
+      "tableRef": "<resultTable>",
+      "component": "reconcile",
+      "fields": [
+        "group",
+        "actual",
+        "expected"
+      ],
+      "compare": [
+        "actual",
+        "expected"
+      ]
+    }
+  },
+  {
+    "id": "ReportSpec.risk",
+    "scenario": "风险提示 risk",
+    "documentation": "Use verified observations only. Color does not imply a causal relationship.",
+    "parameters": [
+      "fields",
+      "labels",
+      "conclusion"
+    ],
+    "example": {
+      "title": "风险提示",
+      "tableRef": "<resultTable>",
+      "component": "risk",
+      "fields": [
+        "group",
+        "amount"
+      ],
+      "conclusion": "Explain the verified condition and limitations."
+    }
+  },
+  {
+    "id": "ReportSpec.returns",
+    "scenario": "收益指标 returns",
+    "documentation": "Use explicit return measures; values are shown as supplied. State percent scale.",
+    "parameters": [
+      "fields",
+      "units",
+      "labels",
+      "row"
+    ],
+    "example": {
+      "title": "收益指标",
+      "tableRef": "<resultTable>",
+      "component": "returns",
+      "fields": [
+        "rate"
+      ],
+      "units": {
+        "rate": "%"
+      },
+      "row": 1
+    }
+  },
+  {
+    "id": "ReportSpec.auto",
+    "scenario": "自动选择 auto",
+    "documentation": "Choose approved fields only. Auto selects table, KPI or chart; set span full or half for a manual layout.",
+    "parameters": [
+      "fields",
+      "labels",
+      "units"
+    ],
+    "example": {
+      "title": "自动选择",
+      "tableRef": "<resultTable>",
+      "component": "auto",
+      "fields": [
+        "group",
+        "amount"
+      ]
     }
   },
   {

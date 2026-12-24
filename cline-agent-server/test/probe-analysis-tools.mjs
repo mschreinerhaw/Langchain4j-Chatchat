@@ -137,6 +137,9 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
 
           const help=await rpc('analysis_get_api',{query:'ReportSpec'});
           assert.equal(help.source,'frontend-resource-hub',JSON.stringify(help).slice(0,140));
+          const directory=await rpc('analysis_get_api',{query:'ReportSpec.components'});
+          assert.ok(directory.parameters.reconcile.includes('compare'));
+          assert.equal(directory.resourceVersion,help.resourceVersion);
           const listing=await rpc('analysis_catalog');
           const r=await rpc('analysis_query',{sql:'select category, sum(amount) as amount from '+listing.tables[0].tableName+' group by category'});
           const subset=await rpc('analysis_query',{sql:'select category, sum(amount) as renamed from '+listing.tables[0].tableName+' group by category'});
@@ -215,6 +218,7 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           const start=Date.now();
           const receipt=await rpc(report,request);
           const rendered=Date.now();
+          assert.equal(receipt.report.evidence.reportSpec.resourceVersion,help.resourceVersion);
           const repeated=await rpc(report,request);
           console.log('renderMs',rendered-start,'repeatMs',Date.now()-rendered,repeated.computation);
           assert.equal(repeated.computation,'reused',JSON.stringify(repeated).slice(0,320));

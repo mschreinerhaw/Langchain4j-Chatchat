@@ -1,0 +1,11 @@
+{
+  "protocol": 2,
+  "resourceVersion": "2-224cbd4dad03e4eb",
+  "files": {
+    "components.json": "29a0edcbab4284d52f7b8f8ebd557f544bb580d1ceaaa9d1c516f5307c9adb97",
+    "financial.js": "93b3ba084352442f5facb059069fefdc84a67fce2ba283cb8a134d03dff1a3e1",
+    "layout.json": "7781863c551b474a7dbbef7802c9245c0d4edb414330fd98d5c83fd47391cd8f",
+    "report.css": "8bb0d9084cf2cc1012f913933d3e31cbcf68be68b4df2c82dc7dc1af0e27b0b1",
+    "report.js": "485d990a37c5fd798c43e4c76cf01f9f6815dcbf3d87293b5e1f465c8f21bfe4"
+  }
+}

@@ -13,6 +13,18 @@ if not ASSETS.is_dir():
                    if (p/"frontend-resource-hub/report-assets/spec2").is_dir()), ASSETS)
 
 
+def bundle():
+    """Measure actual local assets, independent of service version or deployment tag."""
+    from hashlib import sha256
+    manifest = json.loads((ASSETS/"manifest.json").read_text("utf8"))
+    files = {name:sha256((ASSETS/name).read_bytes()).hexdigest() for name in
+             ("components.json","financial.js","layout.json","report.css","report.js")}
+    version = "2-" + sha256(json.dumps(files,separators=(",",":")).encode()).hexdigest()[:16]
+    require(manifest == dict(protocol=2,resourceVersion=version,files=files),
+            "ReportSpec asset mismatch. Redeploy the matching Hub and Worker assets")
+    return manifest
+
+
 def mode():
     return (ASSETS/"mode").read_text().strip() if (ASSETS/"mode").exists() else "legacy"
 
@@ -253,7 +265,7 @@ def normalize(spec, read, bindings):
     require(layout in ("auto","single","paired"), "layout: auto, single or paired")
     scene = spec.get("scene","analysis")
     require(scene in ("analysis","briefing","reconciliation"), "Check scene")
-    plan = dict(version=2, tier=tier, layout=layout, scene=scene, sections=[], repairs=[])
+    plan = dict(version=2, resourceVersion=bundle()["resourceVersion"], tier=tier, layout=layout, scene=scene, sections=[], repairs=[])
     clean = {k:v for k,v in spec.items() if k not in ("version","layout","scene")}
     clean["sections"] = []
     require(isinstance(spec.get("sections"),list) and 1 <= len(spec["sections"]) <= 20, "Supply 1–20 sections")
@@ -370,6 +382,18 @@ def normalize(spec, read, bindings):
         require(isinstance(opts,dict), "options must be an object")
         if view.get("compare"):
             a,b = view["compare"]
+            require(a != b, f"Section {pos}: compare needs distinct fields for actual and reference. "
+                    "Omit compare for a summary table. Comparing a column to itself proves nothing.")
+            claim = s.get("conclusion","")
+            if re.search(r"(?:^|[，。；,;：:\s])(?:无差异|(?:全部|各项|所有)?(?:差异|差额)(?:均)?[为是=＝]\s*0(?:\.0+)?(?![0-9]|[.,][0-9])(?:元)?|no differences?)(?=$|[，。；,;.！!\s])", claim, re.I):
+                i,j = fields.index(a), fields.index(b)
+                invalid = next((n for n, row in enumerate(rows,1)
+                                if type(row[i]) not in (int,float) or type(row[j]) not in (int,float)
+                                or row[i] != row[j]), None)
+                require(rows and invalid is None,
+                        f"Section {pos}: zero difference is not supported for compare [{a}, {b}] "
+                        f"at displayed row {invalid or 1}. Choose the matching reference field, "
+                        "remove compare for a summary or qualify the conclusion.")
             require(not units.get(a) or not units.get(b) or units[a]==units[b], "Compare fields with equivalent units")
         # A slash in a unit may mean a rate. Split only when every label
         # explicitly declares a suffix and all declared alternatives occur.

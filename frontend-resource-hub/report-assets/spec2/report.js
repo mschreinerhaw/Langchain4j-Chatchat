@@ -19,11 +19,15 @@ header.after(bar);
 const mast=header.querySelector('.mast');
 mast.firstChild.textContent=({analysis:'经营分析',briefing:'管理简报',reconciliation:'数据核对'})[spec.scene]+'   /   ANALYTICS';
 btn(mast,'打印报告',()=>window.print());
+function hasUnit(label,unit){
+  const name=String(label).trim();
+  return unit && (name.endsWith('（'+unit+'）')||name.endsWith('('+unit+')'));
+}
 function measure(root,label,value,unit){
   const box=el('div',root,null,'measure');
   el('small',box,label);
   const n=el('strong',box,fmt(value));
-  if(unit)el('em',n,unit);
+  if(unit&&!hasUnit(label,unit))el('em',n,unit);
 }
 function exportFile(columns,rows,filename){
   const cell=x=>{
@@ -73,7 +77,8 @@ function grid(root,s,index,fields,source,key){
     if(name!==prev){el('th',group,name);prev=name}else group.lastChild.colSpan++;
     const th=el('th',labels);
     const u=s.rowUnits && i===1?'':Object.hasOwn(units,k)?units[k]:'';
-    const text=displayName(s,k)+(u?' ('+u+')':'');
+    const caption=displayName(s,k);
+    const text=caption+(u&&!hasUnit(caption,u)?' ('+u+')':'');
     const b=btn(th,text,()=>{dir=sort===i?-dir:1;sort=i;render()});
     headers.push({th,b,text});
   }
@@ -110,7 +115,7 @@ function grid(root,s,index,fields,source,key){
           const size=Math.abs(v)/maxValues[i]*88;
           td.style.backgroundImage='linear-gradient(to right,rgba(20,143,136,.1) '+size+'%, transparent '+size+'%)';
         }
-        if(typeof v==='number' && (s.kind==='returns'||v<0))td.classList.add(v<0?'negative':'positive');
+        if(typeof v==='number' && s.kind==='returns' && v!==0)td.classList.add(v<0?'negative':'positive');
         if(i===fields.length && v!=null && v!==0)td.classList.add('exception');
       });
     }
@@ -165,8 +170,20 @@ spec.sections.forEach((s,i)=>{
   if(!rows && model){
     fields=['类别',...model.names];rows=model.categories.map((v,j)=>[v,...model.values.map(a=>a[j])]);
   }
+  // Estimate the cost of a half-width cell from actual labels, values and prose.
+  const half=(main.clientWidth-100)/2;
+  const textContext=document.createElement('canvas').getContext('2d');
+  textContext.font='13px "Segoe UI","Microsoft YaHei",sans-serif';
+  const width=v=>textContext.measureText(String(v??'').slice(0,128)).width;
+  const columns=(fields||[]).reduce((sum,f,k)=>sum+34+Math.max(width(displayName(s,f)),
+    ...(rows||[]).slice(0,24).map(row=>width(fmt(row[k])))),0);
+  const narrative=root.querySelector('p')?.textContent||'';
+  const dense=model && ['bar','line','area'].includes(model.kind) &&
+    model.categories.slice(0,40).reduce((sum,v)=>sum+width(v)+12,0)>half;
+  const spacious=columns>half || dense || narrative.length>Math.max(160,half*.55) ||
+    width(root.querySelector('h2').textContent)>half-45;
   const wide=s.span==='full'||spec.layout==='single'||(s.span!=='half'&&spec.layout!=='paired'&&
-    (ids.length>1||fields?.length>4||rows?.length>12||s.kind==='reconcile'||spec.scene==='reconciliation'));
+    (spacious||ids.length>1||fields?.length>4||rows?.length>12||s.kind==='reconcile'||spec.scene==='reconciliation'));
   root.classList.toggle('full',wide);
   root.classList.toggle('wide',wide);
   if(s.span==='auto'||!s.span)root.dataset.auto='true';
@@ -212,15 +229,43 @@ for(let i=0;i<sections.length;i++){
 }
 spec.sections.forEach((s,i)=>s.charts.forEach(j=>setupChart(j,s.link?'link:'+s.link:'section:'+i)));
 const status=el('div',main,'正在检查','origin');status.id='spec-quality';
+// Use painted text bounds, not the source label length, when checking overlap.
+// ECharts may intentionally hide some labels. Density findings remain advisory.
+function inspectLabels(chart,target,warnings){
+  const entries=chart.getZr()?.storage?.getDisplayList?.()||[];
+  const boxes=[];
+  for(const node of entries){
+    if(node.type!=='tspan'||node.invisible||node.ignore||!node.style?.text||!node.getBoundingRect)continue;
+    const box=node.getBoundingRect().clone();
+    if(node.transform)box.applyTransform(node.transform);
+    if(box.width<2||box.height<2)continue;
+    if(box.x< -3||box.x+box.width>chart.getWidth()+3||box.y< -3||box.y+box.height>chart.getHeight()+3)
+      warnings.add(target.id+' label clipped');
+    if(boxes.some(b=>Math.min(box.x+box.width,b.x+b.width)-Math.max(box.x,b.x)>4 &&
+      Math.min(box.y+box.height,b.y+b.height)-Math.max(box.y,b.y)>4))
+      warnings.add(target.id+' label overlap');
+    boxes.push(box);
+    if(boxes.length>=180){warnings.add(target.id+' dense labels');break}
+  }
+}
 function audit(){
-  const errors=issues.slice();
+  const errors=issues.slice(),warnings=new Set();
   for(const {chart,model} of charts){
     const target=chart.getDom();
     if(chart.getWidth()<30||chart.getHeight()<30||!target.querySelector('canvas'))errors.push(target.id+' render');
+    if(!chart.isDisposed())inspectLabels(chart,target,warnings);
+    if(['line','bar','area'].includes(model.kind)&&model.categories.length*28>chart.getWidth())
+      warnings.add(target.id+' dense categories');
     if(model.categories.length!==model.values[0]?.length)errors.push(target.id+' data length');
   }
   for(const n of main.querySelectorAll('h1,h2,.measure strong,figcaption,button')){
     if(n.scrollWidth>n.clientWidth+2 && n.clientWidth>0)errors.push(n.tagName+' overflow');
+  }
+  for(const n of main.querySelectorAll('.measure,th button,figcaption')){
+    const b=n.getBoundingClientRect();
+    if(!b.width||!b.height||b.top<0||b.bottom>innerHeight||b.right>innerWidth||b.left<0)continue;
+    const top=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);
+    if(top&&!n.contains(top)&&!top.contains(n))warnings.add((n.closest('section')?.id||'header')+' obstructed');
   }
   const rects=sections.map(s=>s.getBoundingClientRect());
   for(let i=1;i<rects.length;i++){
@@ -231,7 +276,11 @@ function audit(){
     }
   }
   if(document.documentElement.scrollWidth>window.innerWidth+2)errors.push('page overflow');
-  window.reportQuality={errors,repairs:[...new Set(repairs)]};
+  for(let i=1;i<rects.length;i++){
+    const a=rects[i-1],b=rects[i];
+    if(Math.abs(a.top-b.top)<2&&Math.abs(a.height-b.height)>320)warnings.add('row '+i+' whitespace');
+  }
+  window.reportQuality={errors,repairs:[...new Set(repairs)],warnings:[...warnings],resourceVersion:spec.resourceVersion};
   status.textContent=errors.length?'需复核 · '+errors.join(', '):'检查通过 · '+spec.sections.length+' 个章节 · 点击表格行查看明细';
 }
 // ResizeObserver updates the canvas after the layout pass. Check settled

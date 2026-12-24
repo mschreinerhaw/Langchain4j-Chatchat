@@ -169,11 +169,22 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    expression:'Array.from(document.images).filter(i=>i.currentSrc&&i.complete&&!i.naturalWidth).length'});
   if(images.result?.value>0)failure('Undecodable images: '+images.result.value);
   const quality=await call('Runtime.evaluate',{returnByValue:true,timeout:500,expression:
-    "document.getElementById('spec-quality') ? [document.getElementById('spec-quality').textContent.slice(0,180),Array.from(document.querySelectorAll('article section')).filter(s=>s.scrollWidth>s.clientWidth+2).length] : null"});
+    "document.querySelector('script#report-spec[type=\"application/json\"]')?.textContent.includes('resourceVersion') && !window.reportQuality ? false : document.getElementById('spec-quality') ? [document.getElementById('spec-quality').textContent.slice(0,180),Array.from(document.querySelectorAll('article section')).filter(s=>s.scrollWidth>s.clientWidth+2).length,window.reportQuality?.resourceVersion,window.reportQuality?.warnings,window.reportQuality?.repairs] : null"});
   const check=quality.result?.value;
+  let reportQuality;
+  if(check===false)failure('ReportSpec did not finish rendering. Check the page script and component errors.');
   if(Array.isArray(check)){
     if(check[1])failure('Report section overflow: '+check[1]+'. Use full span or fewer fields.');
-    results.push({action:'report-quality',selector:'#spec-quality',actual:short(check[0])});
+    const summary={action:'report-quality',selector:'#spec-quality',actual:short(check[0])};
+    if(typeof check[2]==='string' && /^2-[a-f0-9]{16}$/.test(check[2])){
+      summary.resourceVersion=check[2];
+      const notes=items=>Array.isArray(items)?items.filter(x=>typeof x==='string').slice(0,8).map(x=>short(x.slice(0,96))):[];
+      summary.warnings=notes(check[3]);
+      summary.repairs=notes(check[4]);
+    }
+    // Automated quality checks are not user steps. Batch mode compacts step results.
+    if(summary.resourceVersion)reportQuality=summary;
+    else results.push(summary);
   }
   const {cssContentSize,cssVisualViewport}=await call('Page.getLayoutMetrics');
   const overflow=Math.max(0,Math.round(cssContentSize.width-cssVisualViewport.clientWidth));
@@ -186,7 +197,7 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   const {data}=batch?{}:await call('Page.captureScreenshot',{format:'png'});
   sessionId=undefined;
   if(views.length>1)await call('Target.closeTarget',{targetId});
-  return {status:errors.length?'FAILED':'PASSED',viewport,width,height,overflow,results,errors,logs,data,
+  return {status:errors.length?'FAILED':'PASSED',viewport,width,height,overflow,results,errors,logs,data,reportQuality,
     dependencies:[...dependencies],renderMs:Date.now()-started};
  }
  try{

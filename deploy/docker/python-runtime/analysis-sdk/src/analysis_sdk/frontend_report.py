@@ -1056,7 +1056,7 @@ reportModels.forEach((model,i)=>{{
                 evidence["possibleTieConflict"] = conflict
         if plan.get("missingLabels"):
             evidence["missingLabels"] = plan["missingLabels"]
-        evidence["reportSpec"] = dict(version=2, mode=plan["tier"], repairs=plan["repairs"],
+        evidence["reportSpec"] = dict(version=2, resourceVersion=plan["resourceVersion"], mode=plan["tier"], repairs=plan["repairs"],
                                       components=[v["kind"] for v in plan["sections"]])
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
                 chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest,bindingsSha256=bindings_sha),

@@ -75,3 +75,8 @@ body.financial-light main .mast{color:#245A81}
 body.financial-light main .mast button{color:#245A81;background:#FFF;border-color:#B8C6D3}
 body.financial-light main figcaption{color:#183651}
 body.financial-light main .measure{background:#FFF;border-top-color:#245A81}
+
+body.financial-light .measure strong,body.financial-light .measure small{overflow-wrap:anywhere}
+body.financial-light .sheet td{font-variant-numeric:tabular-nums}
+body.financial-light .sheet td.positive{color:#C94A4A}
+body.financial-light .sheet td.negative{color:#26866A}

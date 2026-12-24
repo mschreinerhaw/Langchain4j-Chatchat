@@ -32,4 +32,8 @@ for(const resource of resources){
  const path='/assets/'+resource.id+'/LICENSE';
  resource.files.push({path,sha256:createHash('sha256').update(await readFile('public'+path)).digest('hex')});
 }
+const bundle=JSON.parse(await readFile('report-assets/spec2/manifest.json','utf8'));
+resources.push({id:'report-spec',package:'runtime-os-report-spec',license:'platform',
+ version:bundle.resourceVersion,dependencies:['echarts'],conflicts:[],
+ files:Object.entries(bundle.files).map(([name,sha256])=>({path:'/assets/spec2/'+name,sha256}))});
 await writeFile('public/resources.json',JSON.stringify(resources,null,2));

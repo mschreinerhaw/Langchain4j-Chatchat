@@ -91,3 +91,15 @@ test('equivalent step objects reuse checks without ignoring order or assertion c
  await run([{...a,value:'other'},b]);
  assert.equal(calls,3);
 });
+
+test('reused desktop batch retains quality metadata independently of step count',async()=>{
+ const verify=dashboardHistory(), path='output/test.html',files={[path]:'offline'};
+ const reportQuality={resourceVersion:'2-0123456789abcdef',repairs:['balanced sections 1'],warnings:[]};
+ const project={path,steps:[],viewport:['desktop'],input:JSON.stringify({path,files}),projectSha256:'bundle'};
+ const rendered=await verify(project,false,async p=>({status:'PASSED',projectSha256:p.projectSha256,
+   reports:[{status:'PASSED',viewport:'desktop',results:[],reportQuality}]}));
+ const hit=await verify(project,false,()=>assert.fail('unexpected rerender'));
+ assert.deepEqual(rendered.reports[0].reportQuality,hit.reports[0].reportQuality);
+ assert.equal(hit.reports[0].verifiedSteps,0);
+ assert.equal(hit.reports[0].reused,true);
+});

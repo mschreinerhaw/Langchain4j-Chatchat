@@ -519,3 +519,36 @@ def test_shared_labels_require_same_source_and_compatible_units(fixture):
         page=Path(result["path"]).read_text("utf8")
         models=json.loads(page.split('id="models">')[1].split("</script>")[0])
         assert models[0]["names"] == [expected]
+
+
+def test_bundle_identity_and_drift(fixture,monkeypatch,tmp_path):
+    import shutil
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    catalog=docs.lookup(dict(operation="get_api",query="ReportSpec.components"))
+    report=reports.generate(fixture)
+    plan=json.loads(Path(report["path"]).read_text("utf8").split('id="report-spec" type="application/json">')[1].split('</script>')[0])
+    assert catalog["resourceVersion"]==report["evidence"]["reportSpec"]["resourceVersion"]==plan["resourceVersion"]
+    for component in catalog["parameters"]:
+        detail=docs.lookup(dict(operation="get_api",query="ReportSpec."+component))
+        assert detail["parameters"]==catalog["parameters"][component]
+        assert detail["example"]
+    assets=tmp_path/"changed"
+    shutil.copytree(report_spec.ASSETS,assets)
+    monkeypatch.setattr(report_spec,"ASSETS",assets)
+    (assets/"report.js").write_text("changed")
+    with pytest.raises(ValueError,match="asset mismatch"):
+        reports.generate(fixture)
+    with pytest.raises(ValueError,match="asset mismatch"):
+        docs.lookup(dict(operation="get_api",query="ReportSpec"))
+
+
+def test_compare_requires_independent_columns_and_checks_zero(fixture):
+    section=fixture["sections"][0]
+    section["compare"]=["amount","amount"]
+    with pytest.raises(ValueError,match="distinct fields"):
+        reports.generate(fixture)
+    section.update(compare=["amount","n"],conclusion="核对完成，无差异。")
+    with pytest.raises(ValueError,match="zero difference"):
+        reports.generate(fixture)
+    section["conclusion"]="差异为0.5，待核实"
+    assert reports.generate(fixture)["sections"]==2

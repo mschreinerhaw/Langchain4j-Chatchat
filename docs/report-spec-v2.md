@@ -65,3 +65,34 @@ financial-light 默认启用浅色页首、白色卡片和金融蓝图表。通�
 ```json
 {"title":"指标与基准","chartType":"line","tableRef":"<resultTable>","x":"period","y":["current","reference"],"options":{"unit":"元","roles":{"reference":"benchmark"},"colors":{"current":"#245A81"}}}
 ```
+
+## 资源版本与组件发现
+
+服务版本、ReportSpec 协议版本、报告修订号和资源版本分别用于不同用途。Hub 的 `GET /api/v1/report-spec` 和 `/assets/spec2/manifest.json` 返回相同清单。resourceVersion 由组件文档、页面布局、CSS、金融主题脚本和客户端脚本的 SHA-256 摘要共同确定。ECharts 由 SDK 单独校验。Worker 生成报告和读取文档前验证本地资源，共享服务无须接收分析数据。构建命令见 [模板构建](report-layout-build.md)。
+
+通过 `runtime_python_analysis_get_api` 查询 `ReportSpec.components`，按需查询 `ReportSpec.table`、`ReportSpec.chart`、`ReportSpec.kpi`、`ReportSpec.ranking`、`ReportSpec.risk`、`ReportSpec.reconcile`、`ReportSpec.returns`、`ReportSpec.auto` 和 `ReportSpec.quality`。目录列出每个组件的常用参数，实例沿用授权 tableRef 和原字段名。版本可从文档 resourceVersion、装配 report.evidence.reportSpec.resourceVersion、HTML 的 script#report-spec 和浏览器 reportQuality.resourceVersion 核对。文档为 Worker 离线副本，外部 Hub 独立发布不会自动更新既有镜像。
+
+在仓库根目录可执行以下只读检查。第一个命令仅下载资源与文档，离线检查时将 URL 换成短横线。第二个命令对可信 HTML 使用断网的桌面浏览器，浏览器通道可省略。
+
+```sh
+node frontend-resource-hub/verify-report-bundle.mjs http://127.0.0.1:18241 report.html
+python deploy/docker/python-runtime/analysis-sdk/tests/check_report_browser.py report.html msedge
+```
+
+自动布局在原有行列数判断上增加列宽估算、长标题、段落和类目密度。显式 span 和 layout 优先。视觉检查区分确定错误和可能受字体、视口、滚动位置影响的警告。页面报告 warnings 和 repairs，批量及缓存验收仅回传各前八条。标签检查每图最多取 180 个可见绘制文本，遮挡检查抽查视口内元素的中心，不能覆盖所有视觉问题。修改章节通过 base + changes 传递差量，为核对来源并交付离线文件，最终 HTML 仍完整生成。
+
+### 221 研发验证记录
+
+共享 Hub 18220 返回 professional-report 1.0.2，ReportSpec v2 文档与模板未发布，旧研发实例 18229 返回五个主题且缺少布局文件。独立 Hub 18240 提供十一项文档和资源版本 2-954996efc024ba50，Worker 模式 quality。旧实例未替换。不要将服务健康检查版本 1.0.0 当作资源版本。
+
+- 默认任务 c4885c44-8ea7-493b-8491-0057907a8e46 未指定工具或协议，实际使用 v2。耗时 143 秒，16 次主分析请求，413025 Token。装配五次，失败两次，最后交付四章，桌面自动调整了首行不平衡的章节。
+- 文档任务 9ceda531-18e5-450c-9f3f-ae726934a8cc 实际查询目录与核对组件，文档和报告的资源版本一致。耗时 141 秒，15 次主分析请求，375999 Token。模型图中把合计与分组并列展示，需按业务目的复核。
+- 两项任务均使用模拟工作簿。首轮测试任务 61163b49 在指标卡脚本异常后停止，已作为离线回放样例验证。组件核验和渲染通过不代表所有文字解释已获得证据支持。
+
+### 核对组件与质量回执补丁
+
+报告中的 compare 只适用于同粒度的两个独立指标。SDK 拒绝同一列自比较，也检查核对章节内明确的“无差异”“差额为零（数字 0）”等表述是否与显示行矛盾。这项检查仅覆盖有限表达，不能证明业务口径一致。表头和指标卡遇到已经带同一括号单位的标题不会再追加单位。批量桌面回执和复用回执均单独保留 reportQuality，避免将质量摘要误计为用户验收步骤。
+
+任务 7e14646f-051d-43d4-a34c-e9649b8f02ff 证实了旧版文档与批量回执的版本传递，但模型将不同含义的数值相减后宣称无差异，未作为合格内容样例。新版拒绝该请求。最终独立研发实例端口 18241，资源版本 2-224cbd4dad03e4eb，Worker 为 report52-dev。上方记录的 18240 与 2-954996efc024ba50 是前一轮验证环境。
+
+最终联机任务 1072c6e4-13bb-4dff-83b5-3cf331013b33 明确要求查阅组件文档，未指定协议版本。模型查询 ReportSpec.components 和 ReportSpec.reconcile，完成 1 次 SQL、1 次装配、1 次浏览器验收。耗时 78 秒，主分析回合 8 次模型请求，173465 Token。Worker、两个文档回执、研发 Hub 18241、装配回执、批量验收和归档 HTML 均核对到 2-224cbd4dad03e4eb。离线 Edge 在 1200 和 1440 宽度下无报错或警告。HTML SHA-256 为 036d832eac3a9d3af9a7fd1f341c29350435d9a314627c3089e0b88beb7c57bc。此任务未要求逐笔明细，不能与前一轮四章节任务直接比较性能。

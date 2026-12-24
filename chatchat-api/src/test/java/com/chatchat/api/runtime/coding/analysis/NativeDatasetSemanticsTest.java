@@ -7,6 +7,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class NativeDatasetSemanticsTest {
     @Test
+    void retainsOnlyDeclaredDictionaryAndRelationshipAttributes() {
+        var schema = Map.of("recordMeaning","shipment", "grain","one parcel", "primaryKeys",List.of("id"),
+            "relationships",List.of(Map.of("field","route","targetTemplateId","routes","targetField","id","token","hidden")),
+            "properties",Map.of("cost",Map.of("currency","USD","unit","cent","statisticDefinition","net of rebates"),
+                "route",Map.of("enum",List.of("01","02"),"enumNames",List.of("East","West")),
+                "bad",Map.of("enum",List.of("1",1),"enumNames",List.of("X","Y")),
+                "raw",Map.of("enum",List.of("X","Y"))));
+        var data = describeDictionary(schema);
+        assertThat(data.toString()).contains("shipment","one parcel","01=East","net of rebates","USD","cent",
+            "targetTemplateId=routes").doesNotContain("hidden","1=X","bad={semanticStatus=DECLARED","raw={semanticStatus=DECLARED");
+    }
+
+    private Map<String,Object> describeDictionary(Map<String,Object> definition) {
+        return NativeDatasetSemantics.describe(Map.of("schema",Map.of("definition",definition)),Map.of(),"a".repeat(64));
+    }
+
+    @Test
     void projectsSnapshotOriginWithoutCopyingSqlOrBoundParameters() {
         Map<String, Object> context = Map.of(
             "sourceTemplateId", "AUTHORIZED_TEMPLATE",

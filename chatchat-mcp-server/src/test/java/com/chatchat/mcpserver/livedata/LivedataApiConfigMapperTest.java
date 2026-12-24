@@ -10,6 +10,21 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class LivedataApiConfigMapperTest {
+    @Test
+    void keepsDeclaredMetadataAndOmitsUndeclaredAttributes() throws Exception {
+        var settings = new LivedataAutoRegistrationProperties();
+        settings.setServiceBaseUrl("http://localhost:5006");
+        var mapper = new LivedataApiConfigMapper(new ObjectMapper(), () -> settings);
+        var definition = new LivedataApiDefinition("source-1","orders","Order query","[]",null,"livedata",
+            "OrderService","query",0,"1","1","""
+            {"columns":[{"name":"status","dataType":"string","valueLabels":{"01":"pending"},"secret":"hidden"},
+                        {"name":"amount","dataType":"decimal","currency":"USD","unit":"cent"}],
+             "grain":"one order","relationships":[{"field":"status","targetTemplateId":"states","targetField":"code","auth":"hidden"}]}
+            """);
+        assertThat(mapper.toApiServiceConfig(definition).getOutputSchemaJson())
+            .contains("01","pending","USD","cent","one order","states").doesNotContain("hidden");
+    }
+
 
     @Test void convertsDeclaredNumericTextDefaultWithoutChangingStringCodes() throws Exception {
         var json=new ObjectMapper();

@@ -48,9 +48,13 @@ final class NativeDatasetSemantics {
             strings(source, List.of("id", "type", "displayName", "assetDisplayName", "description", "assetId", "assetVersion"), declaredSource);
             if (!declaredSource.isEmpty()) result.put("source", declaredSource);
         }
+        var schema = CodingFieldDefinitions.definition(context);
         var attributes = new LinkedHashMap<String, String>();
+        strings(schema, List.of("recordMeaning", "grain", "timeScope", "statisticDefinition"), attributes);
+        if (!attributes.containsKey("recordMeaning") && schema.get("description") instanceof String text
+                && !text.isBlank() && text.length() <= 2048) attributes.put("recordMeaning", text);
         strings(context, List.of("sourceDescription", "sourceTemplateId", "recordMeaning", "recordType",
-            "representation", "snapshotSemantics", "timeStart", "timeEnd", "sampledAt", "grain", "timeScope"), attributes);
+            "representation", "snapshotSemantics", "statisticDefinition", "timeStart", "timeEnd", "sampledAt", "grain", "timeScope"), attributes);
         if (!attributes.isEmpty()) result.put("declarations", attributes);
         var coverage = new LinkedHashMap<String, Boolean>();
         for (String key : List.of("sourceComplete", "sourceVerifiedEmpty")) {
@@ -63,16 +67,18 @@ final class NativeDatasetSemantics {
             if (!acquisition.isEmpty()) result.put("acquisition", acquisition);
         }
         for (String key : List.of("primaryKeys", "relationshipFields")) {
-            if (context.get(key) instanceof List<?> values && values.size() <= 64 && !values.isEmpty()
+            if (context.getOrDefault(key, schema.get(key)) instanceof List<?> values && values.size() <= 64 && !values.isEmpty()
                     && values.stream().allMatch(value -> value instanceof String field && !field.isBlank()
                         && field.length() <= 256)) result.put(key, List.copyOf(values));
         }
+        var links = CodingFieldDefinitions.relationships(context.getOrDefault("relationships", schema.get("relationships")));
+        if (!links.isEmpty()) result.put("relationships", links);
         var fields = new TreeMap<String, Map<String, Object>>();
         Map<String, Object> definitions = new LinkedHashMap<>(CodingFieldDefinitions.fromContext(context));
         definitions.putAll(CodingFieldDefinitions.sanitize(context.get("fieldDefinitions")));
         definitions.forEach((field, definition) -> {
             var declaration = (Map<?, ?>) definition;
-            boolean hasMeaning = List.of("description", "unit", "timeGrain", "missingValueMeaning", "sampledAt", "timeStart", "timeEnd").stream()
+            boolean hasMeaning = List.of("description", "title", "valueLabels", "unit", "currency", "statisticDefinition", "timeGrain", "missingValueMeaning", "sampledAt", "timeStart", "timeEnd").stream()
                 .anyMatch(declaration::containsKey)
                 || declaration.containsKey("statisticKind") && !"UNKNOWN".equals(declaration.get("statisticKind"))
                 || declaration.containsKey("versionKind") && !"UNKNOWN".equals(declaration.get("versionKind"))

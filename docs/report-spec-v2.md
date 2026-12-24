@@ -147,3 +147,25 @@ OpenCode's default inventory preview keeps bounded source names, grain and decla
 For native JSONL snapshots, use `runtime_python_analysis_catalog({})` to map a physical SQL tableName to its supply alias by path. The two numbering schemes can differ. Use `runtime_python_analysis_catalog({"semantics":"s1"})` with the actual alias to obtain the verified source context and the exact tables mapping. Follow nextOffset using offset for wide schemas. No lookup accepts an arbitrary file path. Invalid metadata bindings do not authorize fallback to another dataset.
 
 SQL receipts attach sourceSemantics to the source, never directly to a derived expression. Registered results retain sourceAliases in the catalog. Code labels only describe fields. Without an explicit mapping, preserve categorical codes and report the missing definition. Compare categories in a single grouped query where appropriate. Repeating a filter cannot establish an undocumented meaning.
+
+### Business dictionary on snapshot registration
+
+Use the authorized output schema's `definition` for the table grain, keys and field definitions. For LiveData auto-registration the same declarations can travel in a `response_columns` object. Existing arrays remain supported. For example
+
+```json
+{
+  "recordMeaning": "One dispatched parcel",
+  "grain": "one row per parcel",
+  "primaryKeys": ["parcel_id"],
+  "columns": [
+    {"name":"parcel_id","dataType":"string"},
+    {"name":"route","dataType":"string","description":"Route code","valueLabels":{"01":"East","02":"West"}},
+    {"name":"cost","dataType":"decimal","unit":"cent","currency":"USD","statisticDefinition":"Cost after rebates"}
+  ],
+  "relationships":[{"field":"route","targetTemplateId":"routes","targetField":"id"}]
+}
+```
+
+For a registered JSON schema use `properties` keyed by field name. The snapshot reader accepts `valueLabels` or equal-length `enum` and `enumNames` arrays. A raw enum list provides no labels. Invalid, duplicate or oversized mappings are omitted as a unit. Supported mappings have up to 64 entries with keys up to 48 characters and labels up to 96. Use strings for codes with leading zeros. Existing snapshots remain immutable. A change to a source declaration applies to subsequent acquisitions after publishing its schema.
+
+The MCP inventory shows compact hints. Request `analysis_catalog({"semantics":"s1"})` for details and `analysis_catalog({"semantics":"s1","field":"route"})` to page through a codebook using `nextOffset`. A directed relationship is resolved to a target alias only when a single verified snapshot matches the target template and both fields were observed. Ambiguity is flagged. Do not infer join cardinality, currency conversion or an unknown code from the declaration. Validate these against the authorized evidence before making a claim.

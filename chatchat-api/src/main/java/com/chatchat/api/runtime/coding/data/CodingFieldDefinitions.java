@@ -33,11 +33,50 @@ public final class CodingFieldDefinitions {
     }
 
     public static Map<String,Object> fromContext(Map<String,Object> context) {
-        Object schema=context.get("schema");
-        if (!(schema instanceof Map<?,?> envelope)) return Map.of();
-        Object definition=envelope.get("definition");
-        if (!(definition instanceof Map<?,?> declared)) return Map.of();
-        return sanitize(declared.get("properties"));
+        return sanitize(definition(context).get("properties"));
+    }
+
+    // Retain producer definitions, never manufacture a meaning from a raw enum.
+    private static Map<String,String> labels(Map<?,?> declaration) {
+        var labels = new LinkedHashMap<String,String>();
+        if (declaration.get("valueLabels") instanceof Map<?,?> direct) {
+            if (direct.size() > 64) return Map.of();
+            for (var pair : direct.entrySet())
+                if (!addLabel(labels, pair.getKey(), pair.getValue())) return Map.of();
+        } else if (declaration.get("enum") instanceof List<?> values
+                && declaration.get("enumNames") instanceof List<?> names) {
+            if (values.size() > 64 || values.size() != names.size()) return Map.of();
+            for (int i = 0; i < values.size(); i++)
+                if (!addLabel(labels, values.get(i), names.get(i))) return Map.of();
+        }
+        return Collections.unmodifiableMap(labels);
+    }
+
+    private static boolean addLabel(Map<String,String> labels, Object code, Object value) {
+        if (!(code instanceof String || code instanceof Integer || code instanceof Long)) return false;
+        String key = code.toString();
+        return !key.isBlank() && key.length() <= 48 && value instanceof String text
+            && !text.isBlank() && text.length() <= 96 && labels.putIfAbsent(key, text) == null;
+    }
+
+    public static Map<?,?> definition(Map<String,Object> context) {
+        return context.get("schema") instanceof Map<?,?> schema && schema.get("definition") instanceof Map<?,?> d
+            ? d : Map.of();
+    }
+
+    public static List<Map<String,String>> relationships(Object raw) {
+        if (!(raw instanceof List<?> links) || links.size() > 32) return List.of();
+        var results = new ArrayList<Map<String,String>>();
+        for (var item : links) {
+            if (!(item instanceof Map<?,?> link)) continue;
+            var clean = new LinkedHashMap<String,String>();
+            for (String key : List.of("field","targetTemplateId","targetField")) {
+                if (link.get(key) instanceof String text && !text.isBlank() && text.length() <= 160)
+                    clean.put(key, text);
+            }
+            if (clean.size() == 3) results.add(Map.copyOf(clean));
+        }
+        return List.copyOf(results);
     }
 
     public static Map<String,Object> sanitize(Object value) {
@@ -47,8 +86,8 @@ public final class CodingFieldDefinitions {
             if (result.size()>=256) break;
             if (!(entry.getKey() instanceof String name) || name.isBlank() || name.length()>256
                 || !(entry.getValue() instanceof Map<?,?> declaration)) continue;
-            var attributes=new LinkedHashMap<String,String>();
-            for (String key:List.of("type","title","description","format","unit","timeGrain","missingValueMeaning",
+            var attributes=new LinkedHashMap<String,Object>();
+            for (String key:List.of("type","title","description","format","unit","currency","statisticDefinition","timeGrain","missingValueMeaning",
                 "sampledAt","timeStart","timeEnd")) {
                 if (declaration.get(key) instanceof String text && !text.isBlank() && text.length()<=2048)
                     attributes.put(key,text);
@@ -59,6 +98,8 @@ public final class CodingFieldDefinitions {
                 attributes.put("versionKind",kind);
             if (declaration.get("timeScope") instanceof String scope && TIME_SCOPES.contains(scope))
                 attributes.put("timeScope",scope);
+            var labels = labels(declaration);
+            if (!labels.isEmpty()) attributes.put("valueLabels", labels);
             if (!attributes.isEmpty()) result.put(name,Map.copyOf(attributes));
         }
         return Map.copyOf(result);

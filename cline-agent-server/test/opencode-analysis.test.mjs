@@ -272,10 +272,42 @@ test('native inventory and MCP preserve source identity but do not infer code me
   const row=JSON.parse(text.split('\n')[1]).datasets[0].sourceSemantics;
   assert.equal(row.alias,'s6');
   assert.equal(row.displayName,'Shipments');
-  assert.deepEqual(row.fieldLabels,{kind:'Route code',amount:'Weight'});
+  assert.deepEqual(row.fieldLabels,{kind:'Route code',amount:'Weight / kg'});
   const details=semanticView(snapshotMeaning(entry,entry.semantics,'s6'),true);
   assert.equal(details.fields.kind.valueLabels,undefined);
   assert.equal(details.fields.amount.unit,'kg');
   assert.equal(details.fields.other,undefined);
   assert.equal(details.fields.absent,undefined);
+});
+
+test('dictionary preserves opaque codes and resolves only unique observed relationship targets',async()=>{
+  const {snapshotMeaning,semanticView,labelPage,bindRelationships}=await import('../src/opencode-analysis/snapshot-meaning.mjs');
+  const valueLabels=Object.fromEntries(Array.from({length:64},(_,i)=>[String(i).padStart(3,'0'),'Meaning '+i+'x'.repeat(70)]));
+  const entry={observedFields:['status','cost']};
+  const semantic={declarations:{sourceTemplateId:'orders'},fields:{
+    cost:{semanticStatus:'DECLARED',declaration:{currency:'EUR',unit:'cent',statisticDefinition:'after rebate'}},
+    status:{semanticStatus:'DECLARED',declaration:{valueLabels}}},
+    relationships:[{field:'status',targetTemplateId:'statuses',targetField:'id'}]};
+  const main=()=>({entry,semantic,row:snapshotMeaning(entry,semantic,'s1')});
+  const lookup={entry:{observedFields:['id']},semantic:{declarations:{sourceTemplateId:'statuses'}},row:{alias:'s9'}};
+  const [row]=bindRelationships([main(),lookup]);
+  assert.deepEqual(row.relationships,[{field:'status',targetAlias:'s9',targetField:'id'}]);
+  for(const invalid of [[],[lookup,lookup],[{...lookup,entry:{observedFields:['other']}}]]){
+    const [single]=bindRelationships([main(),...invalid]);
+    assert.equal(single.relationships,undefined);
+    assert.equal(single.unresolvedRelationship,true);
+  }
+  const detail=semanticView(row,true);
+  assert.equal(detail.fields.cost.statisticDefinition,'after rebate');
+  assert.equal(detail.fields.status.valueLabelCount,64);
+  assert.equal(detail.fields.status.valueLabels,undefined);
+  const all={};
+  for(let i=0;i!==undefined;){
+    const page=labelPage(row,'status',i);
+    assert.ok(page.nextOffset===undefined || page.nextOffset>i);
+    Object.assign(all,page.valueLabels);
+    i=page.nextOffset;
+  }
+  assert.deepEqual(all,valueLabels);
+  assert.equal(labelPage(row,'missing',0),undefined);
 });

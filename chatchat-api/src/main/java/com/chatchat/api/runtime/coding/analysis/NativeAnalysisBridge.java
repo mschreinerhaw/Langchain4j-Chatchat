@@ -135,6 +135,14 @@ public final class NativeAnalysisBridge {
                     var columnMetadata = envelope.at("/data/columnMetadata");
                     if ("sql_result.v1".equals(envelope.path("dataSchema").asText()) && columnMetadata.isArray())
                         sourceContext.put("columnMetadata", json.convertValue(columnMetadata, List.class));
+                    var definition = envelope.at("/schema/definition");
+                    if (definition.isObject()) {
+                        var dictionary = new LinkedHashMap<String,Object>();
+                        for (String key : List.of("description","recordMeaning","grain","timeScope","statisticDefinition",
+                                "primaryKeys","relationshipFields","relationships"))
+                            if (definition.hasNonNull(key)) dictionary.put(key, json.convertValue(definition.get(key), Object.class));
+                        sourceContext.put("schema", Map.of("definition", dictionary));
+                    }
                     var properties = envelope.at("/schema/definition/properties");
                     if (properties.isObject()) {
                         var fields = CodingFieldDefinitions.sanitize(
@@ -668,7 +676,7 @@ public final class NativeAnalysisBridge {
                         + " JSONL snapshot(s) to SQL aliases (alias -> datasetReference). "
                         + "For tabular analysis prefer runtime_python_analysis_query (DuckDB) with the relevant queryBindings entries as tables "
                         + "and SQL over those aliases. Reuse an ordered result across views when the grain matches. "
-                        + "Use observedFields or runtime_python_analysis_catalog for schema and reusable results. "
+                        + "Use runtime_python_analysis_catalog with semantics set to a supply alias for declared units, codes and relationships. Verify grain and observed keys before joining. "
                         + "For custom Python, analysis_sdk.read_table(datasetReference) returns Polars.";
                 }
                 if (attachments.stream().anyMatch(file -> "USER_ATTACHMENT".equals(file.get("source"))

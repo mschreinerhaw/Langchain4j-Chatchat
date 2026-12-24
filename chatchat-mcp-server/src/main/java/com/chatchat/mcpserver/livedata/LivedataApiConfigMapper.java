@@ -327,55 +327,62 @@ public class LivedataApiConfigMapper {
      * Empty or malformed metadata means that no return fields were declared.
      */
     private String toOutputSchema(String responseColumnsJson) {
-        List<ParamDefinition> columns = parseResponseColumns(responseColumnsJson);
-        if (columns.isEmpty()) {
+        if (responseColumnsJson == null || responseColumnsJson.isBlank()) return null;
+        final JsonNode root;
+        try {
+            root = objectMapper.readTree(responseColumnsJson);
+        } catch (Exception ex) {
             return null;
         }
-
-        Map<String, Object> schema = new LinkedHashMap<>();
-        Map<String, Object> properties = new LinkedHashMap<>();
-        for (ParamDefinition column : columns) {
-            Map<String, Object> field = new LinkedHashMap<>();
-            field.put("type", column.jsonType());
-            if (column.description() != null && !column.description().isBlank()) {
-                field.put("description", column.description());
-            }
-            properties.put(column.name(), field);
+        Map<String,Object> properties = new LinkedHashMap<>();
+        for (JsonNode node : extractParamNodes(root)) {
+            if (!node.isObject()) continue;
+            String name = normalizeParamName(readText(node, "name"));
+            if (name == null) continue;
+            Map<String,Object> field = new LinkedHashMap<>();
+            field.put("type", normalizeJsonType(readText(node, "dataType")));
+            copyText(node, field, List.of("description", "unit", "currency", "statisticKind",
+                "statisticDefinition", "timeScope", "timeGrain", "missingValueMeaning"));
+            JsonNode labels = node.path("valueLabels");
+            if (labels.isObject() && labels.size() <= 64 && labels.properties().stream().allMatch(pair ->
+                    !pair.getKey().isBlank() && pair.getKey().length() <= 48 && pair.getValue().isTextual()
+                    && !pair.getValue().asText().isBlank() && pair.getValue().asText().length() <= 96))
+                field.put("valueLabels", objectMapper.convertValue(labels, Map.class));
+            properties.put(name, field);
         }
+        if (properties.isEmpty()) return null;
+        Map<String,Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
         schema.put("properties", properties);
         schema.put("required", List.of());
         schema.put("additionalProperties", false);
+        if (root.isObject() && (root.path("columns").isArray() || root.path("fields").isArray())) {
+            copyText(root, schema, List.of("recordMeaning","grain","timeScope","statisticDefinition"));
+            for (String key : List.of("primaryKeys","relationshipFields")) {
+                JsonNode names = root.path(key);
+                if (names.isArray() && names.size() <= 64 && toList(names).stream()
+                        .allMatch(n -> n.isTextual() && properties.containsKey(n.asText())))
+                    schema.put(key, objectMapper.convertValue(names, List.class));
+            }
+            var links = new ArrayList<Map<String,Object>>();
+            JsonNode relationships = root.path("relationships");
+            if (relationships.isArray() && relationships.size() <= 32) {
+                for (JsonNode link : relationships) {
+                    Map<String,Object> known = new LinkedHashMap<>();
+                    copyText(link, known, List.of("field","targetTemplateId","targetField"));
+                    if (known.size() == 3 && properties.containsKey(known.get("field"))) links.add(known);
+                }
+            }
+            if (!links.isEmpty()) schema.put("relationships", links);
+        }
         return writeJson(schema);
     }
 
-    /**
-     * Parses the LiveData response_columns contract. Its public display contract
-     * consists only of name, dataType and description; the numeric id is metadata
-     * and must never become an API return-field name.
-     */
-    private List<ParamDefinition> parseResponseColumns(String responseColumnsJson) {
-        if (responseColumnsJson == null || responseColumnsJson.isBlank()) {
-            return List.of();
-        }
-        try {
-            JsonNode root = objectMapper.readTree(responseColumnsJson);
-            List<ParamDefinition> columns = new ArrayList<>();
-            for (JsonNode node : extractParamNodes(root)) {
-                if (!node.isObject()) {
-                    continue;
-                }
-                String name = normalizeParamName(readText(node, "name"));
-                if (name == null) {
-                    continue;
-                }
-                String type = normalizeJsonType(readText(node, "dataType"));
-                String description = readText(node, "description");
-                columns.add(new ParamDefinition(name, type, description, false, null));
-            }
-            return columns;
-        } catch (Exception ex) {
-            return List.of();
+    private static void copyText(JsonNode node, Map<String,Object> target, List<String> keys) {
+        for (String key : keys) {
+            JsonNode value = node.path(key);
+            if (value.isTextual() && !value.asText().isBlank() && value.asText().length() <= 2048)
+                target.put(key, value.asText());
         }
     }
 

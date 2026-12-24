@@ -1,5 +1,5 @@
-import {snapshotMeaning,semanticView} from './opencode-analysis/snapshot-meaning.mjs';
-export {semanticView};
+import {snapshotMeaning,semanticView,bindRelationships,labelPage} from './opencode-analysis/snapshot-meaning.mjs';
+export {semanticView,labelPage};
 import {constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {open, opendir, realpath, lstat, unlink} from 'node:fs/promises';
@@ -235,9 +235,9 @@ export async function snapshotCatalog(){
       if(!context || context.datasetReference!==id || context.sha256!==sha256)continue;
       semantic=context.semantics??semantic;
     }
-    if(semantic)rows.push(snapshotMeaning(entry,semantic,aliases[0][0]));
+    if(semantic)rows.push({entry,semantic,row:snapshotMeaning(entry,semantic,aliases[0][0])});
   }
-  return version===(await inventory()).version?rows:[];
+  return version===(await inventory()).version?bindRelationships(rows):[];
 }
 
 // The SDK verifies the bytes on a miss. Only reuse while the read-only mount,

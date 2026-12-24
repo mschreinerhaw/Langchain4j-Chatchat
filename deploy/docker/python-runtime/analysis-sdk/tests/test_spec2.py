@@ -628,3 +628,14 @@ def test_live_result_next_to_explicit_dataset(monkeypatch):
     assert not tables.mixed_results(sql,{"src":"source"},{ref})
     assert not tables.mixed_results(f"SELECT '{ref}' FROM src -- {ref}",{},set())
     assert not tables.mixed_results(f"WITH {ref} AS (SELECT 1) SELECT * FROM {ref}",{},set())
+
+
+def test_explicit_bar_with_repeated_categories_keeps_both_rows():
+    from analysis_sdk.frontend_chart import prepare
+    frame=pl.DataFrame(dict(k=["A","A","B"],n=[10,15,12]))
+    spec=dict(chartType="horizontal_bar",data=dict(tableRef="result:r_"+"a"*20,x="k",y=["n"]))
+    model,source=prepare(spec,reader=lambda _:frame,report_intent="ranking")
+    assert model["categories"]==["A [#1]","A [#2]","B"]
+    assert source["categorySuffix"]=="1-based projected row"
+    with pytest.raises(ValueError,match="Duplicate categories"):
+        prepare(spec,reader=lambda _:frame)

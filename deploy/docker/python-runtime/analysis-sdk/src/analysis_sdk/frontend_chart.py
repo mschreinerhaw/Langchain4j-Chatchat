@@ -159,6 +159,15 @@ def prepare(spec, reader=read_table, *, report_intent=None):
                 "Non-finite category")
         cats = list(map(str, cats))
         require(all(c.strip().lower() not in ("undefined", "nan") for c in cats), "Invalid category label")
+        if (len(set(cats)) != len(cats) and report_intent is not None and source.get("mode")=="table"
+                and kind in ("bar","horizontal_bar") and not auto):
+            # Disambiguate bars by the actual projected row, without selecting
+            # extra fields or silently aggregating repeated observations.
+            from collections import Counter
+            counts = Counter(cats)
+            cats = [f"{v} [#{i}]" if counts[v]>1 else v for i,v in enumerate(cats,1)]
+            require(all(label(v) for v in cats), "Use shorter unique categories")
+            source["categorySuffix"]="1-based projected row"
         require(len(set(cats)) == len(cats), "Duplicate categories. Choose an unambiguous x field")
     require(isinstance(series, list) and 1 <= len(series) <= 16 and len(series)*len(cats) <= 8000,
             "Use 1–16 series and at most 8000 values")

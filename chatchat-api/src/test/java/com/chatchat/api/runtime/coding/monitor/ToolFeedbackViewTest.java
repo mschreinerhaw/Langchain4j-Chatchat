@@ -41,4 +41,14 @@ class ToolFeedbackViewTest {
             {"eventId":5,"eventType":"tool.failed","payload":{"toolCallId":"other","toolName":"runtime_python_analysis_query","error":"private"}}
             """),Map.of("nativeEventType","tool.failed","tool","runtime_python_analysis_query","toolCallId","call","nativeEventId","5"))).isEmpty();
     }
+
+    @Test void explainsNativeValidationAndPythonFailuresWithoutDumpingArgumentsOrStderr(){
+        var invalid=project("tool.failed","runtime_python_frontend_generate_report",
+            Map.of("error","Invalid arguments for tool report:\n- sections: Expected array\n\nArguments provided:\nPRIVATE"));
+        assertThat(invalid.get("error").toString()).contains("Expected array").doesNotContain("PRIVATE");
+        var python=project("tool.failed","runtime_python_execute",
+            Map.of("error","Python exited with code 1","stderr","PRIVATE\nTypeError: tuple indices must be integers or slices, not str\n"));
+        assertThat(python.get("detail").toString()).contains("TypeError","named row");
+        assertThat(python.toString()).doesNotContain("PRIVATE");
+    }
 }

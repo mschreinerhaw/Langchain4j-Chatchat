@@ -70,6 +70,7 @@ public final class ToolFeedbackView {
             } else {
                 pick(view,input,"name","operation","sheet","headerRow","startRow","endRow","startColumn","endColumn",
                     "range","path","viewport","dashboardChecks","fileName","title","theme","scene","layout","tableRef","x","y","chartType");
+                if (input.path("sections").isTextual()) view.put("sectionsType","string");
                 if (input.path("sections").isArray()) {
                     var sections = JSON.createArrayNode();
                     for (var s : input.path("sections")) {
@@ -111,7 +112,29 @@ public final class ToolFeedbackView {
                     view.put("tables",AgentWorkbenchView.visibleText(tables.toString()));
                 }
             } else if ("tool.failed".equals(type) && raw.isTextual()) {
-                view.put("error",AgentWorkbenchView.visibleText(raw.asText()));
+                String reason = raw.asText();
+                if (reason.startsWith("Invalid arguments for tool ")) {
+                    reason = reason.split("\\R\\s*Arguments provided:",2)[0].strip();
+                }
+                view.put("error",AgentWorkbenchView.visibleText(reason));
+                if ("runtime_python_execute".equals(tool)) {
+                    // Never project stderr, source lines or customer values into the summary.
+                    String trace = p.path("stderr").asText("");
+                    var exception = Pattern.compile("(?m)^(?:[\\w.]+\\.)?([A-Za-z]+Error): ([^\\r\\n]*)").matcher(trace);
+                    while (exception.find()) {
+                        String kind=exception.group(1), message=exception.group(2);
+                        String detail = switch (kind) {
+                            case "ValueError" -> message.startsWith("Choose one of (") && message.contains("'financial'")
+                                ? "Unknown Report theme. Use financial." : "";
+                            case "InvalidOperationError" -> message.contains("sum") && message.contains("dtype") && message.contains("str")
+                                ? "Cannot sum text. Verify and cast numeric values first." : "";
+                            case "TypeError" -> message.startsWith("tuple indices must be integers")
+                                ? "Tuple indexed by name. Use a position or a named row." : "";
+                            default -> "";
+                        };
+                        view.put("detail",kind+(detail.isEmpty()?"":": "+detail));
+                    }
+                }
             }
         }
         return view;

@@ -897,6 +897,8 @@ def generate(spec):
             try:
                 reader = read if group is None else lambda _: group[2]
                 model, source = prepare(chart,reader=reader,report_intent=intent)
+                if plan and source.get("categorySuffix"):
+                    plan["repairs"].append(dict(section=pos,action="duplicate bar labels: [#n] denotes projected row"))
                 if group is not None:
                     source.update(unitField=group[0], unit=group[1])
             except AnalysisError as exc:

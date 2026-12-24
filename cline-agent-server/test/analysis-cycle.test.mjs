@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {missingSnapshotBinding,pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
+import {reportSections,missingSnapshotBinding,pageCoverage,cycleObserver,cycleReceipt,reportIdentity,unchangedTextEdit} from '../src/analysis-progress.mjs';
 
 function step(observe,k,hash=k){
   return observe(k==='B'?'files':'analysis_query',{sql:k},{content:[{text:JSON.stringify({
@@ -121,4 +121,13 @@ test('recover exactly one missing authorized alias without overriding custom bin
   for(const catalog of [[], rows.slice(0,1), [...rows,rows[1]]])
     assert.equal(missingSnapshotBinding(input,err,catalog),undefined);
   assert.equal(missingSnapshotBinding(input,{...err,detail:'Binder Error: column missing'},rows),undefined);
+});
+
+test('decode string sections without altering references or accepting partial JSON',()=>{
+  const s=[{title:'test',conclusion:'a"example"b and c"two"d',x:'column'}];
+  assert.equal(reportSections(s),s);
+  assert.deepEqual(reportSections(JSON.stringify(s)),s);
+  assert.deepEqual(reportSections(JSON.stringify(s).replaceAll('\\"','"')),s);
+  for(const bad of ['[{"title":"x"}','[{"x":"a"name"b"}]','[]','{}','[1]','[{"conclusion":"a","x":"b"c"}]'])
+    assert.throws(()=>reportSections(bad),/sections must/);
 });

@@ -46,6 +46,8 @@ class Report:
     """Compose sections in call order. No network, model calls or implicit data access."""
 
     def __init__(self, title, theme="professional", subtitle=""):
+        if theme == "financial-light":
+            theme = "financial"
         if theme not in THEMES:
             raise ValueError(f"Choose one of {THEMES}")
         self.title, self.theme, self.subtitle = title, theme, subtitle

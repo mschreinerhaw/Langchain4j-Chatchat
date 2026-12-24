@@ -74,7 +74,7 @@ const reportTool={
       section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
     }},description:'1-based. Append with section = previous section count + 1 and set containing the full new section, including title. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
     title:{type:'string'},summary:{type:'string'},sourceNote:{type:'string',description:'Sources, scope, citations and limitations inside the HTML before preview.'},theme:chartTool.inputSchema.properties.theme,
-    fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,description:'JSON array of objects. For SQL charts use flat {title,tableRef,x:1,y:[2,3]} directly. Keep values in tableRef.',
+    fileName:{type:'string'},tableRef:{type:'string'},sections:{type:['array','string'],maxLength:131072,minItems:1,maxItems:20,description:'JSON array of objects. For SQL charts use flat {title,tableRef,x:1,y:[2,3]} directly. Keep values in tableRef.',
       items:{type:'object',properties:{
         intent:{type:'string',description:'Compare separate metrics. Composition requires disjoint parts of one whole. Exclude totals and subtotals.',enum:['auto','trend','comparison','ranking','composition','relationship','change']},
         unitField:{type:'string',description:'Column of units. With x,y on a section, split rows by unit onto separate charts. Use exact SQL field name.'},
@@ -1424,7 +1424,11 @@ for await (const line of input) {
               reuse:'runtime_python_status returns result paths. Use analysis_sdk.read_table("result:<resultTable>") or read existing output/result files. Do not repeat completed SQL.'}));
             break;
           }
-          const args=request.params.arguments;
+          let args=request.params.arguments;
+          if(typeof args?.sections==='string'){
+            try{args={...args,sections:helpers.reportSections(args.sections)};}
+            catch(error){result=fileError(JSON.stringify({code:'INVALID_SECTIONS',error:error.message}));break;}
+          }
           result = await execute(specTier!=='legacy' && args && !args.base ? {version:2,...args} : args,'report');
         } else if (dashboard && request.params?.name===chartTool.name) {
           result = await execute(request.params.arguments, 'chart');

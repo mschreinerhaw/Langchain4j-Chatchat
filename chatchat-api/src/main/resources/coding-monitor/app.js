@@ -1046,10 +1046,16 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
     sql?sql.slice(0,80)+(sql.length>80?'\u2026':''):null].filter(Boolean).join(' \u00b7 ');
    if(cycles)receiptTitle.className='error';
   }
-  const brief=reason&&String(reason).split(/\r?\n/)[0];
+  const lines=String(reason||'').split(/\r?\n/);
+  const brief=lines[0].startsWith('Invalid arguments for tool ')?lines.slice(1).find(line=>line.startsWith('- '))||lines[0]:lines[0];
   const missing=brief?.match(/Referenced (column|table) "([^"]+)" not found/i);
   const syntax=brief?.match(/syntax error at or near "([^"]+)"/i);
-  const explanation=missing?'未找到'+(missing[1].toLowerCase()==='column'?'字段':'表或别名')+'“'+missing[2]+'”':
+  const explanation=/sections: Expected array/.test(brief)?'\u7ae0\u8282\u53c2\u6570 sections \u5e94\u4e3a JSON \u6570\u7ec4\uff0c\u8bf7\u68c0\u67e5\u6b63\u6587\u5f15\u53f7\u8f6c\u4e49\u548c\u6570\u7ec4\u683c\u5f0f':
+    missing?.[2]?.toLowerCase()==='rowid'?'\u672a\u627e\u5230 rowid\u3002\u8bf7\u6309\u5df2\u6838\u5b9e\u7684\u6392\u5e8f\u5b57\u6bb5\u786e\u5b9a\u5148\u540e\u987a\u5e8f':
+    /Unknown Report theme/.test(brief)?'ValueError \u00b7 \u62a5\u544a\u4e3b\u9898\u4e0d\u652f\u6301\uff0c\u8bf7\u4f7f\u7528 financial':
+    /Cannot sum text/.test(brief)?'InvalidOperationError \u00b7 \u6587\u672c\u5217\u65e0\u6cd5\u76f4\u63a5\u6c42\u548c\uff0c\u8bf7\u5148\u6838\u5b9e\u5e76\u8f6c\u6362\u6570\u503c\u7c7b\u578b':
+    /Tuple indexed by name/.test(brief)?'TypeError \u00b7 \u5143\u7ec4\u4e0d\u80fd\u6309\u5b57\u6bb5\u540d\u8bfb\u53d6\uff0c\u8bf7\u4f7f\u7528\u4f4d\u7f6e\u7d22\u5f15\u6216\u547d\u540d\u884c':
+    missing?'未找到'+(missing[1].toLowerCase()==='column'?'字段':'表或别名')+'“'+missing[2]+'”':
     syntax?'“'+syntax[1]+'”附近有 SQL 语法错误':
     /must appear in the GROUP BY/i.test(brief||'')?'非聚合字段未出现在 GROUP BY 中':
     /use a registered resultTable/i.test(brief||'')?'请使用已登记的结果表引用':brief;
@@ -1761,7 +1767,15 @@ function renderRepairs(){
   const later=recovery?.rechecked.get(error.sequence);
   const title=retry?'同项重试已恢复 · 成功回执 #'+retry:later?'同页后续检查通过 #'+later+' · 未确认原检查项恢复':'执行异常';
   box.append(text('p',title+' · 失败事件 #'+error.sequence+' · '+(error.tool||error.nativeEventType||error.type),retry||later?'muted':'error'));
-  const reason=error.workbench?.error||error.errorSummary;if(reason)box.append(text('p',reason));if(error.nativeEventType==='tool.failed'&&!$('pane-diagnosis')?.hidden){
+  const reason=error.workbench?.error||error.errorSummary;
+  if(reason)box.append(text('p',reason));
+  if(error.nativeEventType==='command.completed'){
+   const python=String(error.command||'').includes('/opencode-python-entry.py');
+   const info=[python?'Python \u5de5\u5177\u6267\u884c\u56de\u6267':'\u547d\u4ee4\u6267\u884c\u56de\u6267',error.exitCode!=null?'\u9000\u51fa\u7801 '+error.exitCode:null,
+    error.durationMs!=null?'\u7528\u65f6 '+error.durationMs+' \u6beb\u79d2':null].filter(Boolean);
+   box.append(text('p',info.join(' \u00b7 '),'muted'));
+  }
+  if(error.nativeEventType==='tool.failed'&&!$('pane-diagnosis')?.hidden){
    box.dataset.feedbackOpen=String(openErrors.has('tool-'+error.sequence));
    const start=starts.get(callKey(error));
    toolFeedback(box,start?.sequence<error.sequence?start:null,error,{failure:true});

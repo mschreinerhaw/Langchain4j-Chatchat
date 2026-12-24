@@ -913,3 +913,22 @@ export function cycleReceipt(data,cycle,snapshot,canReport,verified=[]){
   }
   return {...data,cycleFeedback:feedback};
 }
+
+// Some native calls carry a JSON string with an unescaped pair of quotes
+// inside a conclusion. Repair prose only, never data bindings or structure.
+export function reportSections(value){
+  if(typeof value!=='string')return value;
+  const error='sections must be a JSON array of 1-20 objects. Pass an array directly, escape quotes inside text.';
+  if(value.length>131072)throw Error(error);
+  let sections;
+  try{sections=JSON.parse(value);}
+  catch{
+    // Do not cross a property boundary or repair truncated output.
+    const repaired=value.replace(/("conclusion"\s*:\s*")((?:[^"\\]|\\.|(?<=[\p{L}\p{N}])"[\p{L}\p{N}][^"\\{}\[\]\r\n:]{0,127}"(?=[\p{L}\p{N}]))*)("(?=\s*[,}]))/gu,
+      (_,start,text,end)=>start+text.replace(/\\.|"/gu,x=>x==='"'?'\\"':x)+end);
+    try{sections=JSON.parse(repaired);}catch{throw Error(error);}
+  }
+  if(!Array.isArray(sections)||!sections.length||sections.length>20||
+     sections.some(s=>!s||typeof s!=='object'||Array.isArray(s)))throw Error(error);
+  return sections;
+}

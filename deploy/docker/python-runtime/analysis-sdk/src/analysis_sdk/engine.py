@@ -548,6 +548,8 @@ def diagnostic(error):
                 'and SQL SELECT * FROM src LIMIT 1. Do not paste tbl: into SQL.')
     if isinstance(error, duckdb.BinderException):
         hint = "Check the named column against input fields and qualify ambiguous names with table aliases."
+        if 'Referenced column "rowid" not found' in detail:
+            hint = "Mounted relations have no implicit rowid. Use verified ordering fields and tie breakers for first/last; ROW_NUMBER() OVER () only numbers scan order."
         if "does not have a column named" in detail:
             hint = ("Use the columns projected by this alias. A CTE alias is visible only through "
                     "that CTE, not through the original table.")

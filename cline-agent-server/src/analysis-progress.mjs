@@ -510,25 +510,37 @@ export async function progressStore(directory,draftDir) {
       const previous=saved();
       db.prepare('INSERT OR REPLACE INTO queries VALUES(?,?,?)')
         .run(summary.resultRef.path,scope.hash,JSON.stringify({...summary,inventoryIdentity:scope.before}));
-      // Preserve up to one delivered result per supported report chart, without
-      // retaining extra scratch queries or sending more previews to the model.
+      // Match the bounded file index for registered deliveries. Scratch expiry
+      // and the default model-visible window are independent of this archive.
       db.prepare(`DELETE FROM queries WHERE rowid NOT IN
         (SELECT rowid FROM queries ORDER BY rowid DESC LIMIT 3)
         AND rowid NOT IN (SELECT rowid FROM queries WHERE scope=? AND
           json_extract(value,'$.kind')='DELIVERY' AND json_type(value,'$.registration')='object'
-          ORDER BY rowid DESC LIMIT ?)`).run(scope.hash,reportMode?12:0);
+          ORDER BY rowid DESC LIMIT ?)`).run(scope.hash,reportMode?128:0);
       await retireScratch(previous,saved());
       return true;
     },
-    async recentQueries() {
+    reportDependencies(base){
+      if(typeof base!=='string')return [];
+      return last.all().map(row=>JSON.parse(row.value))
+        .find(r=>r.report?.revision===base)?.resultDependencies??[];
+    },
+    async recentQueries(request) {
       const scope=await verifiedQueryScope();
       if(!scope)return [];
       const rows=db.prepare('SELECT value FROM queries WHERE scope=? ORDER BY rowid')
         .all(scope.hash);
+      const current=rows.map(row=>JSON.parse(row.value));
+      const recent=new Set([...current.slice(-3),
+        ...current.filter(r=>r.kind==='DELIVERY' && r.registration).slice(-12)]);
+      const parent=this.reportDependencies(request?.base);
+      const requested=JSON.stringify([request,parent]);
       const valid=[];
       let verified=false;
-      for(const row of rows){
-        const summary=JSON.parse(row.value);
+      for(const summary of current){
+        if(!recent.has(summary) && !(summary.resultTable &&
+            (requested.includes(summary.resultTable.slice(2)) ||
+             requested.includes(JSON.stringify(summary.resultRef.path)))))continue;
         if(summary.inventoryIdentity!==scope.before){
           if(!verified && !await verifyRemount(scope))return [];
           verified=true;

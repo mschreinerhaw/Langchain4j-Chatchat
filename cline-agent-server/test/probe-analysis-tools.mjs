@@ -196,6 +196,19 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         const result=await rpc(report,receipt.reportBinding.draft);
         assert.equal(result.report?.charts,1,JSON.stringify(result).slice(0,300));
         assert.deepEqual(result.browserBatch.viewports,['desktop']);
+        // Distinct subsequent checks must not retire an explicitly referenced delivery.
+        for(let i=0;i<13;i++){
+          const check=await rpc('analysis_query',{sql:'SELECT count(*)+'+i+' AS n FROM '+csv.tableName});
+          assert.ok(check.resultTable);
+        }
+        const older=await rpc('analysis_query',{sql:'SELECT sum(total) AS n FROM '+receipt.resultTable});
+        assert.equal(Number(older.preview[0].n),225);
+        const oldReport=await rpc(report,{title:'Earlier',tableRef:receipt.resultTable,
+          sections:[{title:'Earlier chart',x:1,y:[2]}]});
+        assert.equal(oldReport.report?.charts,1);
+        const revised=await rpc(report,{base:oldReport.report.revision,changes:[{set:{title:'Earlier revised'}}]});
+        assert.equal(revised.report?.charts,1);
+        console.log('PASS explicit SQL and report references beyond recent results');
         console.log('PASS original CSV headers, SQL totals, draft render and on-demand definitions');
         continue;
       }

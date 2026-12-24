@@ -796,9 +796,13 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
     || !sdk && args[0]==='-m' && args[1]==='analysis_sdk' && ['--files','--workbook'].includes(args[2]));
   const docs=args[1]==='analysis_sdk.docs';
   const needsTables=render==='chart'||render==='report';
-  const registered=!docs && tableRefs && (sdk || relative || needsTables) ? await progress.recentQueries().catch(()=>[]) : [];
+  const registered=!docs && tableRefs && (sdk || relative || needsTables) ?
+    await progress.recentQueries(sdk || needsTables ? input : undefined).catch(()=>[]) : [];
   const binding=render==='report' && tableRefs ? bindReport(input,registered) : null;
   const resultTables=Object.fromEntries(registered.filter(r=>r.registration).map(r=>[r.resultTable,r.registration]));
+  // Linux bounds a single environment string. Never silently omit a requested source.
+  if(Buffer.byteLength(JSON.stringify(resultTables))>120*1024)
+    return fileError('Too many result dependencies for one call. Select fewer explicit references.');
   // Enforce the wall clock outside the sandbox process even when no thread slots remain.
   const queryProcess=sdk && ['--query-stdin','--explore-stdin'].includes(sdk[0]);
   if(queryProcess && priorResults)priorResults.push(...registered);
@@ -845,7 +849,13 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           {component:render?'dashboard':'report-help'})};
       if (render && !failure) receipt.report = JSON.parse(stdout.text);
       // A lost index must not trigger an automatic rerun of completed Python.
-      try { progress.save(receipt); } catch { receipt.progressSaved=false; }
+      try {
+        if(render==='report' && receipt.report){
+          const request=JSON.stringify([input,progress.reportDependencies(input.base)]);
+          const resultDependencies=Object.keys(resultTables).filter(name=>request.includes(name));
+          progress.save({...receipt,resultDependencies});
+        }else progress.save(receipt);
+      } catch { receipt.progressSaved=false; }
       if (render) {
         if (failure) return fileError(binding ? reportFailure(stdout.text || failure,binding.results) : stdout.text || failure);
         if(binding?.repairs.length)receipt.correctedRefs=binding.repairs.slice(0,12);

@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from datetime import date
 from decimal import Decimal
-from .frontend_chart import require
+from .frontend_chart import bound_number, require
 
 ASSETS = Path("/opt/chatchat/report-spec")
 if not ASSETS.is_dir():
@@ -138,12 +138,6 @@ def normalize(spec, read, bindings):
         missing = [k for k in fields if placeholder(labels.get(k, k))]
         if missing:
             plan.setdefault("missingLabels", []).append(dict(section=pos, fields=missing))
-        numeric = [k for k in fields if frame.schema[k].is_numeric()]
-        for key in ("totals","compare","detail"):
-            cols = view.get(key,[])
-            require(isinstance(cols,list) and all(isinstance(k,str) and k in (fields if key=="detail" else numeric)
-                    for k in cols), f"Check {key} against selected columns")
-        require(len(view.get("compare",[])) in (0,2), "compare requires actual and reference")
         row = s.get("row")
         if row is not None:
             require(type(row) is int and 1 <= row <= frame.height, "Check selected row")
@@ -151,7 +145,27 @@ def normalize(spec, read, bindings):
         if row is not None:
             selected = selected.slice(row-1,1)
         require(selected.estimated_size() <= 1024*1024, "Reduce selected fields or rows")
-        rows = [[scalar(v) for v in record] for record in selected.iter_rows()]
+        numeric = [k for k in fields if frame.schema[k].is_numeric()]
+        roles = [item for group in (s.get("columns"), s.get("y"), view.get("totals"), view.get("compare"))
+                 if isinstance(group, list) for item in group if isinstance(item, str)]
+        if roles:
+            for k in fields:
+                if k not in roles or k in numeric:
+                    continue
+                observed = selected[k].drop_nulls()
+                if len(observed) and all(isinstance(bound_number(v), Decimal) for v in observed):
+                    require(all(type(scalar(bound_number(v))) in (int,float) for v in observed),
+                            f"Section {pos}, field {k}: choose explicit SQL display precision before numeric rendering")
+                    numeric.append(k)
+                    plan["repairs"].append(dict(section=pos, action="bind decimal text", field=k))
+        numeric = [k for k in fields if k in numeric]
+        for key in ("totals","compare","detail"):
+            cols = view.get(key,[])
+            require(isinstance(cols,list) and all(isinstance(k,str) and k in (fields if key=="detail" else numeric)
+                    for k in cols), f"Check {key} against selected columns")
+        require(len(view.get("compare",[])) in (0,2), "compare requires actual and reference")
+        rows = [[scalar(bound_number(v) if k in numeric else v) for k, v in zip(fields, record)]
+                for record in selected.iter_rows()]
         view.update(ref=ref, fields=fields, numeric=numeric, rows=rows)
         bindings.append(dict(mode="table",tableRef="result:"+ref,columns=fields,row=row,section=pos))
         units = view.get("units",{})

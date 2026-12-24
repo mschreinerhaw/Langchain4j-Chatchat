@@ -6,10 +6,11 @@ import re
 import sys
 from decimal import Decimal, localcontext
 from html import escape
+from string import Template
 
 from . import AnalysisError, charts, read_table, tables
 from .dashboard import read_regular
-from .frontend_chart import REPORT_INTENTS, THEMES, TYPES, VISUAL, financial_script, label, prepare, publish, require
+from .frontend_chart import REPORT_INTENTS, THEMES, TYPES, VISUAL, bound_number, financial_script, label, prepare, publish, require
 
 
 def prose(value):
@@ -51,7 +52,7 @@ def metric_values(spec, read, bindings):
                         if len(indices) > 1:
                             break
             require(len(indices) == 1, f"Metric {name}: where must match exactly one row")
-            value = frame[column][indices[0]]
+            value = bound_number(frame[column][indices[0]])
             require(type(value) in (int, float, Decimal) and Decimal(str(value)).is_finite(),
                     f"Metric {name}: expected a finite number")
             return Decimal(str(value))
@@ -476,6 +477,10 @@ def generate(spec):
         return frame
 
     plan, spec = report_spec.normalize(spec, read, bindings)
+    layout = None
+    if plan:
+        layout = {k: Template(v) for k, v in json.loads(
+            (report_spec.ASSETS / "layout.json").read_text("utf8")).items()}
     if plan:
         plan["repairs"][:0] = repairs
     sections = spec["sections"]
@@ -608,10 +613,19 @@ def generate(spec):
             require(len(values) + len(cells) < 48, "Use at most 48 report metrics")
             frame = read("result:" + name)
             require(1 <= frame.height <= 2000, "Use 1 to 2000 rows for statistics")
+            requested_field = field
             field = column(frame, field)
-            require(field in frame.columns and frame[field].dtype.is_numeric(),
-                    "Use an exact numeric field or 1-based column for statistics")
+            if plan and index and requested_field.isascii() and requested_field.isdigit():
+                view = plan["sections"][index-1]
+                if view.get("ref") == name and view.get("fields"):
+                    require(field in view["fields"],
+                            f"Section {index}: {match[0]} selects SQL field {field} outside the display. "
+                            f"Use a field name from {str(view['fields'][:8])[:220]} or explicitly name a different measure.")
             series = frame[field]
+            if not series.dtype.is_numeric():
+                require(plan is not None and all(isinstance(bound_number(v), Decimal) for v in series.drop_nulls()),
+                        f"Use an exact numeric field or 1-based column for statistics. "
+                        f"Check {match[0]} against {name}, field {field}")
             indices = {"first": [0], "last": [-1], "delta": [0, -1]}.get(op)
             raw = [series[i] for i in indices] if indices else series.drop_nulls().to_list()
             require(raw and all(v is not None and Decimal(str(v)).is_finite() for v in raw),
@@ -684,10 +698,14 @@ def generate(spec):
                 frame = read("result:" + ref)
                 column_index = frame.columns.index(column(frame, field))
                 require(1 <= row <= frame.height <= 2000,
-                        "Cell outside registered result")
-                number = frame[row-1, column_index]
+                        f"Cell outside registered result: {match[0]} in "
+                        f"{'summary' if index == 0 else 'sourceNote' if index is None else f'section {index}'}. "
+                        f"{ref} has {frame.height} SQL rows (1-based). Display totals are not SQL rows.")
+                number = bound_number(frame[row-1, column_index])
                 require(type(number) in (int, float, Decimal) and Decimal(str(number)).is_finite(),
-                        "Cell must contain a finite number")
+                        f"Cell must contain a finite number. Section {index}, {ref}, row {row}, "
+                        f"field {frame.columns[column_index]}, type {type(number).__name__}. "
+                        "Check the selected row or use a table for text. Do not substitute zero for missing data.")
                 cells[match[0]] = format(Decimal(str(number)), ",f")
                 bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column_index],
                                      displayed=cells[match[0]]))
@@ -809,12 +827,14 @@ def generate(spec):
                 row = chart.pop("row", 1 if frame.height == 1 else None)
                 require(type(row) is int and 1 <= row <= frame.height <= 2000,
                         "For columns on multiple rows specify row (1-based) within the registered result")
-                available = [k for k in frame.columns if frame.schema[k].is_numeric() and frame[row-1,k] is not None]
+                available = [k for k in frame.columns if frame[row-1,k] is not None and
+                             (frame.schema[k].is_numeric() or
+                              (k in columns and isinstance(bound_number(frame[row-1,k]), Decimal)))]
                 require(all(k in available for k in columns),
                         f"Use numeric columns from the selected result row. Section {pos}, row {row}, "
                         f"available fields {str(available[:12])[:200]}. Reuse the tableRef and choose a non-null row.")
                 chart["data"] = dict(categories=columns, series=[dict(name=section["title"],
-                                      data=[frame[row-1,k] for k in columns])])
+                                      data=[bound_number(frame[row-1,k]) for k in columns])])
                 projection = dict(mode="table", tableRef="result:" + ref, row=row, columns=columns)
             elif "data" in chart:
                 require(not set(chart) & {"x", "y", "tableRef"}, f"Section {pos} chart {j}: choose data or field bindings")
@@ -869,8 +889,14 @@ def generate(spec):
         if len(conflicts) < 4 and pos in literal_sections:
             conflicts.extend(rank_conflicts(conclusion, models[first_chart:], pos))
         wide = len(figures)!=1 or (len(models[-1]["categories"])>12 or len(models[-1]["names"])>3)
-        blocks.append(f'<section class="{"wide" if wide else "compact"}" id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
-                      + narrative(section.get("conclusion",""), section.get("tableRef", spec.get("tableRef")), pos) + '<div class="grid">' + "".join(figures) + '</div></section>')
+        text = narrative(section.get("conclusion",""), section.get("tableRef", spec.get("tableRef")), pos)
+        width = "wide" if wide else "compact"
+        if layout:
+            blocks.append(layout["section"].substitute(width=width, index=pos, number=f"{pos:02}",
+                          heading=heading, conclusion=text, figures="".join(figures)))
+        else:
+            blocks.append(f'<section class="{width}" id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
+                          + text + '<div class="grid">' + "".join(figures) + '</div></section>')
     if not models:
         checks.extend([dict(action="click", selector=f'nav a[href="#s{len(sections)}"]'),
                        dict(action="text", selector=f"#s{len(sections)} h2 span", value=f"{len(sections):02}")])
@@ -908,9 +934,11 @@ reportModels.forEach((model,i)=>{{
     target.append(table);
   }});
 }});</script><template id="echarts-license">{license_text}</template>"""
-    page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    summary = narrative(spec.get("summary",""), spec.get("tableRef"), 0)
+    if not plan:
+        page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
-<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{narrative(spec.get("summary",""), spec.get("tableRef"), 0)}</header>
+<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{summary}</header>
 <nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article>{footer}</main>
 {scripts}</body></html>""".encode()
     if plan:
@@ -921,8 +949,10 @@ reportModels.forEach((model,i)=>{{
         if missing:
             plan.setdefault("missingLabels", []).append(dict(metrics=missing))
         style, script = report_spec.assets(plan)
-        page = page.decode().replace("<body class=", style+"<body class=",1).removesuffix("</body></html>")
-        page = (page+script+"</body></html>").encode()
+        page = layout["page"].substitute(title=title, css=css, style=style, theme=theme,
+            accent=THEMES[theme], count=f"{len(sections):02}", charts=f"{len(models):02}",
+            summary=summary, links="".join(links), blocks="".join(blocks), footer=footer,
+            scripts=scripts, client=script).encode()
         if plan["tier"] == "quality":
             checks.insert(0,dict(action="text",selector="#spec-quality",value="检查通过"))
             checks = checks[:40]

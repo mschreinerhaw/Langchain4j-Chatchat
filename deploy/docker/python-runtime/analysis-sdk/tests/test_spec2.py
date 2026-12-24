@@ -425,3 +425,44 @@ def test_multi_share_keeps_both_measures(fixture, monkeypatch, fmt, scale):
     assert plan["sections"][0]["fields"] == ["k","m","n"]
     assert len(result["evidence"]["reportSpec"]["repairs"]) == 1
     assert result["charts"]==1
+
+
+def test_decimal_text_roles_and_layout(fixture,monkeypatch):
+    frame = pl.DataFrame(dict(code=["007","010"],amount=["-10.25","12.00"]))
+    monkeypatch.setattr(reports,"read_table",lambda name:frame)
+    spec = dict(fixture,title="<b>${title}</b>",sections=[
+        dict(title="Totals",row=1,columns=["amount"],conclusion="{{cell:1:amount}}"),
+        dict(title="By code",x="code",y=["amount"],chartType="bar",
+             conclusion="Peak {{stat:max:amount}} at {{stat:argmax:amount:code}}"),
+        dict(title="Details",component="table",fields=["code","amount"],totals=["amount"])])
+    result = reports.generate(spec)
+    page = Path(result["path"]).read_text("utf8")
+    assert "&lt;b&gt;${title}&lt;/b&gt;" in page
+    assert "Peak 12.00 at 010" in page
+    plan = json.loads(page.split('id="report-spec" type="application/json">')[1].split('</script>')[0])
+    assert plan["sections"][1]["rows"] == [["007",-10.25],["010",12]]
+    assert plan["sections"][0]["numeric"] == ["amount"]
+    assert plan["sections"][2]["numeric"] == ["amount"]
+    assert result["charts"] == 1
+
+
+@pytest.mark.parametrize("raw",["007","nan","1e6","1,200","1%","1元","",None])
+def test_invalid_decimal_diagnostic(fixture,monkeypatch,raw):
+    monkeypatch.setattr(reports,"read_table",lambda name:pl.DataFrame({"v":[raw]}))
+    with pytest.raises(ValueError,match="row 1, field v"):
+        reports.generate(dict(fixture,sections=[dict(title="A",component="table",
+            fields=["v"],conclusion="{{cell:1:v}}")]))
+
+
+def test_display_total_is_not_a_source_row(fixture):
+    with pytest.raises(ValueError,match="cell:.*:3:n.*summary.*2 SQL rows"):
+        reports.generate(dict(fixture,summary="{{cell:3:n}}"))
+
+
+def test_stat_position_outside_display_is_ambiguous(fixture):
+    spec = dict(fixture,sections=[dict(title="Amounts",x="k",y=["amount"],
+                                      conclusion="{{stat:max:2}}")])
+    with pytest.raises(ValueError, match="selects SQL field n outside the display"):
+        reports.generate(spec)
+    spec["sections"][0]["conclusion"] = "{{stat:max:amount}}"
+    assert reports.generate(spec)["charts"] == 1

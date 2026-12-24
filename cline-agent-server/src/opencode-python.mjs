@@ -63,7 +63,7 @@ const chartTool={
     options:{type:'object',description:'unit, labels, format (number, fraction 0.15→15%, percent 15→15%), min/max for gauge or radar, semantic (priceChange or profitLoss only for explicit market data), roles by series (benchmark/history/auxiliary), colors by series (#RRGGBB)'}
   }}
 };
-const narrativeHint='First pass: supply sections as a JSON array. For registered data prefer flat sections with tableRef,x,y instead of nested charts.data. Include scope, methods, summary and findings together. Set y in reading order. Compare multiple measures by category with comparison, reserve composition for parts. Bind numbers directly, e.g. {{cell:1:field}} (original 1-based row, exact numeric field on tableRef). Reuse {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}} in summary and conclusion (1-based chart:operation:series, ordered end labels). Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
+const narrativeHint='First pass: supply sections as a JSON array. For registered data prefer flat sections with tableRef,x,y instead of nested charts.data. Include scope, methods, summary and findings together. Set y in reading order. Compare multiple measures by category with comparison, reserve composition for parts. Bind numbers directly, e.g. {{cell:1:field}} (original 1-based row, exact numeric field on tableRef). Reuse {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}} in summary and conclusion (1-based chart:operation:series, ordered end labels). For summary use {{cell:r_<id>:1:field}} with exact resultTable. Local cells in summary require top-level tableRef. Only original SQL rows count, never a displayed total. In conclusions use section tableRef: {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
 const reportTool={
   name:'frontend_generate_report',
   description:narrativeHint+' Offline HTML with financial-light theme. Set section intent and omit chartType for automatic selection. Explicit chartType overrides intent. Use composition only for non-overlapping parts of a whole, ranking in supplied order, relationship with numeric x. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (reuse the same result across sections). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; For a snapshot of a multi-row result set row (1-based). For one row use multiple {title,tableRef,columns:["field","field2"]} sections with the same resultTable, grouped by unit, without SQL reshaping. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
@@ -729,6 +729,8 @@ async function sdkCall(name,input={}){
             receipt.reportBinding.comparisonHint='One flat section compares these registered measures by category. Choose y in reading order, check units and add labels. No nested charts or copied series needed.';
           }
         }
+        if(Number.isInteger(receipt.rows) && receipt.rows>0)
+          receipt.reportBinding.cellScope='{{cell:'+receipt.resultTable+':1:field}} — replace field and choose row 1..'+receipt.rows+' in SQL order. Display totals are not rows.';
         if(numericColumn){
           receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
           const field=fields[numericColumn-1];
@@ -886,6 +888,11 @@ function bindReport(input,registered){
 function reportFailure(text,{results,unresolved,input}){
   let issue;
   try{issue=JSON.parse(text);}catch{return text;}
+  if(!unresolved.length && /Cell outside registered result|Set tableRef on the section or report/i.test(issue?.error)){
+    issue.recovery={
+      retry:'Use sections as a JSON array. Fix cell refs using original SQL row positions. Display totals do not create rows. For summary use explicit {{cell:resultTable:row:field}} from the matching result. Use a separate aggregate result for totals or omit unsupported claims. Never shift rows or invent a value.',
+      results:results.slice(-5).map(r=>({tableRef:r.resultTable,rows:r.rows,fields:r.fields.slice(0,12).map(k=>k.slice(0,48))}))};
+  }
   if(/check section .*chart .*keys/i.test(issue?.error))
     issue.recovery={retry:'Use chartType, title, x, y, options with a verified tableRef on the chart, section or report. For inline values supply data.'};
   if(unresolved.length && /tableRef|resultTable|registered result/i.test(issue?.error)){

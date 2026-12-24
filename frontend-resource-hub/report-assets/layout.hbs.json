@@ -1,0 +1,30 @@
+{
+  "slots": {
+    "title": "${title}",
+    "css": "${css}",
+    "style": "${style}",
+    "theme": "${theme}",
+    "accent": "${accent}",
+    "links": "${links}",
+    "blocks": "${blocks}",
+    "footer": "${footer}",
+    "scripts": "${scripts}",
+    "client": "${client}",
+    "count": "${count}",
+    "charts": "${charts}",
+    "summary": "${summary}",
+    "width": "${width}",
+    "index": "${index}",
+    "number": "${number}",
+    "heading": "${heading}",
+    "conclusion": "${conclusion}",
+    "figures": "${figures}"
+  },
+  "partials": {
+    "header": "<header><div class=\"mast\"><span>数据分析报告</span><span>{{slots.count}} 章节　/　{{slots.charts}} 图表</span></div><h1>{{slots.title}}</h1>{{slots.summary}}</header>"
+  },
+  "layouts": {
+    "page": "<!doctype html><html lang=\"zh\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{{slots.title}}</title><style>{{slots.css}}</style>{{slots.style}}<body class=\"{{slots.theme}}\" style=\"--accent:{{slots.accent}}\">\n<main>{{> header}}\n<nav aria-label=\"章节\">{{slots.links}}</nav><article>{{slots.blocks}}</article>{{slots.footer}}</main>\n{{slots.scripts}}{{slots.client}}</body></html>",
+    "section": "<section class=\"{{slots.width}}\" id=\"s{{slots.index}}\"><h2><span>{{slots.number}}</span> {{slots.heading}}</h2>{{slots.conclusion}}<div class=\"grid\">{{slots.figures}}</div></section>"
+  }
+}

@@ -28,6 +28,14 @@ def label(value):
     return isinstance(value, str) and value.strip() and len(value) <= 120
 
 
+def bound_number(value):
+    """Only for explicit numeric roles on registered results. Preserve identifiers elsewhere."""
+    if isinstance(value, str) and len(value) <= 64 and re.fullmatch(
+            r"-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?", value):
+        return Decimal(value)
+    return value
+
+
 def numeric(value):
     if isinstance(value, Decimal):
         if not value.is_finite() or Decimal(str(float(value))) != value:
@@ -67,6 +75,9 @@ def resolve(data, kind, reader=read_table):
         series = [dict(name=" / ".join(ys), data=[list(row) for row in frame.select(ys).iter_rows()])]
     else:
         series = [dict(name=y, data=frame[y].to_list()) for y in ys]
+    if ref.startswith("result:") and kind not in ("candlestick", "waterfall"):
+        for item in series:
+            item["data"] = [bound_number(v) for v in item["data"]]
     return dict(categories=frame[x].to_list(), series=series), dict(mode="table", tableRef=ref, x=x, y=ys)
 
 

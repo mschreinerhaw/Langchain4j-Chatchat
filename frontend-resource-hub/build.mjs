@@ -1,3 +1,4 @@
+import './report-assets/compile-layout.mjs';
 import {mkdir,cp,readFile,writeFile,readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 const specs=[['bootstrap','bootstrap','dist'],['tabler','@tabler/core','dist'],['echarts','echarts','dist'],['icons','lucide-static','icons'],['alpine','alpinejs','dist'],['datatables','datatables.net-dt',''],['jquery','jquery','dist'],['mermaid','mermaid','dist']];

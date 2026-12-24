@@ -1,0 +1,4 @@
+{
+  "page": "<!doctype html><html lang=\"zh\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>${title}</title><style>${css}</style>${style}<body class=\"${theme}\" style=\"--accent:${accent}\">\n<main><header><div class=\"mast\"><span>数据分析报告</span><span>${count} 章节　/　${charts} 图表</span></div><h1>${title}</h1>${summary}</header>\n<nav aria-label=\"章节\">${links}</nav><article>${blocks}</article>${footer}</main>\n${scripts}${client}</body></html>",
+  "section": "<section class=\"${width}\" id=\"s${index}\"><h2><span>${number}</span> ${heading}</h2>${conclusion}<div class=\"grid\">${figures}</div></section>"
+}

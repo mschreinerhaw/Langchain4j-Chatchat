@@ -735,7 +735,8 @@ reportModels.forEach((model,i)=>{{
     name = spec.get("fileName",f"report-{digest[:16]}.html")
     require(isinstance(name,str) and re.fullmatch(r"[\w-][\w. -]{0,100}\.html", name),"Use a simple .html filename")
     index = json.dumps(bindings,ensure_ascii=False,sort_keys=True).encode()
-    manifest = publish("work","bindings-"+hashlib.sha256(index).hexdigest()[:20]+".json",index)
+    bindings_sha = hashlib.sha256(index).hexdigest()
+    manifest = publish("work","bindings-"+bindings_sha[:20]+".json",index)
     publish("work", "report-" + key + ".json", recipe)
     path = publish("output",name,page)
     evidence = dict(boundNumbers=len(used_metrics)+len(cells)-len(label_bindings),
@@ -798,7 +799,7 @@ reportModels.forEach((model,i)=>{{
         evidence["reportSpec"] = dict(version=2, mode=plan["tier"], repairs=plan["repairs"],
                                       components=[v["kind"] for v in plan["sections"]])
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
-                chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest,bindingsSha256=hashlib.sha256(index).hexdigest()),
+                chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest,bindingsSha256=bindings_sha),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)
 
 

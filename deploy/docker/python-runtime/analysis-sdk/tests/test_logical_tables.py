@@ -240,6 +240,12 @@ def test_layout_and_state(tmp_path):
     with pytest.raises(AnalysisError, match="headerRow=1.*candidateTableName"):
         sql("SELECT * FROM t1_s1", workspace=tmp_path)
     assert item["candidateTableName"] == "t1_s1_h2"
+    assert item["candidateTableRef"] == tables.bindings(tmp_path, "SELECT * FROM t1_s1_h2")["t1_s1_h2"]
+    sample = {"path":"input/data/0/layout.xlsx","sheets":["Sheet"],
+              "headerSamples":[{"sheet":"Sheet","candidateHeaderRow":2}]}
+    tables.attach_sheets(sample, tmp_path, 1)
+    assert sample["headerSamples"][0]["candidateTableRef"] == item["candidateTableRef"]
+    assert sample["headerSamples"][0]["tableRef"] != item["candidateTableRef"]
     assert item["candidateColumns"] == ["id", "value"]
     assert sql("SELECT sum(value) FROM t1_s1_h2", workspace=tmp_path).item() == 10
     assert tables.bindings(tmp_path, "SELECT * FROM t1_s1")["t1_s1"].endswith(":1:Sheet")

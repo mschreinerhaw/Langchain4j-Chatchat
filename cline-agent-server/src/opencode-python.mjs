@@ -534,10 +534,19 @@ function serveFrames(channel){
 }
 // Supply a usable binding only when this task actually exposes SQL tools.
 const hintedRefs=new Set();
+const headerCandidates=new Map();
 function queryHint(items){
   if(!tableRefs) return {};
   const candidate=items.find(item=>item?.candidateTableName);
-  if(candidate)return {sqlHint:sheetHint};
+  if(candidate){
+    for(const row of items){
+      if(!row?.candidateTableName || !row.candidateTableRef)continue;
+      if(headerCandidates.size>=32)headerCandidates.delete(headerCandidates.keys().next().value);
+      headerCandidates.set(row.candidateTableName,row.candidateTableRef);
+    }
+    return {sqlHint:sheetHint+' Omit tables when using tableName or candidateTableName directly. If mapping aliases use candidateTableRef for that header, never a path.',
+      queryExample:{tool:'runtime_python_analysis_query',arguments:{sql:'SELECT * FROM '+candidate.candidateTableName+' LIMIT 3'}}};
+  }
   const first=items.find(item=>item?.tableRef && ['CSV','TSV'].includes(item.format))
     ?? items.find(item=>item?.tableRef);
   const ref=first?.tableRef;
@@ -573,6 +582,13 @@ async function sdkCall(name,input={}){
       if(name==='analysis_query'||name==='analysis_explore'){
         if(/\b(?:CSV|TSV) x/.test(formats) && ['INVALID_REQUEST','SQL_EXECUTION_ERROR','DATASET_NOT_FOUND'].includes(receipt.code))
           receipt.recovery={tool:'runtime_python_analysis_catalog',arguments:{},use:'Match original CSV/TSV path. Use its tableName directly in FROM and sampleFields for columns. Attachment metadata rows are not CSV data.'};
+        if(headerCandidates.size && ['SCHEMA_MISMATCH','DATASET_NOT_FOUND'].includes(receipt.code)){
+          const candidates=Array.from(headerCandidates).reverse().slice(0,6);
+          receipt.recovery={tool:'runtime_python_analysis_query',
+            arguments:{sql:'SELECT * FROM '+candidates[0][0]+' LIMIT 3'},
+            use:'Check candidate headers. Use these names directly in FROM/JOIN without tables, or map aliases to the matching exact refs. Paths are not table refs. For other tables check analysis_catalog.',
+            candidateRefs:Object.fromEntries(candidates)};
+        }
         if(receipt.code==='SQL_EXECUTION_ERROR' && /one SELECT statement/i.test(receipt.detail))
           receipt.recovery={retry:combineHint};
         const error=JSON.stringify(receipt);

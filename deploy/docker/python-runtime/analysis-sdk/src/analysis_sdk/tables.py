@@ -53,6 +53,7 @@ def attach_sheets(summary, workspace, header):
                 alias_name = f"{prefix}_s{sheets.index(item['sheet']) + 1}"
                 item["tableName"] = alias_name if header == 1 else f"{alias_name}_h{header}"
                 if "candidateHeaderRow" in item:
+                    item["candidateTableRef"] = f"{base}:{item['candidateHeaderRow']}:{item['sheet']}"
                     item["candidateTableName"] = f"{alias_name}_h{item['candidateHeaderRow']}"
             item["tableRef"] = f"{base}:{header}:{item['sheet']}"
 
@@ -281,6 +282,7 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
                         row[key] = headers[sheet][key]
                 if "candidateHeaderRow" in headers[sheet]:
                     row["candidateHeaderRow"] = headers[sheet]["candidateHeaderRow"]
+                    row["candidateTableRef"] = f"{refs[path]}:{row['candidateHeaderRow']}:{sheet}"
                     row["candidateTableName"] = f"{prefix}_s{idx}_h{row['candidateHeaderRow']}"
                     row["candidateColumns"] = headers[sheet].get("candidateColumns", [])
                 if "structureWarnings" in headers[sheet]:

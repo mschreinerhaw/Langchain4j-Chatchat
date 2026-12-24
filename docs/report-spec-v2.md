@@ -96,3 +96,29 @@ python deploy/docker/python-runtime/analysis-sdk/tests/check_report_browser.py r
 任务 7e14646f-051d-43d4-a34c-e9649b8f02ff 证实了旧版文档与批量回执的版本传递，但模型将不同含义的数值相减后宣称无差异，未作为合格内容样例。新版拒绝该请求。最终独立研发实例端口 18241，资源版本 2-224cbd4dad03e4eb，Worker 为 report52-dev。上方记录的 18240 与 2-954996efc024ba50 是前一轮验证环境。
 
 最终联机任务 1072c6e4-13bb-4dff-83b5-3cf331013b33 明确要求查阅组件文档，未指定协议版本。模型查询 ReportSpec.components 和 ReportSpec.reconcile，完成 1 次 SQL、1 次装配、1 次浏览器验收。耗时 78 秒，主分析回合 8 次模型请求，173465 Token。Worker、两个文档回执、研发 Hub 18241、装配回执、批量验收和归档 HTML 均核对到 2-224cbd4dad03e4eb。离线 Edge 在 1200 和 1440 宽度下无报错或警告。HTML SHA-256 为 036d832eac3a9d3af9a7fd1f341c29350435d9a314627c3089e0b88beb7c57bc。此任务未要求逐笔明细，不能与前一轮四章节任务直接比较性能。
+
+## 组件编排与发布
+
+frontend-resource-hub 管理离线前端资源、组件目录与页面代码生成。Worker 通过同版本离线包生成 HTML。Java 继续控制授权与交付。OpenCode 可以通过 ReportSpec.components 发现组件，通过 ReportSpec.<id> 获取精确参数和示例。首次查询后按 SDK 返回的文档摘要校验本地目录，在当前 MCP 进程缓存精确主题。其他引擎和模糊匹配仍调用 SDK。
+
+| 组件 | 输入 | 行为 |
+| --- | --- | --- |
+| dashboard | fields 首列为有序唯一期间，其余为完整数值列 | 独立刻度的趋势卡片显示最新和上一期，单行退化为快照 |
+| benchmark | x 为期间，y 为主数据、基准两列，声明同一单位 | 默认基准虚线，单行改为比较柱图，保留显式 chartType |
+| ledger | fields 为授权投影 | 可选择单列或全表搜索，筛选后导出和查看明细 |
+
+possibleInterpretationConflicts 是待复核提示。按显示顺序检查明确指名指标的严格连续升降，按 compare 检查“均高于、均低于、均等于”，并标记部分未经限定的因果措辞。textSection 为 0 表示摘要，章节和行从 1 开始。排序依据、时间粒度和因果证据需另行核实。没有提示不代表结论成立。
+
+### 联合发布
+
+部署机使用 deploy/report-pair.py 管理两个本地 Docker 镜像。每份发布清单记录 hub、worker 两个完整 sha256 镜像 ID 以及 resourceVersion。指定两个 daemon 时使用 --hub-host 和 --worker-host。发布锁默认位于 /run/lock/report-pair.lock。先验证候选资源和组件接口，再发布。保持任务入口排空直至切换完成。
+
+```sh
+python3 deploy/report-pair.py verify next.json --worker-host "$WORKER_HOST" --adapter "$ADAPTER"
+python3 deploy/report-pair.py apply next.json --current previous.json --worker-host "$WORKER_HOST" --adapter "$ADAPTER"
+python3 deploy/report-pair.py check next.json --worker-host "$WORKER_HOST" --adapter "$ADAPTER"
+# 回退
+python3 deploy/report-pair.py apply previous.json --current next.json --worker-host "$WORKER_HOST" --adapter "$ADAPTER"
+```
+
+环境适配器由部署机保管。status 输出含 hub、worker 以及内网 Hub 地址 url 的 JSON，idle 在有活动任务时返回非零，activate 接收 Hub 和 Worker 两个镜像 ID，负责切换、等待健康并支持重新激活旧版本。禁止在适配器中动态解析标签。apply 会核对现有和候选镜像内的五个文件、Worker 模式与在线资源，激活或复核失败会调用旧版本适配器并复核。强制中断、宿主机断电或回滚本身失败时须检查两侧状态。旧版共享 Hub 缺少资源清单时不能直接作为 previous，需要先恢复原部署配置、保留原镜像并通过独立实例建立可校验基线。

@@ -23,6 +23,16 @@ with sync_playwright() as pw:
         assert page.locator("article section").count() == len(plan["sections"])
         assert page.locator("canvas").count() >= sum(len(s["charts"]) for s in plan["sections"])
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+        for i, view in enumerate(plan["sections"]):
+            section = page.locator("article section").nth(i)
+            if view["kind"] == "dashboard":
+                assert section.locator(".metrics svg polyline").count() == len(view["fields"])-1
+            if view["kind"] == "ledger" and view.get("rows"):
+                section.locator("select").select_option("0")
+                section.locator("input").fill("__no_match_479acb8f__")
+                assert section.locator("tbody tr").count() == 0
+                section.get_by_text("重置",exact=True).click()
+                assert section.locator("tbody tr").count() == len(view["rows"])
         print(width, quality)
         # Probe obstruction without changing the published artifact.
         if page.locator("header + .instruments .measure").count():

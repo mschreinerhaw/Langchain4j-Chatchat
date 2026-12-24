@@ -552,3 +552,32 @@ def test_compare_requires_independent_columns_and_checks_zero(fixture):
         reports.generate(fixture)
     section["conclusion"]="差异为0.5，待核实"
     assert reports.generate(fixture)["sections"]==2
+
+def test_dashboard_benchmark_ledger(fixture):
+    fixture.update(summary="成本上升导致差额扩大。",sections=[
+        dict(title="Trend",component="dashboard",fields=["k","n","amount"],labels={"n":"数量"},conclusion="数量持续下降。"),
+        dict(title="Reference",component="benchmark",x="k",y=["n","amount"],units={"n":"元","amount":"元"}),
+        dict(title="Detail",component="ledger",fields=["k","n","amount"],compare=["n","amount"],
+             labels={"n":"实际","amount":"目标"},conclusion="实际均高于目标。")])
+    result=reports.generate(fixture)
+    assert result["charts"]==1
+    page=Path(result["path"]).read_text("utf8")
+    model=json.loads(page.split('id="models">')[1].split('</script>')[0])[0]
+    assert model["options"]["roles"][model["names"][1]]=="benchmark" and "SECRET" not in page
+    issues=result["evidence"]["possibleInterpretationConflicts"]
+    assert [i["textSection"] for i in issues]==[0,1,3]
+    assert issues[1]["rows"]==[1,2] and issues[2]["row"]==1
+    assert not reports.interpretation_conflicts(["无法归因于成本。"],[])
+    fixture["sections"][1]["units"]["n"]="笔"
+    with pytest.raises(ValueError,match="common unit"):
+        reports.generate(fixture)
+
+def test_explicit_component_contract(fixture,monkeypatch):
+    monkeypatch.setattr(reports,"read_table",lambda name:pl.DataFrame(dict(k=["Q1"],n=[2],amount=[99])))
+    fixture["sections"]=[dict(title="A",component="dashboard",fields=["k","n"],row=1)]
+    fixture["sections"].append(dict(title="B",component="benchmark",x="k",y=["n","amount"],
+                                    units={"n":"元","amount":"元"}))
+    result=reports.generate(fixture)
+    assert result["evidence"]["reportSpec"]["components"]==["kpi","benchmark"]
+    page=Path(result["path"]).read_text("utf8")
+    assert json.loads(page.split('id="models">')[1].split('</script>')[0])[0]["kind"]=="bar"

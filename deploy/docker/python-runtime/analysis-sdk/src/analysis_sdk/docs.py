@@ -167,6 +167,10 @@ def lookup(request):
             if not topic:
                 topic = next((x for x in items[1:] if any(w in x["scenario"].lower()
                               for w in key.split() if w != "reportspec")),items[0])
+            if topic["id"] != "ReportSpec":
+                return dict(source="frontend-resource-hub",engine="analysis-sdk",version="2",
+                            resourceVersion=manifest["resourceVersion"],manifest="/assets/spec2/manifest.json",
+                            docsSha256=manifest["files"]["components.json"], **topic)
             return dict(source="frontend-resource-hub",engine="analysis-sdk",version="2",
                         resourceVersion=manifest["resourceVersion"],manifest="/assets/spec2/manifest.json",
                         docsSha256=manifest["files"]["components.json"],

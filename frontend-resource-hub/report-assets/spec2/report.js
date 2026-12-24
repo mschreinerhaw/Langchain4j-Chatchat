@@ -58,6 +58,14 @@ function grid(root,s,index,fields,source,key){
   const controls=el('div',root,null,'controls');
   const count=el('span',controls);
   const search=el('input',controls);search.type='search';search.placeholder='筛选当前数据';search.setAttribute('aria-label',search.placeholder);
+  let column;
+  if(s.kind==='ledger'){
+    column=el('select',controls);
+    column.setAttribute('aria-label','筛选字段');
+    el('option',column,'全部字段').value='';
+    fields.forEach((k,i)=>{el('option',column,displayName(s,k)).value=String(i)});
+    column.onchange=()=>{drawer.hidden=true;render()};
+  }
   const units=s.units||{},total=s.totals||[],rows=source.map(r=>r.slice());
   let display=fields.slice(),sort=-1,dir=1,selection=null,linkedValue=null;
   if(s.compare?.length===2){
@@ -96,7 +104,7 @@ function grid(root,s,index,fields,source,key){
   };
   function render(){
     const q=search.value.trim().toLocaleLowerCase();
-    rendered=rows.filter(r=>(linkedValue===null||String(r[0])===String(linkedValue))&&(!q||r.some(x=>String(x??'').toLocaleLowerCase().includes(q))));
+    rendered=rows.filter(r=>(linkedValue===null||String(r[0])===String(linkedValue))&&(!q||r.some((x,i)=>(!column?.value||Number(column.value)===i)&&String(x??'').toLocaleLowerCase().includes(q))));
     if(sort>=0)rendered.sort((a,b)=>{
       const x=a[sort],y=b[sort];
       if(x==null||y==null)return Number(x==null)-Number(y==null);
@@ -132,7 +140,7 @@ function grid(root,s,index,fields,source,key){
     highlight(v){selection=v==null?null:rows.find(r=>String(r[0])===String(v));if(v===null)drawer.hidden=true;render()}};
   views.push(view);
   search.oninput=()=>{drawer.hidden=true;render()};
-  btn(controls,'重置',()=>{sort=-1;search.value='';linkedValue=null;select(key,null,view)});
+  btn(controls,'重置',()=>{sort=-1;search.value='';if(column)column.value='';linkedValue=null;select(key,null,view)});
   btn(controls,'导出 CSV',()=>exportFile(display.map(k=>displayName(s,k)),rendered,'section-'+index));
   render();
 }
@@ -194,6 +202,23 @@ spec.sections.forEach((s,i)=>{
   }
   if(!Object.keys(spec.metrics||{}).length && (s.kind==='kpi'||rows.length===1)){
     fields.forEach((field,j)=>{if(typeof rows[0][j]==='number'&&rows.length===1)cards.push([(s.kind==='kpi' && fields.length>1?'':root.querySelector('h2').lastChild.textContent+' · ')+displayName(s,field),rows[0][j],s.units?.[field]||''])});
+  }
+  if(s.kind==='dashboard'){
+    const band=el('div',root,null,'metrics');
+    fields.slice(1).forEach((field,j)=>{
+      const values=rows.map(r=>r[j+1]),unit=s.units?.[field]||'';
+      measure(band,displayName(s,field)+' · '+rows.at(-1)[0],values.at(-1),unit);
+      const card=band.lastChild,lo=Math.min(...values),hi=Math.max(...values);
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 200 42');
+      svg.setAttribute('role','img');
+      svg.setAttribute('aria-label',displayName(s,field)+' · '+rows[0][0]+' 至 '+rows.at(-1)[0]+' · 最低 '+fmt(lo,unit)+' · 最高 '+fmt(hi,unit));
+      const line=document.createElementNS(svg.namespaceURI,'polyline');
+      line.setAttribute('points',values.map((v,k)=>[2+196*k/(values.length-1),hi===lo?21:39-36*(v-lo)/(hi-lo)].join(',')).join(' '));
+      line.setAttribute('fill','none');line.setAttribute('stroke','#245A81');line.setAttribute('stroke-width','2');
+      svg.append(line);card.append(svg);
+      el('small',card,rows.at(-2)[0]+' · '+fmt(values.at(-2),unit));
+    });
   }
   grid(root,s,i+1,fields,rows,key);
 });

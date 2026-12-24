@@ -177,6 +177,28 @@
         "fields",
         "labels",
         "units"
+      ],
+      "benchmark": [
+        "x",
+        "y",
+        "units",
+        "labels",
+        "link",
+        "span"
+      ],
+      "dashboard": [
+        "fields",
+        "units",
+        "labels",
+        "link",
+        "span"
+      ],
+      "ledger": [
+        "fields",
+        "totals",
+        "labels",
+        "link",
+        "span"
       ]
     },
     "example": {
@@ -294,6 +316,84 @@
       "component": "auto",
       "fields": [
         "group",
+        "amount"
+      ]
+    }
+  },
+  {
+    "id": "ReportSpec.benchmark",
+    "scenario": "基准对比 benchmark",
+    "documentation": "Ordered periods and exactly two same-unit series, primary then reference. Dashed reference. A single period defaults to comparison bars. Use SQL ORDER BY first.",
+    "parameters": [
+      "x",
+      "y",
+      "units",
+      "labels",
+      "link",
+      "span"
+    ],
+    "example": {
+      "component": "benchmark",
+      "tableRef": "<resultTable>",
+      "title": "基准对比",
+      "x": "period",
+      "y": [
+        "actual",
+        "baseline"
+      ],
+      "units": {
+        "actual": "%",
+        "baseline": "%"
+      }
+    }
+  },
+  {
+    "id": "ReportSpec.dashboard",
+    "scenario": "经营趋势看板 dashboard",
+    "documentation": "First field is the ordered period, then numeric measures with independent scales. Shows last observation and previous value, no aggregation. A single period becomes a snapshot without trend.",
+    "parameters": [
+      "fields",
+      "units",
+      "labels",
+      "link",
+      "span"
+    ],
+    "example": {
+      "component": "dashboard",
+      "tableRef": "<resultTable>",
+      "title": "经营趋势看板",
+      "fields": [
+        "period",
+        "amount",
+        "count"
+      ],
+      "units": {
+        "amount": "元",
+        "count": "笔"
+      }
+    }
+  },
+  {
+    "id": "ReportSpec.ledger",
+    "scenario": "交互明细 ledger",
+    "documentation": "Search a selected column or all columns. Export filtered rows. Use totals for additive measures only.",
+    "parameters": [
+      "fields",
+      "totals",
+      "labels",
+      "link",
+      "span"
+    ],
+    "example": {
+      "component": "ledger",
+      "tableRef": "<resultTable>",
+      "title": "交互明细",
+      "fields": [
+        "period",
+        "group",
+        "amount"
+      ],
+      "totals": [
         "amount"
       ]
     }

@@ -7,6 +7,8 @@ from datetime import date
 from decimal import Decimal
 from .frontend_chart import bound_number, require
 
+COMPONENTS = ("auto","chart","table","kpi","reconcile","risk","ranking","returns","benchmark","dashboard","ledger")
+
 ASSETS = Path("/opt/chatchat/report-spec")
 if not ASSETS.is_dir():
     ASSETS = next((p/"frontend-resource-hub/report-assets/spec2" for p in Path(__file__).parents
@@ -170,7 +172,7 @@ def preflight(spec, read, repairs):
             add(f"{path}: check chartType")
         if s.get("span","auto") not in ("half","full","auto"):
             add(f"{path}: use span half or full")
-        if s.get("component","auto") not in ("auto","chart","table","kpi","reconcile","risk","ranking","returns"):
+        if s.get("component","auto") not in COMPONENTS:
             add(f"{path}: unknown component")
         if "charts" in s and not isinstance(s["charts"], list):
             add(f"{path}: charts must be an array")
@@ -276,13 +278,24 @@ def normalize(spec, read, bindings):
             s.pop("charts")
         view = {k:s.pop(k) for k in ("component","fields","labels","units","groups","totals","compare","span","link","detail") if k in s}
         kind = view.get("component","auto")
-        require(kind in ("auto","chart","table","kpi","reconcile","risk","ranking","returns"), "Unknown component")
+        require(kind in COMPONENTS, "Unknown component")
         require(view.get("span","auto") in ("half","full","auto"), "Use span half or full")
         require(isinstance(view.get("link",""), str), "Use link to identify a shared key domain")
         ref = s.get("tableRef",spec.get("tableRef"))
         view.update(kind=kind)
         plan["sections"].append(view)
         clean["sections"].append(s)
+        if kind in ("benchmark","dashboard","ledger"):
+            require(ref and not set(s) & {"charts","columns","unitField"},
+                    f"Section {pos}: {kind} needs a resultTable and a single projection")
+            if kind == "benchmark":
+                ys = s.get("y")
+                require("x" in s and isinstance(ys,list) and len(ys)==2 and all(isinstance(y,str) for y in ys)
+                        and ys[0]!=ys[1] and "fields" not in view,
+                        f"Section {pos}: benchmark requires x and y=[primary,reference] field names")
+            else:
+                require(view.get("fields") and not set(s) & {"x","y"},
+                        f"Section {pos}: use fields for {kind}")
         if not ref or not (view.keys()-{"span","link","kind"} or kind not in ("auto","risk") or
                            set(s)&{"x","y","columns","intent","tableRef"}):
             continue
@@ -380,6 +393,28 @@ def normalize(spec, read, bindings):
         units = view.get("units",{})
         opts = s.get("options") or {}
         require(isinstance(opts,dict), "options must be an object")
+        if kind == "benchmark":
+            a,b = s["y"]
+            require(a in numeric and b in numeric and units.get(a)==units.get(b)
+                    and (units.get(a) or opts.get("unit") or opts.get("format") in ("percent","fraction")),
+                    f"Section {pos}: declare one common unit for both benchmark series")
+            require(isinstance(opts.get("roles",{}),dict), "Use a series role map")
+            opts = dict(opts, roles={b:"benchmark", **opts.get("roles",{})})
+            if units.get(a) and not opts.get("format"):
+                opts.setdefault("unit",units[a])
+            s["options"]=opts
+            if len(rows)==1 and s.get("chartType") in (None,"auto"):
+                s.update(intent="comparison",chartType="bar")
+                plan["repairs"].append(dict(section=pos,action="single period benchmark: compare bars"))
+            else:
+                s.setdefault("intent","trend")
+                if s.get("chartType") in (None,"auto"):
+                    s["chartType"]="line"
+        if kind == "dashboard":
+            require(len(fields)>1 and len(rows)>=1 and all(k in numeric for k in fields[1:])
+                    and all(r[0] is not None and all(type(v) in (int,float) for v in r[1:]) for r in rows)
+                    and len({str(r[0]) for r in rows})==len(rows),
+                    f"Section {pos}: use distinct ordered periods and complete numeric series, or use table")
         if view.get("compare"):
             a,b = view["compare"]
             require(a != b, f"Section {pos}: compare needs distinct fields for actual and reference. "
@@ -409,6 +444,9 @@ def normalize(spec, read, bindings):
                     view["rowUnits"]=tags
                     plan["repairs"].append(dict(section=pos,action="distinct row units; avoid shared scale"))
         choice = kind
+        if kind == "dashboard" and len(rows)==1:
+            choice="kpi"
+            plan["repairs"].append(dict(section=pos,action="single period dashboard: show snapshot without trend"))
         if kind == "auto" and tier in ("smart","quality") and s.get("chartType") in (None,"auto"):
             magnitudes = [abs(v) for row_values in rows for v in row_values
                           if type(v) in (float,int) and v]
@@ -444,7 +482,7 @@ def normalize(spec, read, bindings):
         if ("columns" in s and not opts.get("unit") and not opts.get("format") and s.get("intent")!="composition"
                 and s.get("chartType") in (None,"auto") and choice not in ("chart","reconcile","table")):
             choice="kpi" if len(rows)==1 else "table"
-        if choice in ("table","kpi","returns","reconcile","risk") and "charts" not in s:
+        if choice in ("table","kpi","returns","reconcile","risk","dashboard","ledger") and "charts" not in s:
             for k in ("row","columns","x","y","unitField","chartType","intent","options"):
                 s.pop(k,None)
             s.pop("tableRef",None)

@@ -344,6 +344,49 @@ def claim_conflicts(texts, views):
     return issues
 
 
+def interpretation_conflicts(texts, views):
+    """Advisory checks only. Never infer temporal order or causation from a difference."""
+    issues = []
+    for index, text in enumerate(texts):
+        view = views[index-1] if index else {}
+        rows, fields = view.get("rows", []), view.get("fields", [])
+        names = {k:view.get("labels",{}).get(k,k) for k in fields}
+        for clause in re.split(r"[。！？；;\n]", text or ""):
+            if re.search(r"导致|归因于|源于|造成|由于|caused by|attributable to", clause, re.I) and not re.search(
+                    r"不能|无法|尚未|未能|不代表|不足以|可能|假设|待验证|cannot|may be", clause, re.I):
+                issues.append(dict(textSection=index,check="causality requires independent evidence or qualification"))
+            if not rows:
+                continue
+            if view.get("compare"):
+                a,b = view["compare"]
+                for left,right in ((a,b),(b,a)):
+                    pattern = re.escape(names[left])+r"\s*(?:均|全部|始终)(高于|低于|等于)\s*"+re.escape(names[right])
+                    match = re.search(pattern,clause)
+                    if match:
+                        for n,row in enumerate(rows,1):
+                            x,y = row[fields.index(left)],row[fields.index(right)]
+                            if type(x) not in (int,float) or type(y) not in (int,float) or not {
+                                    "高于":x>y,"低于":x<y,"等于":x==y}[match[1]]:
+                                issues.append(dict(textSection=index,check="comparison",fields=[left,right],row=n))
+                                break
+            if view.get("rowUnits") or len(rows)<2:
+                continue
+            for key in view.get("numeric",[]):
+                match = re.search(re.escape(names[key])+r"\s*(持续|逐期|连续|逐月|逐年)(上升|增长|下降|减少)",clause)
+                if not match:
+                    continue
+                col = fields.index(key)
+                up = match[2] in ("上升","增长")
+                for n,(prev,curr) in enumerate(zip(rows,rows[1:]),2):
+                    a,b = prev[col],curr[col]
+                    if type(a) not in (int,float) or type(b) not in (int,float) or (b<=a if up else b>=a):
+                        issues.append(dict(textSection=index,check="strict trend in displayed order",field=key,rows=[n-1,n]))
+                        break
+            if len(issues)>=6:
+                return issues[:6]
+    return issues[:6]
+
+
 def equation_conflicts(texts):
     """Advisory for explicit additive equations, including labels before each operand."""
     number = r"([+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
@@ -1032,6 +1075,9 @@ reportModels.forEach((model,i)=>{{
             evidence.update(tableTies=table_ties[:6], tableOrder="1-based projected rows and columns. Check row order before using adjacentDelta. Bind extreme row counts from a result column via {{stat:countmin:field}} or {{stat:countmax:field}}.")
         if plan["tier"] == "quality":
             texts = [spec.get("summary","")] + [s.get("conclusion","") for s in spec["sections"]]
+            issues = interpretation_conflicts(rendered_texts, plan["sections"])
+            if issues:
+                evidence["possibleInterpretationConflicts"] = issues
             equations = equation_conflicts(rendered_texts)
             if equations:
                 evidence["possibleEquationConflicts"] = equations

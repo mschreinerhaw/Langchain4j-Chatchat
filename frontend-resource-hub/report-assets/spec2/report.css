@@ -80,3 +80,5 @@ body.financial-light .measure strong,body.financial-light .measure small{overflo
 body.financial-light .sheet td{font-variant-numeric:tabular-nums}
 body.financial-light .sheet td.positive{color:#C94A4A}
 body.financial-light .sheet td.negative{color:#26866A}
+
+.metrics .measure svg{display:block;width:100%;max-width:300px;height:52px;margin:6px 0}

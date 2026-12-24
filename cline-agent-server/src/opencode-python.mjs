@@ -90,7 +90,7 @@ const specSchema=reportTool.inputSchema.properties;
 Object.assign(specSchema,{version:{type:'integer',enum:[1,2]},layout:{type:'string',enum:['auto','single','paired']},scene:{type:'string',enum:['analysis','briefing','reconciliation']}});
 const fieldsList={type:'array',items:{type:'string'}};
 Object.assign(specSchema.sections.items.properties,{
-  component:{type:'string',enum:['auto','chart','table','kpi','reconcile','risk','ranking','returns']},
+  component:{type:'string',enum:['auto','chart','table','kpi','reconcile','risk','ranking','returns','benchmark','dashboard','ledger']},
   fields:{...fieldsList,description:'Select only approved result fields. No x/y needed for a table or kpi.'},
   labels:{type:'object',additionalProperties:{type:'string'},description:'Map selected raw fields to unique reader-facing names in the report language. Use declared meanings or SQL expressions. Never show v1, col2 or unexplained codes. Keep raw keys in fields/x/y/units.'},
   units:{type:'object'},groups:{type:'object'},totals:fieldsList,compare:fieldsList,detail:fieldsList,
@@ -589,11 +589,29 @@ function queryHint(items){
     sqlHint:'JOIN by mapping another alias to a tableRef or dataset ID. For custom Python use analysis_sdk.read_table(ref) for a verified Polars DataFrame.'};
 }
 const docsCache=new Map();
+const docsKey=(operation,engine,query)=>createHash('sha256').update(JSON.stringify([operation,engine,query.trim().toLowerCase()])).digest('hex');
+function rememberDoc(key,receipt){
+  if(!docsCache.has(key)&&docsCache.size>=32)docsCache.delete(docsCache.keys().next().value);
+  docsCache.set(key,receipt);
+}
+// Only warm exact get_api lookups from the SDK-verified, immutable Worker bundle.
+function warmReportDocs(receipt,engine){
+  if(receipt.source!=='frontend-resource-hub'||!receipt.docsSha256)return;
+  try{
+    const bytes=readFileSync('/opt/chatchat/report-spec/components.json');
+    if(createHash('sha256').update(bytes).digest('hex')!==receipt.docsSha256)return;
+    const {source,version,resourceVersion,manifest,docsSha256}=receipt;
+    for(const topic of JSON.parse(bytes)){
+      if(!topic.id.startsWith('ReportSpec.'))continue;
+      rememberDoc(docsKey('get_api',engine,topic.id),{source,engine:receipt.engine,version,resourceVersion,manifest,docsSha256,...topic});
+    }
+  }catch{/* SDK lookup remains available on a cache miss. */}
+}
 async function sdkCall(name,input={}){
   let argv;
   try { argv=sdkArgs(name,input); } catch(error){return fileError('INVALID_REQUEST: '+error.message);}
   const operation=argv[0]==='--docs-stdin'?name.slice('analysis_'.length):null;
-  const docKey=operation?createHash('sha256').update(JSON.stringify([operation,input.engine,input.query.trim().toLowerCase()])).digest('hex'):null;
+  const docKey=operation?docsKey(operation,input.engine,input.query):null;
   if(docKey&&docsCache.has(docKey))return resultContent({...docsCache.get(docKey),cached:true});
   const candidates=[],priorResults=[];
   const response=await execute(operation?{...input,operation}:input,false,argv,candidates,priorResults);
@@ -625,8 +643,8 @@ async function sdkCall(name,input={}){
       return fileError(JSON.stringify(receipt));
     }
     if(docKey){
-      if(docsCache.size>=32)docsCache.delete(docsCache.keys().next().value);
-      docsCache.set(docKey,receipt);
+      if(operation==='get_api')warmReportDocs(receipt,input.engine);
+      rememberDoc(docKey,receipt);
       return resultContent(receipt);
     }
     if(receipt.datasets?.some(d=>d.errorCode))receipt.status='PARTIAL_SUCCESS';
@@ -1133,6 +1151,8 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
             receipt.next='Check evidence for literal values, equations and units against projected cells. Use bindings before publishing.';
           const issue=receipt.report.evidence?.possibleTieConflict;
           if(issue)receipt.next="Review possibleTieConflict before desktop preview. Claimed "+issue.claimed+" vs observed "+issue.observed+". Verify matching rows, other evidence warnings and units, then revise via {base,changes:[{section:1,set:{conclusion:'...'}}]} using the actual section number. Omit fileName.";
+          if(evidence?.possibleInterpretationConflicts)
+            receipt.next=(receipt.next||'')+' Review possibleInterpretationConflicts before preview. Check ordering, scope and causal evidence. Revise via base and changes using existing results.';
           if(receipt.report.evidence?.missingLabels)
             receipt.next=(receipt.next||'')+' Before preview, fix evidence.missingLabels using base and changes with section set.labels or metrics[id].label. Use verified meanings. Reuse results without SQL.';
           if(evidence?.reportSpec?.repairs?.length)

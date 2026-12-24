@@ -140,6 +140,11 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           const directory=await rpc('analysis_get_api',{query:'ReportSpec.components'});
           assert.ok(directory.parameters.reconcile.includes('compare'));
           assert.equal(directory.resourceVersion,help.resourceVersion);
+          assert.equal(directory.cached,true);
+          const detail=await rpc('analysis_get_api',{query:'ReportSpec.benchmark'});
+          assert.equal(detail.cached,true);
+          assert.deepEqual(detail.parameters,directory.parameters.benchmark);
+          assert.equal(detail.assets,undefined);
           const listing=await rpc('analysis_catalog');
           const r=await rpc('analysis_query',{sql:'select category, sum(amount) as amount from '+listing.tables[0].tableName+' group by category'});
           const subset=await rpc('analysis_query',{sql:'select category, sum(amount) as renamed from '+listing.tables[0].tableName+' group by category'});

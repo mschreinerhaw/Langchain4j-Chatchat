@@ -381,6 +381,29 @@ def generate(spec):
 
     def grouped_charts(items, section):
         for item in items:
+            if isinstance(item, dict) and isinstance(item.get("options"), dict):
+                opts = item["options"]
+                unit = opts.get("unit")
+                y = item.get("y")
+                if unit == "%" and opts.get("format") in ("percent", "fraction"):
+                    item = dict(item, options={k:v for k, v in opts.items() if k != "unit"})
+                # Accept an ordered list. Only interpret slash shorthand for a
+                # standalone percentage alongside another series, never e.g. km/h.
+                units = unit
+                if isinstance(unit, str) and isinstance(y, list) and len(y) > 1:
+                    parts = re.split(r"\s+/\s+", unit.strip())
+                    if len(parts) > 1 and "%" in parts:
+                        units = parts
+                if isinstance(units, list):
+                    require(isinstance(y, list) and len(y) == len(units) and y
+                            and all(isinstance(u, str) and label(u) for u in units)
+                            and opts.get("format", "number") == "number"
+                            and not {"data","columns","unitField"} & set(item),
+                            "Supply one options.unit per y in order, without shared percentage format")
+                    for u in dict.fromkeys(units):
+                        fields = [k for k, v in zip(y, units) if v == u]
+                        yield dict(item, y=fields, options=dict(opts, unit=u)), None
+                    continue
             if not isinstance(item, dict) or "unitField" not in item:
                 yield item, None
                 continue

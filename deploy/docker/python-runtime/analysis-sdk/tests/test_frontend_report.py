@@ -344,3 +344,26 @@ def test_chart_ties_in_display_order():
                            value="-0.1", count=2, endRows=[2, 3])
     assert rows[1]["series"] == 3 and rows[1]["endRows"] == [2, 3]
     assert len(rows) == 2
+
+
+def test_ordered_series_units(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    name = "r_" + "c"*20
+    frame = pl.DataFrame({"key":["a","b"], "n":[2,1], "r":[100,50]})
+    monkeypatch.setattr(reports, "read_table", lambda ref: frame)
+    monkeypatch.setattr("analysis_sdk.tables._results", lambda: {name:{}})
+    section = dict(title="Counts", x="key", y=["n","r"])
+    def render(opts):
+        result = reports.generate(dict(title="Report", tableRef=name, sections=[
+            dict(section, options=opts),
+            dict(title="Rate", x="key", y=["r"], options=dict(format="percent",unit="%"))]))
+        page = Path(result["path"]).read_text(encoding="utf8")
+        return json.loads(page.split('id="models">')[1].split('</script>')[0])
+    for unit in ("pcs / %", ["pcs","%"]):
+        models = render(dict(unit=unit))
+        assert [(m["names"],m["options"].get("unit")) for m in models] == [
+            (["n"],"pcs"),(["r"],"%"),(["r"],None)]
+        assert models[-1]["options"]["format"] == "percent"
+    assert len(render(dict(unit="km / h"))) == 2
+    with pytest.raises(ValueError):
+        render(dict(unit=["pcs"]))

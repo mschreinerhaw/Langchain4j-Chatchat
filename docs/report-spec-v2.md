@@ -139,3 +139,11 @@ python3 deploy/report-pair.py apply previous.json --current next.json --worker-h
 - 遇到截断、空行分段、重复表头、公式错误或无法确定的数据布局时，继续使用原有探查工具。缓存命中时，excel_read 附带整表引用，返回的单元格仍限于请求范围。
 - 口径明确时直接计算请求的全部指标。需要确认类别时，可按类别与目标维度一起分组，再从结果表选择对应行。按原表重新聚合之前先核实分组粒度、过滤条件、空值和可加性。
 - 分组结果只有一行时也可以使用 ledger。图表、指标和可筛选汇总表可共享同一个 tableRef。逐笔分析需要更细的证据。OpenCode 仍可选择读取单元格、执行额外校验或编写自定义代码。
+
+### Registered snapshot semantics
+
+OpenCode's default inventory preview keeps bounded source names, grain and declared labels for observed fields alongside the original queryBindings. An explicit paged read still accesses the complete inventory. Declarations describe the producer's interpretation. Compare them with the observed schema and the scope of the question before drawing conclusions.
+
+For native JSONL snapshots, use `runtime_python_analysis_catalog({})` to map a physical SQL tableName to its supply alias by path. The two numbering schemes can differ. Use `runtime_python_analysis_catalog({"semantics":"s1"})` with the actual alias to obtain the verified source context and the exact tables mapping. Follow nextOffset using offset for wide schemas. No lookup accepts an arbitrary file path. Invalid metadata bindings do not authorize fallback to another dataset.
+
+SQL receipts attach sourceSemantics to the source, never directly to a derived expression. Registered results retain sourceAliases in the catalog. Code labels only describe fields. Without an explicit mapping, preserve categorical codes and report the missing definition. Compare categories in a single grouped query where appropriate. Repeating a filter cannot establish an undocumented meaning.

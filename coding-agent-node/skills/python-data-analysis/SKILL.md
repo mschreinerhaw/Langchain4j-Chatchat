@@ -7,6 +7,8 @@ metadata:
 
 # Structured analysis and custom computation
 
+For registered snapshots, use runtime_python_analysis_catalog({}) to match tableName to source semantics. Use runtime_python_analysis_catalog({"semantics":"s1"}) with the actual supply alias for field declarations, units and the exact tables binding. Treat labels as metadata only. Cross-check observed fields, grain and scope. A field description is not a code dictionary. Compare codes in one grouped query, reuse the result, preserve unmapped values and disclose unknown meanings instead of trying alternate WHERE literals. Derived results carry source context, not inferred meanings for expressions.
+
 Plan from the requested outputs before exploring. Match each measure to a source, grain, key, filter and unit. Reuse complete observations and verified resultTable names. Derive ratios, changes and rankings from those tables with SQL rather than copying observations into VALUES. Combine independent checks with scalar subqueries or UNION ALL using aligned columns. Query again only to resolve a specific gap, discrepancy or changed scope.
 
 For structured data, prefer DuckDB SQL whenever the requested operation is supported. Choose by the operations and available tools, independent of file size, extension, table count and output format.

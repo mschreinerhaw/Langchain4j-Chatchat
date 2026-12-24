@@ -73,3 +73,12 @@ test('assembly identity preserves visible order and rejects actual edits',()=>{
   assert.equal(edit(3,{title:'First'}),false);
   assert.equal(edit(1,{conclusion:''}),false);
 });
+
+test('compacted grouped replay links to the registered source without copying field maps',()=>{
+  const receipt=cycleReceipt({tool:'analysis.query',status:'SUCCEEDED',resultTable:'r_test',resultRef:{sha256:'digest'},
+    computation:'reused',sourceSemantics:[{alias:'s4',displayName:'Shipments',fieldLabels:{code:'Route'}}]},
+    {period:3,cycles:4},null,true);
+  assert.deepEqual(receipt.reuseFeedback.sources,[{alias:'s4',displayName:'Shipments'}]);
+  assert.match(receipt.reuseFeedback.next,/semantics:"s4"/);
+  assert.equal(receipt.reportBinding.tableRef,'r_test');
+});

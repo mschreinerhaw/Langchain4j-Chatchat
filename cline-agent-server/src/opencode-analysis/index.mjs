@@ -1,3 +1,4 @@
+import {snapshotMeaning,semanticView} from './snapshot-meaning.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -45,6 +46,13 @@ export function inventoryPreview(root, input) {
     const datasets = [];
     for (const {semantics, verifiedSnapshotFacts, ...entry} of manifest.datasets) {
       if (!entry.path || !entry.contextPath) return;
+      if(semantics && entry.datasetReference && ['DELIVERED_SNAPSHOT','VERIFIED_EMPTY_SNAPSHOT'].includes(entry.inputStatus)){
+        const aliases=Object.entries(manifest.queryBindings??{}).filter(([,id])=>id===entry.datasetReference);
+        if(aliases.length===1){
+          const row=snapshotMeaning(entry,semantics,aliases[0][0]);
+          entry.sourceSemantics=semanticView(row);
+        }
+      }
       datasets.push(entry);
     }
     const view={...manifest,datasets};
@@ -64,7 +72,7 @@ export function inventoryPreview(root, input) {
     const index = JSON.stringify(view);
     if (Buffer.byteLength(index) > Math.min(stat.size * 0.75, 48000)) return;
     return 'Runtime inventory index for ' + relative + ' (not the raw file). ' +
-      'Dataset semantics are in each contextPath. Full semantics and verifiedSnapshotFacts ' +
+      'Source labels are declarations, not directions or code mappings. See contextPath for details. Full semantics and verifiedSnapshotFacts ' +
       'are in the original JSON, available via read with offset=1 or programmatic access.\n' + index;
   } catch {
     return;

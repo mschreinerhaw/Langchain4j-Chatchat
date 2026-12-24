@@ -1,3 +1,5 @@
+import {snapshotMeaning,semanticView} from './opencode-analysis/snapshot-meaning.mjs';
+export {semanticView};
 import {constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {open, opendir, realpath, lstat, unlink} from 'node:fs/promises';
@@ -193,6 +195,49 @@ async function inventory() {
       throw Error('Invalid inventory');
     return {version,files};
   } finally { await file.close(); }
+}
+
+// Only registered metadata. Never forward sourceContext, SQL, parameters or sample values.
+async function verifiedMetadata(file){
+  if(!file || file.size>1048576 || !/^[a-f0-9]{64}$/.test(file.sha256))return;
+  const before=await identity(file.path);
+  const fd=await open('/workspace/'+file.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{
+    const info=await fd.stat();
+    if(!info.isFile() || info.size!==file.size || await realpath('/proc/self/fd/'+fd.fd)!=='/workspace/'+file.path)return;
+    const raw=await fd.readFile();
+    if(before!==await identity(file.path) || createHash('sha256').update(raw).digest('hex')!==file.sha256)return;
+    return JSON.parse(raw);
+  }finally{await fd.close();}
+}
+
+export async function snapshotCatalog(){
+  const {version,files}=await inventory();
+  const manifests=files.filter(f=>f.path.endsWith('/data-supply-manifest.json'));
+  if(manifests.length!==1)return [];
+  const byPath=new Map(files.map(f=>[f.path,f]));
+  if(byPath.size!==files.length)return [];
+  const supply=await verifiedMetadata(manifests[0]);
+  if(supply?.schemaVersion!=='native-data-supply-inventory.v1' || !Array.isArray(supply.datasets))return [];
+  const rows=[],seen=new Set(),ids=new Set();
+  for(const entry of supply.datasets){
+    const {datasetReference:id,contextPath,path,sha256,inputStatus}=entry;
+    if(ids.has(id)||seen.has(path))return [];
+    ids.add(id);seen.add(path);
+    const bound=byPath.get(path);
+    if(!bound || bound.sha256!==sha256 || bound.size!==entry.bytes ||
+       !['DELIVERED_SNAPSHOT','VERIFIED_EMPTY_SNAPSHOT'].includes(inputStatus))continue;
+    const aliases=Object.entries(supply.queryBindings??{}).filter(([key,value])=>value===id && /^[a-z][a-z0-9_]{0,63}$/i.test(key));
+    if(aliases.length!==1)continue;
+    let semantic=entry.semantics;
+    if(contextPath){
+      const context=await verifiedMetadata(byPath.get(contextPath)).catch(()=>null);
+      if(!context || context.datasetReference!==id || context.sha256!==sha256)continue;
+      semantic=context.semantics??semantic;
+    }
+    if(semantic)rows.push(snapshotMeaning(entry,semantic,aliases[0][0]));
+  }
+  return version===(await inventory()).version?rows:[];
 }
 
 // The SDK verifies the bytes on a miss. Only reuse while the read-only mount,
@@ -801,6 +846,10 @@ export function cycleReceipt(data,cycle,snapshot,canReport){
     'Reports pending. Use runtime_python_frontend_generate_report with the completed tableRefs or custom code. Repeating these calls returns unchanged results.':
     'Repeated sequence with unchanged results. Check remaining deliverables. Use existing tableRefs, change the operation for new evidence, or finish if complete.';
   const feedback={cycle,delivery,next};
+  if(data.sourceSemantics?.length && data.tool==='analysis.query' && !cycle.repeatedErrors){
+    feedback.sources=data.sourceSemantics.map(({alias,displayName})=>({alias,displayName}));
+    feedback.next='These results already exist. For unknown codes consult analysis_catalog({semantics:"'+feedback.sources[0].alias+'"}). A category label is not a code dictionary. Keep unmapped codes as-is, state the gap and continue delivery using completed tableRefs. Repeating filters cannot establish meanings.';
+  }
   // Compact only a replay with an independent locator. Preserve incomplete
   // coverage, errors, new file deliveries, and evidence diagnostics in full.
   if(data.computation==='reused' && data.status==='SUCCEEDED' && data.resultTable && data.resultRef?.sha256 &&

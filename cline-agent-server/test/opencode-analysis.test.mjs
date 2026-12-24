@@ -250,3 +250,32 @@ test('mutable result receipts only compact consecutive identical successful defa
   assert.equal(result.partial,true);
   assert.ok(JSON.stringify(result).length<1200);
 });
+
+test('native inventory and MCP preserve source identity but do not infer code meanings',async t=>{
+  const {snapshotMeaning,semanticView}=await import('../src/opencode-analysis/snapshot-meaning.mjs');
+  const root=await realpath(await mkdtemp(join(tmpdir(),'native-meaning-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const path='input/data/2/data-supply-manifest.json';
+  await mkdir(join(root,'input/data/2'),{recursive:true});
+  const entry={datasetReference:'fact',path:'input/data/10/a.jsonl',contextPath:'input/data/11/c.json',
+    inputStatus:'DELIVERED_SNAPSHOT',observedFields:['kind','amount','other'],fieldInventoryComplete:true,
+    semantics:{source:{displayName:'Shipments',queryDefinition:'hidden'},declarations:{grain:'one shipment'},
+      fields:{kind:{semanticStatus:'DECLARED',declaration:{description:'Route code',type:'string'}},
+        amount:{semanticStatus:'DECLARED',declaration:{description:'Weight',unit:'kg'}},
+        other:{semanticStatus:'UNKNOWN',declaration:{description:'hidden'}},
+        absent:{semanticStatus:'DECLARED',declaration:{description:'hidden'}}}},
+    verifiedSnapshotFacts:['x'.repeat(6000)]};
+  await writeFile(join(root,path),JSON.stringify({schemaVersion:'native-data-supply-inventory.v1',
+    datasets:[entry],queryBindings:{s6:'fact'}}));
+  const text=inventoryPreview(root,{path});
+  assert.doesNotMatch(text,/hidden/);
+  const row=JSON.parse(text.split('\n')[1]).datasets[0].sourceSemantics;
+  assert.equal(row.alias,'s6');
+  assert.equal(row.displayName,'Shipments');
+  assert.deepEqual(row.fieldLabels,{kind:'Route code',amount:'Weight'});
+  const details=semanticView(snapshotMeaning(entry,entry.semantics,'s6'),true);
+  assert.equal(details.fields.kind.valueLabels,undefined);
+  assert.equal(details.fields.amount.unit,'kg');
+  assert.equal(details.fields.other,undefined);
+  assert.equal(details.fields.absent,undefined);
+});

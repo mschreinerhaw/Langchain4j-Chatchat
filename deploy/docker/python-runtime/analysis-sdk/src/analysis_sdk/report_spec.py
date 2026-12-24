@@ -226,7 +226,8 @@ def normalize(spec, read, bindings):
             # Several measures across multiple categories do not define a single
             # whole. Preserve all values on a grouped axis only with a shared unit.
             if (s.get("intent") == "composition" and s.get("chartType") in (None, "auto")
-                    and len(ys) > 1 and len(rows) > 1 and opts.get("unit")):
+                    and len(ys) > 1 and len(rows) > 1
+                    and (opts.get("unit") or opts.get("format") in ("percent", "fraction"))):
                 s["intent"] = "comparison"
                 plan["repairs"].append(dict(section=pos, action="shared-unit measures by category -> comparison"))
             if len(ys)>1 and not opts.get("unit") and opts.get("format") in (None,"number"):

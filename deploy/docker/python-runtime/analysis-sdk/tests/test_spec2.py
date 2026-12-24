@@ -412,3 +412,16 @@ def test_first_pass_named_reconciliation_and_bound_difference(fixture):
     fixture["sections"][0]["detail"] = ["unknown"]
     with pytest.raises(ValueError, match="Section 1"):
         reports.generate(fixture)
+
+
+@pytest.mark.parametrize("fmt,scale", [("percent",100), ("fraction",1)])
+def test_multi_share_keeps_both_measures(fixture, monkeypatch, fmt, scale):
+    monkeypatch.setattr(reports,"read_table",lambda _:pl.DataFrame(
+        dict(k=["a","b"],m=[.2*scale,.8*scale],n=[.6*scale,.4*scale])))
+    fixture["sections"]=[dict(title="Shares",x="k",y=["m","n"],intent="composition",options=dict(format=fmt))]
+    result=reports.generate(fixture)
+    page=Path(result["path"]).read_text("utf8")
+    plan=json.loads(page.split('id="report-spec" type="application/json">')[1].split('</script>')[0])
+    assert plan["sections"][0]["fields"] == ["k","m","n"]
+    assert len(result["evidence"]["reportSpec"]["repairs"]) == 1
+    assert result["charts"]==1

@@ -141,6 +141,7 @@ const tool = {
 const tableHint=tableRefs?' runtime_python_analysis_catalog({}) lists ready tables, possible joins and recent result tables without reading raw rows into context. Query tableName directly in runtime_python_analysis_query SQL, or bind tableRef explicitly. ':'';
 const excelAvailable=fileInspection && /\bXLSX? x/.test(formats);
 const combineHint="Use one SELECT for independent checks: SELECT 'A' AS src,count(*) AS n FROM a UNION ALL SELECT 'B',count(*) FROM b. UNION ALL BY NAME needs matching AS aliases in every branch or missing columns become NULL. CTEs can preaggregate each grain.";
+const scanHint='scan.tableName: complete scan below its headerRow, before filters. columns: 1-based [type, distinct count], complete nonblank columns only. If fields match, go directly to one grouped SQL with requested predicates and measures. scan covers the full range, including its end. If categories need discovery, group by them with all measures first. Read ranges only for unresolved questions.';
 const sheetHint='Use exact aliases. Explicit tables aliases last only one query. When candidateColumns match, query candidateTableName directly. Plain sheet aliases use row 1. Combine related checks in one SELECT with CTEs or UNION ALL. Aggregate each grain before joining.';
 const excelHint=excelAvailable?'Excel: runtime_python_excel_inspect, _read, _profile, _search. ':'';
 const excelTools=[];
@@ -155,7 +156,7 @@ if(excelAvailable){
     }}});
   add('excel_inspect','Headers and tableRefs. Small workbooks may include exact row and key checks. matchedRowsPerKey is [min,max] among matched keys only. variableRowsPerKey maps rows per key to key count (or min/max). Averages do not establish uniform counts. excel_profile({}) also gives statistics.'+tableHint,{headerRow});
   add('excel_profile','One workbook scan: headers, counts, types, missing, sums and candidate keyCoverage. Empty args: up to 16 sheets, 12 columns, 20000 rows/sheet. Specify sheet for details.'+tableHint,{sheet,headerRow});
-  add('excel_read','Read Excel cells by inclusive one-based row and column numbers. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.'+(tableRefs?' For whole-table statistics or relationships, analysis_catalog({}) already has SQL aliases and join evidence. analysis_query aggregates across sheets without paging cells.':''),
+  add('excel_read','Resolve a specific layout or cell question using inclusive one-based coordinates. For aggregation use scan.tableName in SQL, without paging or sampling. Default first 10 rows x 8 columns. Up to 200 cells. Formulas and errors excluded.'+(tableRefs?' For whole-table statistics or relationships, analysis_catalog({}) already has SQL aliases and join evidence. analysis_query aggregates across sheets without paging cells.':''),
     {sheet,startRow:integer(50000),endRow:integer(50000),startColumn:integer(256),endColumn:integer(256)},['sheet']);
   add('excel_search','Locate Excel cells by case-insensitive literal substring. First 20 matches in up to 16 sheets, 20000 rows and 256 columns each. Returns sheet and A1 addresses.',
     {sheet,query:{type:'string',minLength:1,maxLength:64}},['query']);
@@ -293,6 +294,8 @@ async function inspectFiles(input={},excelOptions={}) {
       const {code,detail}=JSON.parse(result.stdout);
       if(['INVALID_REQUEST','DISTINCT_FILES_REQUIRED','AMBIGUOUS_FILE','UNSUPPORTED_ENCODING','DATASET_INCOMPLETE','DATASET_NOT_FOUND','RESOURCE_LIMIT'].includes(code))
         message=code+': '+detail;
+      if(tableRefs && excelOptions.mode==='read' && code==='INVALID_REQUEST' && detail?.includes('200 cells'))
+        message+=' For a whole sheet use analysis_query with scan.tableName from excel_inspect. SQL sees all rows regardless of the cell preview limit.';
       if(code==='SCHEMA_MISMATCH')message+='; check file integrity, delimiter, headers or JSON structure.';
     } catch {}
     return {isError:true,content:[{type:'text',text:message}]};
@@ -310,6 +313,7 @@ async function inspectFiles(input={},excelOptions={}) {
     const {path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,tableName}=data.summary;
     const names=(data.summary.headerSamples??data.summary.profiles??[]).map(t=>t.tableName).filter(Boolean);
     return resultContent({cached:true,receiptId,path,sheet,mode,headerRow,nonEmptyRows,status,tableRef,tableName,
+      ...(data.summary.scan?{scan:data.summary.scan,sqlHint:scanHint}:{}),
       ...(names.length?{tableNames:names}:{}),...await reusableResults(),details:'full:true replays workbook details.'});
   }
   if(operation==='content' && result.cached && !input.full){
@@ -325,12 +329,20 @@ async function inspectFiles(input={},excelOptions={}) {
     } : queryHint(summary.headerSamples??summary.profiles??[summary]);
     if(tableRefs && summary.headerSamples?.some(item=>item.candidateTableName))
       hints.sqlHint=sheetHint;
+    if(summary.mode==='read' && summary.scan){
+      const {tableName,rows,headerRow}=summary.scan;
+      hints.sqlHint='Range preview only. SQL FROM '+tableName+' covers all '+rows+' data rows below header '+headerRow+'. For statistics use this full table directly; no paging. Combine measures and scope checks in one grouped query. Reuse resultTables when sufficient.';
+    }
+    if(summary.headerSamples?.some(item=>item.scan)){
+      hints.sqlHint=scanHint+' '+sheetHint;
+      delete hints.queryExample;
+    }
     return resultContent({cached:!!result.cached,receiptId,...summary,...hints,...(operation==='workbook'?await reusableResults():{})});
   }
   if(!preview){
     const receipts=await recentFiles();
     return resultContent({cached:!!result.cached,files:data.files,tableIndex:data.tableIndex,...await reusableResults(),
-      ...(data.tableIndex?{sqlHint:'Query tableName directly. candidateLinks are value overlaps, not confirmed keys. Use matchedRowsPerKey for observed ranges.'}:queryHint(data.files??[])),total:data.total,truncated:data.truncated,comparison:data.comparison,
+      ...(data.tableIndex?{sqlHint:(data.tableIndex.headerSamples?.some(t=>t.scan)?scanHint+' ':'')+'Query tableName directly. candidateLinks are value overlaps, not confirmed keys. Use matchedRowsPerKey for observed ranges.'}:queryHint(data.files??[])),total:data.total,truncated:data.truncated,comparison:data.comparison,
       ...(receipts.length?{receipts}:{})});
   }
   const {path,encoding,fields,sha256Prefix}=data.preview;
@@ -574,8 +586,7 @@ function queryHint(items){
       if(headerCandidates.size>=32)headerCandidates.delete(headerCandidates.keys().next().value);
       headerCandidates.set(row.candidateTableName,row.candidateTableRef);
     }
-    return {sqlHint:sheetHint+' Omit tables when using tableName or candidateTableName directly. If mapping aliases use candidateTableRef for that header, never a path.',
-      queryExample:{tool:'runtime_python_analysis_query',arguments:{sql:'SELECT * FROM '+candidate.candidateTableName+' LIMIT 3'}}};
+    return {sqlHint:sheetHint+' Omit tables when using tableName or candidateTableName directly. If mapping aliases use candidateTableRef for that header, never a path.'};
   }
   const first=items.find(item=>item?.tableRef && ['CSV','TSV'].includes(item.format))
     ?? items.find(item=>item?.tableRef);
@@ -678,6 +689,10 @@ async function sdkCall(name,input={}){
       if(evidence.length && Buffer.byteLength(JSON.stringify(receipt))<6400)
         receipt.completeResults=evidence;
       if(!receipt.resultTables?.length)Object.assign(receipt,queryHint(receipt.tables));
+      if(receipt.tables.some(t=>t.scan)){
+        delete receipt.queryExample;
+        receipt.sqlHint=(receipt.sqlHint||sheetHint)+' '+scanHint;
+      }
       if(receipt.tables.some(t=>t.state==='FAILED'||t.state==='PARTIAL'))receipt.status='PARTIAL_SUCCESS';
     }
     const stableDelivery=receipt._stableDelivery;
@@ -784,7 +799,23 @@ async function sdkCall(name,input={}){
       }
       if(previewComplete && receipt.reportBinding && receipt.outerSelect?.groupKeys?.length &&
           !receipt.outerSelect.limited && !receipt.sampleScope && !receipt.outerSelect.joined){
-        receipt.reportBinding.grain='Complete grouped output. Inspect the displayed group keys before another DISTINCT or sample query. Preserve filters and grain.';
+        const binding=receipt.reportBinding;
+        binding.grain=rows>1
+          ? 'All returned groups shown. If scope matches, bind directly. For a subset or derived column use SELECT * FROM '+receipt.resultTable+' then add WHERE on group keys and expressions using returned names, no source mapping. Keep group counts as values. Recheck additivity before regrouping. Revisit source for missing measures or finer detail.'
+          : 'All returned groups shown. Keep filters. Bind numbers with cell. Keep dates and labels as text.';
+        if(specTier==='quality' && fields.length>1 && fields.length<=12 && rows>0 &&
+            fields.every(k=>typeof k==='string' && k.trim() && k.length<=60) &&
+            receipt.outerSelect.aggregates && !receipt.outerSelect.resultLiteralPositions &&
+            !receipt.outerSelect.literalProjection && !receipt.outerSelect.numericValues &&
+            binding.draft?.sections?.at(-1)?.tableRef===receipt.resultTable && !binding.draft.sections.at(-1).charts){
+          // A grouped snapshot needs an executable draft. Preserve the raw keys and source grain.
+          const tableRef=receipt.resultTable;
+          binding.draft.sections[binding.draft.sections.length-1]={
+            title:section?.title||'Summary',tableRef,component:'ledger',fields
+          };
+          binding.hint='Use this grouped result directly for summary, charts and filterable ledger. Select relevant fields, labels and units. One group is a valid snapshot.';
+          delete binding.chartExample;
+        }
       }
       if(receipt.outerSelect?.numericValues)
         receipt.evidenceNote='Numeric VALUES detected. Constants may define labels or parameters. Derive observed measures from verified tables or prior resultTable, not copied totals.';
@@ -1226,16 +1257,17 @@ async function startupTools(){
     const {files,tableIndex}=JSON.parse(receipt.stdout);
     const rows=[...files,...(tableIndex?.headerSamples??[])];
     const tables=rows.filter(r=>/^t[0-9]+(?:_s[0-9]+)?$/.test(r.tableName)).slice(0,10)
-      .map(r=>r.tableName+(Number.isSafeInteger(r.nonEmptyRows)?'('+r.nonEmptyRows+' rows)':''));
+      .map(r=>r.scan && /^t[0-9]+_s[0-9]+(?:_h[0-9]+)?$/.test(r.scan.tableName) && Number.isSafeInteger(r.scan.rows)
+        ? r.scan.tableName+'('+r.scan.rows+' rows)' : r.tableName+(!r.candidateTableName&&Number.isSafeInteger(r.nonEmptyRows)?'('+r.nonEmptyRows+' rows)':''));
     if(!tables.length)return sdkTools;
     const flat=files.filter(r=>['CSV','TSV'].includes(r.format)&&/^t[0-9]+$/.test(r.tableName))
       .slice(0,8).map(r=>r.format+'='+r.tableName);
-    const flagged=(tableIndex?.headerSamples??[]).filter(row=>row.layout||row.structureWarnings).length;
+    const flagged=(tableIndex?.headerSamples??[]).filter(row=>!row.scan&&(row.layout||row.structureWarnings)).length;
     const checks=[...(tableIndex?.keyCoverage??[]),...(tableIndex?.candidateLinks??[])];
     const risks=checks.filter(c=>c.join?.risk==='HIGH').length;
     const hint=' Mounted aliases include '+tables.join(', ')+'.'+
       (flat.length?' Original files: '+flat.join(', ')+'. Use these names in FROM without tables. analysis_catalog shows sampleFields.':'')+
-      (flagged?' '+flagged+' sheets have layout or data warnings; inspect coordinates.':'')+(checks.length?
+      (flagged?' '+flagged+' sheets have unresolved warnings. Inspect only affected coordinates if needed.':'')+(checks.length?
       ' '+checks.length+' key comparisons, '+risks+' many-to-many. Check grain before joining.':'');
     return sdkTools.map(t=>['analysis_catalog','analysis_query'].includes(t.name)?{...t,description:t.description+hint}:t);
   }finally{warming=undefined;}
@@ -1261,7 +1293,7 @@ async function fullTools(){
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'Plan all requested measures at each grain before SQL. resultFormat only controls exported JSON. Never switch formats to bind a report. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Each query already saves a result. Omit resultPath unless a specific file is requested. Never repeat SQL just to label a report section; use its title and tableRef. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
+ analysis_query:'Use verified inventory facts first. Combine scope checks and final measures at the requested grain in one query when possible. resultFormat only controls exported JSON. Never switch formats to bind a report. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Each query already saves a result. Omit resultPath unless a specific file is requested. Never repeat SQL just to label a report section; use its title and tableRef. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:(specTier==='quality'?'ReportSpec v2. Discover parameters via runtime_python_analysis_get_api({query:"ReportSpec.components"}), then ReportSpec.<component> for an example. ':'')+
   'Financial charts: funnel preserves order. options.roles maps series names to benchmark/history/auxiliary. Use options.semantic priceChange or profitLoss only for explicit market direction or P&L, never generic changes. Use readable labels:{rawField:displayName} per section for aliases and codes. Use component kpi or table with fields:[selected column names], units:{field:unit}, scene, layout and link for a shared first key. For reconciliation use compare:[actual,reference]. ' +narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. For revisions send only base and changes, omit fileName for a fresh path.',

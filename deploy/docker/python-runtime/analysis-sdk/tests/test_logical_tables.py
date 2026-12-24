@@ -234,6 +234,7 @@ def test_layout_and_state(tmp_path):
     mount(tmp_path, {"input/data/0/layout.xlsx": data.getvalue()})
     item = catalog(workspace=tmp_path)["tables"][0]
     assert item["layout"]["mergedRanges"] == ["A1:B1"]
+    assert "scan" not in item
     assert item["layout"]["hiddenRows"] == ["3"]
     assert item["layout"]["hiddenColumns"] == [["2", "2"]]
     assert item["candidateHeaderRow"] == 2
@@ -395,3 +396,50 @@ def test_reduction_identity():
     assert key("SELECT sum(DISTINCT v) AS amount FROM t") != narrow
     for suffix in (" GROUP BY k", " LIMIT 1", " HAVING sum(v)>0"):
         assert not key("SELECT sum(v) AS amount FROM t" + suffix)
+
+
+def test_complete_header_scan_matches_alias(tmp_path):
+    book=openpyxl.Workbook()
+    sheet=book.active
+    sheet.append(["caption"])
+    sheet.merge_cells("A1:B1")
+    sheet.append(["group","value"])
+    sheet.append(["x",2])
+    sheet.append(["x",5])
+    raw=io.BytesIO()
+    book.save(raw)
+    mount(tmp_path,{"input/data/0/header.xlsx":raw.getvalue()})
+    row=catalog(workspace=tmp_path)["tables"][0]
+    assert row["scan"]==dict(tableName="t1_s1_h2",headerRow=2,rows=2,
+                              columns={"1":["text",1],"2":["number",2]})
+    assert sql("SELECT count(*) FROM t1_s1_h2",workspace=tmp_path).item()==row["scan"]["rows"]
+
+
+def test_cached_scan_does_not_rescan(tmp_path, monkeypatch):
+    import analysis_sdk.excel as excel
+    book = openpyxl.Workbook()
+    book.active.append(["day", "value"])
+    book.active.append(["Monday", 5])
+    buf = io.BytesIO()
+    book.save(buf)
+    path = "input/data/0/facts.xlsx"
+    mount(tmp_path, {path: buf.getvalue()})
+    monkeypatch.setenv("SDK_FRAME_CHANNEL", "3")
+    cache = {}
+    original = excel.workbook
+    def expanded(*args, **kwargs):
+        return dict(original(*args, **kwargs), metadata="x" * 9000)
+    monkeypatch.setattr(excel, "workbook", expanded)
+
+    def memory(key, value=None, *, limit=8192):
+        if value is not None and len(value) <= limit:
+            cache[key] = value
+        assert len(cache.get(key, b"")) <= limit
+        return cache.get(key)
+    monkeypatch.setattr(tables, "receipt_bytes", memory)
+    assert not tables.workbook_index(path, tmp_path, cached_only=True)
+    tables.workbook_index(path, tmp_path)
+    monkeypatch.setattr(excel, "workbook", lambda *a, **kw: pytest.fail("workbook reopened"))
+    index = tables.workbook_index(path, tmp_path, cached_only=True)
+    tables.attach_sheets(index, tmp_path, 1)
+    assert index["headerSamples"][0]["scan"]["tableName"] == "t1_s1"

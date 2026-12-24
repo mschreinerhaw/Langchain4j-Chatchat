@@ -155,7 +155,16 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           console.log('subset',subset.computation,subset.outerSelect);
           assert.equal(subset.outerSelect.reusedProjection,true);
           const source=listing.tables[0].tableName;
-          await rpc('analysis_query',{sql:'select category,count(*) as n from '+source+' group by 1 order by 1'});
+          const snapshot=await rpc('analysis_query',{sql:'select category, count(*) as n, sum(amount) as total from '+source+' where category=(select min(category) from '+source+') group by category'});
+          assert.equal(snapshot.rows,1);
+          const ledger=snapshot.reportBinding.draft.sections.at(-1);
+          assert.equal(ledger.tableRef,snapshot.resultTable);
+          assert.equal(ledger.component,'ledger');
+          assert.deepEqual(ledger.fields,['category','n','total']);
+          const byCategory=await rpc('analysis_query',{sql:'select category,count(*) as n from '+source+' group by 1 order by 1'});
+          assert.ok(byCategory.rows>1 && byCategory.reportBinding.grain.includes('FROM '+byCategory.resultTable+' then'));
+          const derivedSubset=await rpc('analysis_query',{sql:'select *, n+1 as next_n from '+byCategory.resultTable+' where n>0'});
+          assert.equal(derivedSubset.rows,byCategory.rows);
           const keysOnly=await rpc('analysis_query',{sql:'select distinct category from '+source+' order by 1'});
           assert.equal(keysOnly.outerSelect?.reusedProjection,true,JSON.stringify(keysOnly).slice(0,400));
           const grouped=await rpc('analysis_query',{sql:'select category,count(*) as n,sum(amount) as x,sum(amount+amount) as y from '+source+' group by 1 order by 2 desc'});

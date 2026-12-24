@@ -56,6 +56,7 @@ class ExcelAnalysisTest(unittest.TestCase):
             self.assertEqual(result["keyCoverage"], [{
                 "column": "key", "matchedLeftToRight": "many-to-one",
                 "join": {"cardinality": "N:1", "expectedJoinRows": 2, "coverage": [0.666667, 0.5],
+                         "uniqueNonblank": [False, True], "matchesZeroOneMany": [[1, 2, 0], [1, 0, 1]],
                          "expansion": [0.666667, 1], "risk": "FANOUT", "semanticConfirmed": False},
                 "left": {"sheet": "left", "distinct": 2, "nonBlankRows": 3, "maxPerKey": 2, "matchedRowsPerKey": [2, 2], "unmatchedRows": 1},
                 "right": {"sheet": "right", "distinct": 2, "nonBlankRows": 2, "maxPerKey": 1, "matchedRowsPerKey": [1, 1], "unmatchedRows": 1}}])
@@ -84,6 +85,31 @@ class ExcelAnalysisTest(unittest.TestCase):
         self.assertNotIn("keyCoverage", run(513))
         args.file.stat.return_value.st_size = 128 * 1024 + 1
         self.assertNotIn("keyCoverage", run(2))
+
+    def test_inventory_distinguishes_candidate_scope_without_disclosing_values(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        spec = spec_from_file_location("excel_reader", HELPER)
+        reader = module_from_spec(spec)
+        spec.loader.exec_module(reader)
+        args = SimpleNamespace(list_sheets=True, header_row=1, inspect_keys=True, file=Mock())
+        args.file.stat.return_value.st_size = 1024
+        header = [("text","group"), ("text","amount")]
+        data = [[("text","private"),("number",3)], [("text","private"),("number",7)]]
+        def run(content):
+            def rows(*_):
+                yield from content
+            return reader.workbook_profile(None, ["a"], args, rows, "excluded")["headerSamples"][0]
+        preamble = [[("text","title")],[("text","note")],header]
+        result = run(preamble + data)
+        self.assertEqual(result["scan"], {"headerRow":3, "rows":2,
+                                         "columns":{"1":["text",1],"2":["number",2]}})
+        self.assertNotIn("private",json.dumps(result))
+        self.assertEqual(run([header]+data)["scan"]["headerRow"],1)
+        for tail in ([header], [[]], [[("formula",None)]], [[("text","total")]], data*256):
+            self.assertNotIn("scan", run(preamble+data+tail))
+        self.assertNotIn("1",run(preamble+data+[[("blank",None),("number",2)]])["scan"]["columns"])
 
     def test_batch_reports_row_and_sheet_limits(self):
         with TemporaryDirectory() as directory:

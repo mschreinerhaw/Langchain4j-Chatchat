@@ -539,6 +539,16 @@ def main():
                     from .excel import workbook_cells
                     op, summary = "workbook", workbook_cells(name, options, workspace=args.workspace)
                     summary.update(path=name)
+                    if DIRECT and options["mode"] == "read":
+                        # A physical range is a preview. Reuse the previously verified
+                        # index for the full SQL alias without opening the sheet again.
+                        index = tables.workbook_index(name, args.workspace, cached_only=True)
+                        if index:
+                            tables.attach_sheets(index, args.workspace, 1)
+                            for item in index.get("headerSamples", []):
+                                if item["sheet"] == options.get("sheet") and item.get("scan"):
+                                    summary["scan"] = item["scan"]
+                                    break
                 else:
                     if not isinstance(options, dict) or set(options) - {"sheet", "headerRow", "allSheets"}:
                         raise AnalysisError("INVALID_REQUEST", "Expected sheet and headerRow options")
@@ -554,6 +564,8 @@ def main():
                         tables.attach_sheets(summary, args.workspace, options.get("headerRow", 1))
                     key = "columns" if "columns" in summary else "headerSamples"
                     links = summary.pop("candidateLinks", [])
+                    # Optional metadata must never evict sheet refs, links or coverage.
+                    scans = [(item, item.pop("scan")) for item in summary.get("headerSamples", []) if "scan" in item]
                     if "headerSamples" in summary and "keyCoverage" in summary:
                         if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
                             summary.pop("keyCoverage")
@@ -596,6 +608,11 @@ def main():
                         links.pop()
                     if links:
                         summary["candidateLinks"] = links
+                    for item, scan in sorted(scans, key=lambda pair: "candidateHeaderRow" not in pair[0]):
+                        if item in summary.get("headerSamples", []):
+                            item["scan"] = scan
+                            if len(json.dumps(summary, ensure_ascii=False).encode()) > 6144:
+                                del item["scan"]
             elif args.content is not None:
                 from .files import file_content
                 op, summary = "content", file_content(args.content, workspace=args.workspace)
@@ -644,6 +661,10 @@ def main():
                                                          "unsampledSheets", "indexReused") if k in info}
                             for row in index["headerSamples"]:
                                 row.pop("tableRef", None)
+                            for row in sorted(index["headerSamples"], key=lambda r: "candidateHeaderRow" in r):
+                                if len(json.dumps([page, index], ensure_ascii=False).encode()) <= 6100:
+                                    break
+                                row.pop("scan", None)
                             if len(json.dumps([page, index], ensure_ascii=False).encode()) <= 6100:
                                 result["tableIndex"] = index
                         except AnalysisError:

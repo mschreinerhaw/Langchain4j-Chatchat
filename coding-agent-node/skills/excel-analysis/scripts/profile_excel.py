@@ -8,6 +8,7 @@ from hashlib import file_digest
 from itertools import chain, islice
 import json
 import os
+import re
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
@@ -200,7 +201,53 @@ def key_coverage(profiles, indexes, diagnostics):
     return checks
 
 
-def profile_sheet(rows, header_row, max_rows, coverage=None):
+class SheetShape:
+    """Bounded metadata from the inventory pass. Never return a cell value."""
+    def reset(self, position, labels, coverage=None):
+        self.header = position
+        self.labels = labels
+        self.shared = coverage is not None
+        self.keys = coverage if self.shared else KeyCoverage()
+        self.rows = 0
+        self.valid = (0 < len(labels) <= 16 and all(labels)
+                      and len(set(labels)) == len(labels))
+
+    def observe(self, row):
+        if not self.valid:
+            return
+        if (not row or any(kind != "blank" for kind, _ in row[len(self.labels):])
+                or not any(kind != "blank" and value != "" for kind,value in row)
+                or [header_text(c) for c in row[:len(self.labels)]] == self.labels
+                or any(kind in ("error","formula") for kind, _ in row)):
+            self.valid = False
+            return
+        self.rows += 1
+        if not self.shared:
+            for i, cell in enumerate(row, 1):
+                self.keys.add(i, cell)
+
+    def finish(self, profile, layout):
+        if not self.valid or not self.rows or profile["status"] != "SUCCESS":
+            return None
+        if set(layout) - {"mergedRanges"} or "possibleSummary" in profile.get("structureWarnings", {}):
+            return None
+        # Permit merged captions strictly above the chosen header only.
+        for address in layout.get("mergedRanges", []):
+            match = re.fullmatch(r"[A-Z]+(\d+):[A-Z]+(\d+)", address)
+            if not match or max(map(int, match.groups())) >= self.header:
+                return None
+        counts = {}
+        for index, values in self.keys.columns.items():
+            if not values or sum(values.values()) != self.rows:
+                continue
+            kinds = {kind for kind, _ in values}
+            if len(kinds) == 1:
+                counts[str(index)] = [next(iter(kinds)), len(values)]
+        if counts:
+            return dict(headerRow=self.header, rows=self.rows, columns=counts)
+
+
+def profile_sheet(rows, header_row, max_rows, coverage=None, shape=None):
     header = next(rows, ())
     columns = []
     data_rows = scanned_rows = 0
@@ -230,8 +277,12 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
                     columns.append(Column(position + 1, name))
 
     include_columns(header, headings=True)
+    if shape is not None:
+        shape.reset(header_row, headings[:width], coverage)
     for row in islice(rows, max_rows):
         scanned_rows += 1
+        if shape is not None:
+            shape.observe(row)
         if all(kind == "blank" or value == "" for kind, value in row):
             gap = data_rows > 0
             continue
@@ -242,6 +293,8 @@ def profile_sheet(rows, header_row, max_rows, coverage=None):
                     and all(kind == "text" for kind, _ in row) and len(labels) == len(set(labels))):
                 header_candidate = position
                 candidate_columns = labels[:16]
+                if shape is not None:
+                    shape.reset(position, labels)
         if gap:
             flag("sectionAfterBlank", position)
             gap = False
@@ -360,7 +413,10 @@ def workbook_profile(book, sheets, args, row_reader, formula_policy):
                 if quick:
                     indexes.append({})
                     if 0 < len(row) <= 32:
-                        profile = profile_sheet(chain([row], rows), args.header_row, 512, coverage)
+                        shape = SheetShape()
+                        profile = profile_sheet(chain([row], rows), args.header_row, 512, coverage, shape)
+                        if facts := shape.finish(profile, headers[-1].get("layout", {})):
+                            headers[-1]["scan"] = facts
                         counts = coverage.finish(profile)
                         if "candidateHeaderRow" in profile:
                             headers[-1].update(candidateHeaderRow=profile["candidateHeaderRow"],

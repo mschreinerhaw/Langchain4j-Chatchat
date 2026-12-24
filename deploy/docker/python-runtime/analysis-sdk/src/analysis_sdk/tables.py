@@ -55,6 +55,8 @@ def attach_sheets(summary, workspace, header):
                 if "candidateHeaderRow" in item:
                     item["candidateTableRef"] = f"{base}:{item['candidateHeaderRow']}:{item['sheet']}"
                     item["candidateTableName"] = f"{alias_name}_h{item['candidateHeaderRow']}"
+                if "scan" in item:
+                    item["scan"]["tableName"] = item.get("candidateTableName",item["tableName"])
             item["tableRef"] = f"{base}:{header}:{item['sheet']}"
 
 
@@ -216,20 +218,24 @@ def alias(refs, path):
     return "t" + str(sorted(refs).index(path) + 1)
 
 
-def workbook_index(path, workspace, *, inspect_keys=True):
+def workbook_index(path, workspace, *, inspect_keys=True, cached_only=False):
     """Only a trusted SDK process may share this header receipt via the task channel."""
     from .excel import workbook
     if os.getenv("SDK_FRAME_CHANNEL") != "3":
-        return workbook(path, workspace=workspace, inspect_keys=inspect_keys)
+        return {} if cached_only else workbook(path, workspace=workspace, inspect_keys=inspect_keys)
     _, bound, _, _ = _resolve(path, workspace, False, documents=True)
     scope = (Path(workspace) / "input/manifest.json").read_bytes()
-    key = sha256(CACHE_VERSION + b"index-v2:" + sha256(scope).digest() + bound.path.encode()).digest()
-    cached = receipt_bytes(key)
+    key = sha256(CACHE_VERSION + b"index-v3:" + sha256(scope).digest() + bound.path.encode()).digest()
+    # This private index includes candidate links omitted from the 8 KiB MCP reply.
+    index_limit = 64 * 1024
+    cached = receipt_bytes(key, limit=index_limit)
     if cached:
         return dict(json.loads(cached), indexReused=True)
+    if cached_only:
+        return {}
     result = workbook(path, workspace=workspace, inspect_keys=inspect_keys)
     if inspect_keys:
-        receipt_bytes(key, json.dumps(result, ensure_ascii=False).encode())
+        receipt_bytes(key, json.dumps(result, ensure_ascii=False).encode(), limit=index_limit)
     return result
 
 
@@ -277,7 +283,7 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
                        tableRef=f"{refs[path]}:1:{sheet}")
             if sheet in headers:
                 row["columns"] = headers[sheet]["cells"][:16]
-                for key in ("layout", "nonEmptyRows"):
+                for key in ("layout", "nonEmptyRows", "scan"):
                     if key in headers[sheet]:
                         row[key] = headers[sheet][key]
                 if "candidateHeaderRow" in headers[sheet]:
@@ -290,6 +296,8 @@ def _names(workspace, files, refs, wanted=None, offset=0, sheet_offset=0, checks
             limits = {k: info[k] for k in ("comparisonBudgetReached", "comparisonLimitReached", "omittedCandidates") if k in info}
             if limits and idx == (sheet_offset + 1 if i == offset + 1 else 1):
                 row["relationLimits"] = limits
+            if "scan" in row:
+                row["scan"] = dict(row["scan"], tableName=row.get("candidateTableName",row["tableName"]))
             yield row
 
 
@@ -432,6 +440,10 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
         result["nextOffset"] = offset + 8
     # Keep each page within the MCP envelope. Resume even inside a wide workbook.
     paths = sorted(refs)
+    for item in sorted(items, key=lambda t: "candidateHeaderRow" in t):
+        if len(json.dumps(result, ensure_ascii=False).encode()) <= 5000:
+            break
+        item.pop("scan", None)
     while len(items) > 1 and len(json.dumps(result, ensure_ascii=False).encode()) > 5000:
         popped = items.pop()
         result["nextOffset"] = paths.index(popped["path"])

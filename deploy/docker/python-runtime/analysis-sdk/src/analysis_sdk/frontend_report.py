@@ -82,7 +82,9 @@ def metric_values(spec, read, bindings):
 
 def revision(request):
     """Apply a bounded change to an immutable recipe. Never trust stored models or paths."""
-    require(set(request) <= {"base", "changes", "fileName"}, "Send base, changes and optional new fileName")
+    extra = set(request) - {"base", "changes", "fileName"}
+    require(extra <= {"title","summary","sourceNote","theme","tableRef","metrics","scene","layout","version"},
+            "Send base + changes or a new report without base. Omit fileName to get a fresh path.")
     key, changes = request["base"], request.get("changes")
     require(isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key), "Invalid base revision")
     require(isinstance(changes, list) and 1 <= len(changes) <= 32, "Send 1–32 changes")
@@ -94,6 +96,11 @@ def revision(request):
     require(hashlib.sha256(raw).hexdigest() == key, "Report recipe changed")
     spec = json.loads(raw)
     require(isinstance(spec, dict) and isinstance(spec.get("sections"), list), "Invalid base report")
+    if extra:
+        require(spec.get("version")==2 and type(request.get("version",2)) is int and request.get("version",2)==2,
+                "Do not change the report version in a revision")
+        for key in extra:
+            spec[key] = request[key]
     spec.pop("fileName", None)
     if "fileName" in request:
         spec["fileName"] = request["fileName"]
@@ -112,7 +119,11 @@ def revision(request):
             target = items[pos-1]
         values = change["set"]
         if target is spec:
-            require(set(values) <= {"title", "summary", "sourceNote", "theme", "tableRef", "metrics"}, "Select a section for this change")
+            allowed = {"title", "summary", "sourceNote", "theme", "tableRef", "metrics"}
+            if spec.get("version")==2:
+                allowed.update(("scene","layout"))
+            require(set(values) <= allowed, "Select a section for this change")
+            require(all(values[k]==request[k] for k in extra.intersection(values)), "Conflicting report changes")
         if "chart" in change:
             if "intent" in values and "chartType" not in values:
                 target.pop("chartType", None)

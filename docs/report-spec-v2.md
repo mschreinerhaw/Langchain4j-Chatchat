@@ -10,7 +10,7 @@ Java 继续决定资产权限、数据快照、工具授权、审计和交付。
 
 继续调用 runtime_python_frontend_generate_report。显式 version 为 1 时使用旧渲染器。version 为 2 时选择新视图。Worker 通过 /opt/chatchat/report-spec/mode 读取构建时默认模式，缺失时回到旧入口。components 启用可选组件与动态布局，smart 追加组件建议，quality 提供文档与运行检查。切换整个版本时保留上一 Worker 镜像与 executor.json，待执行任务结束后按部署流程回退，不替换运行中的容器。
 
-ReportSpec 仍接受 title、summary、sourceNote、metrics、theme、fileName、tableRef、sections 和 base + changes。scene 可用 analysis、briefing 和 reconciliation。layout 可选 auto、single 和 paired。span 可按章节选择 auto、half 或 full。保留行序，图表意图不会替代真实排序。短式章节在 v2 通过 section 定位修订，已有嵌套 charts 可以用 chart 定位。
+ReportSpec 仍接受 title、summary、sourceNote、metrics、theme、fileName、tableRef、sections 和 base + changes。scene 可用 analysis、briefing 和 reconciliation。layout 可选 auto、single 和 paired。span 可按章节选择 auto、half 或 full。保留行序，图表意图不会替代真实排序。短式章节在 v2 通过 section 定位修订，已有嵌套 charts 可以用 chart 定位。修订时建议只传 base 和 changes，省略 fileName 自动按内容生成新路径。v2 也接受随修订重发的报告级元数据，同一字段值冲突时拒绝修订。possibleTieConflict 仅提示同一句内能找到唯一对应量值和并列数量的部分中文文本，无法证明过滤条件正确。
 
 ```json
 {

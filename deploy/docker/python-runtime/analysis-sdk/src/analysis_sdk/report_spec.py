@@ -172,4 +172,3 @@ def assets(plan):
     style=(ASSETS/"report.css").read_text("utf8")
     client=(ASSETS/"report.js").read_text("utf8")
     return '<style>'+style+'</style>', '<script id="report-spec" type="application/json">'+encode(plan)+'</script><script>'+client+'</script>'
-

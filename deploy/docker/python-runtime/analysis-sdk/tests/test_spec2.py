@@ -64,3 +64,15 @@ def test_possible_tie_conflict():
     assert not check("下降 7，三个项目并列。",ties)
     assert not check("下降 7，两个项目并列。",ties+[dict(value="7",count=2)])
     assert not check("下降 8，两个项目并列。",ties)
+
+def test_revision_metadata(fixture):
+    first=reports.generate(fixture)
+    patch=dict(version=2,base=first["revision"],summary="Corrected",scene="briefing",
+               changes=[dict(section=1,set=dict(conclusion="Checked"))])
+    fixed=reports.generate(patch)
+    html=Path(fixed["path"]).read_text("utf8")
+    assert "Corrected" in html and "Checked" in html
+    with pytest.raises(ValueError,match="Conflicting"):
+        reports.generate(dict(patch,changes=[dict(set=dict(summary="Other"))]))
+    with pytest.raises(ValueError,match="version"):
+        reports.generate(dict(patch,version=1))

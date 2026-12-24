@@ -34,6 +34,14 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
 
 
+def mixed_annotations(labels):
+    # Treat short trailing annotations as a reason to review the axis,
+    # never as authority to convert values or infer a business unit.
+    annotations = [re.search(r"[(（\[]([^()（）\[\]\d\s]{1,12})[)）\]]\s*$",str(x)) for x in labels]
+    tags = {m[1] for m in annotations if m}
+    return len(tags)>1 or bool(tags) and any(not m for m in annotations)
+
+
 def normalize(spec, read, bindings):
     tier = mode()
     version = spec.get("version", 1)
@@ -121,7 +129,12 @@ def normalize(spec, read, bindings):
         if kind == "auto" and tier in ("smart","quality") and s.get("chartType") in (None,"auto"):
             magnitudes = [abs(v) for row_values in rows for v in row_values
                           if type(v) in (float,int) and v]
-            if len(rows)==1 and numeric and s.get("intent")!="composition":
+            if (len(numeric)==1 and fields[0] not in numeric and "unitField" not in s
+                    and not opts.get("unit") and not opts.get("format") and not units
+                    and mixed_annotations([r[0] for r in rows])):
+                choice="table"
+                plan["repairs"].append(dict(section=pos,action="possible mixed category units: table. Confirm unitField for charts"))
+            elif len(rows)==1 and numeric and s.get("intent")!="composition":
                 choice="kpi"
             elif "chartType" not in s and "unitField" not in s and not s.get("intent") in ("trend","relationship","composition") and (
                     len(numeric)==1 and len(magnitudes)>2 and max(magnitudes)>100*min(magnitudes)):
@@ -157,7 +170,10 @@ def normalize(spec, read, bindings):
             ys = [field(f) for f in s["y"]]
             if choice=="ranking":
                 s["intent"]="ranking"
-            if len(ys)>1 and not opts.get("unit") and not opts.get("format"):
+            distinct={units[k] for k in ys if units.get(k)}
+            if len(distinct)>1 and (opts.get("unit") or opts.get("format") in ("fraction","percent")):
+                raise ValueError("Conflicting shared format. Remove options.unit/format and use per-field units")
+            if len(ys)>1 and not opts.get("unit") and opts.get("format") in (None,"number"):
                 by_unit={}
                 for k in ys:
                     by_unit.setdefault(("unit",units[k]) if units.get(k) else ("field",k),[]).append(k)

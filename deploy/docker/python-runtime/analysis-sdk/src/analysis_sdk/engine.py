@@ -159,32 +159,59 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
 
 
 def _aggregate_projection(node):
-    """Identify a scalar reduction over exactly the same source and predicate.
+    """Identify a scalar or key-preserving grouped reduction over exactly the same source and predicate.
 
     Only direct, explicitly named aggregates can be independently projected.
     Leave predicate, source, DISTINCT, operands and all other AST details intact.
     """
     from hashlib import sha256
     import json
+    groups = node.get("group_expressions") or []
+    keys = [e["column_names"][0] for e in groups if e.get("class")=="COLUMN_REF"
+            and len(e.get("column_names", []))==1]
+    if len(set(keys)) != len(groups):
+        return {}
+    if groups:
+        # GROUP BY ALL, grouping sets, positional references, LIMIT, ordering by
+        # renamed measures and joins are not eligible for projection reuse.
+        if node.get("group_sets") != [list(range(len(groups)))]:
+            return {}
+        for mod in node.get("modifiers") or []:
+            if mod.get("type")!="ORDER_MODIFIER":
+                return {}
+            for item in mod.get("orders",[]):
+                expr=item.get("expression") or {}
+                if expr.get("class")!="COLUMN_REF" or expr.get("column_names") not in [[k] for k in keys]:
+                    return {}
+    elif node.get("modifiers") or node.get("group_sets"):
+        return {}
     if (node.get("type") != "SELECT_NODE" or (node.get("from_table") or {}).get("type") != "BASE_TABLE"
-            or any(node.get(k) for k in ("modifiers","group_expressions","group_sets","having","qualify","sample"))
+            or any(node.get(k) for k in ("having","qualify","sample"))
             or node.get("aggregate_handling") == "FORCE_AGGREGATES" or node.get("cte_map", {}).get("map")):
         return {}
     fields = {}
+    selected_keys = set()
     for expr in node.get("select_list", []):
+        if expr.get("class")=="COLUMN_REF" and len(expr.get("column_names",[]))==1:
+            key = expr["column_names"][0]
+            if key not in keys or expr.get("alias") or key in fields:
+                return {}
+            selected_keys.add(key)
+            fields[key] = sha256(json.dumps(expr).encode()).hexdigest()
+            continue
         alias = expr.get("alias")
         args = expr.get("children") or [a.get("expression") or {} for a in expr.get("arguments") or []]
-        if (not alias or alias.casefold() in {k.casefold() for k in fields}
+        if (not alias or alias.casefold() in {k.casefold() for k in keys} or alias.casefold() in {k.casefold() for k in fields}
                 or expr.get("class") != "FUNCTION"
                 or expr.get("function_name") not in {"count_star", "count", "min", "max", "sum", "avg"}
                 or expr.get("filter") or expr.get("export_state") or (expr.get("order_bys") or {}).get("orders")
                 or any(a.get("class") != "COLUMN_REF" or len(a.get("column_names", [])) != 1 for a in args)):
             return {}
         fields[alias] = sha256(json.dumps(dict(expr, alias="")).encode()).hexdigest()
-    if not 1 <= len(fields) <= 32:
+    if selected_keys != set(keys) or not len(keys) < len(fields) <= 32:
         return {}
     scope = sha256(json.dumps(dict(node, select_list=[])).encode()).hexdigest()
-    return dict(scope=scope, fields=fields)
+    return dict(scope=scope, fields=fields, grouped=bool(groups))
 
 
 def diagnostic(error):

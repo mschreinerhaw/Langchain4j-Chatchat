@@ -289,7 +289,11 @@ def possible_tie_conflicts(text, ties):
         if "并列" not in clause or re.search("并非|不是|未并列", clause):
             continue
         clause = re.sub(r"第\s*\d+(?:\s*[-–—~至到]\s*\d+)?\s*(?:行|项|组|次)", "", clause)
-        marked = re.findall(r"(?<![0-9一二两三四五六七八九十])([0-9]{1,4}|[一二两三四五六七八九十])\s*(?:个|项|处|次|组|行)", clause)
+        # A second range in the same sentence has its own count and value.
+        prefix = re.search(r"前([0-9]{1,4}|[一二两三四五六七八九十])(?:个)?(?:步|段|项|组|行|环节)",clause)
+        if prefix:
+            clause = re.split(r"[，,]\s*(?:后|其余|剩余)",clause[prefix.start():],1)[0]
+        marked = [prefix[1]] if prefix else re.findall(r"(?<![0-9一二两三四五六七八九十])([0-9]{1,4}|[一二两三四五六七八九十])\s*(?:个|项|处|次|组|行)", clause)
         if len(marked) != 1:
             continue
         claimed = digits.get(marked[0]) or int(marked[0])
@@ -407,8 +411,50 @@ def generate(spec):
     literal_sections = []
     conflicts, units_unknown = [], []
 
+    def chart_value(match):
+        # These are the actual ECharts arrays after row and unit selection.
+        token = match[0]
+        if token in cells:
+            return cells[token]
+        index, series = int(match[1]), int(match[3])
+        require(1 <= index <= len(models), "Reference an existing chart by 1-based position")
+        model = models[index-1]
+        require(1 <= series <= len(model["values"]), "Check 1-based chart series")
+        raw = model["values"][series-1]
+        require(all(v is None or type(v) in (int,float) for v in raw), "Use a scalar series")
+        op = match[2]
+        with localcontext() as ctx:
+            ctx.prec=768
+            nums = [None if v is None else Decimal(str(v)) for v in raw]
+            if op.endswith("Delta"):
+                require(None not in nums and len(nums)>1, "Ordered deltas require two or more complete observations")
+                nums = [None]+[b-a for a,b in zip(nums,nums[1:])]
+            if op in ("first","last"):
+                extreme=nums[0 if op=="first" else -1]
+                require(extreme is not None, "Missing chart endpoint")
+                hits=[1 if op=="first" else len(nums)]
+            else:
+                valid=[n for n in nums if n is not None]
+                require(valid,"No observed chart values")
+                extreme=(min if "min" in op else max)(valid)
+                hits=[i for i,n in enumerate(nums,1) if n==extreme]
+            if op.startswith("arg"):
+                text=", ".join(str(model["categories"][i-1]) for i in hits)
+                require(len(text)<=1000 and "{" not in text and "}" not in text, "Summarize long or templated labels in SQL")
+                label_bindings.add(token)
+            elif op.startswith("count"):
+                text=str(len(hits))
+            else:
+                text=format(extreme*(100 if model["options"].get("format")=="fraction" else 1),",f")
+        require(len(values)+len(cells)<48, "Use at most 48 report metrics")
+        bindings.append(dict(mode="chart",chart=index,series=series,operation=op,matchedRows=hits,displayed=text))
+        cells[token]=text
+        return text
+
     def narrative(value, ref=None):
         require(isinstance(value, str), "Expected narrative text")
+        value = re.sub(r"\{\{chart:(\d{1,2}):(first|last|(?:arg|count)?(?:min|max)(?:Delta)?):(\d{1,2})\}\}",chart_value,value)
+        require("{{chart:" not in value,"Use {{chart:1:countminDelta:1}} or {{chart:1:argminDelta:1}}")
         def substitute(match):
             name = match[1]
             require(name in values, f"Unknown metric {name}")
@@ -612,6 +658,10 @@ def generate(spec):
             if (len(model["values"]) > 1 or (projection and len(projection.get("columns", [])) > 1)) and not (
                     model["options"].get("unit") or model["options"].get("format") in ("fraction", "percent")):
                 units_unknown.append(i+1)
+            if (plan and len(model["values"])==1 and not model["options"].get("unit")
+                    and model["options"].get("format") in (None,"number")
+                    and report_spec.mixed_annotations(model["categories"]) and i+1 not in units_unknown):
+                units_unknown.append(i+1)
             models.append(model)
             bindings.append(projection or source)
             name = escape(model["title"] or " / ".join(model["names"]))
@@ -701,7 +751,9 @@ reportModels.forEach((model,i)=>{{
     if ties:
         evidence.update(chartTies=ties, orderNote="1-based chart rows. Delta = row minus previous. "
                         "Check that order is meaningful before comparing. Include all ties.")
-    if literal_sections:
+    if re.search(r"\d",re.sub(r"\{\{[^{}]*\}\}", "",spec.get("summary",""))):
+        evidence["literalSummary"]=True
+    if literal_sections or evidence.get("literalSummary"):
         ranks = chart_ranks(models)
         if ranks:
             evidence.update(chartRanks=ranks, rankKey="[raw value, tie count, first 1-based rows]. "
@@ -731,13 +783,22 @@ reportModels.forEach((model,i)=>{{
             conflict = possible_tie_conflicts("\n".join(filter(None,texts)), ties+table_ties)
             if conflict:
                 repair = tie_repair(conflict, plan["sections"])
+                selected=[t for t in ties if abs(Decimal(t["value"]))==Decimal(conflict["magnitude"])
+                          and t["count"]==conflict["observed"]]
+                if len(selected)==1:
+                    t=selected[0]
+                    op=t["operation"]+("Delta" if t["kind"]=="adjacentDelta" else "")
+                    def token(prefix):
+                        return "{{chart:"+str(t["chart"])+":"+prefix+op+":"+str(t["series"])+"}}"
+                    conflict["chartBindings"]=dict(count=token("count"),labels=token("arg"),value=token(""),
+                        note="Use the same bindings in summary and conclusion. Delta labels are end rows in chart order.")
                 if repair:
                     conflict["bindingSuggestion"] = repair
                 evidence["possibleTieConflict"] = conflict
         evidence["reportSpec"] = dict(version=2, mode=plan["tier"], repairs=plan["repairs"],
                                       components=[v["kind"] for v in plan["sections"]])
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
-                chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest),
+                chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest,bindingsSha256=hashlib.sha256(index).hexdigest()),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)
 
 

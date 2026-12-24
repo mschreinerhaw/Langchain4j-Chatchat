@@ -520,6 +520,35 @@ export async function progressStore(directory,draftDir) {
       await retireScratch(previous,saved());
       return true;
     },
+    async reportReplay(input, registrations) {
+      // Only task-local, still verified inputs. Preserve explicit output paths,
+      // section order and metric order. Unknown or expired references miss.
+      const scope=await verifiedQueryScope();
+      if(!scope)return {};
+      const text=JSON.stringify(input);
+      const refs=new Set(text.match(/r_[a-f0-9]{20}/g)||[]);
+      const history=last.all().map(row=>JSON.parse(row.value));
+      if(input.base){
+        const parent=history.find(r=>r.report?.revision===input.base && r.reportKey);
+        if(!parent || !/^[a-f0-9]{64}$/.test(input.base) ||
+            (await inspect('work/report-'+input.base+'.json'))?.sha256!==input.base)return {};
+        for(const k of parent.resultDependencies)refs.add(k);
+      }
+      if([...refs].some(k=>!Object.hasOwn(registrations,k)) ||
+         /"tableRef":"(?!((result:)?r_[a-f0-9]{20}"))/.test(text))return {};
+      const dependencies=[...refs].sort().map(k=>[k,registrations[k]]);
+      const key=createHash('sha256').update(JSON.stringify(['assembly-v1',scope.hash,scope.before,input,dependencies])).digest('hex');
+      const prior=history.find(r=>r.reportKey===key && r.report?.source?.bindingsSha256);
+      if(!prior)return {key};
+      const {report}=prior;
+      const files=[[report.path,report.sha256],['work/report-'+report.revision+'.json',report.revision],
+                   [report.source.bindingsFile,report.source.bindingsSha256]];
+      for(const [path,digest] of files){
+        if(!/^[a-f0-9]{64}$/.test(digest) || (await inspect(path))?.sha256!==digest)return {key};
+      }
+      if(scope.before!==await inventoryKey())return {};
+      return {key,report};
+    },
     reportDependencies(base){
       if(typeof base!=='string')return [];
       return last.all().map(row=>JSON.parse(row.value))

@@ -112,3 +112,47 @@ def test_chart_theme_contract(fixture):
         prepare(spec)
     opts=dict(semantic="profitLoss",roles={"base":"benchmark"},colors={"size":"#224466"})
     assert prepare(dict(spec,chartType="line",options=opts))[0]["options"]==opts
+
+def test_grouped_projection_scope():
+    from analysis_sdk.engine import reusable_select
+    def key(sql):
+        info={}
+        reusable_select(sql,{"t"},fingerprint={},projection=info)
+        return info
+    a=key("select k, sum(v) as total, count(*) as n from t group by k order by k")
+    b=key("select k, sum(v) as amount from t group by k order by k")
+    assert a["grouped"] and a["scope"]==b["scope"]
+    assert a["fields"]["total"]==b["fields"]["amount"]
+    assert key("select k, sum(v) as amount from t where v>0 group by k order by k")["scope"]!=b["scope"]
+    for q in ("select k,sum(v) as n from t group by k limit 2",
+              "select k,sum(v) as n from t group by k order by n",
+              "select sum(v) as n from t group by k"):
+        assert not key(q)
+
+def test_shared_chart_facts(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    frame=pl.DataFrame(dict(label=list("abcde"),n=[32,25,18,11,9]))
+    monkeypatch.setattr(reports,"read_table",lambda name:frame)
+    fixture["sections"]=[dict(title="Samples",x="label",y=["n"])]
+    fixture["summary"]="前两步每步减少 7（并列最大），后两步减少 2。"
+    conflict=reports.generate(fixture)["evidence"]["possibleTieConflict"]
+    assert conflict["observed"]==3 and conflict["claimed"]==2
+    ref=conflict["chartBindings"]
+    text=ref["count"]+" rows "+ref["labels"]+" at "+ref["value"]
+    fixture["summary"]=text
+    fixture["sections"][0]["conclusion"]=text
+    result=reports.generate(fixture)
+    assert Path(result["path"]).read_text("utf8").count("3 rows b, c, d at -7")==2
+    assert "possibleTieConflict" not in result["evidence"]
+    fixture["summary"]="{{chart:2:first:1}}"
+    with pytest.raises(ValueError,match="existing chart"):
+        reports.generate(fixture)
+
+def test_mixed_category_units(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    frame=pl.DataFrame(dict(k=["A (kg)","B (m)"],n=[10,15]))
+    monkeypatch.setattr(reports,"read_table",lambda name:frame)
+    fixture["sections"]=[dict(title="Mixed",x="k",y=["n"])]
+    assert reports.generate(fixture)["charts"]==0
+    fixture["sections"][0]["chartType"]="bar"
+    assert reports.generate(fixture)["evidence"]["unconfirmedSharedAxes"]==[1]

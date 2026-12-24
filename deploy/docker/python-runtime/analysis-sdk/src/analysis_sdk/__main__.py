@@ -177,7 +177,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             fields = projection["fields"]
             if all(digest in lookup for digest in fields.values()):
                 previous = _verified_rows(ctx, bytes.fromhex(previous_key), scratch=False)
-                if previous is not None and previous.num_rows == 1 and previous.num_columns == len(columns):
+                if previous is not None and (projection.get("grouped") or previous.num_rows == 1) and previous.num_columns == len(columns):
                     rows = previous.select([lookup[v] for v in fields.values()]).rename_columns(list(fields))
                     projected = True
     reused = rows is not None
@@ -297,14 +297,14 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 # An optional cache must not invalidate an already written artifact.
                 pass
         if projected:
-            receipt["outerSelect"] = dict(facts, reusedProjection=True)
+            receipt["outerSelect"] = dict(facts, reusedProjection=True, grouped=projection.get("grouped",False))
         if cache_key or delivery_key:
             content = json.dumps(receipt, ensure_ascii=False).encode()
             if cache_key:
                 tables.receipt_bytes(cache_key, content)
             if delivery_key and "_registry" in receipt:
                 tables.receipt_bytes(delivery_key, content)
-                if (projection_key and not projected and rows.num_rows == 1
+                if (projection_key and not projected and (projection.get("grouped") or rows.num_rows == 1)
                         and rows.column_names == list(projection["fields"])):
                     entry = [delivery_key.hex(), list(projection["fields"].values())]
                     tables.receipt_bytes(projection_key, json.dumps(entry).encode())

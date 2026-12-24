@@ -63,7 +63,7 @@ const chartTool={
     options:{type:'object',description:'unit, labels, format (number, fraction 0.15→15%, percent 15→15%), min/max for gauge or radar, semantic (priceChange or profitLoss only for explicit market data), roles by series (benchmark/history/auxiliary), colors by series (#RRGGBB)'}
   }}
 };
-const narrativeHint='Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
+const narrativeHint='Reuse {{chart:1:first:1}}, {{chart:1:last:1}}, {{chart:1:countminDelta:1}}, {{chart:1:argminDelta:1}} in summary and conclusion (1-based chart:operation:series, ordered end labels). Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
 const reportTool={
   name:'frontend_generate_report',
   description:narrativeHint+' Offline HTML with financial-light theme. Set section intent and omit chartType for automatic selection. Explicit chartType overrides intent. Use composition only for non-overlapping parts of a whole, ranking in supplied order, relationship with numeric x. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (reuse the same result across sections). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; For a snapshot of a multi-row result set row (1-based). For one row use multiple {title,tableRef,columns:["field","field2"]} sections with the same resultTable, grouped by unit, without SQL reshaping. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
@@ -735,6 +735,10 @@ async function sdkCall(name,input={}){
           guidance.next='Already verified. The rows below are complete. Review remaining deliverables or use this table directly in SQL or a report.';
         }
       }
+      if(receipt.outerSelect?.reusedProjection && receipt.resultTable){
+        receipt.reuseFeedback={...receipt.reuseFeedback,source:'verifiedAggregateProjection',
+          next:'Reused verified aggregate columns at the same grain and predicate. Use '+receipt.resultTable+' directly as tableRef or in FROM for derived measures.'};
+      }
       // Preserve the authoritative result locator and all multi-file deliveries.
       if(Array.isArray(preview) && preview.length>1 && /\bUNION\s+ALL\s+BY\s+NAME\b/i.test(input.sql||'')){
         const cells=preview.map(row=>Object.values(row));
@@ -866,6 +870,16 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
         candidates.push({tableRef:r.resultTable,...r.reportShape});
     }
   }
+  const replay=render==='report' && tableRefs && progress?.reportReplay ?
+    await progress.reportReplay(input,resultTables).catch(()=>({})) : {};
+  if(replay.report){
+    const {browserSteps,...report}=replay.report;
+    const batch=helpers.browserBatch(report.path);
+    return resultContent({at:new Date().toISOString(),component:'dashboard',status:'succeeded',exitCode:0,
+      computation:'reused',report,browserBatch:batch,outputSnapshot:await outputSnapshot(),
+      ...(binding?.repairs.length?{correctedRefs:binding.repairs.slice(0,12)}:{}),
+      next:'This exact request is complete. HTML, recipe, bindings and inputs were verified. Repeating it returns this file. Review evidence, use base + changes for corrections, otherwise run desktop preview if pending and finish.'});
+  }
   const child = spawn(python, ['-I', '-B', ...entry, ...args], {
       cwd: workspace, env: {
         ...(tableRefs && (sdk || needsTables || ['--files','--workbook','--preview'].includes(args[2])) ? {SDK_TABLE_REFS:'1'} : {}),
@@ -914,7 +928,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           const request=JSON.stringify([input,progress.reportDependencies(input.base)]);
           const resultDependencies=Object.keys(resultTables).filter(name=>request.includes(name));
           const repeated=progress.checks(receipt.report.sha256,true);
-          progress.save({...receipt,resultDependencies});
+          progress.save({...receipt,resultDependencies,reportKey:replay.key});
           if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
         }else progress.save(receipt);
       } catch { receipt.progressSaved=false; }

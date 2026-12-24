@@ -1,31 +1,31 @@
 *{box-sizing:border-box}
 body:not(.dashboard-dark){--ink:#122e43;--paper:#fff;--sub:#536d81;--line:#dbe5ec;--accent:#007b78!important;background:#edf2f6;color:var(--ink)}
 body{font:14px/1.62 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;--tint:color-mix(in srgb,var(--accent) 7%,var(--paper))}
-body main{max-width:1510px!important;padding:22px clamp(18px,3.4vw,52px) 42px!important}
-body main header{padding:26px 32px 24px;border:0;border-radius:10px;background:linear-gradient(118deg,#0b2941 8%,#103d56 72%,#0a5859);color:white;position:relative}
+body[class] main{max-width:1510px!important;padding:22px clamp(18px,3.4vw,52px) 42px!important}
+body[class] main header{padding:26px 32px 24px;border:0;border-radius:10px;background:linear-gradient(118deg,#0b2941 8%,#103d56 72%,#0a5859);color:white;position:relative}
 header h1{font-size:clamp(23px,2vw,32px)!important;line-height:1.35;letter-spacing:.02em}
-body main header p{color:#e1ecf3;max-width:108ch;font-size:14px;line-height:1.8;margin:12px 0 0}
-body main .mast{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;color:#a5e7da;font-size:12px;letter-spacing:.08em;margin-bottom:12px}
+body[class] main header p{color:#e1ecf3;max-width:108ch;font-size:14px;line-height:1.8;margin:12px 0 0}
+body[class] main .mast{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;color:#a5e7da;font-size:12px;letter-spacing:.08em;margin-bottom:12px}
 button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button{background:var(--paper);border:1px solid var(--line);color:var(--ink);border-radius:5px;padding:5px 10px;white-space:nowrap}button:hover,button:focus-visible{color:var(--accent);border-color:var(--accent)}
 .mast button{background:transparent;color:white;border-color:#ffffff55;font-size:12px}
-body main nav{border:0;display:flex;gap:6px 14px;margin:0 0 12px;padding:10px 0;flex-wrap:wrap;overflow:visible}
-body main nav a{white-space:normal;color:var(--sub);font-size:13px;padding:3px 0;border:0;background:none}
-body main nav a:hover{color:var(--accent)}
-body main article{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;align-items:start}
-body main article section{grid-column:span 6;padding:20px 22px 16px;background:var(--paper);border:1px solid var(--line);border-radius:9px;margin:0;min-width:0;scroll-margin:16px}
-body main article section.full,body main article section:only-child{grid-column:1/-1}
-body main article section.risk{border-left:4px solid #c77c20}
-body main section h2{font-size:18px;color:var(--ink);line-height:1.4;display:flex;align-items:baseline;gap:10px}
-body main h2 span{font:600 14px "Segoe UI",sans-serif;color:var(--accent);padding:0;background:none}
-body main section>p{font-size:14px;margin:9px 0 14px;color:var(--sub);line-height:1.75}
-body main .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,385px),1fr));gap:12px;margin:8px 0 0}
-body main .grid:empty{display:none}
-body main .grid figure{margin:0;box-shadow:none;padding:8px 0;border:0;background:transparent;min-width:0}
-body main figcaption{font-size:14px;font-weight:600;color:var(--sub)}
-body main .plot{margin:0;width:100%;min-width:0}
-body main figure footer,body main figure details{font-size:12px}
-body main figure footer{margin:0;padding:0;border:none}
-body main figure details{margin-top:0}body main figure summary{padding:3px 0}
+body[class] main nav{border:0;display:flex;gap:6px 14px;margin:0 0 12px;padding:10px 0;flex-wrap:wrap;overflow:visible}
+body[class] main nav a{white-space:normal;color:var(--sub);font-size:13px;padding:3px 0;border:0;background:none}
+body[class] main nav a:hover{color:var(--accent)}
+body[class] main article{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;align-items:start}
+body[class] main article section{grid-column:span 6;padding:20px 22px 16px;background:var(--paper);border:1px solid var(--line);border-radius:9px;margin:0;min-width:0;scroll-margin:16px}
+body[class] main article section.full,body[class] main article section:only-child{grid-column:1/-1}
+body[class] main article section.risk{border-left:4px solid #c77c20}
+body[class] main section h2{font-size:18px;color:var(--ink);line-height:1.4;display:flex;align-items:baseline;gap:10px}
+body[class] main h2 span{font:600 14px "Segoe UI",sans-serif;color:var(--accent);padding:0;background:none}
+body[class] main section>p{font-size:14px;margin:9px 0 14px;color:var(--sub);line-height:1.75}
+body[class] main .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,385px),1fr));gap:12px;margin:8px 0 0}
+body[class] main .grid:empty{display:none}
+body[class] main .grid figure{margin:0;box-shadow:none;padding:8px 0;border:0;background:transparent;min-width:0}
+body[class] main figcaption{font-size:14px;font-weight:600;color:var(--sub)}
+body[class] main .plot{margin:0;width:100%;min-width:0}
+body[class] main figure footer,body[class] main figure details{font-size:12px}
+body[class] main figure footer{margin:0;padding:0;border:none}
+body[class] main figure details{margin-top:0}body[class] main figure summary{padding:3px 0}
 .instruments,.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1px;background:var(--line);border-radius:8px;overflow:hidden;border:1px solid var(--line)}
 .instruments{margin-top:14px}.metrics{margin:10px 0}
 .measure{display:flex;min-width:0;flex-direction:column;gap:4px;padding:14px 18px;background:var(--paper);border-top:3px solid var(--accent)}
@@ -49,12 +49,23 @@ body main figure details{margin-top:0}body main figure summary{padding:3px 0}
 .drawer{margin-top:10px;background:var(--tint);padding:14px;border-radius:6px}.drawer dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:8px 0}
 .drawer dt,.origin{font-size:12px;color:var(--sub)}.drawer dd{margin:0;font-weight:600}.origin{margin-top:10px;word-break:break-all}
 #spec-quality{font-size:12px;color:var(--sub);margin-top:16px}
-@media(max-width:1030px){body main article section{grid-column:1/-1}}
-@media print{body,body main{background:white!important;color:black!important;padding:0!important}body main article{display:block}body main section{margin-bottom:14px!important}body main nav,.controls,.mast button,.drawer,details{display:none!important}.sheet{overflow:visible;max-height:none}.sheet td,.sheet th{white-space:normal;font-size:9pt;padding:4px}figure,tr,.instruments,h2{break-inside:avoid}header,.measure,.sheet th{print-color-adjust:exact}thead{display:table-header-group}body main header{background:#10394e!important}body main .grid{display:block}}
+@media(max-width:1030px){body[class] main article section{grid-column:1/-1}}
+@media print{body,body[class] main{background:white!important;color:black!important;padding:0!important}body[class] main article{display:block}body[class] main section{margin-bottom:14px!important}body[class] main nav,.controls,.mast button,.drawer,details{display:none!important}.sheet{overflow:visible;max-height:none}.sheet td,.sheet th{white-space:normal;font-size:9pt;padding:4px}figure,tr,.instruments,h2{break-inside:avoid}header,.measure,.sheet th{print-color-adjust:exact}thead{display:table-header-group}body[class] main header{background:#10394e!important}body[class] main .grid{display:block}}
 
 .financial-light .sheet tbody tr:first-child{position:static;background:transparent}
-body main .sheet thead tr:first-child{position:static}
-body main .sheet td,body main .sheet th{font-variant-numeric:tabular-nums}
-body main .sheet .group th{color:white;background:#19445e}
-body main .sheet tbody tr:first-child td{font-weight:400}
-@media print{body main article section{break-inside:auto!important}body main .sheet tr>:first-child{position:static}body main .sheet thead{position:static}}
+body[class] main .sheet thead tr:first-child{position:static}
+body[class] main .sheet td,body[class] main .sheet th{font-variant-numeric:tabular-nums}
+body[class] main .sheet .group th{color:white;background:#19445e}
+body[class] main .sheet tbody tr:first-child td{font-weight:400}
+@media print{body[class] main article section{break-inside:auto!important}body[class] main .sheet tr>:first-child{position:static}body[class] main .sheet thead{position:static}}
+
+body[class] main .sheet tbody tr:first-child{position:static}
+body[class] main .sheet thead tr:first-child{position:static}
+body[class] main .sheet tbody tr:first-child td{font-weight:400}
+body[class] main article section{align-self:start}
+body[class] main .mast{color:#a5e7da}
+body[class] main .sheet tbody tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+body[class] main .sheet table{color:var(--ink)}
+body[class] main .sheet .group th{color:white}
+body[class] main .grid figure:last-child:nth-child(odd){grid-column:1/-1}
+@media print{body[class] main article section{break-inside:auto!important;box-shadow:none}body[class] main article{display:block}body[class] main nav{display:none}}

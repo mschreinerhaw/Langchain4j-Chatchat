@@ -155,7 +155,7 @@ function setupChart(i,key){
     chart.setOption(patch);chart.resize();
   }
 }
-const cards=Object.entries(spec.metrics||{}).map(([k,v])=>[k,v,'']);
+const cards=Object.entries(spec.metrics||{}).map(([k,v])=>[k.replaceAll('_',' · '),v,'']);
 spec.sections.forEach((s,i)=>{
   const root=$('s'+(i+1)),ids=s.charts,model=models[ids[0]];
   const key=s.link?'link:'+s.link:'section:'+i;
@@ -174,7 +174,7 @@ spec.sections.forEach((s,i)=>{
     const band=el('div',root,null,'metrics');
     fields.forEach((field,j)=>{if(rows[0][j]!=null)measure(band,field,rows[0][j],s.units?.[field]||'')});
   }
-  if(s.kind==='kpi'||rows.length===1){
+  if(!Object.keys(spec.metrics||{}).length && (s.kind==='kpi'||rows.length===1)){
     fields.forEach((field,j)=>{if(typeof rows[0][j]==='number'&&rows.length===1)cards.push([(s.kind==='kpi' && fields.length>1?'':root.querySelector('h2').lastChild.textContent+' · ')+field,rows[0][j],s.units?.[field]||''])});
   }
   grid(root,s,i+1,fields,rows,key);
@@ -196,6 +196,10 @@ if(!cards.length){
     for(const i of [...new Set([0,m.categories.length-1])])cards.push([String(m.categories[i])+' · '+m.names[0],m.values[0][i]*factor,unit]);
     if(cards.length>=4)break;
   }
+}
+for(const s of spec.sections){
+  if(!s.rows || !s.fields)continue;
+  if(s.link && !s.rows.every(r=>r[0]!=null))issues.push('missing link key');
 }
 if(!cards.length)bar.remove();
 else for(const card of cards.slice(0,5))measure(bar,...card);

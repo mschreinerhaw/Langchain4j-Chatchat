@@ -38,9 +38,8 @@ body[class] main figure details{margin-top:0}body[class] main figure summary{pad
 .sheet{max-height:390px;overflow:auto;border:1px solid var(--line);border-radius:6px}
 .sheet table{border-collapse:separate;border-spacing:0;font-size:13px;line-height:1.5}
 .sheet th,.sheet td{padding:8px 12px;text-align:right;background:var(--paper);white-space:nowrap;border:0;border-bottom:1px solid var(--line);font-weight:400;color:var(--ink)}
-.sheet thead{position:sticky;top:0;z-index:3}.sheet th{background:var(--tint);font-weight:600}
+.sheet thead{position:sticky;top:0;z-index:3}
 .sheet tr>:first-child{position:sticky;left:0;text-align:left;z-index:1;box-shadow:1px 0 var(--line)}
-.sheet tr.group th{text-align:center;background:#1b455f;color:white;padding:6px}
 .sheet th button{color:inherit;font-weight:600;padding:0;background:none;border:0}
 .sheet tbody tr{cursor:pointer}.sheet tbody tr:hover td,.sheet tbody tr.selected td{background:var(--tint)}
 .sheet tfoot{position:sticky;bottom:0;z-index:2}.sheet tfoot td{font-weight:600;background:var(--tint)}
@@ -55,7 +54,8 @@ body[class] main figure details{margin-top:0}body[class] main figure summary{pad
 .financial-light .sheet tbody tr:first-child{position:static;background:transparent}
 body[class] main .sheet thead tr:first-child{position:static}
 body[class] main .sheet td,body[class] main .sheet th{font-variant-numeric:tabular-nums}
-body[class] main .sheet .group th{color:white;background:#19445e}
+body[class] main .sheet thead th{background:#F1F4F7;color:#364B60;font-size:13px;font-weight:600;border-bottom:1px solid #CAD4DE}
+body[class] main .sheet thead .group th{background:#FFFFFF;color:#183651;font-size:14px;font-weight:700;text-align:center;line-height:1.25;padding:6px;border-top:2px solid #254866;border-bottom:1px solid #B8C6D3}
 body[class] main .sheet tbody tr:first-child td{font-weight:400}
 @media print{body[class] main article section{break-inside:auto!important}body[class] main .sheet tr>:first-child{position:static}body[class] main .sheet thead{position:static}}
 
@@ -66,6 +66,5 @@ body[class] main article section{align-self:start}
 body[class] main .mast{color:#a5e7da}
 body[class] main .sheet tbody tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 body[class] main .sheet table{color:var(--ink)}
-body[class] main .sheet .group th{color:white}
 body[class] main .grid figure:last-child:nth-child(odd){grid-column:1/-1}
 @media print{body[class] main article section{break-inside:auto!important;box-shadow:none}body[class] main article{display:block}body[class] main nav{display:none}}

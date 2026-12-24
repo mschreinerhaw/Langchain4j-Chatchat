@@ -182,6 +182,25 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, 
                 conclusion=" \u00b7 ".join(ranges), charts=[dict(chartType=kind, x=x, y=y)])
 
 
+def chart_ranks(models):
+    """Bounded independent check of distinct ranks, including sparse series."""
+    result = []
+    for chart, model in enumerate(models, 1):
+        for series, values in enumerate(model["values"], 1):
+            cells = [(i, v) for i, v in enumerate(values, 1) if type(v) in (int, float)]
+            levels = sorted({v for _, v in cells})
+            if len(levels) < 2:
+                continue
+            record = dict(chart=chart, series=series)
+            for key, v in zip(("min","min2","max","max2"), (levels[0],levels[1],levels[-1],levels[-2])):
+                hits = [i for i, value in cells if value == v]
+                record[key] = [v, len(hits), hits[:6]]
+            result.append(record)
+            if len(result) == 6:
+                return result
+    return result
+
+
 def chart_ties(models):
     """Only report arithmetic in row order. Never infer the meaning of the order."""
     result = []
@@ -323,9 +342,12 @@ def generate(spec):
             require(raw and all(v is not None and Decimal(str(v)).is_finite() for v in raw),
                     "Statistic needs finite values. Check missing endpoints or handle nulls in SQL")
             numbers = [Decimal(str(v)) for v in raw]
-            if op in ("min", "max", "argmin", "argmax"):
+            if op in ("min", "max", "argmin", "argmax", "min2", "max2", "argmin2", "argmax2"):
                 operation = op.removeprefix("arg")
-                extreme = (max if operation == "max" else min)(numbers)
+                ranked = sorted(set(numbers), reverse=operation.startswith("max"))
+                position = int(operation.endswith("2"))
+                require(position < len(ranked), "Second rank needs at least two distinct non-null values")
+                extreme = ranked[position]
                 ties = numbers.count(extreme)
                 if ties > 1:
                     tied[name, operation, field] = dict(resultTable=name, operation=operation,
@@ -347,7 +369,8 @@ def generate(spec):
             with localcontext() as ctx:
                 ctx.prec = 768
                 number = {"first": lambda: numbers[0], "last": lambda: numbers[-1],
-                          "min": lambda: min(numbers), "max": lambda: max(numbers),
+                          "min": lambda: extreme, "max": lambda: extreme,
+                          "min2": lambda: extreme, "max2": lambda: extreme,
                           "sum": lambda: sum(numbers), "delta": lambda: numbers[-1] - numbers[0]}[op]()
             cells[key] = format(number, ",f")
             bindings.append(dict(mode="stat", resultTable=name, field=field, operation=op,
@@ -369,7 +392,7 @@ def generate(spec):
                 bindings.append(dict(mode="cell", resultTable=ref, row=row, field=frame.columns[column-1],
                                      displayed=cells[match[0]]))
             return cells[match[0]]
-        value = re.sub(r"\{\{stat:(first|last|min|max|sum|delta|argmin|argmax):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}", statistic, value)
+        value = re.sub(r"\{\{stat:(first|last|min|max|sum|delta|min2|max2|argmin2?|argmax2?):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}", statistic, value)
         require("{{stat:" not in value, "Use {{stat:min:2}} or {{stat:argmin:2:1}} for labels")
         value = re.sub(r"\{\{cell:(\d{1,4}):(\d{1,4})\}\}",
                        lambda m: "{{cell:" + local_ref() + ":" + m[1] + ":" + m[2] + "}}", value)
@@ -546,6 +569,11 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
         evidence.update(chartTies=ties, orderNote="1-based chart rows. Delta = row minus previous. "
                         "Check that order is meaningful before comparing. Include all ties.")
     if literal_sections:
+        ranks = chart_ranks(models)
+        if ranks:
+            evidence.update(chartRanks=ranks, rankKey="[raw value, tie count, first 1-based rows]. "
+                            "Distinct ranks excluding nulls. Bind second lowest via {{stat:min2:2}} "
+                            "and {{stat:argmin2:2:1}}, likewise max2.")
         evidence["review"] = ("Numbers in prose are not all bound. Check definitions against source fields. "
                               "A difference alone cannot explain its cause or use. Revise unsupported claims.")
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),

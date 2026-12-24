@@ -23,7 +23,7 @@ def engine_limits(*, parsing=False):
             "max_temp_directory_size": "0B" if parsing else str(read("TEMP_MIB", 128, 128)) + "MiB"}
 
 
-def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
+def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=None):
     """Opt in only parsed SELECTs over supplied frames and known stable functions."""
     import json
     allowed = set("sum avg count count_star min max round abs floor ceil coalesce nullif "
@@ -151,9 +151,40 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
             # Preserve aliases, literal values, projection order, filters and parameter slots.
             parsed = json.dumps(without_locations(tree), separators=(",", ":"))
             fingerprint["sql"] = sha256(parsed.encode()).hexdigest()
+            if projection is not None:
+                projection.update(_aggregate_projection(json.loads(parsed)["statements"][0]["node"]))
         return True
     except (duckdb.Error, KeyError, ValueError, RecursionError, TypeError):
         return False
+
+
+def _aggregate_projection(node):
+    """Identify a scalar reduction over exactly the same source and predicate.
+
+    Only direct, explicitly named aggregates can be independently projected.
+    Leave predicate, source, DISTINCT, operands and all other AST details intact.
+    """
+    from hashlib import sha256
+    import json
+    if (node.get("type") != "SELECT_NODE" or (node.get("from_table") or {}).get("type") != "BASE_TABLE"
+            or any(node.get(k) for k in ("modifiers","group_expressions","group_sets","having","qualify","sample"))
+            or node.get("aggregate_handling") == "FORCE_AGGREGATES" or node.get("cte_map", {}).get("map")):
+        return {}
+    fields = {}
+    for expr in node.get("select_list", []):
+        alias = expr.get("alias")
+        args = expr.get("children") or [a.get("expression") or {} for a in expr.get("arguments") or []]
+        if (not alias or alias.casefold() in {k.casefold() for k in fields}
+                or expr.get("class") != "FUNCTION"
+                or expr.get("function_name") not in {"count_star", "count", "min", "max", "sum", "avg"}
+                or expr.get("filter") or expr.get("export_state") or (expr.get("order_bys") or {}).get("orders")
+                or any(a.get("class") != "COLUMN_REF" or len(a.get("column_names", [])) != 1 for a in args)):
+            return {}
+        fields[alias] = sha256(json.dumps(dict(expr, alias="")).encode()).hexdigest()
+    if not 1 <= len(fields) <= 32:
+        return {}
+    scope = sha256(json.dumps(dict(node, select_list=[])).encode()).hexdigest()
+    return dict(scope=scope, fields=fields)
 
 
 def diagnostic(error):

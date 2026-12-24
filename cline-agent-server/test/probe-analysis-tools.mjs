@@ -167,6 +167,14 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           continue;
         }
         assert.deepEqual(csv.sampleFields.map(f=>f.name),['category','amount']);
+        const wide=await rpc('analysis_query',{sql:'SELECT count(*) AS size, sum(amount) AS total FROM '+csv.tableName});
+        assert.ok(wide.resultTable);
+        const narrow=await rpc('analysis_query',{sql:'SELECT sum(amount) AS measure FROM '+csv.tableName});
+        assert.equal(narrow.computation,'reused');
+        assert.equal(narrow.outerSelect.reusedProjection,true);
+        assert.equal(narrow.preview[0].measure,wide.preview[0].total);
+        const filtered=await rpc('analysis_query',{sql:'SELECT sum(amount) AS measure FROM '+csv.tableName+' WHERE amount > 0'});
+        assert.notEqual(filtered.outerSelect?.reusedProjection,true);
         const cte={sql:'WITH src AS (SELECT * FROM '+csv.tableName+') SELECT count(*) AS n FROM src'};
         const firstPass=await rpc('analysis_query',cte);
         const secondPass=await rpc('analysis_query',cte);

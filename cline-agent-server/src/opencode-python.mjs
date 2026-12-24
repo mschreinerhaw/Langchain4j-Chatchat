@@ -63,7 +63,7 @@ const chartTool={
     options:{type:'object',description:'unit, labels, format (number, fraction 0.15→15%, percent 15→15%), min/max for gauge or radar'}
   }}
 };
-const narrativeHint='Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). Use ordered results for first/last/delta (last minus first).';
+const narrativeHint='Bind summary/conclusion to report or section tableRef: {{cell:1:2}} (row:col, 1-based), {{stat:max:2}} (min/max/sum/first/last/delta, field or column). Bind corresponding labels with {{stat:argmax:2:1}} (argmin/argmax, measure, label). For second distinct values use min2/max2 and argmin2/argmax2. Use ordered results for first/last/delta (last minus first).';
 const reportTool={
   name:'frontend_generate_report',
   description:narrativeHint+' Offline HTML with financial-light theme. Set section intent and omit chartType for automatic selection. Explicit chartType overrides intent. Use composition only for non-overlapping parts of a whole, ranking in supplied order, relationship with numeric x. Pass SQL reportBinding.draft or {title,sections:[{tableRef,chartType,x:1,y:[2],conclusion}]} (reuse the same result across sections). Or {tableRef:resultTable,title,chartType} for one unique label column and first numeric series with bound range. Set x,y to select series; For a snapshot of a multi-row result set row (1-based). For one row use multiple {title,tableRef,columns:["field","field2"]} sections with the same resultTable, grouped by unit, without SQL reshaping. For narrative or empty snapshots use {title,summary,sections:[{title,conclusion}]} without charts or SQL. Customize charts via x,y (names or 1-based). Reference numeric cells in summary/conclusion as {{cell:resultTable:row:column}} (1-based) or {{metric:id}}. Edit via base + changes. Reuse browserBatch.',
@@ -670,7 +670,7 @@ async function sdkCall(name,input={}){
         }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         if(numericColumn && rows>1 && !receipt.sampleScope)
-          receipt.reportBinding.narrative='Use result values and report all tied extrema. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Adapt both columns. A difference alone does not establish its cause.';
+          receipt.reportBinding.narrative='Use result values and report all tied extrema. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Second distinct: {{stat:min2:2}} and {{stat:argmin2:2:1}}, likewise max2. Adapt both columns. A difference alone does not establish its cause.';
         delete receipt.dashboardHint;
       }
       if(receipt.outerSelect?.numericValues)

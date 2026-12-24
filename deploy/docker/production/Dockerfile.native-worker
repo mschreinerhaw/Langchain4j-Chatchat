@@ -57,6 +57,8 @@ ENV CLINE_SERVER_CONFIG=/run/runtime-os/coding-node/config.json \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLCONFIGDIR=/tmp/matplotlib \
     OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 POLARS_MAX_THREADS=2 RAYON_NUM_THREADS=2 \
     KEDRO_DISABLE_TELEMETRY=1 QUARTO_DENO_NO_UPDATE_CHECK=1 CLINE_ANALYSIS_FRAMEWORK=1
+# Prime only the trusted SDK import graph. Runtime interpreters remain isolated and read-only.
+RUN python3 -I -c "import analysis_sdk.__main__, analysis_sdk.frontend_report, pyarrow.parquet"
 WORKDIR /opt/runtime-os/coding-node/service
 USER 10001:10001
 HEALTHCHECK NONE

@@ -371,3 +371,21 @@ def test_set_operation_diagnostic():
         with pytest.raises(duckdb.BinderException) as exc:
             db.execute("SELECT a.missing FROM (SELECT 1 AS x) a")
         assert "projected by this alias" in diagnostic(exc.value)
+
+
+def test_reduction_identity():
+    from analysis_sdk.engine import reusable_select
+
+    def key(sql):
+        info = {}
+        reusable_select(sql, {"t"}, fingerprint={}, projection=info)
+        return info
+
+    wide = key("SELECT count(*) AS n, sum(v) AS total FROM t")
+    narrow = key("SELECT sum(v) AS amount FROM t")
+    assert wide["scope"] == narrow["scope"]
+    assert wide["fields"]["total"] == narrow["fields"]["amount"]
+    assert key("SELECT sum(v) AS amount FROM t WHERE v > 1")["scope"] != wide["scope"]
+    assert key("SELECT sum(DISTINCT v) AS amount FROM t") != narrow
+    for suffix in (" GROUP BY k", " LIMIT 1", " HAVING sum(v)>0"):
+        assert not key("SELECT sum(v) AS amount FROM t" + suffix)

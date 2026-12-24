@@ -117,13 +117,14 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     loaded = {ref: tables.prepare_table(ctx, ref, sample=ref in sample_ids) if direct or ctx.snapshot_id and any(
                   e.id == ref for e in ctx.list_datasets()) else
               (lambda ref=ref: ctx.load_dataset(ref), ctx.evidence(ref)) for ref in refs}
-    cache_key = delivery_key = None
+    cache_key = delivery_key = projection_key = None
+    projection = {}
     rows = None
     facts = {}
     if direct and os.getenv("SDK_FRAME_CHANNEL") == "3":
         from .engine import reusable_select
         fingerprint = {}
-        if reusable_select(request.sql, request.tables, facts, fingerprint=fingerprint) and request.reportPath is None:
+        if reusable_select(request.sql, request.tables, facts, fingerprint=fingerprint, projection=projection) and request.reportPath is None:
             options = request.model_dump(exclude={"sql", "tables", "resultPath", "title"})
             bindings = sorted((alias, ref, loaded[ref][1]["sha256"]) for alias, ref in request.tables.items())
             identity = [fingerprint, options, bindings, ctx.snapshot_id]
@@ -140,6 +141,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 typed = [fingerprint, {k:v for k,v in options.items() if k != "resultFormat"},
                          bindings, ctx.snapshot_id]
                 delivery_key = sha256(prefix + b":typed-delivery:" + json.dumps(typed).encode()).digest()
+                if projection and request.parameters is None:
+                    shape = [projection["scope"], *typed[1:]]
+                    projection_key = sha256(prefix + b":aggregate:" + json.dumps(shape).encode()).digest()
             if request.resultPath is not None:
                 cache_key = None
             saved = tables.receipt_bytes(cache_key) if cache_key else None
@@ -164,6 +168,18 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
     promoted = rows is not None
     if not promoted and delivery_key:
         rows = _verified_rows(ctx, delivery_key, scratch=False)
+    projected = False
+    if rows is None and projection_key:
+        entry = tables.receipt_bytes(projection_key)
+        if entry:
+            previous_key, columns = json.loads(entry)
+            lookup = {digest: i for i, digest in enumerate(columns)}
+            fields = projection["fields"]
+            if all(digest in lookup for digest in fields.values()):
+                previous = _verified_rows(ctx, bytes.fromhex(previous_key), scratch=False)
+                if previous is not None and previous.num_rows == 1 and previous.num_columns == len(columns):
+                    rows = previous.select([lookup[v] for v in fields.values()]).rename_columns(list(fields))
+                    projected = True
     reused = rows is not None
     if reused:
         for _, evidence in loaded.values():
@@ -278,12 +294,18 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             except (AnalysisError, OSError, ValueError, TypeError, OverflowError, NotImplementedError):
                 # An optional cache must not invalidate an already written artifact.
                 pass
+        if projected:
+            receipt["outerSelect"] = dict(facts, reusedProjection=True)
         if cache_key or delivery_key:
             content = json.dumps(receipt, ensure_ascii=False).encode()
             if cache_key:
                 tables.receipt_bytes(cache_key, content)
             if delivery_key and "_registry" in receipt:
                 tables.receipt_bytes(delivery_key, content)
+                if (projection_key and not projected and rows.num_rows == 1
+                        and rows.column_names == list(projection["fields"])):
+                    entry = [delivery_key.hex(), list(projection["fields"].values())]
+                    tables.receipt_bytes(projection_key, json.dumps(entry).encode())
         return dict(receipt, inputs=[loaded[r][1] for r in refs])
     if exploration:
         return {"rows": rows.num_rows, "fieldsCount": rows.num_columns, "outputs": outputs}

@@ -367,3 +367,18 @@ def test_ordered_series_units(tmp_path, monkeypatch):
     assert len(render(dict(unit="km / h"))) == 2
     with pytest.raises(ValueError):
         render(dict(unit=["pcs"]))
+
+
+def test_second_distinct_binding(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    frame = pl.DataFrame({"k":list("abcdef"),"v":[None,1,1,2,2,3]})
+    monkeypatch.setattr(reports, "read_table", lambda ref: frame)
+    spec = dict(tableRef="r_"+"d"*20, title="T", sections=[dict(title="R",
+        conclusion="{{stat:argmin2:v:k}} at {{stat:min2:v}} and {{stat:max2:v}}")])
+    out = reports.generate(spec)
+    assert "d, e at 2 and 2" in Path(out["path"]).read_text("utf8")
+    assert out["evidence"]["tiedExtrema"][0]["rows"] == 2
+    assert reports.chart_ranks([dict(values=[frame["v"].to_list()])])[0]["min2"] == [2,2,[4,5]]
+    frame = frame.head(3)
+    with pytest.raises(ValueError, match="Second rank"):
+        reports.generate(spec)

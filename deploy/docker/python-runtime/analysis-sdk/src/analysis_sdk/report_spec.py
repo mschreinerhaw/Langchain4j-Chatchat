@@ -1,0 +1,161 @@
+"""ReportSpec v2. Render only explicit projections of verified task-local results."""
+import json
+import math
+import re
+from pathlib import Path
+from datetime import date
+from decimal import Decimal
+from .frontend_chart import require
+
+ASSETS = Path("/opt/chatchat/report-spec")
+if not ASSETS.is_dir():
+    ASSETS = next((p/"frontend-resource-hub/report-assets/spec2" for p in Path(__file__).parents
+                   if (p/"frontend-resource-hub/report-assets/spec2").is_dir()), ASSETS)
+
+
+def mode():
+    return (ASSETS/"mode").read_text().strip() if (ASSETS/"mode").exists() else "legacy"
+
+
+def scalar(x):
+    if x is None or isinstance(x, (bool, str)):
+        return x
+    if isinstance(x, date):
+        return x.isoformat()
+    if isinstance(x, (int, float, Decimal)):
+        require(math.isfinite(x), "Handle non-finite values in SQL")
+        if abs(x) > 9007199254740991 or isinstance(x, Decimal) and Decimal(str(float(x))) != x:
+            return str(x)
+        return float(x) if isinstance(x, Decimal) else x
+    raise ValueError("Project scalar fields in SQL before rendering")
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
+
+
+def normalize(spec, read, bindings):
+    tier = mode()
+    version = spec.get("version", 1 if tier == "legacy" else 2)
+    require(type(version) is int and version in (1, 2), "Use version 1 or 2")
+    if version == 1:
+        return None, {k:v for k,v in spec.items() if k != "version"}
+    if tier == "legacy":
+        tier = "quality"
+    layout = spec.get("layout", "auto")
+    require(layout in ("auto","single","paired"), "layout: auto, single or paired")
+    scene = spec.get("scene","analysis")
+    require(scene in ("analysis","briefing","reconciliation"), "Check scene")
+    plan = dict(version=2, tier=tier, layout=layout, scene=scene, sections=[], repairs=[])
+    clean = {k:v for k,v in spec.items() if k not in ("version","layout","scene")}
+    clean["sections"] = []
+    require(isinstance(spec.get("sections"),list) and 1 <= len(spec["sections"]) <= 20, "Supply 1–20 sections")
+    for pos, original in enumerate(spec["sections"], 1):
+        require(isinstance(original,dict), "Each section must be an object")
+        s = dict(original)
+        view = {k:s.pop(k) for k in ("component","fields","units","groups","totals","compare","span","link","detail") if k in s}
+        kind = view.get("component","auto")
+        require(kind in ("auto","chart","table","kpi","reconcile","risk","ranking","returns"), "Unknown component")
+        require(view.get("span","auto") in ("half","full","auto"), "Use span half or full")
+        require(isinstance(view.get("link",""), str), "Use link to identify a shared key domain")
+        ref = s.get("tableRef",spec.get("tableRef"))
+        view.update(kind=kind)
+        plan["sections"].append(view)
+        clean["sections"].append(s)
+        if not ref or not (view.keys()-{"span","link","kind"} or kind not in ("auto","risk") or
+                           set(s)&{"x","y","columns","intent","tableRef"}):
+            continue
+        require(isinstance(ref,str) and re.fullmatch("r_[a-f0-9]{20}",ref), "Use a registered resultTable")
+        frame = read("result:"+ref)
+        require(0 <= frame.height <= 2000, "Aggregate or page the authorized result to at most 2000 rows")
+        def field(f):
+            if type(f) is int and 1 <= f <= frame.width:
+                return frame.columns[f-1]
+            require(isinstance(f,str) and f in frame.columns, f"Section {pos}: check result field {str(f)[:80]}")
+            return f
+        fields = view.get("fields")
+        if fields is None:
+            if "columns" in s:
+                fields = s["columns"]
+            elif "x" in s and isinstance(s.get("y"), list):
+                fields = [s["x"], *s["y"]]
+                if "unitField" in s:
+                    fields.append(s["unitField"])
+            elif "charts" in s:
+                continue
+            else:
+                require(kind in ("auto","chart","risk","ranking"), "Choose fields explicitly for a table or KPI")
+                continue
+        require(isinstance(fields,list) and 1 <= len(fields) <= 32, "Choose 1–32 fields")
+        fields = list(map(field,fields))
+        require(len(set(fields))==len(fields), "Choose distinct fields")
+        for key in ("groups","units"):
+            mapping = view.get(key,{})
+            require(isinstance(mapping,dict) and all(k in fields and isinstance(v,str) and len(v)<=60
+                    for k,v in mapping.items()), f"Map {key} by selected field")
+        numeric = [k for k in fields if frame.schema[k].is_numeric()]
+        for key in ("totals","compare","detail"):
+            cols = view.get(key,[])
+            require(isinstance(cols,list) and all(isinstance(k,str) and k in (fields if key=="detail" else numeric)
+                    for k in cols), f"Check {key} against selected columns")
+        require(len(view.get("compare",[])) in (0,2), "compare requires actual and reference")
+        row = s.get("row")
+        if row is not None:
+            require(type(row) is int and 1 <= row <= frame.height, "Check selected row")
+        selected = frame.select(fields)
+        if row is not None:
+            selected = selected.slice(row-1,1)
+        require(selected.estimated_size() <= 1024*1024, "Reduce selected fields or rows")
+        rows = [[scalar(v) for v in record] for record in selected.iter_rows()]
+        view.update(ref=ref, fields=fields, numeric=numeric, rows=rows)
+        bindings.append(dict(mode="table",tableRef="result:"+ref,columns=fields,row=row,section=pos))
+        units = view.get("units",{})
+        opts = s.get("options") or {}
+        require(isinstance(opts,dict), "options must be an object")
+        choice = kind
+        if kind == "auto" and tier in ("smart","quality"):
+            if len(rows)==1 and numeric:
+                choice="kpi"
+            elif scene=="reconciliation" or len(rows)>24 or not numeric or len(fields)>5:
+                choice="table"
+            elif "x" not in s and "columns" not in s and "charts" not in s:
+                choice="table"
+        if choice=="auto" and "fields" in view and not set(s)&{"x","columns","charts"}:
+            choice="table"
+        if "columns" in s and not opts.get("unit") and not opts.get("format"):
+            choice="kpi" if len(rows)==1 else "table"
+        if choice in ("table","kpi","returns","reconcile","risk") and "charts" not in s:
+            for k in ("row","columns","x","y","unitField","chartType","intent","options"):
+                s.pop(k,None)
+            s.pop("tableRef",None)
+            if "conclusion" in s:
+                s["tableRef"]=ref
+            s["charts"]=[]
+        elif "x" in s and "y" in s and "unitField" not in s:
+            ys = [field(f) for f in s["y"]]
+            if choice=="ranking":
+                s["intent"]="ranking"
+            if len(ys)>1 and not opts.get("unit") and not opts.get("format"):
+                by_unit={}
+                for k in ys:
+                    by_unit.setdefault(("unit",units[k]) if units.get(k) else ("field",k),[]).append(k)
+                s["charts"]=[dict(tableRef=ref,x=s["x"],y=cols,intent=s.get("intent","auto"),
+                                  options=dict(opts,**({"unit":u} if how=="unit" else {})),
+                                  **({"chartType":s["chartType"]} if "chartType" in s else {}))
+                             for (how,u),cols in by_unit.items()]
+                for k in ("x","y","intent","chartType","options"):
+                    s.pop(k,None)
+                if len(by_unit)>1:
+                    plan["repairs"].append(dict(section=pos,action="separate axes by declared unit or field"))
+            elif len(ys)==1 and ys[0] in units and not opts.get("format"):
+                s["options"]=dict(opts,unit=units[ys[0]])
+        view["kind"]=choice
+    require(len(encode(plan).encode()) <= 720000, "Reduce report data projections before embedding")
+    return plan, clean
+
+
+def assets(plan):
+    style=(ASSETS/"report.css").read_text("utf8")
+    client=(ASSETS/"report.js").read_text("utf8")
+    return '<style>'+style+'</style>', '<script id="report-spec" type="application/json">'+encode(plan)+'</script><script>'+client+'</script>'
+

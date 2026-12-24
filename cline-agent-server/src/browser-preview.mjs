@@ -168,6 +168,13 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   const images=await call('Runtime.evaluate',{returnByValue:true,
    expression:'Array.from(document.images).filter(i=>i.currentSrc&&i.complete&&!i.naturalWidth).length'});
   if(images.result?.value>0)failure('Undecodable images: '+images.result.value);
+  const quality=await call('Runtime.evaluate',{returnByValue:true,timeout:500,expression:
+    "document.getElementById('spec-quality') ? [document.getElementById('spec-quality').textContent.slice(0,180),Array.from(document.querySelectorAll('article section')).filter(s=>s.scrollWidth>s.clientWidth+2).length] : null"});
+  const check=quality.result?.value;
+  if(Array.isArray(check)){
+    if(check[1])failure('Report section overflow: '+check[1]+'. Use full span or fewer fields.');
+    results.push({action:'report-quality',selector:'#spec-quality',actual:short(check[0])});
+  }
   const {cssContentSize,cssVisualViewport}=await call('Page.getLayoutMetrics');
   const overflow=Math.max(0,Math.round(cssContentSize.width-cssVisualViewport.clientWidth));
   if(overflow>1){

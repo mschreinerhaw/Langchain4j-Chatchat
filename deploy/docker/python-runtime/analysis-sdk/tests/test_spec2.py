@@ -1,0 +1,42 @@
+import json
+from pathlib import Path
+import polars as pl
+import pytest
+from analysis_sdk import frontend_report as reports, report_spec, tables, docs
+
+@pytest.fixture
+def fixture(tmp_path,monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ref="r_"+"c"*20
+    frame=pl.DataFrame(dict(k=["x","</script>"],n=[2,3],amount=[99,103],hidden=["SECRET","HIDDEN"]))
+    monkeypatch.setattr(tables,"_results",lambda:{ref:{}})
+    monkeypatch.setattr(reports,"read_table",lambda name:frame)
+    return dict(title="Portfolio",version=2,tableRef=ref,sections=[
+        dict(title="Balances",component="reconcile",fields=["k","n","amount"],compare=["amount","n"]),
+        dict(title="Groups",x="k",y=["n","amount"],units={"n":"ct","amount":"$"})])
+
+def test_projections_and_axes(fixture):
+    result=reports.generate(fixture)
+    page=Path(result["path"]).read_text("utf8")
+    assert "SECRET" not in page and "HIDDEN" not in page
+    assert result["charts"]==2
+    assert result["evidence"]["reportSpec"]["repairs"]
+    plan=json.loads(page.split('id="report-spec" type="application/json">')[1].split('</script>')[0])
+    assert plan["sections"][0]["rows"][1][0]=="</script>"
+    changed=reports.generate(dict(base=result["revision"],changes=[dict(section=1,set={"span":"full"})]))
+    assert changed["revision"]!=result["revision"]
+
+def test_unknown_projection(fixture):
+    fixture["sections"][0]["fields"]=["bad"]
+    with pytest.raises(ValueError,match="check result field"):
+        reports.generate(fixture)
+
+def test_docs(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    doc=docs.lookup(dict(operation="get_api",query="ReportSpec"))
+    assert doc["source"]=="frontend-resource-hub" and len(doc["assets"])==2
+
+def test_v1(fixture):
+    old=dict(fixture,version=1,sections=[dict(title="A",x="k",y=["n"])])
+    assert 'id="report-spec"' not in Path(reports.generate(old)["path"]).read_text('utf8')
+

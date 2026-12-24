@@ -1,5 +1,5 @@
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
-import { constants } from 'node:fs';
+import { constants, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -85,6 +85,17 @@ const reportTool={
         tableRef:{type:'string'},charts:{type:'array',items:{type:'object'},description:'Up to 12 charts total. chartType, title, tableRef, x, y, options or inline data.'}}}}
   }}
 };
+const specTier=(()=>{try{return readFileSync('/opt/chatchat/report-spec/mode','utf8').trim()}catch{return 'legacy'}})();
+const specSchema=reportTool.inputSchema.properties;
+Object.assign(specSchema,{version:{type:'integer',enum:[1,2]},layout:{enum:['auto','single','paired']},scene:{enum:['analysis','briefing','reconciliation']}});
+const fieldsList={type:'array',items:{type:'string'}};
+Object.assign(specSchema.sections.items.properties,{
+  component:{enum:['auto','chart','table','kpi','reconcile','risk','ranking','returns']},
+  fields:{...fieldsList,description:'Select only approved result fields. No x/y needed for a table or kpi.'},
+  units:{type:'object'},groups:{type:'object'},totals:fieldsList,compare:fieldsList,detail:fieldsList,
+  span:{enum:['auto','full','half']},link:{type:'string'}
+});
+reportTool.description='ReportSpec v2: version:2, scene, layout. Sections accept component, fields, units by field. Use kpi for a one-row summary, table for detail, compare:[actual,reference] for reconciliation. '+(specTier==='quality'?'Read analysis_get_api({query:"ReportSpec"}) for options, examples and quality repair. ':'')+reportTool.description;
 const tableRefs=Boolean(progress && analysisTools.length);
 const textAnalysis=tableRefs && process.argv.includes('--text-analysis');
 const sdkTools=dashboard ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,

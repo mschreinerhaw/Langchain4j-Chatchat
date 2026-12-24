@@ -1,0 +1,114 @@
+[
+  {
+    "id": "ReportSpec",
+    "scenario": "ReportSpec v2",
+    "documentation": "frontend_generate_report version:2. Use scene briefing, analysis or reconciliation, layout auto, paired or single. Start with core metrics. Each section needs title and selected tableRef. Use component table or kpi + fields, or intent and x,y. Select explicit units by field. Reuse the same result, only authorized displayed fields. Compare sets using SQL. Rank with {{stat:argmin:2:1}} and {{stat:min:2}}, min2 and max2 for second distinct rank. Check possibleRankConflicts and unconfirmedSharedAxes, revise from base, then run browserBatch.",
+    "example": {
+      "version": 2,
+      "scene": "briefing",
+      "tableRef": "<resultTable>",
+      "title": "Overview",
+      "sections": [
+        {
+          "title": "Summary",
+          "component": "kpi",
+          "fields": [
+            "total",
+            "count"
+          ],
+          "row": 1,
+          "units": {
+            "total": "元",
+            "count": "笔"
+          }
+        },
+        {
+          "title": "Breakdown",
+          "component": "table",
+          "fields": [
+            "category",
+            "total"
+          ],
+          "totals": [
+            "total"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "ReportSpec.table",
+    "scenario": "professional table 表格 reconciliation 核对",
+    "documentation": "fields are exact projected columns. groups and units map names to text, totals only additive fields, compare [actual,reference] same unit. Use link to connect matching first-column keys. Detail rows show only approved selected fields. Search, sort, freeze, audit, export CSV. Use row only to select a single observation.",
+    "example": {
+      "component": "reconcile",
+      "fields": [
+        "key",
+        "actual",
+        "expected"
+      ],
+      "groups": {
+        "actual": "核对",
+        "expected": "核对"
+      },
+      "compare": [
+        "actual",
+        "expected"
+      ],
+      "totals": [
+        "actual",
+        "expected"
+      ],
+      "link": "period"
+    }
+  },
+  {
+    "id": "ReportSpec.chart",
+    "scenario": "chart 图表 ranking returns",
+    "documentation": "Ordered time x and trend for line. Ranking uses supplied order. Composition requires disjoint positive shares without totals. Relationship uses numeric axes. Use separate units or unitField. Negative/positive change can use intent change. Never infer causes or sum nonadditive quantities.",
+    "example": {
+      "intent": "trend",
+      "x": "period",
+      "y": [
+        "rate"
+      ],
+      "options": {
+        "format": "percent"
+      },
+      "span": "full"
+    }
+  },
+  {
+    "id": "ReportSpec.kpi",
+    "scenario": "metrics 指标 同比 环比 收益率 风险",
+    "documentation": "Prepare rates, YoY and period changes in verified SQL first. Use kpi or returns for one row. Risk sections accept conclusion. Use {{cell:1:2}} to bind exact results. Use link only when first fields have equivalent meaning.",
+    "example": {
+      "component": "returns",
+      "fields": [
+        "yoy",
+        "mom"
+      ],
+      "row": 1,
+      "units": {
+        "yoy": "%",
+        "mom": "%"
+      }
+    }
+  },
+  {
+    "id": "ReportSpec.quality",
+    "scenario": "error overflow repair 排错",
+    "documentation": "Inspect reported issues. Select valid non-null fields for row snapshots. Use table for wide ranges, full span for long labels. Resolve rank and unit warnings against SQL evidence. For a revision pass the previous revision as base plus changes. Re-run desktop checks. Do not treat rendering as validation of prose.",
+    "example": {
+      "base": "<revision>",
+      "changes": [
+        {
+          "section": 1,
+          "set": {
+            "span": "full"
+          }
+        }
+      ]
+    }
+  }
+]

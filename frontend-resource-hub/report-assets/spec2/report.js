@@ -1,0 +1,213 @@
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id);
+const spec=JSON.parse($('report-spec').textContent);
+const models=JSON.parse($('models')?.textContent||'[]');
+const main=document.querySelector('main'), header=main.querySelector('header');
+const el=(tag,root,text,cls)=>{
+  const node=document.createElement(tag);
+  if(cls)node.className=cls;
+  if(text!=null)node.textContent=text;
+  if(root)root.append(node);
+  return node;
+};
+const btn=(root,label,fn)=>{const b=el('button',root,label);b.type='button';b.onclick=fn;return b};
+const fmt=(v,u='')=>v==null?'—':(typeof v==='number'?v.toLocaleString('zh-CN',{maximumFractionDigits:8}):String(v))+u;
+const charts=[],views=[],repairs=[],issues=[];
+const bar=el('div',null,null,'instruments');
+header.after(bar);
+const mast=header.querySelector('.mast');
+mast.firstChild.textContent=({analysis:'经营分析',briefing:'管理简报',reconciliation:'数据核对'})[spec.scene]+'   /   ANALYTICS';
+btn(mast,'打印报告',()=>window.print());
+function measure(root,label,value,unit){
+  const box=el('div',root,null,'measure');
+  el('small',box,label);
+  const n=el('strong',box,fmt(value));
+  if(unit)el('em',n,unit);
+}
+function exportFile(columns,rows,filename){
+  const cell=x=>{
+    let s=x==null?'':String(x);
+    if(typeof x==='string' && /^[\s\u0000-\u001f]*[=+\-@]/.test(s))s="'"+s;
+    return '"'+s.replaceAll('"','""')+'"';
+  };
+  const body=[columns,...rows].map(r=>r.map(cell).join(',')).join('\r\n');
+  const url=URL.createObjectURL(new Blob(['\ufeff',body],{type:'text/csv;charset=utf-8'}));
+  const a=el('a');a.href=url;a.download=filename+'.csv';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function select(key,value,origin){
+  for(const v of views){
+    if(v.key!==key)continue;
+    v.highlight(value);
+    if(v!==origin && v.linked)v.filter(value);
+  }
+  for(const item of charts){
+    if(item.key!==key)continue;
+    item.chart.dispatchAction({type:'downplay'});
+    const i=item.model.categories.findIndex(x=>String(x)===String(value));
+    if(value!==null && i>=0)item.chart.dispatchAction({type:'highlight',dataIndex:i});
+  }
+}
+function grid(root,s,index,fields,source,key){
+  const controls=el('div',root,null,'controls');
+  const count=el('span',controls);
+  const search=el('input',controls);search.type='search';search.placeholder='筛选当前数据';search.setAttribute('aria-label',search.placeholder);
+  const units=s.units||{},total=s.totals||[],rows=source.map(r=>r.slice());
+  let display=fields.slice(),sort=-1,dir=1,selection=null,linkedValue=null;
+  if(s.compare?.length===2){
+    const [i,j]=s.compare.map(k=>fields.indexOf(k));
+    const title='差异（左减右）';display.push(title);
+    for(const row of rows)row.push(typeof row[i]==='number'&&typeof row[j]==='number'?Number((row[i]-row[j]).toPrecision(14)):null);
+    if(Object.hasOwn(units,fields[i]))units[title]=units[fields[i]];
+  }
+  const scroll=el('div',root,null,'sheet'),table=el('table',scroll);
+  const head=el('thead',table),group=el('tr',head,null,'group'),labels=el('tr',head);
+  const body=el('tbody',table),foot=el('tfoot',table);
+  const drawer=el('div',root,null,'drawer');drawer.hidden=true;
+  let rendered=[],prev;
+  const headers=[];
+  for(const [i,k] of display.entries()){
+    let name=Object.hasOwn(s.groups||{},k)?s.groups[k]:i===0?'维度':i===display.length-1 && s.compare?.length?'核对':'指标';
+    if(name!==prev){el('th',group,name);prev=name}else group.lastChild.colSpan++;
+    const th=el('th',labels);
+    const u=Object.hasOwn(units,k)?units[k]:'';
+    const text=k+(u?' ('+u+')':'');
+    const b=btn(th,text,()=>{dir=sort===i?-dir:1;sort=i;render()});
+    headers.push({th,b,text});
+  }
+  if(!s.groups && display.length<3)group.remove();
+  const open=row=>{
+    selection=row;drawer.hidden=false;drawer.replaceChildren();
+    btn(drawer,'收起明细',()=>{drawer.hidden=true;select(key,null,view)});
+    const dl=el('dl',drawer);
+    display.forEach((k,i)=>{
+      const wrap=el('div',dl);el('dt',wrap,k);el('dd',wrap,fmt(row[i],Object.hasOwn(units,k)?units[k]:''));
+    });
+    if(s.ref)el('div',drawer,'计算结果 · '+s.ref+'  /  行 '+(rows.indexOf(row)+1),'origin');
+    select(key,row[0],view);
+  };
+  function render(){
+    const q=search.value.trim().toLocaleLowerCase();
+    rendered=rows.filter(r=>(linkedValue===null||String(r[0])===String(linkedValue))&&(!q||r.some(x=>String(x??'').toLocaleLowerCase().includes(q))));
+    if(sort>=0)rendered.sort((a,b)=>{
+      const x=a[sort],y=b[sort];
+      if(x==null||y==null)return Number(x==null)-Number(y==null);
+      return dir*(typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'zh-CN',{numeric:true}));
+    });
+    headers.forEach(({th,b,text},i)=>{b.textContent=text+(i===sort?(dir===1?' ↑':' ↓'):' ↕');th.setAttribute('aria-sort',i===sort?(dir===1?'ascending':'descending'):'none')});
+    body.replaceChildren();foot.replaceChildren();
+    count.textContent='数据明细  '+rendered.length+' / '+rows.length;
+    for(const row of rendered){
+      const tr=el('tr',body);tr.tabIndex=0;tr.onclick=()=>open(row);
+      tr.onkeydown=e=>{if(e.key==='Enter')open(row)};
+      tr.classList.toggle('selected',row===selection);
+      row.forEach((v,i)=>{
+        const td=el('td',tr,fmt(v));
+        if(typeof v==='number' && (s.kind==='returns'||v<0))td.classList.add(v<0?'negative':'positive');
+        if(i===fields.length && v!=null && v!==0)td.classList.add('exception');
+      });
+    }
+    if(total.length){
+      const tr=el('tr',foot);
+      display.forEach((k,i)=>{
+        const vals=rendered.map(r=>r[i]).filter(x=>typeof x==='number');
+        const value=total.includes(k)&&vals.length?fmt(Number(vals.reduce((a,b)=>a+b,0).toPrecision(14))):'';
+        el('td',tr,(i===0?'筛选合计 ':'')+value);
+      });
+    }
+  }
+  const view={key,linked:!!s.link,filter(v){linkedValue=v;drawer.hidden=true;render()},
+    highlight(v){selection=v==null?null:rows.find(r=>String(r[0])===String(v));if(v===null)drawer.hidden=true;render()}};
+  views.push(view);
+  search.oninput=()=>{drawer.hidden=true;render()};
+  btn(controls,'重置',()=>{sort=-1;search.value='';linkedValue=null;select(key,null,view)});
+  btn(controls,'导出 CSV',()=>exportFile(display,rendered,'section-'+index));
+  render();
+}
+function setupChart(i,key){
+  const node=$('chart-'+i),model=models[i],chart=echarts.getInstanceByDom(node);
+  if(!chart){issues.push('chart '+i+' unavailable');return}
+  charts.push({chart,model,key});
+  chart.on('click',p=>select(key,model.categories[p.dataIndex],null));
+  const horizontal=model.kind==='horizontal_bar';
+  if(['bar','horizontal_bar','line'].includes(model.kind)){
+    const dimension=horizontal?'yAxis':'xAxis';
+    const width=Math.max(...model.categories.map(v=>Array.from(String(v)).reduce((n,c)=>n+(/[\x00-\xff]/.test(c)?7:13),0)));
+    const patch={legend:{show:model.names.length>1},grid:{top:model.names.length>1?48:22,bottom:18,left:14,right:28,containLabel:true}};
+    const room=horizontal?Math.min(200,Math.round(node.clientWidth*.38)):Math.max(36,Math.floor((node.clientWidth-90)/model.categories.length));
+    if(width>room)repairs.push('chart '+(i+1)+' labels wrapped');
+    patch[dimension]={axisLabel:{width:Math.min(Math.max(48,room),200),overflow:'breakAll',lineHeight:15,hideOverlap:true,interval:horizontal?0:'auto'}};
+    if(horizontal)node.style.height=Math.min(1100,Math.max(205,model.categories.length*Math.max(32,Math.ceil(width/room)*17+6)+65))+'px';
+    chart.setOption(patch);chart.resize();
+  }
+}
+const cards=[];
+spec.sections.forEach((s,i)=>{
+  const root=$('s'+(i+1)),ids=s.charts,model=models[ids[0]];
+  const key=s.link?'link:'+s.link:'section:'+i;
+  root.classList.toggle('risk',s.kind==='risk');
+  let fields=s.fields,rows=s.rows;
+  if(!rows && model){
+    fields=['类别',...model.names];rows=model.categories.map((v,j)=>[v,...model.values.map(a=>a[j])]);
+  }
+  const wide=s.span==='full'||spec.layout==='single'||(s.span!=='half'&&spec.layout!=='paired'&&
+    (ids.length>1||fields?.length>4||rows?.length>12||s.kind==='reconcile'||spec.scene==='reconciliation'));
+  root.classList.toggle('full',wide);
+  root.classList.toggle('wide',wide);
+  if(s.span==='auto'||!s.span)root.dataset.auto='true';
+  if(!rows?.length)return;
+  if((s.kind==='kpi'||s.kind==='returns')&&rows.length===1){
+    const band=el('div',root,null,'metrics');
+    fields.forEach((field,j)=>{if(rows[0][j]!=null)measure(band,field,rows[0][j],s.units?.[field]||'')});
+  }
+  if(s.kind==='kpi'||rows.length===1){
+    fields.forEach((field,j)=>{if(typeof rows[0][j]==='number'&&rows.length===1)cards.push([field,rows[0][j],s.units?.[field]||''])});
+  }
+  grid(root,s,i+1,fields,rows,key);
+});
+if(!cards.length){
+  for(const s of spec.sections){
+    if(!s.rows?.length||s.rows.length>10||s.fields.length!==2)continue;
+    if(s.rows.every(r=>typeof r[0]==='string'&&typeof r[1]==='number')){
+      for(const r of s.rows.slice(0,4))cards.push([r[0],r[1],s.units?.[s.fields[1]]||'']);
+      break;
+    }
+  }
+}
+if(!cards.length)bar.remove();
+else for(const card of cards.slice(0,5))measure(bar,...card);
+const sections=Array.from(main.querySelectorAll('article section'));
+for(let i=0;i<sections.length;i++){
+  const s=sections[i],next=sections[i+1];
+  if(!s.classList.contains('full')&&s.dataset.auto&&!next?.matches('section:not(.full)'))s.classList.add('full');
+  else if(!s.classList.contains('full')&&next&&!next.classList.contains('full'))i++;
+}
+spec.sections.forEach((s,i)=>s.charts.forEach(j=>setupChart(j,s.link?'link:'+s.link:'section:'+i)));
+const status=el('div',main,'正在检查','origin');status.id='spec-quality';
+function audit(){
+  const errors=issues.slice();
+  for(const {chart,model} of charts){
+    const target=chart.getDom();
+    if(chart.getWidth()<30||chart.getHeight()<30||!target.querySelector('canvas'))errors.push(target.id+' render');
+    if(model.categories.length!==model.values[0]?.length)errors.push(target.id+' data length');
+  }
+  for(const n of main.querySelectorAll('h1,h2,.measure strong,figcaption,button')){
+    if(n.scrollWidth>n.clientWidth+2 && n.clientWidth>0)errors.push(n.tagName+' overflow');
+  }
+  const rects=sections.map(s=>s.getBoundingClientRect());
+  for(let i=1;i<rects.length;i++){
+    const a=rects[i-1],b=rects[i];
+    if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1)errors.push('overlap '+i);
+    if(Math.abs(a.top-b.top)<2 && Math.abs(a.height-b.height)>320 && spec.layout==='auto' && sections[i-1].dataset.auto && sections[i].dataset.auto){
+      sections[i-1].classList.add('full');sections[i].classList.add('full');repairs.push('balanced sections '+i);
+    }
+  }
+  if(document.documentElement.scrollWidth>window.innerWidth+2)errors.push('page overflow');
+  window.reportQuality={errors,repairs:[...new Set(repairs)]};
+  status.textContent=errors.length?'需复核 · '+errors.join(', '):'检查通过 · '+spec.sections.length+' 个章节 · 点击表格行查看明细';
+}
+audit();requestAnimationFrame(audit);
+window.addEventListener('resize',audit);
+window.addEventListener('beforeprint',()=>charts.forEach(c=>c.chart.resize()));
+})();

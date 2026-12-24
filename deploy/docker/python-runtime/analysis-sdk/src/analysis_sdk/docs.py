@@ -154,6 +154,23 @@ def lookup(request):
     limit = {"get_api": 96, "search_error": 512}.get(operation, 192)
     if operation not in KINDS or not isinstance(query, str) or not query.strip() or len(query) > limit:
         raise ValueError()
+    if engine in (None,"analysis-sdk") and "reportspec" in query.lower():
+        from .report_spec import ASSETS, mode
+        if mode() == "quality":
+            import json
+            import hashlib
+            items = json.loads((ASSETS/"components.json").read_text("utf8"))
+            key = query.strip().lower()
+            topic = next((x for x in items if x["id"].lower()==key), None)
+            if not topic and operation == "search_error":
+                topic = items[-1]
+            if not topic:
+                topic = next((x for x in items[1:] if any(w in x["scenario"].lower()
+                              for w in key.split() if w != "reportspec")),items[0])
+            return dict(source="frontend-resource-hub",engine="analysis-sdk",version="2",
+                        components=[x["id"] for x in items], **topic,
+                        assets=[dict(path="/assets/spec2/"+n,sha256=hashlib.sha256((ASSETS/n).read_bytes()).hexdigest())
+                                for n in ("report.js","report.css")])
     if operation != "get_api":
         return search(operation, engine, query)
     if not engine or not re.fullmatch(r"[\w. ]+(?:\(\))?", query.strip()):

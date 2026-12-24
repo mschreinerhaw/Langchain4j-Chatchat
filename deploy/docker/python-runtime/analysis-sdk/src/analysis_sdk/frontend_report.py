@@ -274,7 +274,10 @@ def chart_ties(models):
 def generate(spec):
     if isinstance(spec, dict) and "base" in spec:
         spec = revision(spec)
-    require(isinstance(spec, dict) and not set(spec)-{"title","summary","sourceNote","sections","theme","tableRef","fileName","metrics"},
+    from . import report_spec
+    original_spec = spec
+    require(isinstance(spec,dict), "Use a ReportSpec object")
+    require(isinstance(spec, dict) and not set(spec)-{"version","layout","scene","title","summary","sourceNote","sections","theme","tableRef","fileName","metrics"},
             "Use title, summary, sections, theme, tableRef and fileName")
     sections, theme = spec.get("sections"), spec.get("theme", "financial-light")
     require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
@@ -292,6 +295,8 @@ def generate(spec):
             frames[ref] = frame
         return frame
 
+    plan, spec = report_spec.normalize(spec, read, bindings)
+    sections = spec["sections"]
     # Expand shorthand before saving, so a later chart edit has a concrete target.
     expanded = []
     for section in sections:
@@ -334,7 +339,7 @@ def generate(spec):
         expanded.append(section)
     sections = expanded
     spec = dict(spec, sections=sections)
-    recipe = json.dumps(spec, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+    recipe = json.dumps(dict(original_spec,version=2) if plan else spec, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
     require(len(recipe) <= 1048576, "Report specification too large")
     key = hashlib.sha256(recipe).hexdigest()
     values = metric_values(spec, read, bindings)
@@ -500,7 +505,7 @@ def generate(spec):
         figures = []
         items = section.get("charts", [])
         require(isinstance(items,list) and len(models)+len(items)<=12, "Use up to 12 charts per report")
-        require(items or (isinstance(section.get("conclusion"),str) and section["conclusion"].strip()),
+        require(items or (plan and "rows" in plan["sections"][pos-1]) or (isinstance(section.get("conclusion"),str) and section["conclusion"].strip()),
                 f"Empty section {pos}")
         for j, (item, group) in enumerate(grouped_charts(items, section), 1):
             require(len(models) < 12, "Use up to 12 charts including separate units")
@@ -560,6 +565,8 @@ def generate(spec):
                            f'<details id="values-{i}"><summary>查看原始数值</summary><div class="scroll" id="rows-{i}"></div></details></figure>')
             checks.extend([dict(action="chart",selector=f"#chart-{i} canvas"),
                            dict(action="text",selector=f"#validation-{i}",value="数据绑定已核对")])
+        if plan:
+            plan["sections"][pos-1]["charts"] = list(range(first_chart,len(models)))
         if len(conflicts) < 4 and pos in literal_sections:
             conflicts.extend(rank_conflicts(conclusion, models[first_chart:], pos))
         wide = len(figures)!=1 or (len(models[-1]["categories"])>12 or len(models[-1]["names"])>3)
@@ -603,6 +610,13 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
 <main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{narrative(spec.get("summary",""), spec.get("tableRef"))}</header>
 <nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article>{footer}</main>
 {scripts}</body></html>""".encode()
+    if plan:
+        style, script = report_spec.assets(plan)
+        page = page.decode().replace("<body class=", style+"<body class=",1).removesuffix("</body></html>")
+        page = (page+script+"</body></html>").encode()
+        if plan["tier"] == "quality":
+            checks.insert(0,dict(action="text",selector="#spec-quality",value="检查通过"))
+            checks = checks[:40]
     require(len(page)<=2097152, "Report too large. Reduce text or chart data")
     digest = hashlib.sha256(page).hexdigest()
     name = spec.get("fileName",f"report-{digest[:16]}.html")
@@ -632,6 +646,9 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
                             "and {{stat:argmin2:2:1}}, likewise max2.")
         evidence["review"] = ("Numbers in prose are not all bound. Check definitions against source fields. "
                               "A difference alone cannot explain its cause or use. Revise unsupported claims.")
+    if plan:
+        evidence["reportSpec"] = dict(version=2, mode=plan["tier"], repairs=plan["repairs"],
+                                      components=[v["kind"] for v in plan["sections"]])
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
                 chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)

@@ -2,6 +2,10 @@ import express from 'express';
 import {readFile} from 'node:fs/promises';
 import {themes,templates,components,binder} from './catalog.mjs';
 const app=express(), resources=JSON.parse(await readFile('public/resources.json'));
+const reportComponents=JSON.parse(await readFile('report-assets/spec2/components.json','utf8'));
+components.push(...reportComponents.map(item=>({...item,version:2,dependencies:['echarts'],
+  files:['report.css','report.js'].map(file=>'/assets/spec2/'+file)})));
+app.use('/assets/spec2',express.static('report-assets/spec2',{dotfiles:'deny',index:false}));
 let requests=0;
 app.use((req,res,next)=>{requests++;next()});
 app.get('/metrics',(_,res)=>res.type('text/plain').send(`frontend_hub_requests_total ${requests}\nfrontend_hub_resources ${resources.length}\n`));

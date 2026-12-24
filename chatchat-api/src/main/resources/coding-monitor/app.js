@@ -972,10 +972,10 @@ if(candidate&&$('tab-run'))$('tab-run').hidden=true;
 // Owner-scoped archival lookup. Keep only the current task, batch visible failures,
 // and defer successful tool payloads until the operator opens their details.
 let feedbackState;
-function toolFeedback(host,start,end,{failure=false}={}){
+function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}={}){
  const last=end||start;
  if(candidate||!selected||selected.readOnly||!last?.toolCallId||
-    !/^(runtime_python_(analysis_|excel|files|frontend_|dashboard|execute)|runtime_browser_test)/.test(last.tool||''))return;
+    !/^(runtime_python_(analysis_|excel|files|frontend_|dashboard|execute)|runtime_browser_test|execute$|read$)/.test(last.tool||''))return;
  const generation=detailGeneration;
  if(feedbackState?.generation!==generation)feedbackState={generation,cache:new Map(),pending:new Map()};
  const state=feedbackState;
@@ -1022,6 +1022,16 @@ function toolFeedback(host,start,end,{failure=false}={}){
   }
   const args=data[rows.indexOf(start)]||{},receipt=data[rows.indexOf(end)]||{};
   const reason=receipt.detail||receipt.error||receipt.message;
+  if(last.tool==='execute'){
+   const inner=args.requestedTool;
+   const count=args.returnsRowCount&&receipt.scalar!=null;
+   if(receiptTitle&&inner){
+    const snippet=args.sql?.replace(/\s+/g,' ').trim();
+    receiptTitle.textContent=[inner.replace('runtime_python_',''),count?'仅返回行数 '+receipt.scalar:null,
+      snippet?snippet.slice(0,72)+(snippet.length>72?'…':''):null].filter(Boolean).join(' · ');
+   }
+   if(count)panel.append(text('p','代码只返回了 rows（'+receipt.scalar+' 行）。该次回执未包含数据预览、结果表引用和工具建议。','tool-reason'));
+  }
   const brief=reason&&String(reason).split(/\r?\n/)[0];
   const missing=brief?.match(/Referenced (column|table) "([^"]+)" not found/i);
   const syntax=brief?.match(/syntax error at or near "([^"]+)"/i);
@@ -1048,7 +1058,8 @@ function toolFeedback(host,start,end,{failure=false}={}){
    const pre=document.createElement('pre');pre.textContent=body;
    detail.append(text('strong',label),pre);
   }
-  const {sql, ...parameters}=args;
+  const {sql,requestedTool,returnsRowCount,...parameters}=args;
+  if(requestedTool)block('代码中请求的工具',requestedTool);
   if(sql){
    block('执行 SQL',sql);
    const copy=text('button','复制 SQL');
@@ -1063,8 +1074,13 @@ function toolFeedback(host,start,end,{failure=false}={}){
    const formatted=Object.entries(parameters).map(([key,value])=>key+'  '+format(value)).join('\n');
    block('调用参数',formatted);
   }else if(!sql&&end)detail.append(text('small',start?'未记录可展示的参数':'对应的开始事件未加载','muted'));
+  if(last.tool==='read')return;
   if(reason)block('错误详情',reason);
   const {detail:message,error,message:msg,code,recovery,reference,docs,...other}=receipt;
+  if(last.tool==='execute'&&'scalar' in other){
+   if(returnsRowCount)other.rows=other.scalar;
+   delete other.scalar;
+  }
   const status=[({SUCCEEDED:'成功',FAILED:'失败',succeeded:'成功',failed:'失败'})[other.status]||other.status,other.computation==='reused'?'复用已有结果':other.computation==='computed'?'实际计算':'',
     other.rows!=null?other.rows+' 行':'',other.durationMs!=null?'SDK '+other.durationMs+' ms':'',other.resultTable].filter(Boolean);
   if(status.length)detail.append(text('p',status.join(' · '),'tool-status'));
@@ -1077,6 +1093,7 @@ function toolFeedback(host,start,end,{failure=false}={}){
   const labels={resultFormat:'结果格式',previewComplete:'预览完整',path:'文件路径',sha256:'SHA-256',source:'来源',
    chartTypes:'图表类型',charts:'图表数',sections:'章节数',validation:'验收状态',next:'下一步建议',reuseSource:'复用来源'};
   if(Object.keys(other).length)block('回执摘要',Object.entries(other).map(([key,value])=>(labels[key]||key)+'  '+format(value)).join('\n'));
+  else if(last.tool==='execute'&&end&&!Object.keys(receipt).length&&!data.includes(null))detail.append(text('small','此处不展示原始输出，回执大小 '+(end.resultBytes??'未知')+' B。','muted'));
   else if(end&&!Object.keys(receipt).length&&!data.includes(null))detail.append(text('small','未找到可展示的归档回执。','muted'));
   if(failure)detail.append(text('small','调用 ID · '+last.toolCallId,'muted'));
  }
@@ -1085,7 +1102,7 @@ function toolFeedback(host,start,end,{failure=false}={}){
   const parent=host.closest('details')||host;
   if(parent.tagName==='DETAILS'){
    parent.addEventListener('toggle',()=>{if(parent.open)void show();});
-   if(parent.open)void show();
+   if(parent.open||prefetch)void show();
   }else{
    const toggle=document.createElement('details');
    toggle.append(textHeading('查看调用参数与工具回执'),panel);
@@ -1668,6 +1685,7 @@ function renderDiagnosis(){
   ]));
  }
  const receipts=native&&!incomplete?metrics.evidence:[];
+ let wrapperBudget=96; // Batch the initial summaries. Later entries load when expanded.
  const changes=rows.filter(event=>event.type==='FILE_CHANGED');
  for(const row of [...evidence,...receipts]){
   if(evidence.length&&row===receipts[0])host.append(text('h3','Agent 工具回执'));
@@ -1681,7 +1699,16 @@ function renderDiagnosis(){
    facts([['核对时间',date(row.occurredAt)],['送达时间',date(row.observedAt)],['Session ID',row.sessionId],
     ['模型请求 ID',row.requestId],['回执 SHA-256',row.receiptSha256],
     ['同会话后续文件修改',later?.length?later.map(event=>'#'+event.sequence).join('、'):'—']]));
-  if(row.start||row.end)toolFeedback(box,row.start,row.end);
+  const title=box.querySelector('summary');
+  let receiptTitle;
+  if(row.tool==='execute'||row.tool==='read'){
+   const op=text('strong',row.tool==='read'?'读取 '+(row.paths?.[0]||'文件'):'执行代码');
+   title.replaceChildren(op,document.createTextNode(' · '+row.status+' · '+(row.observedAt?'已在实际请求中核对':'送达未确认')));
+   title.title=row.toolCallId;
+   if(row.tool==='execute')receiptTitle=op;
+   box.append(text('small','调用 ID · '+row.toolCallId,'muted'));
+  }
+  if(row.start||row.end)toolFeedback(box,row.start,row.end,{receiptTitle,prefetch:!!receiptTitle && wrapperBudget-- > 0});
   if(row.paths?.length)box.append(text('p',row.paths.join('、'),'muted'));
   for(const candidate of row.candidates||[])
    box.append(text('p',[candidate.status,candidate.reason,candidate.reference].filter(Boolean).join(' · '),'muted'));

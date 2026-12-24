@@ -311,3 +311,19 @@ test('dictionary preserves opaque codes and resolves only unique observed relati
   assert.deepEqual(all,valueLabels);
   assert.equal(labelPage(row,'missing',0),undefined);
 });
+
+test('Code Mode flags count-only query projection without changing other returns',async()=>{
+  let after;
+  await plugin.setup({tool:{hook(name,fn){if(name==='execute.after')after=fn;}}});
+  const run=(what,value='16',isError=false)=>{
+    const code='const r = await tools.runtime_python_analysis_query({sql:"select * from t"});\nreturn JSON.stringify('+what+');';
+    const result={isError,content:[{type:'text',text:value}]};
+    after({tool:'execute',sessionID:'s',status:'completed',input:{code},result});
+    return result.content[0].text;
+  };
+  assert.match(run('r.rows'),/^16\n.*count only.*pastQueryReceipts/);
+  assert.equal(run('r.preview'),'16');
+  assert.equal(run('other.rows'),'16');
+  assert.equal(run('r.rows','16',true),'16');
+  assert.equal(run('r.rows','[]'),'[]');
+});

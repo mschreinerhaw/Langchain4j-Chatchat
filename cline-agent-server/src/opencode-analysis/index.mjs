@@ -238,6 +238,17 @@ export default {
       previous.delete(sessionID);
       if (event.status !== 'completed' || result?.content?.length !== 1 ||
           result.content[0].type !== 'text' || typeof result.content[0].text !== 'string') return;
+      // In Code Mode a projection can discard the MCP receipt before the model sees it.
+      // Preserve the scalar and make the data-bearing fields discoverable without rerunning SQL.
+      if (name === 'execute' && !result.isError && typeof input?.code === 'string'
+          && /^\d+$/.test(result.content[0].text)) {
+        const direct = /^\s*(?:const|let|var)\s+([\w$]+)\s*=\s*await\s+tools\.runtime_python_analysis_(?:query|explore)\s*\(/.exec(input.code);
+        const returned = /\breturn\s+JSON\.stringify\(\s*([\w$]+)\.rows\s*\)\s*;?\s*$/.exec(input.code);
+        if (direct && returned && direct[1] === returned[1]) {
+          result.content[0].text += '\n[Runtime: rows is a count only. Use runtime_python_status for pastQueryReceipts and resultTable. For new queries return the receipt including preview, previewComplete, fields and resultTable. Repeating this code only returns the count.]';
+        }
+        return;
+      }
       if (name === 'read') {
         if (result.isError) return;
         const index = resultRepeat(sessionID,input,result.content[0].text) ??

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Owner-only projection of archived, registered tool events. No raw journals or row previews. */
 public final class ToolFeedbackView {
@@ -13,8 +14,13 @@ public final class ToolFeedbackView {
     private static final Set<String> ANALYSIS = Set.of("query","explore","catalog","profile","discover",
         "get_api","get_examples","search_docs","search_error");
     private static final String PREFIX = "runtime_python_analysis_";
+    // Only describe the literal call site. Never run or return arbitrary wrapper code.
+    private static final Pattern CALL = Pattern.compile(
+        "^\\s*(?:const|let|var)\\s+([a-zA-Z_$][\\w$]*)\\s*=\\s*await\\s+tools\\.(runtime_python_analysis_\\w+)\\s*\\(\\s*\\{");
+    private static final Pattern SQL = Pattern.compile("\\s*sql\\s*:\\s*`([^`\\\\]{1,16384})`\\s*[,}]");
+
     public static boolean supports(String tool) {
-        return tool.startsWith(PREFIX) && ANALYSIS.contains(tool.substring(PREFIX.length()))
+        return "execute".equals(tool) || "read".equals(tool) || tool.startsWith(PREFIX) && ANALYSIS.contains(tool.substring(PREFIX.length()))
             || AgentWorkbenchView.FILE_TOOLS.contains(tool)
             || Set.of("runtime_python_frontend_generate_report","runtime_python_frontend_generate_chart",
                       "runtime_python_dashboard","runtime_python_execute","runtime_browser_test").contains(tool);
@@ -31,6 +37,27 @@ public final class ToolFeedbackView {
             return Map.of();
         var view = new LinkedHashMap<String,Object>();
         var input = p.path("input");
+        if ("read".equals(tool)) {
+            if ("tool.started".equals(type)) pick(view,input,"path","offset","limit");
+            return view;
+        }
+        if ("execute".equals(tool)) {
+            if ("tool.started".equals(type)) {
+                String code = input.path("code").asText("");
+                var call = CALL.matcher(code);
+                if (!call.find() || !supports(call.group(2))) return Map.of();
+                view.put("requestedTool",call.group(2));
+                var sql = SQL.matcher(code).region(call.end(),code.length());
+                if (sql.lookingAt() && !sql.group(1).contains("${"))
+                    view.put("sql",AgentWorkbenchView.redactText(sql.group(1)));
+                if (Pattern.compile("\\breturn\\s+JSON\\.stringify\\(\\s*"+Pattern.quote(call.group(1))+
+                    "\\.rows\\s*\\)\\s*;?\\s*$").matcher(code).find()) view.put("returnsRowCount",true);
+            } else if ("tool.completed".equals(type)) {
+                String output = p.path("output").asText("");
+                if (output.matches("[0-9]{1,9}")) view.put("scalar",output);
+            }
+            return view;
+        }
         if ("tool.started".equals(type)) {
             if (tool.startsWith(PREFIX)) {
                 if (input.path("sql").isTextual()) {
@@ -39,7 +66,7 @@ public final class ToolFeedbackView {
                 }
                 if (input.has("parameters")) view.put("parameterCount",input.path("parameters").size());
                 pick(view,input,"tables","maxRows","title","resultFormat","resultPath","reportPath",
-                    "engine","query","dataset","all","offset","limit","left","right","leftKeys","rightKeys");
+                    "engine","query","dataset","semantics","field","all","offset","limit","left","right","leftKeys","rightKeys");
             } else {
                 pick(view,input,"name","operation","sheet","headerRow","startRow","endRow","startColumn","endColumn",
                     "range","path","viewport","dashboardChecks","fileName","title","theme","scene","layout","tableRef","x","y","chartType");

@@ -13,6 +13,17 @@ class ToolFeedbackViewTest {
             .setAll(json.<com.fasterxml.jackson.databind.node.ObjectNode>valueToTree(payload));
         return ToolFeedbackView.project(event,Map.of("tool",tool,"nativeEventType",type,"nativeEventId","5","toolCallId","call"));
     }
+    @Test void unwrapsLiteralQueryWithoutExposingCodeOrPayload() {
+        String code="const r = await tools.runtime_python_analysis_query({sql: `SELECT x FROM t`, tables:{t:'private'}});\nreturn JSON.stringify(r.rows);";
+        var args=project("tool.started","execute",Map.of("input",Map.of("code",code)));
+        assertThat(args).containsEntry("sql","SELECT x FROM t").containsEntry("returnsRowCount",true)
+            .containsEntry("requestedTool","runtime_python_analysis_query");
+        assertThat(args.toString()).doesNotContain("private");
+        assertThat(project("tool.completed","execute",Map.of("output","16"))).containsEntry("scalar","16");
+        assertThat(project("tool.completed","execute",Map.of("output","[123]"))).isEmpty();
+        assertThat(project("tool.started","execute",Map.of("input",Map.of("code","return secret;")))).isEmpty();
+        assertThat(project("tool.completed","read",Map.of("output","private"))).isEmpty();
+    }
     @Test void preservesQueryButHidesParametersAndRawResults(){
         var input=project("tool.started","runtime_python_analysis_query",Map.of("input",Map.of(
             "sql","SELECT * FROM q WHERE password='secret123'","parameters",Map.of("key","raw-value"))));

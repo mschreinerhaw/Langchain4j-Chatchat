@@ -336,3 +336,11 @@ def test_units_and_evidence(tmp_path, monkeypatch):
     frame = frame.with_columns(pl.Series("u",["m",None,"m","s"]))
     with pytest.raises(ValueError, match="unit on every row"):
         reports.generate(spec)
+
+
+def test_chart_ties_in_display_order():
+    rows = reports.chart_ties([dict(values=[[1.3, 1.2, 1.1, 1.05], [7, None, 7], [4, 6, 6]])])
+    assert rows[0] == dict(chart=1, series=1, kind="adjacentDelta", operation="min",
+                           value="-0.1", count=2, endRows=[2, 3])
+    assert rows[1]["series"] == 3 and rows[1]["endRows"] == [2, 3]
+    assert len(rows) == 2

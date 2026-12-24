@@ -182,6 +182,35 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, 
                 conclusion=" \u00b7 ".join(ranges), charts=[dict(chartType=kind, x=x, y=y)])
 
 
+def chart_ties(models):
+    """Only report arithmetic in row order. Never infer the meaning of the order."""
+    result = []
+    for chart, model in enumerate(models, 1):
+        for series, values in enumerate(model["values"], 1):
+            if len(values) < 3 or not all(type(v) in (int, float) for v in values):
+                continue
+            with localcontext() as context:
+                context.prec = 50
+                data = [Decimal(str(v)) for v in values]
+                if not all(v.is_finite() for v in data):
+                    continue
+                changes = [b-a for a, b in zip(data, data[1:])]
+            for kind, nums in (("value", data), ("adjacentDelta", changes)):
+                if min(nums) == max(nums) == 0:
+                    continue
+                for op, value in (("min", min(nums)), ("max", max(nums))):
+                    if op == "max" and min(nums) == value:
+                        continue
+                    rows = [i for i, n in enumerate(nums, 1 if kind == "value" else 2) if n == value]
+                    if len(rows) > 1:
+                        result.append(dict(chart=chart, series=series, kind=kind,
+                                           operation=op, value=str(value), count=len(rows),
+                                           endRows=rows[:12]))
+                        if len(result) >= 8:
+                            return result
+    return result
+
+
 def generate(spec):
     if isinstance(spec, dict) and "base" in spec:
         spec = revision(spec)
@@ -489,6 +518,13 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
     evidence = dict(boundNumbers=len(used_metrics)+len(cells)-len(label_bindings),
                     boundLabels=len(label_bindings), literalNumberSections=literal_sections,
                     tiedExtrema=list(tied.values()), interpretations="not verified")
+    ties = chart_ties(models)
+    if ties:
+        evidence.update(chartTies=ties, orderNote="1-based chart rows. Delta = row minus previous. "
+                        "Check that order is meaningful before comparing. Include all ties.")
+    if literal_sections:
+        evidence["review"] = ("Numbers in prose are not all bound. Check definitions against source fields. "
+                              "A difference alone cannot explain its cause or use. Revise unsupported claims.")
     return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
                 chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)

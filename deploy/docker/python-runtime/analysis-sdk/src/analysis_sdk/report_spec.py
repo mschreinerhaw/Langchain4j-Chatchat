@@ -130,7 +130,15 @@ def normalize(spec, read, bindings):
             elif scene=="reconciliation" or len(rows)>24 or not numeric or len(fields)>5:
                 choice="table"
             elif "x" not in s and "columns" not in s and "charts" not in s:
-                choice="table"
+                keys = [record[0] for record in rows]
+                if (len(fields)==2 and numeric==fields[1:] and 2<=len(keys)<=24 and
+                        all(isinstance(x,str) and x.strip() and len(x)<=48 for x in keys) and
+                        len(set(keys))==len(keys) and all(type(r[1]) in (float,int) for r in rows) and
+                        not set(view)&{"compare","totals"} and s.get("intent")!="relationship"):
+                    s.update(x=fields[0], y=numeric)
+                    choice="chart"
+                else:
+                    choice="table"
         if choice=="auto" and "fields" in view and not set(s)&{"x","columns","charts"}:
             choice="table"
         if choice=="auto" and s.get("chartType") not in (None,"auto"):

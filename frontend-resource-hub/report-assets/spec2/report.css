@@ -27,7 +27,7 @@ body[class] main figure footer,body[class] main figure details{font-size:12px}
 body[class] main figure footer{margin:0;padding:0;border:none}
 body[class] main figure details{margin-top:0}body[class] main figure summary{padding:3px 0}
 .instruments,.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1px;background:var(--line);border-radius:8px;overflow:hidden;border:1px solid var(--line)}
-.instruments{margin-top:14px}.metrics{margin:10px 0}
+.instruments{margin-top:14px}.metrics{margin:10px 0;display:flex;flex-wrap:wrap}.metrics>.measure{flex:1 1 180px}
 .measure{display:flex;min-width:0;flex-direction:column;gap:4px;padding:14px 18px;background:var(--paper);border-top:3px solid var(--accent)}
 .measure:nth-child(even){border-color:#376899}.measure small{color:var(--sub);font-size:13px}
 .measure strong{font-size:clamp(19px,1.65vw,27px);font-weight:650;line-height:1.3;letter-spacing:-.02em}

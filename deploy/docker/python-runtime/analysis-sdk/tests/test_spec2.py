@@ -76,3 +76,13 @@ def test_revision_metadata(fixture):
         reports.generate(dict(patch,changes=[dict(set=dict(summary="Other"))]))
     with pytest.raises(ValueError,match="version"):
         reports.generate(dict(patch,version=1))
+
+def test_smart_fields(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"smart")
+    fixture["sections"]=[dict(title="Compare",fields=["k","n"])]
+    assert reports.generate(fixture)["charts"]==1
+    fixture["sections"][0]["component"]="table"
+    assert reports.generate(fixture)["charts"]==0
+    fixture["sections"][0]["component"]="auto"
+    monkeypatch.setattr(reports,"read_table",lambda name:pl.DataFrame(dict(k=["x","x"],n=[5,6])))
+    assert reports.generate(fixture)["charts"]==0

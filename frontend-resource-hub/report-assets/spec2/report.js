@@ -170,7 +170,7 @@ spec.sections.forEach((s,i)=>{
   root.classList.toggle('wide',wide);
   if(s.span==='auto'||!s.span)root.dataset.auto='true';
   if(!rows?.length)return;
-  if((s.kind==='kpi'||s.kind==='returns')&&rows.length===1){
+  if((s.kind==='returns'||(s.kind==='kpi'&&(cards.length||fields.length>5)))&&rows.length===1){
     const band=el('div',root,null,'metrics');
     fields.forEach((field,j)=>{if(rows[0][j]!=null)measure(band,field,rows[0][j],s.units?.[field]||'')});
   }

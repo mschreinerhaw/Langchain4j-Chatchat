@@ -288,6 +288,7 @@ def possible_tie_conflicts(text, ties):
     for clause in re.split(r"[。；;！？!?\n]", text):
         if "并列" not in clause or re.search("并非|不是|未并列", clause):
             continue
+        clause = re.sub(r"第\s*\d+(?:\s*[-–—~至到]\s*\d+)?\s*(?:行|项|组|次)", "", clause)
         marked = re.findall(r"(?<![0-9一二两三四五六七八九十])([0-9]{1,4}|[一二两三四五六七八九十])\s*(?:个|项|处|次|组|行)", clause)
         if len(marked) != 1:
             continue
@@ -300,6 +301,31 @@ def possible_tie_conflicts(text, ties):
             if claimed != count:
                 return dict(claimed=claimed, magnitude=str(magnitude), observed=count,
                             action="Check tied row count against evidence and row order. Bind an SQL result before publishing.")
+
+
+def tie_repair(conflict, views):
+    """Suggest bindings only for a projected column with matching full-result extremes."""
+    magnitude = Decimal(conflict["magnitude"])
+    for index, view in enumerate(views, 1):
+        rows = view.get("rows", [])
+        fields = view.get("fields", [])
+        if len(rows) < 2 or not fields or fields[0] in view["numeric"]:
+            continue
+        if not all(isinstance(r[0], str) and r[0].strip() for r in rows):
+            continue
+        for name in view["numeric"]:
+            col = fields.index(name)
+            data = [row[col] for row in rows if row[col] is not None]
+            if not data or not all(type(x) in (int, float) for x in data):
+                continue
+            for op, value in (("min",min(data)), ("max",max(data))):
+                if abs(Decimal(str(value))) != magnitude or data.count(value) != conflict["observed"]:
+                    continue
+                if any(c in name+fields[0] for c in ":{}") or name.isdigit() or fields[0].isdigit():
+                    continue
+                return dict(section=index, field=name, count="{{stat:count"+op+":"+name+"}}",
+                            labels="{{stat:arg"+op+":"+name+":"+fields[0]+"}}",
+                            note="Check scope and order. Use both bindings in this section instead of retyping the list.")
 
 
 def generate(spec):
@@ -700,6 +726,9 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
             texts = [spec.get("summary","")] + [s.get("conclusion","") for s in spec["sections"]]
             conflict = possible_tie_conflicts("\n".join(filter(None,texts)), ties+table_ties)
             if conflict:
+                repair = tie_repair(conflict, plan["sections"])
+                if repair:
+                    conflict["bindingSuggestion"] = repair
                 evidence["possibleTieConflict"] = conflict
         evidence["reportSpec"] = dict(version=2, mode=plan["tier"], repairs=plan["repairs"],
                                       components=[v["kind"] for v in plan["sections"]])

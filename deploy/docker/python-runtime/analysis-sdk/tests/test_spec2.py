@@ -86,3 +86,16 @@ def test_smart_fields(fixture,monkeypatch):
     fixture["sections"][0]["component"]="auto"
     monkeypatch.setattr(reports,"read_table",lambda name:pl.DataFrame(dict(k=["x","x"],n=[5,6])))
     assert reports.generate(fixture)["charts"]==0
+
+def test_tie_binding_repair(fixture,monkeypatch):
+    monkeypatch.setattr(report_spec,"mode",lambda:"quality")
+    frame=pl.DataFrame(dict(label=list("abcd"),n=[50,43,36,29],delta=[None,7,7,7]))
+    monkeypatch.setattr(reports,"read_table",lambda name:frame)
+    fixture["sections"]=[dict(title="Ranks",component="table",fields=["label","n","delta"],
+        conclusion="下降 7，两个项目并列（第 2–3 行）。")]
+    result=reports.generate(fixture)
+    hint=result["evidence"]["possibleTieConflict"]["bindingSuggestion"]
+    changed=reports.generate(dict(base=result["revision"], changes=[
+        dict(section=hint["section"],set=dict(conclusion=hint["count"]+" rows "+hint["labels"]))]))
+    assert "possibleTieConflict" not in changed["evidence"]
+    assert "3 rows b, c, d" in Path(changed["path"]).read_text("utf8")

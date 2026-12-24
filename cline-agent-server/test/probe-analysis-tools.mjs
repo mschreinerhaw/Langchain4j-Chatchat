@@ -167,6 +167,13 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           continue;
         }
         assert.deepEqual(csv.sampleFields.map(f=>f.name),['category','amount']);
+        const cte={sql:'WITH src AS (SELECT * FROM '+csv.tableName+') SELECT count(*) AS n FROM src'};
+        const firstPass=await rpc('analysis_query',cte);
+        const secondPass=await rpc('analysis_query',cte);
+        assert.equal(secondPass.computation,'reused');
+        assert.equal(secondPass.resultTable,firstPass.resultTable);
+        assert.equal(secondPass.reportBinding.tableRef,firstPass.resultTable);
+        assert.equal(secondPass.reportBinding.draft,undefined);
         const literals=await rpc('analysis_explore',{sql:'SELECT * FROM '+csv.tableName+' CROSS JOIN (VALUES (42)) v(k)'});
         assert.match(literals.evidenceNote,/Numeric VALUES/);
         assert.equal(literals.reportBinding?.draft,undefined);

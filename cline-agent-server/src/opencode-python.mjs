@@ -682,6 +682,13 @@ async function sdkCall(name,input={}){
           next:'Full result shown. Renaming the file or changing maxRows does not extend this complete preview. Check scope, then move to remaining questions or assemble the requested report.',
           ...(receipt.resultTable?{useInSQL:receipt.resultTable}:{})};
         receipt.reuseFeedback=guidance;
+        // A replay of the same registered table needs no duplicate draft.
+        // Retain complete data, the result locator and the native tool pairing.
+        if(computation==='reused' && receipt.reportBinding && receipt.resultTable &&
+            same.some(r=>r.resultTable===receipt.resultTable)){
+          receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
+          guidance.next='Already verified. The rows below are complete. Review remaining deliverables or use this table directly in SQL or a report.';
+        }
       }
       // Preserve the authoritative result locator and all multi-file deliveries.
       // Only reduce the model-facing view, after evidence and registration are saved.

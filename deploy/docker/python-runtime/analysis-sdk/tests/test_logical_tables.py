@@ -337,3 +337,18 @@ def test_five_sheet_composite_price_and_multiple_refunds(tmp_path):
     """
     assert sql(statement, workspace=tmp_path).rows() == [
         ("North", 8, 300, 8), ("South", 8, 1080, 19), ("West", 8, 260, 0)]
+
+
+def test_scoped_cte_reuse():
+    from analysis_sdk.engine import reusable_select
+    assert reusable_select("WITH x AS (SELECT n FROM t), y AS (SELECT DISTINCT n FROM x) "
+                           "SELECT count(*) FROM x WHERE n NOT IN (SELECT n FROM y)", {"t"})
+    for statement in (
+        "WITH x AS (SELECT random() FROM t) SELECT * FROM x",
+        "WITH x AS (SELECT * FROM missing) SELECT * FROM x",
+        "WITH x AS (SELECT * FROM x) SELECT * FROM x",
+        "SELECT * FROM (WITH x AS (SELECT * FROM t) SELECT * FROM x) d JOIN x ON true",
+        "WITH x AS (SELECT * FROM t) SELECT * FROM main.x",
+        "WITH x AS (SELECT * FROM t) SELECT * FROM x USING SAMPLE 1 ROWS",
+    ):
+        assert not reusable_select(statement, {"t"}), statement

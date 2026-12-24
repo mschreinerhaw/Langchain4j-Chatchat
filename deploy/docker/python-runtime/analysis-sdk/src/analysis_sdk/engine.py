@@ -30,15 +30,24 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
                   "median stddev stddev_samp stddev_pop variance length lower upper trim "
                   "date_part date_trunc year month day + - * / % //".split())
 
-    def stable(node):
+    def stable(node, visible=frozenset(aliases)):
         if isinstance(node, list):
-            return all(map(stable, node))
+            return all(stable(item, visible) for item in node)
         if not isinstance(node, dict):
             return True
+        # Resolve CTEs lexically. Each definition can read only validated inputs
+        # and preceding definitions. Do not leak nested names to sibling queries.
+        if node.get("type") == "RECURSIVE_CTE_NODE":
+            return False
+        ctes = node.get("cte_map", {}).get("map", [])
+        for entry in ctes:
+            if not stable(entry["value"], visible):
+                return False
+            visible = visible | {entry["key"]}
         if node.get("sample") or node.get("type") in {"TABLE_FUNCTION", "PIVOT", "WINDOW"}:
             return False
         if node.get("type") == "BASE_TABLE" and (node.get("schema_name") or node.get("catalog_name")
-                or node.get("table_name") not in aliases):
+                or node.get("table_name") not in visible):
             return False
         if node.get("class") == "COLUMN_REF" and any(
                 name.lower().startswith(("current_", "localtime", "session_user", "user"))
@@ -46,7 +55,7 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
             return False
         if "function_name" in node and (node["function_name"] not in allowed or node.get("schema")):
             return False
-        return all(map(stable, node.values()))
+        return all(stable(value, visible) for key, value in node.items() if key != "cte_map")
 
     try:
         with duckdb.connect(":memory:", config={**engine_limits(parsing=True), "enable_external_access": "false",

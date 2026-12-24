@@ -7,6 +7,8 @@ metadata:
 
 # Structured analysis and custom computation
 
+Plan from the requested outputs before exploring. Match each measure to a source, grain, key, filter and unit. Reuse complete observations and verified resultTable names. Derive ratios, changes and rankings from those tables with SQL rather than copying observations into VALUES. Combine independent checks with scalar subqueries or UNION ALL using aligned columns. Query again only to resolve a specific gap, discrepancy or changed scope.
+
 For structured data, prefer DuckDB SQL whenever the requested operation is supported. Choose by the operations and available tools, independent of file size, extension, table count and output format.
 
 - Inspect the authorized schema and existing resultTables. Use runtime_python_analysis_catalog for missing metadata. Reuse already verified results that cover the request.

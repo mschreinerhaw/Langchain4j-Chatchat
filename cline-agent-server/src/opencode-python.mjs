@@ -77,6 +77,7 @@ const reportTool={
     fileName:{type:'string'},tableRef:{type:'string'},sections:{type:'array',minItems:1,maxItems:20,
       items:{type:'object',properties:{
         intent:{type:'string',description:'Compare separate metrics. Composition requires disjoint parts of one whole. Exclude totals and subtotals.',enum:['auto','trend','comparison','ranking','composition','relationship','change']},
+        unitField:{type:'string',description:'Column of units. With x,y on a section, split rows by unit onto separate charts. Use exact SQL field name.'},
         options:{type:'object',description:'unit or format (fraction or percent), labels. Keep units separate.'},
         row:{type:'integer',minimum:1,description:'1-based result row for columns on multi-row tables'},columns:{type:'array',items:{type:'string'},minItems:1,maxItems:32,description:'Numeric fields of one observation instead of x,y'},chartType:{type:'string',description:'Explicit override, e.g. line, bar or donut. Omit for intent.'},x:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},
         y:{type:'array',items:{anyOf:[{type:'string'},{type:'integer',minimum:1}]},minItems:1,maxItems:4,
@@ -643,7 +644,9 @@ async function sdkCall(name,input={}){
       if(Buffer.byteLength(JSON.stringify(summary))<=6144){
         if(!await progress.rememberQuery(summary,dashboard).catch(()=>false))delete receipt.resultTable;
       }else delete receipt.resultTable;
-      if(dashboard && receipt.resultTable && rows>0 && rows<=2000){
+      if(receipt.scratch && receipt.resultTable && !receipt.sampleScope)
+        receipt.reportBinding={tableRef:receipt.resultTable,usage:'Temporary result. Reuse in FROM while registered. Use analysis_query for durable report inputs.'};
+      if(dashboard && receipt.resultTable && !receipt.scratch && rows>0 && rows<=2000){
         receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
         if(section){
           if(typeof input.title==='string' && input.title.trim() && input.title.length<=120)section.title=input.title;
@@ -667,16 +670,18 @@ async function sdkCall(name,input={}){
         }
         if(numericColumn)receipt.reportBinding.numericCell='{{cell:'+receipt.resultTable+':1:'+numericColumn+'}}';
         if(numericColumn && rows>1 && !receipt.sampleScope)
-          receipt.reportBinding.narrative='Bind numbers instead of estimating. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Adapt both columns. Use ordered evidence for trends. Do not infer causes from associations.';
+          receipt.reportBinding.narrative='Use result values and report all tied extrema. Range {{stat:min:'+numericColumn+'}} to {{stat:max:'+numericColumn+'}}. For extrema bind labels too: {{stat:argmax:2:1}} returns column 1 at maximum column 2. Adapt both columns. A difference alone does not establish its cause.';
         delete receipt.dashboardHint;
       }
+      if(receipt.outerSelect?.numericValues)
+        receipt.evidenceNote='Numeric VALUES detected. Constants may define labels or parameters. Derive observed measures from verified tables or prior resultTable, not copied totals.';
       // Equal bytes are evidence about output only, never equivalent source scope.
       const same=priorResults.filter(r=>resultRef.sha256 && r.resultRef?.sha256===resultRef.sha256);
       if(same.length && previewComplete && !receipt.sampleScope){
         const guidance={identicalPriorOutputs:same.length,completeRows:rows,
           next:'Full result shown. Renaming the file or changing maxRows does not extend this complete preview. Check scope, then move to remaining questions or assemble the requested report.',
           ...(receipt.resultTable?{useInSQL:receipt.resultTable}:{})};
-        return resultContent({reuseFeedback:guidance,...receipt});
+        receipt.reuseFeedback=guidance;
       }
       // Preserve the authoritative result locator and all multi-file deliveries.
       // Only reduce the model-facing view, after evidence and registration are saved.
@@ -690,7 +695,7 @@ async function sdkCall(name,input={}){
         delete receipt.inputSnapshotVersion;
       }
       if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
-        return resultContent({...scope,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,...(previewComplete?{preview,previewComplete}:{previewComplete:false}),
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -698,7 +703,7 @@ async function sdkCall(name,input={}){
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({status,tool,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({status,tool,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);
@@ -929,10 +934,10 @@ async function fullTools(){
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Omit resultPath unless requested. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
+ analysis_query:'Plan requested outputs by grain, source keys and units. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Omit resultPath unless requested. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
- frontend_generate_report:narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
- analysis_explore:'Optional scratch check. Prefer analysis_query for reusable results. '+combineHint,
+ frontend_generate_report:narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. Use base + changes for revisions.',
+ analysis_explore:'Optional scratch for a specific unresolved question. Check complete previews before exploring. Prefer analysis_query for reusable results. '+combineHint,
  files:'List immutable mounted inputs or inspect a file. For tableName and column names use analysis_catalog.'
 };
 function advertise(t){

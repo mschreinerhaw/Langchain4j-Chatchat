@@ -295,11 +295,38 @@ def test_extreme_labels(tmp_path, monkeypatch):
     monkeypatch.setattr(reports, "read_table", lambda ref: frame)
     spec = dict(title="T", tableRef="r_" + "b"*20, sections=[dict(title="S",
                 conclusion="{{stat:max:v}} at {{stat:argmax:v:key}} low {{stat:argmin:2:1}}")])
-    html = Path(reports.generate(spec)["path"]).read_text(encoding="utf8")
+    tied_result = reports.generate(spec)
+    assert tied_result["evidence"]["tiedExtrema"] == [dict(operation="argmax", field="v", rows=2)]
+    html = Path(tied_result["path"]).read_text(encoding="utf8")
     assert "7 at &lt;A&gt;, D low C" in html
     for token in ("argmin:v", "argmax:v:bad", "max:v:key", "argmin:key:v"):
         with pytest.raises(ValueError):
             reports.generate(dict(spec, summary="{{stat:" + token + "}}"))
     frame = pl.DataFrame({"key":["{{metric:fake}}"], "v":[1]})
     with pytest.raises(ValueError):
+        reports.generate(spec)
+
+
+def test_units_and_evidence(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    name = "r_" + "b"*20
+    frame = pl.DataFrame({"key":["a","b","c","d"], "v":[1,2,3,4], "u":["m","kg","m","s"]})
+    monkeypatch.setattr(reports, "read_table", lambda ref: frame)
+    monkeypatch.setattr("analysis_sdk.tables._results", lambda: {name:{}})
+    section = dict(title="A", x="key", y=["v"], unitField="u", conclusion="In 2025, {{cell:1:2}}")
+    spec = dict(title="T", tableRef=name, sections=[section])
+    result = reports.generate(spec)
+    html = Path(result["path"]).read_text(encoding="utf8")
+    models = json.loads(html.split('id="models">')[1].split('</script>')[0])
+    assert [(m["options"]["unit"], m["values"][0]) for m in models] == [
+        ("m",[1,3]), ("kg",[2]), ("s",[4])]
+    assert result["evidence"]["literalNumberSections"] == [1]
+    assert result["evidence"]["boundNumbers"] == 1
+    revised = reports.generate(dict(base=result["revision"], changes=[dict(section=1,set={"conclusion":"{{cell:2:2}}"})]))
+    assert revised["charts"] == 3 and not revised["evidence"]["literalNumberSections"]
+    for bad in [dict(unitField="missing"),dict(unitField="v"),dict(options={"unit":"kg"})]:
+        with pytest.raises(ValueError):
+            reports.generate(dict(spec,sections=[dict(section, **bad)]))
+    frame = frame.with_columns(pl.Series("u",["m",None,"m","s"]))
+    with pytest.raises(ValueError, match="unit on every row"):
         reports.generate(spec)

@@ -56,6 +56,23 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None):
             return False
         if facts is not None:
             node = tree["statements"][0]["node"]
+            # A VALUES relation can be a legitimate dimension. Flag numeric inputs
+            # for review without treating them as measured data or blocking SQL.
+            def numeric_rows(part):
+                if isinstance(part, list):
+                    return any(map(numeric_rows, part))
+                if not isinstance(part, dict):
+                    return False
+                if part.get("type") == "EXPRESSION_LIST":
+                    for row in part.get("values", []):
+                        for expr in row:
+                            if expr.get("class") == "CONSTANT" and (
+                                    (expr.get("literal") or {}).get("kind") in {"INTEGER", "DECIMAL", "FLOAT", "DOUBLE"}
+                                    or type((expr.get("value") or {}).get("value")) in (int, float)):
+                                return True
+                return any(map(numeric_rows, part.values()))
+            if numeric_rows(node):
+                facts["numericValues"] = True
             if node.get("type") == "SELECT_NODE":
                 facts.update(grouped=bool(node.get("group_expressions") or node.get("group_sets")
                                           or node.get("aggregate_handling") == "FORCE_AGGREGATES"))

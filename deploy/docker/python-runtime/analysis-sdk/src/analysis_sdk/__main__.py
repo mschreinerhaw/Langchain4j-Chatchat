@@ -224,7 +224,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         # Preview only the computed result, using the artifact's exact JSON conventions.
         # Keep wide values out of the model context and preserve the receipt envelope.
         sizes = [3]
-        if facts.get("grouped") and 3 < rows.num_rows <= 12:
+        if 3 < rows.num_rows <= 12:
             sizes.insert(0, rows.num_rows)
         for size in sizes:
             sample = rows.slice(0, size)

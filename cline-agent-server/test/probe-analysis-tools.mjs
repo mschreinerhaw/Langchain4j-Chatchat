@@ -142,6 +142,8 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
         if(seriesProbe){
           const receipt=await rpc('analysis_query',{sql:'SELECT month,equity_million,bond_million,cash_million,equity_million+bond_million+cash_million AS total,net_flow_million FROM '+csv.tableName+' ORDER BY month'});
           assert.equal(receipt.rows,6,JSON.stringify(receipt).slice(0,220));
+          assert.equal(receipt.previewComplete,true);
+          assert.equal(receipt.preview.length,6);
           const tableRef=receipt.resultTable;
           assert.match(tools.find(t=>t.name===report).description,/stat:max/);
           assert.match(tools.find(t=>t.name===report).inputSchema.properties.metrics.description,/metric:id/);
@@ -165,7 +167,10 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
           continue;
         }
         assert.deepEqual(csv.sampleFields.map(f=>f.name),['category','amount']);
-        const multiple=await rpc('analysis_explore',{sql:'SELECT * FROM '+csv.tableName+'; SELECT * FROM '+csv.tableName});
+        const literals=await rpc('analysis_explore',{sql:'SELECT * FROM '+csv.tableName+' CROSS JOIN (VALUES (42)) v(k)'});
+        assert.match(literals.evidenceNote,/Numeric VALUES/);
+        assert.equal(literals.reportBinding?.draft,undefined);
+        const multiple=await rpc('analysis_explore' ,{sql:'SELECT * FROM '+csv.tableName+'; SELECT * FROM '+csv.tableName});
         assert.match(JSON.parse(multiple.error).recovery.retry,/UNION ALL BY NAME/);
         const joined=await rpc('analysis_explore',{sql:"SELECT 'A' AS src,count(*) AS n FROM "+csv.tableName+" UNION ALL BY NAME SELECT 'B' AS src,sum(amount) AS total FROM "+csv.tableName});
         assert.equal(joined.rows,2);

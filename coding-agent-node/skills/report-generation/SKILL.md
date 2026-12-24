@@ -7,6 +7,8 @@ metadata:
 
 # Report generation
 
+For a result with a unit column, pass {tableRef,x,y,unitField} to split charts by unit. Otherwise keep units on separate axes or charts. Compare absolute and relative changes separately. Bind all tied labels with {{stat:argmax:2:1}} or {{stat:argmin:2:1}}. Check literalNumberSections against evidence, including dates. Describe differences as observations. Without direct evidence for a cause, destination or balance, state what remains unknown. Browser checks verify rendering only.
+
 When the contract requires one HTML report, include the findings and provenance in that file. Supply sourceNote with sources, scope, citations and limitations before browserBatch. After a successful desktop check of the complete report, finish with a brief answer. Produce additional formats only when explicitly requested or required by the contract. Preserve required RESULT schemas and attachments.
 
 Reuse verified results first. For structured inputs prefer DuckDB analysis_query for the requested calculations and SDK tools for verification and rendering. One ordered result can serve several charts. Set tableRef once on the report, use x,y for series and row (1-based) plus columns for a snapshot. After custom parsing, bind the typed frame with analysis_sdk.query(sql, tables={"stage": frame}) and resume DuckDB analysis before rendering. Write code only where SQL and available components cannot meet the request or the user explicitly requests it.

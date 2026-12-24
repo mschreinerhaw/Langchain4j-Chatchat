@@ -210,6 +210,12 @@ def generate(spec):
         if (isinstance(section,dict) and "tableRef" not in section and "tableRef" in spec
                 and "charts" not in section and {"x","y","chartType","columns","intent"}.intersection(section)):
             section = dict(section, tableRef=spec["tableRef"])
+        if isinstance(section, dict) and "unitField" in section:
+            require(not set(section)-{"title","tableRef","x","y","unitField","intent","chartType","conclusion","options"}
+                    and {"x","y"} <= set(section), "Use unitField with x and y on a section")
+            section = dict(section)
+            section["charts"] = [{k:section.pop(k) for k in ("x","y","unitField","chartType","intent","options")
+                                  if k in section}]
         if isinstance(section,dict) and "columns" in section:
             require(not set(section)-{"title","conclusion","tableRef","columns","row","chartType","intent","options"},
                     "Use columns without x, y or charts for a one-row result")
@@ -244,6 +250,8 @@ def generate(spec):
     key = hashlib.sha256(recipe).hexdigest()
     values = metric_values(spec, read, bindings)
     cells = {}
+    tied = []
+    literal_sections = []
 
     def narrative(value, ref=None):
         require(isinstance(value, str), "Expected narrative text")
@@ -293,6 +301,8 @@ def generate(spec):
                         "Use nonempty scalar labels without template braces")
                 text = ", ".join(dict.fromkeys(map(str, labels)))
                 require(len(text) <= 1000, "Too many tied labels. Summarize ties in SQL")
+                if len(hits) > 1:
+                    tied.append(dict(operation=op, field=field, rows=len(hits)))
                 cells[key] = text
                 bindings.append(dict(mode="stat", resultTable=name, field=field, operation=op,
                                      labelField=label_field, matchedRows=[i+1 for i in hits], displayed=text))
@@ -332,9 +342,33 @@ def generate(spec):
         require("{{metric:" not in text, "Malformed metric placeholder")
         return prose(text)
 
+    def grouped_charts(items, section):
+        for item in items:
+            if not isinstance(item, dict) or "unitField" not in item:
+                yield item, None
+                continue
+            ref = item.get("tableRef", section.get("tableRef", spec.get("tableRef")))
+            key = item["unitField"]
+            opts = item.get("options", {})
+            require(isinstance(ref, str) and re.fullmatch(r"r_[a-f0-9]{20}", ref)
+                    and label(key) and {"x","y"} <= set(item) and not {"data","columns"} & set(item)
+                    and isinstance(opts, dict) and not {"unit","format"} & set(opts),
+                    "Use a resultTable, x,y and unitField without a shared unit or format")
+            frame = read("result:" + ref)
+            require(key in frame.columns and 1 <= frame.height <= 2000, "Check unitField and row count")
+            units = frame[key].to_list()
+            require(all(isinstance(v, str) and v.strip() for v in units), "Expected a unit on every row")
+            for unit in dict.fromkeys(units):
+                chart = dict(item, options=dict(opts, unit=unit))
+                del chart["unitField"]
+                yield chart, (key, unit, frame.filter(frame[key] == unit))
+
     for pos, section in enumerate(sections, 1):
         require(isinstance(section,dict) and not set(section)-{"title","conclusion","charts","tableRef"}
                 and label(section.get("title")), f"Check section {pos} title and keys")
+        conclusion = section.get("conclusion", "")
+        if isinstance(conclusion, str) and re.search(r"\d", re.sub(r"\{\{[^{}]*\}\}", "", conclusion)):
+            literal_sections.append(pos)
         heading = escape(section["title"])
         links.append(f'<a href="#s{pos}">{pos:02} · {heading}</a>')
         figures = []
@@ -342,7 +376,8 @@ def generate(spec):
         require(isinstance(items,list) and len(models)+len(items)<=12, "Use up to 12 charts per report")
         require(items or (isinstance(section.get("conclusion"),str) and section["conclusion"].strip()),
                 f"Empty section {pos}")
-        for j, item in enumerate(items,1):
+        for j, (item, group) in enumerate(grouped_charts(items, section), 1):
+            require(len(models) < 12, "Use up to 12 charts including separate units")
             require(isinstance(item,dict) and not set(item)-{"chartType","title","x","y","tableRef","options","data","columns","row","intent"},
                     f"Check section {pos} chart {j} keys")
             chart = dict(item,theme=theme)
@@ -373,7 +408,10 @@ def generate(spec):
                 ref = chart.pop("tableRef",section.get("tableRef",spec.get("tableRef")))
                 chart["data"] = dict(tableRef=ref,x=chart.pop("x",None),y=chart.pop("y",None))
             try:
-                model, source = prepare(chart,reader=read,report_intent=intent)
+                reader = read if group is None else lambda _: group[2]
+                model, source = prepare(chart,reader=reader,report_intent=intent)
+                if group is not None:
+                    source.update(unitField=group[0], unit=group[1])
             except AnalysisError as exc:
                 raise ValueError(f"Section {pos} chart {j}: verify tableRef in analysis_catalog and source snapshot") from exc
             except ValueError as exc:
@@ -440,7 +478,9 @@ JSON.parse(document.getElementById("models").textContent).forEach((model,i)=>{{
     manifest = publish("work","bindings-"+hashlib.sha256(index).hexdigest()[:20]+".json",index)
     publish("work", "report-" + key + ".json", recipe)
     path = publish("output",name,page)
-    return dict(revision=key,metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
+    evidence = dict(boundNumbers=len(values)+len(cells), literalNumberSections=literal_sections,
+                    tiedExtrema=tied, interpretations="not verified")
+    return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
                 chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)
 

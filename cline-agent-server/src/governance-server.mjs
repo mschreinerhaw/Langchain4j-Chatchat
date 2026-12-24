@@ -1,7 +1,6 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
-import {compactAnalysisRequest} from './analysis-request.mjs';
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
 import {proxyFrontend,stageFrontendTransport} from './frontend-proxy.mjs';
@@ -629,9 +628,6 @@ async function broker(r,path){
      existsSync(join(cfg.workerRoot,r.workerId,'workspace',interpretationPlanArtifact.path)));
     ({reasoning,limit:outputLimit}=prepareRuntimeModelRequest(requestBody,profile,
      req.url.endsWith('/responses'),r.contract.engineType,req.headers,r.contract.openCodeWritePolicy));
-    if(isNativeAnalysis(r.contract) && !r.contract.openCodeStudio && r.contract.engineType==='OPENCODE'
-       && !req.url.endsWith('/responses') && reasoning.executionStage!=='COMPACTION')
-     compactAnalysisRequest(requestBody,profile);
     admitStudioModel(r,requestBody,req.url.endsWith('/responses'));
    }else throw error('Broker route not found',404);
    if(!live(r))throw error('Task lease inactive',403);

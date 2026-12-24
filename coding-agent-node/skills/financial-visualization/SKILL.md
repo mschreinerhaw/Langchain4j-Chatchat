@@ -7,6 +7,8 @@ metadata:
 
 # Financial visualization
 
+For a result with a unit column, pass {tableRef,x,y,unitField} to split charts by unit. Otherwise keep units on separate axes or charts. Compare absolute and relative changes separately. Bind all tied labels with {{stat:argmax:2:1}} or {{stat:argmin:2:1}}. Check literalNumberSections against evidence, including dates. Describe differences as observations. Without direct evidence for a cause, destination or balance, state what remains unknown. Browser checks verify rendering only.
+
 Reuse verified results first. For structured inputs prefer DuckDB analysis_query for the requested calculations and SDK tools for verification and rendering. One ordered result can serve several charts. Set tableRef once on the report, use x,y for series and row (1-based) plus columns for a snapshot. After custom parsing, bind the typed frame with analysis_sdk.query(sql, tables={"stage": frame}) and resume DuckDB analysis before rendering. Write code only where SQL and available components cannot meet the request or the user explicitly requests it.
 
 Bind quantities in prose directly to verified SQL results. Set tableRef on the report or section. Use {{cell:1:2}} for row 1 column 2, {{stat:min:2}} to {{stat:max:2}} for the result range. Use first, last or delta (last minus first) only on ordered results. Use sum only for additive rows. For derived measures prefer SQL aliases. Keep interpretation in your own words. Pair {{stat:max:2}} with {{stat:argmax:2:1}} for the corresponding label from column 1, likewise for min and argmin. Never guess dates, categories, trend shapes or causes. After direct HTML edits use explicit browser steps because generated checks belong to the original revision.

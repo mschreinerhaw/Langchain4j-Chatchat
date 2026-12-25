@@ -181,3 +181,7 @@ OpenCode 可在工作区维护 UTF-8 文件 `work/catalog.json`（不超过 128 
 章节显式 labels 优先，其次复用同一结果中口径一致的明确标签，再查字典。无映射时保留原字段。字典仅影响展示，不改变取数、单位、授权和证据。更新后重新装配会检查字典摘要。中文报告的 evidence.unlabeledFields 可用于定位待核实的英文别名。
 
 字段名称不能证明统计口径。按行计数时应说明行粒度，独立事件计数需要验证事件键和状态关系。行为结论应限定在实际覆盖的日期范围内。
+
+### 发布校验
+
+Broker 的 stageNativeSkills 将内置指引写入任务工作区，Worker 提供 MCP 回执与装配。部署前运行 `python3 scripts/verify-analysis-skills.py --broker BROKER_IMAGE --worker WORKER_IMAGE`。独立 Docker 守护进程可用 `--worker-host` 和 `--broker-host` 指定。该脚本核对数据获取、Python 分析、金融可视化和报告生成四份 SKILL.md 的内容摘要。它不检查其他资源，也不能证明模型实际调用了 Skill。上线后用新任务分别核对工作区、skill 工具回执和最终报告。

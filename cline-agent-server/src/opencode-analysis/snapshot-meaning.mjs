@@ -72,7 +72,7 @@ export function labelPage(row,name,offset){
 export function semanticView(row,detail=false,offset=0){
   const {fields,...head}=row;
   const view=detail?{...head,fields:Object.create(null)}:
-    {alias:row.alias,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,fieldLabels:Object.create(null)};
+    {alias:row.alias,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,timeScope:row.timeScope,statisticDefinition:row.statisticDefinition,primaryKeys:row.primaryKeys,fieldLabels:Object.create(null)};
   if(detail){
     for(const key of ['relationships','relationshipFields','primaryKeys']){
       if(bytes(view[key]??[])>900){delete view[key];view.moreInContext=true;}

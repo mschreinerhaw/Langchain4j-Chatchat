@@ -4,6 +4,8 @@ description: Discover assigned data capabilities, inspect their contracts, and v
 ---
 
 # Runtime data acquisition
+Check time coverage per source. Separate event time from snapshot or settlement time. One day describes that day only. Verify event keys, state transitions and denominator before translating rows into unique events or rates. If unclear, report matching rows and disclose the gap. Use runtime_python_analysis_catalog({"semantics":"s1"}) for the relevant alias when declarations are unclear.
+
 
 For registered snapshots, use runtime_python_analysis_catalog({}) to match tableName to source semantics. Use runtime_python_analysis_catalog({"semantics":"s1"}) with the actual supply alias for field declarations, units and the exact tables binding. Treat labels as metadata only. Cross-check observed fields, grain and scope. A field description is not a code dictionary. Compare codes in one grouped query, reuse the result, preserve unmapped values and disclose unknown meanings instead of trying alternate WHERE literals. Derived results carry source context, not inferred meanings for expressions.
 For valueLabelCount or useFieldLookup call runtime_python_analysis_catalog({"semantics":"s1","field":"code"}) with exact names, following nextOffset via offset. Match codes exactly including leading zeros. Preserve unmapped codes. Check statisticDefinition, time scope, currency and units before summing or comparing. Resolve relationships only within the current snapshot. Verify all join keys, nulls, uniqueness and unmatched rows before aggregation. A declared relationship does not prove cardinality.

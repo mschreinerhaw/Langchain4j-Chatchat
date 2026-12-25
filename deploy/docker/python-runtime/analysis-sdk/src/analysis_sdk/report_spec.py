@@ -227,7 +227,37 @@ def preflight(spec, read, repairs):
         raise PreflightError(issues)
 
 
-def share_labels(plan, sections):
+def field_catalog():
+    """Read display metadata only. Never open a table or change evidence from a catalog entry."""
+    import os
+    import hashlib
+    from .dashboard import read_regular
+
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate key")
+        return obj
+
+    raw = None
+    try:
+        directory = os.open("work", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            raw = read_regular(directory, "catalog.json", 131072)
+        finally:
+            os.close(directory)
+        digest = hashlib.sha256(raw).hexdigest()
+        data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique)
+        if not isinstance(data,dict) or type(data.get("version")) is not int or data["version"] != 1 or not isinstance(data.get("tables"),dict):
+            raise ValueError("invalid catalog")
+        return data["tables"], digest
+    except FileNotFoundError:
+        return {}, None
+    except (OSError, ValueError, RecursionError):
+        return {}, "invalid"
+
+
+def share_labels(plan, sections, catalog=None):
     """Reuse only unambiguous captions on the same projected result, never the data."""
     captions, formats = {}, {}
     for view, section in zip(plan["sections"], sections):
@@ -260,12 +290,29 @@ def share_labels(plan, sections):
         if inherited and len({merged.get(k,k) for k in fields}) == len(fields):
             view["labels"] = merged
             plan["repairs"].append(dict(section=pos, action="reuse same-result labels", fields=list(inherited)))
+        # A catalog cannot override an explicit or unambiguously inherited caption.
+        entry = (catalog or {}).get(view.get("ref"))
+        if isinstance(entry, dict) and isinstance(entry.get("fields"), dict):
+            names = view.setdefault("labels", {})
+            applied = []
+            for k in fields:
+                caption = entry["fields"].get(k)
+                if k in names or not isinstance(caption,str) or not 0 < len(caption.strip()) <= 60:
+                    continue
+                caption = caption.strip()
+                if (not caption.isprintable() or "{" in caption or "}" in caption
+                        or any(names.get(other,other)==caption for other in fields if other!=k)):
+                    continue
+                names[k] = caption
+                applied.append(k)
+            if applied:
+                plan["repairs"].append(dict(section=pos, action="apply catalog labels", fields=applied))
         missing = [k for k in fields if placeholder(view.get("labels", {}).get(k,k))]
         if missing:
             plan.setdefault("missingLabels", []).append(dict(section=pos, fields=missing))
 
 
-def normalize(spec, read, bindings):
+def normalize(spec, read, bindings, catalog=None):
     tier = mode()
     version = spec.get("version", 1)
     require(type(version) is int and version in (1, 2), "Use version 1 or 2")
@@ -536,7 +583,7 @@ def normalize(spec, read, bindings):
             elif len(ys)==1 and ys[0] in units and not opts.get("format"):
                 s["options"]=dict(opts,unit=units[ys[0]])
         view["kind"]=choice
-    share_labels(plan, spec["sections"])
+    share_labels(plan, spec["sections"], catalog)
     require(len(encode(plan).encode()) <= 720000, "Reduce report data projections before embedding")
     return plan, clean
 

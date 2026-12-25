@@ -183,6 +183,8 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                         aggregates[str(i)] = label
                         children = expr.get("children") or [a.get("expression") or {}
                                                             for a in expr.get("arguments") or []]
+                        if label=="sum" and len(children)==1 and children[0].get("class")=="CASE":
+                            aggregates[str(i)] = "sum_case"
                         if len(children) == 1 and children[0].get("class") == "COLUMN_REF":
                             operands[str(i)] = ".".join(children[0]["column_names"])
                 if aggregates and not any(e.get("class") == "STAR" for e in node.get("select_list", [])):

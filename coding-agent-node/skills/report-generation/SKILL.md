@@ -6,6 +6,10 @@ metadata:
 ---
 
 # Report generation
+Check time coverage per source. Separate event time from snapshot or settlement time. One day describes that day only. Verify event keys, state transitions and denominator before translating rows into unique events or rates. If unclear, report matching rows and disclose the gap. Use runtime_python_analysis_catalog({"semantics":"s1"}) for the relevant alias when declarations are unclear.
+
+Maintain derived captions with section.labels or one task-local work/catalog.json before rendering. Example {"version":1,"tables":{"r_<id>":{"fields":{"group_key":"分组","row_count":"记录行数"}}}}. Replace r_<id> with the SQL resultTable. Name derived dimensions and measures using their actual definitions. Use original column keys in bindings. Missing captions keep the raw field name. Catalog labels are presentation metadata only.
+
 
 For a result with a unit column, pass {tableRef,x,y,unitField} to split charts by unit. Otherwise keep units on separate axes or charts. Compare absolute and relative changes separately. Bind all tied labels with {{stat:argmax:2:1}} or {{stat:argmin:2:1}}. Check literalNumberSections against evidence, including dates. Describe differences as observations. Without direct evidence for a cause, destination or balance, state what remains unknown. Browser checks verify rendering only.
 

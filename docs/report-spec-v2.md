@@ -169,3 +169,15 @@ Use the authorized output schema's `definition` for the table grain, keys and fi
 For a registered JSON schema use `properties` keyed by field name. The snapshot reader accepts `valueLabels` or equal-length `enum` and `enumNames` arrays. A raw enum list provides no labels. Invalid, duplicate or oversized mappings are omitted as a unit. Supported mappings have up to 64 entries with keys up to 48 characters and labels up to 96. Use strings for codes with leading zeros. Existing snapshots remain immutable. A change to a source declaration applies to subsequent acquisitions after publishing its schema.
 
 The MCP inventory shows compact hints. Request `analysis_catalog({"semantics":"s1"})` for details and `analysis_catalog({"semantics":"s1","field":"route"})` to page through a codebook using `nextOffset`. A directed relationship is resolved to a target alias only when a single verified snapshot matches the target template and both fields were observed. Ambiguity is flagged. Do not infer join cardinality, currency conversion or an unknown code from the declaration. Validate these against the authorized evidence before making a claim.
+
+## 任务级展示字典
+
+OpenCode 可在工作区维护 UTF-8 文件 `work/catalog.json`（不超过 128 KiB）。更新时合并已有条目，键使用查询回执的完整 resultTable 和真实列名。例如
+
+```json
+{"version":1,"tables":{"r_0123456789abcdef0123":{"fields":{"row_count":"符合条件的记录数"}}}}
+```
+
+章节显式 labels 优先，其次复用同一结果中口径一致的明确标签，再查字典。无映射时保留原字段。字典仅影响展示，不改变取数、单位、授权和证据。更新后重新装配会检查字典摘要。中文报告的 evidence.unlabeledFields 可用于定位待核实的英文别名。
+
+字段名称不能证明统计口径。按行计数时应说明行粒度，独立事件计数需要验证事件键和状态关系。行为结论应限定在实际覆盖的日期范围内。

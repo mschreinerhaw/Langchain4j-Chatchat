@@ -651,3 +651,32 @@ def test_clock_cell_is_label_not_numeric(fixture,monkeypatch):
     fixture["sections"][0]["conclusion"]="Start {{cell:2:k}}"
     with pytest.raises(ValueError,match="finite number"):
         reports.generate(fixture)
+
+
+def test_display_catalog(fixture):
+    spec = dict(fixture, title="经营分析", sections=[dict(title="明细", component="table",
+                fields=["n","amount"], labels={"n":"记录数"})])
+    path=Path("work/catalog.json")
+    path.parent.mkdir(exist_ok=True)
+    def render(caption):
+        fields={"amount":caption,"n":"其他名称","hidden":"不应显示"}
+        path.write_text(json.dumps(dict(version=1,tables={spec["tableRef"]:dict(fields=fields)})))
+        result=reports.generate(spec)
+        page=Path(result["path"]).read_text("utf8")
+        view=json.loads(page.split('id="report-spec" type="application/json">')[1].split('</script>')[0])["sections"][0]
+        assert view["labels"]=={"n":"记录数","amount":caption}
+        assert view["fields"]==["n","amount"] and "SECRET" not in page
+        return result["revision"]
+    assert render("金额")!=render("金额合计")
+    path.write_text('{"version":1,"tables":{},"tables":{}}')
+    assert reports.generate(spec)["evidence"]["unlabeledFields"][0]["fields"]==["amount"]
+    path.unlink()
+    path.symlink_to("../other")
+    assert report_spec.field_catalog()==({}, "invalid")
+    path.unlink()
+    assert report_spec.field_catalog()==({}, None)
+
+
+def test_generalization_review():
+    assert reports.interpretation_conflicts(["长期偏好高频操作"],[])
+    assert not reports.interpretation_conflicts(["单日观察不足以判断长期偏好"],[])

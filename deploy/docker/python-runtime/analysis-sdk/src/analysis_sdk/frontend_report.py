@@ -98,6 +98,8 @@ def revision(request):
         os.close(directory)
     require(hashlib.sha256(raw).hexdigest() == key, "Report recipe changed")
     spec = json.loads(raw)
+    if isinstance(spec, dict):
+        spec.pop("_catalogDigest", None)
     require(isinstance(spec, dict) and isinstance(spec.get("sections"), list), "Invalid base report")
     if extra:
         require(spec.get("version")==2 and type(request.get("version",2)) is int and request.get("version",2)==2,
@@ -355,6 +357,9 @@ def interpretation_conflicts(texts, views):
             if re.search(r"导致|归因于|源于|造成|由于|caused by|attributable to", clause, re.I) and not re.search(
                     r"不能|无法|尚未|未能|不代表|不足以|可能|假设|待验证|cannot|may be", clause, re.I):
                 issues.append(dict(textSection=index,check="causality requires independent evidence or qualification"))
+            if (re.search(r"长期|一贯|惯常|典型的|习惯性|habitual|long.term pattern", clause, re.I)
+                    and not re.search(r"无法|不能|不足|不代表|不宜|未能|cannot|insufficient", clause,re.I)):
+                issues.append(dict(textSection=index,check="Verify repeated observations across periods before generalizing behavior. Limit the statement to observed dates if unverified."))
             if not rows:
                 continue
             if view.get("compare"):
@@ -529,7 +534,12 @@ def generate(spec):
 
     if spec.get("version") == 2:
         report_spec.preflight(spec, read, repairs)
-    plan, spec = report_spec.normalize(spec, read, bindings)
+    catalog, catalog_digest = report_spec.field_catalog() if spec.get("version")==2 else ({},None)
+    plan, spec = report_spec.normalize(spec, read, bindings, catalog)
+    if plan and catalog_digest:
+        original_spec = dict(original_spec, _catalogDigest=catalog_digest)
+        if catalog_digest=="invalid":
+            repairs.append(dict(action="invalid work/catalog.json ignored; check version, tables and unique keys"))
     layout = None
     if plan:
         layout = {k: Template(v) for k, v in json.loads(
@@ -1109,11 +1119,20 @@ reportModels.forEach((model,i)=>{{
                 if repair:
                     conflict["bindingSuggestion"] = repair
                 evidence["possibleTieConflict"] = conflict
+        if re.search(r"[\u3400-\u9fff]",spec.get("title","")):
+            missing = []
+            for pos, view in enumerate(plan["sections"],1):
+                fields = [k for k in view.get("fields",[]) if k not in view.get("labels",{})
+                          and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{1,63}", k)]
+                if fields:
+                    missing.append(dict(section=pos,tableRef=view.get("ref"),fields=fields[:12]))
+            if missing:
+                evidence["unlabeledFields"]=missing[:8]
         if plan.get("missingLabels"):
             evidence["missingLabels"] = plan["missingLabels"]
         evidence["reportSpec"] = dict(version=2, resourceVersion=plan["resourceVersion"], mode=plan["tier"], repairs=plan["repairs"],
                                       components=[v["kind"] for v in plan["sections"]])
-    return dict(revision=key, evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
+    return dict(revision=key, **({"catalogDigest":catalog_digest} if catalog_digest else {}), evidence=evidence, metrics=len(values)+len(cells),path=path,sha256=digest,bytes=len(page),charts=len(models),sections=len(sections),
                 chartTypes=[m["kind"] for m in models],source=dict(mode="report",bindingsFile=manifest,bindingsSha256=bindings_sha),
                 validation=dict(schema="passed",render="pending"),browserSteps=checks)
 

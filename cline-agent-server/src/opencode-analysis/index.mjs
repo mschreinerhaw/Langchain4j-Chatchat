@@ -72,6 +72,7 @@ export function inventoryPreview(root, input) {
     const index = JSON.stringify(view);
     if (Buffer.byteLength(index) > Math.min(stat.size * 0.75, 48000)) return;
     return 'Runtime inventory index for ' + relative + ' (not the raw file). ' +
+      'Before aggregation verify time coverage and row grain. Row counts need an event key or a verified one-row-per-event contract to count events. A snapshot alone cannot establish habits. Use analysis_catalog({semantics:alias}) for definitions. ' +
       'Source labels are declarations, not directions or code mappings. See contextPath for details. Full semantics and verifiedSnapshotFacts ' +
       'are in the original JSON, available via read with offset=1 or programmatic access.\n' + index;
   } catch {

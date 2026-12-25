@@ -625,11 +625,17 @@ export async function progressStore(directory,draftDir) {
       if([...refs].some(k=>!Object.hasOwn(registrations,k)) ||
          /"tableRef":"(?!((result:)?r_[a-f0-9]{20}"))/.test(text))return {};
       const dependencies=[...refs].sort().map(k=>[k,registrations[k]]);
-      const scopeKey=createHash('sha256').update(JSON.stringify(['assembly-v2',scope.hash,scope.before,dependencies])).digest('hex');
+      let catalogDigest;
+      try{
+        catalogDigest=(await inspect('work/catalog.json'))?.sha256;
+        if(!catalogDigest)return {};
+      }catch(e){if(e.code!=='ENOENT')return {};}
+      const scopeKey=createHash('sha256').update(JSON.stringify(['assembly-v3',scope.hash,scope.before,dependencies,catalogDigest])).digest('hex');
       const key=createHash('sha256').update(scopeKey).update(reportIdentity(input)).digest('hex');
       const prior=unchanged?.reportScope===scopeKey?unchanged:history.find(r=>r.reportKey===key);
       if(!prior?.report?.source?.bindingsSha256)return {key,scopeKey};
       const {report}=prior;
+      if(report.catalogDigest!==catalogDigest)return {key,scopeKey};
       const files=[[report.path,report.sha256],['work/report-'+report.revision+'.json',report.revision],
                    [report.source.bindingsFile,report.source.bindingsSha256]];
       for(const [path,digest] of files){

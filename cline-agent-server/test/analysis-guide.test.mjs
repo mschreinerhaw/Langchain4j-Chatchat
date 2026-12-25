@@ -40,7 +40,7 @@ async function harness(t,mode){
   const ctx={entry,directory,progress:{recentQueries:async()=>live,status:async()=>({dashboards})},
     query:async q=>{
       sql.push(q.sql);
-      const row={kind:'DELIVERY',registration:{},resultTable:'r_'+String(sql.length).padStart(20,'0'),
+      const row={kind:'DELIVERY',registration:{},resultRef:{path:'output/result/a.json'},resultTable:'r_'+String(sql.length).padStart(20,'0'),
         rows:q.sql.includes('IS NULL')?0:3,fields:['category','qty']};
       live.push(row);
       return row;
@@ -51,9 +51,12 @@ async function harness(t,mode){
 test('successful work is reused and stale registrations invalidate dependents',async t=>{
   const {call,live,sql}=await harness(t);
   assert.deepEqual((await call('analysis_catalog')).missing,['total','reconcile']);
-  await call('analysis_query',{steps:['reconcile']});
+  const calculation=await call('analysis_query',{steps:['reconcile']});
+  assert.deepEqual(calculation.reportBinding.draft,{guide:'example'});
+  assert.equal(calculation.reportBinding.sections[0].tableRef,live[0].resultTable);
   assert.ok(sql[1].includes(live[0].resultTable));
   assert.deepEqual((await call('analysis_query')).results,[]);
+  assert.equal((await call('analysis_catalog')).steps[0].resultRef.path,'output/result/a.json');
   live.shift();
   assert.deepEqual((await call('analysis_catalog')).missing,['total','reconcile']);
   await call('analysis_query');
@@ -81,4 +84,61 @@ test('standard conformance needs matching report and verified desktop receipt',a
   assert.equal((await call('analysis_catalog')).conforms,false);
   dashboards.push({sha256:'h',paths:['output/a.html'],checks:[{path:'output/a.html',viewport:'desktop',status:'succeeded'}]});
   assert.equal((await call('analysis_catalog')).conforms,true);
+});
+
+test('SDK lookup returns bounded recovery without repeating long input',async t=>{
+  const {analysisTools,sdkArgs}=await import('../src/analysis-tools.mjs');
+  if(!analysisTools.length)return t.skip('Requires SDK-enabled image');
+  assert.throws(()=>sdkArgs('analysis_search_docs',{query:'x'.repeat(592)}),error=>
+    error.message.includes('592 exceeds 192')&&!error.message.includes('xxx')&&error.message.includes('tableRef'));
+  assert.deepEqual(sdkArgs('analysis_search_docs',{query:'tableRef'}),['--docs-stdin']);
+});
+
+test('desktop feedback identifies raw tables without exposing report cells or changing pass status',async()=>{
+  const {reviewReport}=await import('../src/report-review.mjs');
+  const path='output/report.html';
+  const project=html=>({path,input:JSON.stringify({files:{[path]:html}})});
+  const raw='| private | data | |:----|---:| | a | b |';
+  const ok={status:'PASSED'};
+  reviewReport(project('<pre><code>'+raw+'</code></pre><script>'+raw+'</script>'),ok);
+  assert.equal(ok.review,undefined);
+  reviewReport(project('<p>'+raw+'</p>'),ok);
+  assert.deepEqual(ok.review,['possible_unrendered_table']);
+  assert.equal(ok.status,'PASSED');
+  assert.ok(!JSON.stringify(ok).includes('private'));
+  const failed={status:'FAILED',errors:['Missing selector .card']};
+  reviewReport(project(''),failed);
+  assert.ok(failed.selectorHint);
+  assert.equal(failed.status,'FAILED');
+});
+
+test('a profile without HTML_JS never recommends a disabled renderer',async t=>{
+  const {ctx,call}=await harness(t);
+  ctx.render=undefined;
+  const result=await call('analysis_query');
+  assert.equal(result.reportBinding,undefined);
+  assert.ok(!result.next.includes('draft'));
+});
+
+test('a nested guide in a draft may not override a different explicit guide',async t=>{
+  const {draftGuide}=await import('../src/analysis-guide.mjs');
+  assert.deepEqual(draftGuide({draft:'{"guide":"g"}',title:'Report'}),{guide:'g',title:'Report'});
+  assert.throws(()=>draftGuide({draft:{guide:'other'},guide:'g'}),/Conflicting/);
+  const {call}=await harness(t);
+  assert.deepEqual((await call('analysis_query',{title:'Report'})).missing,[]);
+});
+
+test('custom sections may mix declared step sources and native sections without rebinding conflicts',async t=>{
+  const {ctx,call,live}=await harness(t);
+  await call('analysis_query');
+  ctx.render=async draft=>draft;
+  const native={title:'Additional context',conclusion:'Scope'};
+  const section={title:'Count',step:'total',fields:['category','qty']};
+  const result=await call('frontend_generate_report',{sections:[section,native]});
+  assert.equal(result.sections[0].tableRef,live[0].resultTable);
+  assert.equal(result.sections[0].labels.qty,'Quantity');
+  assert.equal(result.sections[0].step,undefined);
+  assert.deepEqual(result.sections[1],native);
+  await assert.rejects(call('frontend_generate_report',{sections:[{...section,tableRef:'wrong'}]}),/Conflicting/);
+  await assert.rejects(call('frontend_generate_report',{sections:[{...section,step:'reconcile'}]}),/Missing/);
 });

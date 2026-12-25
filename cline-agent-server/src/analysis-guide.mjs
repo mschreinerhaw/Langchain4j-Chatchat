@@ -83,6 +83,17 @@ export async function discover(directory,inputs){
   return entries;
 }
 
+export function draftGuide(input){
+  let draft=input?.draft;
+  if(typeof draft==='string'){
+    try{draft=JSON.parse(draft);}catch{return input;}
+  }
+  if(!object(draft)||!Object.hasOwn(draft,'guide')||Object.keys(draft).length!==1)return input;
+  assert(input.guide===undefined||input.guide===draft.guide,'Conflicting guide references');
+  const {draft:ignored,...args}=input;
+  return {...args,guide:draft.guide};
+}
+
 export function overview(entries){
   return [...entries].map(([guide,{path,error}])=>({guide,path,error}));
 }
@@ -90,8 +101,11 @@ export function overview(entries){
 export function layout(plan,state){
   assert(plan.report,'No report layout declared. Use resultTable directly.');
   const sections=plan.report.sections.map(({step,...section})=>{
+    if(step===undefined)return section; // Native section supplied by the caller.
     const s=plan.steps.find(x=>x.id===step),row=state[step];
-    assert(row?.status==='done'&&row.resultTable,'Missing report source '+step);
+    assert(s&&!s.check&&row?.status==='done'&&row.resultTable,'Missing report source '+step);
+    assert(section.tableRef===undefined||section.tableRef===row.resultTable||section.tableRef==='result:'+row.resultTable,
+      'Conflicting tableRef for '+step+'. Omit tableRef to bind the registered result.');
     const labels={},units={};
     for(const m of s.metrics){
       const projection=section.fields??(Array.isArray(section.y)?[section.x,...section.y]:null);
@@ -122,7 +136,14 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
     if(r?.resultTable&&(!live.some(x=>x.resultTable===r.resultTable&&x.registration)||
         s.dependsOn.some(k=>state[k]?.status!=='done'))){delete state[s.id];delete state.$report;}
   }
+  const binding=()=>{
+    if(!render || !plan.report || plan.mode==='free')return;
+    const ready=plan.report.sections.every(s=>state[s.step]?.status==='done');
+    if(ready)return {tool:'runtime_python_frontend_generate_report',draft:{guide:args.guide},
+      sections:plan.report.sections.map(s=>({step:s.step,tableRef:state[s.step].resultTable,component:s.component??'auto'}))};
+  };
   const status=()=>({
+    reportBinding:binding(),
     guide:args.guide,mode:plan.mode,digest:entry.digest,
     missing:plan.steps.filter(s=>s.required&&state[s.id]?.status!=='done').map(s=>s.id),
     steps:plan.steps.map(s=>({id:s.id,required:s.required,dependsOn:s.dependsOn,
@@ -141,7 +162,7 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
   }
   assert(plan.mode!=='free','Free mode: choose analysis_query SQL and report sections yourself');
   if(name==='analysis_query'){
-    assert(Object.keys(args).every(k=>['guide','steps','bindings'].includes(k)),'Use guide with steps separately from custom SQL');
+    assert(Object.keys(args).every(k=>['guide','steps','bindings','title'].includes(k)),'Use guide with steps or bindings alone. Results already include resultRef and resultTable. See analysis_catalog with guide to recover saved files without rerunning SQL.');
     if(args.bindings!==undefined){
       assert(object(args.bindings),'Expected step to resultTable mapping');
       const rows=await progress.recentQueries(args.bindings);
@@ -152,7 +173,7 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
         assert(step&&!step.check&&!step.dependsOn.length&&result&&
           [...step.dimensions,...step.metrics.map(m=>m.field)].every(k=>result.fields.includes(k)),
           'Bind only a registered full result with matching columns to a source step: '+key);
-        state[key]={status:'done',resultTable:ref,rows:result.rows,fields:result.fields,replaced:true};
+        state[key]={status:'done',resultTable:ref,resultRef:result.resultRef,rows:result.rows,fields:result.fields,replaced:true};
         dirty.add(key);
       }
       for(const s of plan.steps)if(s.dependsOn.some(k=>dirty.has(k))){delete state[s.id];dirty.add(s.id);}
@@ -171,23 +192,28 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
         return state[dep].resultTable;
       });
       const receipt=await query({sql});
-      const {rows,resultTable,fields,preview}=receipt;
+      const {rows,resultTable,resultRef,fields,preview}=receipt;
       const issues=[];
       if(!resultTable||!Number.isInteger(rows)||!Array.isArray(fields))issues.push(String(receipt.error||receipt.message||'No registered result').slice(0,450));
       else{
         if(s.check==='empty'&&rows!==0)issues.push('Validation found '+rows+' violation rows. Inspect the result and correct the calculation or disclose discrepancies.');
         for(const k of [...s.dimensions,...s.metrics.map(m=>m.field)])if(!fields.includes(k))issues.push('Missing field '+k);
       }
-      state[s.id]={status:issues.length?'review':'done',resultTable,rows,fields,issues};
+      state[s.id]={status:issues.length?'review':'done',resultTable,resultRef,rows,fields,issues};
       const sample=preview?.slice(0,3);
       results.push({id:s.id,preview:JSON.stringify(sample??[]).length<=1500?sample:undefined,grainReview:receipt.grainReview});
       await persist();
     }
-    return {...status(),results,next:plan.report?'Use frontend_generate_report with guide and optional summary. Check missing items and desktop preview.':'Use registered resultTable values directly.'};
+    return {...status(),results,...(args.title?{note:'title is presentation metadata. Pass it to frontend_generate_report.'}:{}),next:status().missing.length?
+      'Review missing steps. For a corrected source use bindings with a registered resultTable to rerun dependent checks.':
+      binding()?'Use reportBinding.draft with optional summary and sourceNote. Check desktop preview.':'Use registered resultTable values directly.'};
   }
   assert(!args.base,'Use base and changes without guide to revise an existing report');
   const {guide,...overrides}=args;
   const draft=layout(plan,state);
+  if(Array.isArray(overrides.sections)){
+    overrides.sections=layout({...plan,report:{sections:overrides.sections}},state).sections;
+  }
   const response=await render({...draft,...overrides});
   if(response.report){
     const {sha256,path:output,revision}=response.report;
@@ -195,7 +221,7 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
       JSON.stringify(overrides[k])===JSON.stringify(draft[k]));
     state.$report={sha256,path:output,revision,layoutMatched};
     await persist();
-    response.guideReview={...status(),desktop:'unverified',next:'Use browserBatch then analysis_catalog with guide. Review evidence warnings and revise via base and changes.'};
+    response.guideReview={...status(),reportBinding:undefined,desktop:'unverified',next:'Use browserBatch then analysis_catalog with guide. Review evidence warnings and revise via base and changes.'};
     if(plan.mode==='standard')response.guideReview.layoutMatched=layoutMatched;
   }
   return response;

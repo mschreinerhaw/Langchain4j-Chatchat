@@ -25,6 +25,17 @@ def sdk_read():
     assert sdk.first_row(df)
 
 
+def report_metrics():
+    from analysis_sdk import Report, charts
+    import polars as pl
+    frame = pl.DataFrame({"group": ["A", "B"], "qty": [2, 3]})
+    report = Report("Volume")
+    report.metrics([dict(label="Total", value=frame["qty"].sum(), unit="items")])
+    report.add(charts.bar(frame, "group", "qty")).table(frame)
+    assert "Total" in report.render()
+    report.save("output/volume.html")
+
+
 def sdk_report():
     from analysis_sdk import Report
     from pathlib import Path
@@ -95,6 +106,7 @@ def multi_report():
 
 
 CASES = [
+    ("analysis-sdk", "Report.metrics", "KPI card items label value unit Report.table charts.bar 指标卡", report_metrics),
     ("analysis-sdk", "frontend_generate_report", "多图报告 环形图 图表 donut pie sections charts inline", multi_report),
     ("analysis-sdk", "query", "SQL 分组 聚合 结构化 临时表 DuckDB 报告", sdk_query),
     ("analysis-sdk", "read_file", "读取 挂载 sample.csv 两行 预览 first_row", sdk_read),

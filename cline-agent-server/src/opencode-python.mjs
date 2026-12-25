@@ -1,4 +1,4 @@
-import {discover,overview,guideCall} from './analysis-guide.mjs';
+import {discover,overview,guideCall,draftGuide} from './analysis-guide.mjs';
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -1423,9 +1423,11 @@ async function useGuide(name,args){
     return JSON.parse(text);
   };
   try{
+    if(name===reportTool.name && typeof args.sections==='string')
+      args={...args,sections:helpers.reportSections(args.sections,'sections')};
     const data=await guideCall({directory:guideDir,progress,entry:guides.get(args.guide),
       query:async q=>decode(await sdkCall('analysis_query',q)),
-      render:async draft=>{
+      render:!dashboard||specTier==='legacy'?undefined:async draft=>{
         if(existsSync(resolve(guideDir,'..','report-code-only')))throw Error('REPORT_CODE_ONLY: use existing results and custom code');
         return decode(await execute(draft,'report'));
       }},name,args);
@@ -1447,6 +1449,10 @@ for await (const line of input) {
       case 'ping': result = {}; break;
       case 'tools/list': result = { tools: (await fullTools()).map(advertise).map(withGuides) }; break;
       case 'tools/call':
+        if(guides.size && dashboard && specTier!=='legacy' && request.params?.name===reportTool.name){
+          try{request.params.arguments=draftGuide(request.params.arguments);}
+          catch(error){result=fileError(error.message);break;}
+        }
         if(guides.size && request.params?.arguments?.guide!==undefined &&
             (['analysis_catalog','analysis_query'].includes(request.params.name) ||
               (dashboard && specTier!=='legacy' && request.params.name===reportTool.name))){

@@ -3,6 +3,7 @@ import {createConnection} from 'node:net';
 import {once} from 'node:events';
 import {open,realpath,mkdir,writeFile,link,unlink} from 'node:fs/promises';
 import {bundle} from './browser-bundle.mjs';
+import {reviewReport} from './report-review.mjs';
 import {resolve} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {constants} from 'node:fs';
@@ -297,6 +298,7 @@ async function run(args){
  if((receipt.reports??[receipt]).some(report=>report.errors?.some(error=>String(error).startsWith('Unavailable resource ')))){
   receipt.assetHint='Check relative URLs and pass local dependencies in assets, including nested resources. Files outside the bundle are unavailable.';
  }
+ if(progressIndex>0)reviewReport(project,receipt);
  receipt.elapsedMs=Date.now()-started;
  return {...receipt,entry:project.path,entrySha256:project.entrySha256};
 }

@@ -33,12 +33,16 @@ def search(operation, engine, query):
         kind = KINDS[operation]
         if engine == "analysis-sdk" and kind == "api" and key in {"report", "charts", "tables", "analysiscontext"}:
             # Names come only from the installed image index, never user-selected imports.
-            methods = [row[0] for row in db.execute(
-                "SELECT name FROM docs WHERE engine=? AND kind='api' AND lower(name) GLOB ? ORDER BY name LIMIT 48",
-                (engine, key + ".*"))]
+            rows = db.execute(
+                "SELECT name,params FROM docs WHERE engine=? AND kind='api' AND lower(name) GLOB ? ORDER BY name LIMIT 48",
+                (engine, key + ".*")).fetchall()
+            methods = [name for name, _ in rows]
             if methods:
                 scope = methods[0].split(".")[0]
                 item = dict(engine=engine, version=versions[engine], kind="api", name=scope, methods=methods)
+                if key in {"report", "charts"}:
+                    # Preserve methods for old clients. Avoid one lookup per method in code fallback.
+                    item["parameters"] = {name: params for name, params in rows if params and len(params) <= 200}
                 constructor = db.execute("SELECT params,body FROM docs WHERE engine=? AND kind='api' AND name=?",
                                          (engine,scope)).fetchone()
                 if constructor:

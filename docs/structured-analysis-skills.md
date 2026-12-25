@@ -27,3 +27,18 @@
 ## 验证
 
 运行 `node --test cline-agent-server/test/analysis-guide.test.mjs`。上线前还需分别验证已披露资源、附件、常规分析、受限配置、SDK 返回、桌面浏览器和真实模型任务。接口回放和模型自主采用率分开记录。
+
+### 对照实验复现
+
+安装 openpyxl 后执行 `python examples/structured-analysis/fixtures.py <新目录>`。只创建一次工作簿并在各组复用同一份文件，避免 Office 压缩包时间戳差异。工作簿是合成测试数据，金额单位为元。四项任务对应编号 0 至 3。
+
+使用新会话、同一授权用户、相同模型及各编号的 question 文件。Java 请求取 llm_chat、general 和 toolInput.reportMode=visual，同时明确设置 toolInput.reportPresentation.chartOutputMode=HTML_JS，避免默认 MARKDOWN_PNG 配置不包含报告装配工具。保持工作簿为第一个附件。A 只传工作簿，B/C/D 各自附加对应编号的 .analysis.json，B 定义计算，C 增加布局，D 增加返回违规行的对账查询。所有组保留平台原有校验能力。实际工具调用单独统计，配置可用不等于模型已使用。
+
+当 guide 计算有完整可用的视图时，HTML_JS 任务返回 reportBinding.draft。该对象可直接给 frontend_generate_report，模型可追加摘要与来源。桌面检查会提示静态 HTML 中疑似未渲染的 Markdown 表格。该提示不会覆盖浏览器的实际断言结果，需结合截图核实。
+
+### 兼容性与回退
+
+- 配置资源校验上限为 48 KiB，按已披露 Skill、用户附件顺序最多登记 12 项。缺失、摘要错误、重定向及无权访问的文件不会成为可执行定义。配置中作为标识的步骤、维度和指标字段以英文字母开头，可包含数字和下划线，最长 48 字符。非英文源字段可在 SQL 中先用别名，另提供展示标签。
+- 纯 guide 的 draft 可直接传给报告工具。覆盖章节可以混用常规 ReportSpec 章节和引用 step 的章节。step 与 tableRef 同时给出时须指向同一已登记结果。工具不会依据名称猜测结果表。计算入口容忍附带 title，但报告标题应在装配时传入。
+- 模型改用自定义代码时，analysis_get_api 查询 Report 或 charts 可获得方法签名。analysis_get_examples 查询 Report.metrics 可获得随镜像执行过的卡片、图表与表格例子。Report.table 与 Report.dashboard 支持 read_table 返回的 Polars 表。只包含允许交付的列。
+- 不需要引导时移除附件或取消绑定对应业务 Skill。版本回滚时同时恢复旧 Worker 和匹配的资源清单，保留已有归档。代码及配置调整仅对新任务生效。发现配置不自动执行，验收结果不阻断 OpenCode 自主交付。

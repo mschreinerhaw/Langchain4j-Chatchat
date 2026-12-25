@@ -236,6 +236,12 @@ def test_reader_labels_preserve_bindings_and_revision(fixture, monkeypatch):
     assert json.loads(Path(result["source"]["bindingsFile"]).read_text())[0]["columns"] == ["v1","v2"]
 
 
+def test_auto_range_uses_display_label_without_changing_binding(fixture):
+    fixture["sections"] = [dict(title="Totals",x="k",y=["amount"],labels={"amount":"成交金额"})]
+    page = Path(reports.generate(fixture)["path"]).read_text("utf8")
+    assert "成交金额 99" in page and "amount 99" not in page
+
+
 def test_chart_and_metric_labels(fixture):
     fixture["sections"][1]["labels"] = {"n":"数量", "amount":"金额"}
     fixture["metrics"] = {"m1":dict(label="首项金额", field="amount", where={"k":"x"})}
@@ -680,3 +686,11 @@ def test_display_catalog(fixture):
 def test_generalization_review():
     assert reports.interpretation_conflicts(["长期偏好高频操作"],[])
     assert not reports.interpretation_conflicts(["单日观察不足以判断长期偏好"],[])
+
+
+def test_native_fallback_can_use_sdk_frames():
+    from analysis_sdk import Report, charts
+    frame = pl.DataFrame({"k":["<first>", "next"], "v":[2,3]})
+    report = Report("Evidence").table(frame).dashboard(
+        frame, "k", [charts.bar(frame,"k","v")], live_metrics=[dict(label="Volume",field="v",op="sum")])
+    assert report.render().count("&lt;first&gt;") >= 2

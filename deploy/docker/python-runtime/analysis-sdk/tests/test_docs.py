@@ -93,3 +93,13 @@ def test_sql_error_note(reference, monkeypatch, tmp_path):
     assert docs.sql_error_note("unrelated") is None
     monkeypatch.setattr(doc_search, "INDEX", tmp_path / "missing")
     assert docs.sql_error_note("Binder Error") is None
+
+
+def test_fallback_method_parameters_and_verified_example(reference):
+    for name in ("Report.table", "charts.bar"):
+        item = reference(dict(query=name.split(".")[0]))["matches"][0]
+        assert name in item["methods"] and "df" in item["parameters"][name]
+
+    example = reference(dict(operation="get_examples", query="Report.metrics items list label value unit"))
+    assert example["matches"][0]["name"] == "Report.metrics"
+    assert example["matches"][0]["verified"]

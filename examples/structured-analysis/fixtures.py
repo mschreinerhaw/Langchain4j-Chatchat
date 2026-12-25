@@ -30,4 +30,4 @@ for i,name in enumerate(['branch-performance','region-join','settlement-review',
         if group=='B':
             config.pop('report')
         (root/f'{group}{i}.analysis.json').write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding='utf8')
-    (root/f'question-{i}.txt').write_text('分析附件 activity.xlsx。'+tasks[i]+'生成简洁的离线 HTML 报告，包含核心数据、结论与核对表，桌面验证。若有配套分析配置，按其声明辅助分析。',encoding='utf8')
+    (root/f'question-{i}.txt').write_text('分析附件 activity.xlsx。'+tasks[i]+'生成简洁的离线 HTML 报告，包含核心数据、结论与核对表，桌面验证。如有配套分析配置，使用其适用的计算、排版与核对定义，优先复用系统报告装配，发现问题自主修正。',encoding='utf8')

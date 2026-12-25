@@ -149,7 +149,7 @@ def revision(request):
     return spec
 
 
-def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, intent="auto"):
+def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, intent="auto", labels=None):
     """Produce an editable, bounded section only for unambiguous registered rows."""
     import polars as pl
     require(isinstance(name, str) and re.fullmatch(r"r_[a-f0-9]{20}", name)
@@ -167,6 +167,10 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, 
     def cell(row, col):
         return "{{cell:" + name + ":" + str(row+1) + ":" + str(col+1) + "}}"
 
+    def display(field):
+        value = (labels or {}).get(field, field)
+        return value if label(value) and "{" not in value and "}" not in value else field
+
     def safe_label(i):
         field = columns[i]
         return label(field) and len(field) <= 48 and "{" not in field and "}" not in field
@@ -175,8 +179,8 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, 
         metrics = [i for i in measures if safe_label(i) and frame[0,i] is not None
                    and Decimal(str(frame[0,i])).is_finite()][:4]
         require(metrics, "No scalar numeric cells")
-        return dict(title=title or " / ".join(columns[i] for i in metrics)[:120],
-                    conclusion=" / ".join(columns[i] + " " + cell(0,i) for i in metrics))
+        return dict(title=title or " / ".join(display(columns[i]) for i in metrics)[:120],
+                    conclusion=" / ".join(display(columns[i]) + " " + cell(0,i) for i in metrics))
 
     if x is None:
         require(len(dimensions) == 1, "Choose x explicitly")
@@ -196,11 +200,11 @@ def suggested_section(frame, name, title=None, chart_type=None, x=None, y=None, 
         values = frame[field].to_list()
         indices = [i for i,v in enumerate(values) if v is not None]
         lo, hi = min(indices, key=values.__getitem__), max(indices, key=values.__getitem__)
-        text = field + " " + cell(lo,col)
+        text = display(field) + " " + cell(lo,col)
         if values[lo] != values[hi]:
             text += " \u2013 " + cell(hi,col)
         ranges.append(text)
-    return dict(title=title or " / ".join(source["y"])[:120], tableRef=name,
+    return dict(title=title or " / ".join(map(display, source["y"]))[:120], tableRef=name,
                 conclusion=" \u00b7 ".join(ranges), charts=[dict(chartType=kind, x=x, y=y)])
 
 
@@ -579,7 +583,8 @@ def generate(spec):
                 raise ValueError("For one snapshot replace x,y with row (1-based) and columns (numeric field names). "
                                  "For category weights use x and a single y.")
             section = suggested_section(read("result:" + ref), ref, section.get("title"), section.get("chartType"),
-                                        section.get("x"), section.get("y"),section.get("intent","auto"))
+                                        section.get("x"), section.get("y"),section.get("intent","auto"),
+                                        plan["sections"][len(expanded)].get("labels") if plan else None)
             for key in ("options","intent"):
                 if key in original:
                     require(section.get("charts"), "Choose columns to chart one row")

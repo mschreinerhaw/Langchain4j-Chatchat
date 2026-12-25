@@ -70,8 +70,14 @@ export function sdkArgs(name,input){
     case 'analysis_search_docs':
     case 'analysis_get_examples':
     case 'analysis_search_error':
+      if(typeof input.query==='string' && input.query.length>schema.properties.query.maxLength){
+        const max=schema.properties.query.maxLength;
+        const suggestion=name==='analysis_get_api'?'Report':'tableRef';
+        throw Error('query length '+input.query.length+' exceeds '+max+
+          '. Search one component at a time. Remove terms instead of appending them. Example: '+JSON.stringify({query:suggestion}));
+      }
       if(('engine' in input && (typeof input.engine!=='string'||!/^[a-z][a-z0-9_-]{0,31}$/.test(input.engine)))||
-          typeof input.query!=='string'||!input.query.trim()||input.query.length>schema.properties.query.maxLength||
+          typeof input.query!=='string'||!input.query.trim()||
           (name==='analysis_get_api'&&!/^[\p{L}\p{N}_. ]+(?:\(\))?$/u.test(input.query.trim())))
         throw Error('Specify a component and a short reference query');
       return ['--docs-stdin'];

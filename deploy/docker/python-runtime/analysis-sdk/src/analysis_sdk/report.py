@@ -97,7 +97,8 @@ class Report:
     def _table(df, title=""):
         head = "".join(f"<th>{_text(c)}</th>" for c in df.columns)
         rows = []
-        for row in df.itertuples(index=False, name=None):
+        records = df.iter_rows() if hasattr(df, "iter_rows") else df.itertuples(index=False, name=None)
+        for row in records:
             rows.append("<tr>" + "".join(f"<td>{_text(v)}</td>" for v in row) + "</tr>")
         return (f'<article><table><caption>{_text(title)}</caption><thead><tr>{head}</tr>'
                 f'</thead><tbody>{"".join(rows)}</tbody></table></article>')
@@ -176,14 +177,14 @@ class Report:
         for item in items:
             key, op = item["field"], item["op"]
             digits = item.get("digits", 2)
-            if key not in df or op not in ("sum", "mean", "min", "max", "count"):
+            if key not in df.columns or op not in ("sum", "mean", "min", "max", "count"):
                 raise ValueError("Expected a known metric field and aggregation")
             if type(digits) is not int or not 0 <= digits <= 6:
                 raise ValueError("Expected 0 to 6 decimal places")
             scope = item.get("scope", "visible")
             if scope not in ("all", "visible"):
                 raise ValueError("Expected all or visible aggregation scope")
-            values = _clean(df[key].tolist())
+            values = _clean(list(df[key]))
             if any(v is not None and (type(v) not in (float, int) or
                    (type(v) is int and abs(v) > 9007199254740991)) for v in values):
                 raise ValueError("Live metrics require numeric values or null within JS precision")
@@ -197,7 +198,8 @@ class Report:
         """Link ordered category charts to a detail table. All df columns are included."""
         charts = list(charts)
         filters = [filters] if isinstance(filters, str) else list(filters)
-        if not charts or df.empty or not df.columns.is_unique or x not in df:
+        unique = df.columns.is_unique if hasattr(df.columns, "is_unique") else len(df.columns) == len(set(df.columns))
+        if not charts or not len(df) or not unique or x not in df.columns:
             raise ValueError("Expected charts and a nonempty table with unique columns and x")
         if type(columns) is not int or not 1 <= columns <= 4:
             raise ValueError("Dashboard columns must be 1 to 4")

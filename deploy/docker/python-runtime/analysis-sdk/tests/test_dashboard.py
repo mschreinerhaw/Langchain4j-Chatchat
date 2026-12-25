@@ -8,6 +8,16 @@ class DashboardTest(unittest.TestCase):
         self.df = pd.DataFrame({"x": ["<a>", "b"], "y": [1, 2], "region": ["A", "B"]})
         self.chart = charts.line(self.df, "x", "y")
 
+    def test_metric_hierarchy(self):
+        html = Report("Summary", theme="financial").metrics([
+            dict(label="Matched", value="105 (67.3%)"),
+            dict(label="Difference", value=-2, unit="<units>"),
+            dict(label="PnL", value=-2),
+        ]).render()
+        self.assertIn('>105</strong></span><em>(67.3%)</em>', html)
+        self.assertIn('class="">-2</strong><small>&lt;units&gt;</small>', html)
+        self.assertIn('class="loss">-2</strong>', html)
+
     def test_inline_library(self):
         self.assertEqual(charts.echarts_script(), "<script>" + charts.echarts_js() + "</script>")
 

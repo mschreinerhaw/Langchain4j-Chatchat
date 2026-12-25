@@ -26,8 +26,16 @@ function hasUnit(label,unit){
 function measure(root,label,value,unit){
   const box=el('div',root,null,'measure');
   el('small',box,label);
-  const n=el('strong',box,fmt(value));
-  if(unit&&!hasUnit(label,unit))el('em',n,unit);
+  const line=el('div',box,null,'metric-value');
+  const group=el('span',line,null,'metric-number');
+  const text=fmt(value),parts=text.match(/^(.+?)\s*([（(]\s*[+−-]?[\d,.]+\s*[%％]\s*[）)])\s*$/u);
+  const number=parts?parts[1]:text;
+  const n=el('strong',group,number);
+  if(/^(?:(?:当日|累计|已实现|未实现|浮动|持仓|净)?(?:盈亏|损益|利润|涨跌幅?|涨跌额)|pnl|profitLoss|priceChange)(?:[（(][^()（）]*[）)])?$/i.test(String(label).trim())
+      && /^[+−-]?[\d,.]+[%％]?$/.test(number) && /[1-9]/.test(number))
+    n.className=/^[−-]/.test(number)?'loss':'gain';
+  if(unit&&!hasUnit(label,unit))el('small',group,unit);
+  if(parts)el('em',line,parts[2]);
 }
 function exportFile(columns,rows,filename){
   const cell=x=>{
@@ -243,7 +251,7 @@ if(!cards.length){
   for(const s of spec.sections){
     if(!s.rows?.length||s.rows.length>10||s.fields.length!==2)continue;
     if(s.rows.every(r=>typeof r[0]==='string'&&typeof r[1]==='number')){
-      for(const r of s.rows.slice(0,4))cards.push([r[0],r[1],s.rowUnits?.[s.rows.indexOf(r)]||s.units?.[s.fields[1]]||'']);
+      for(const r of s.rows.slice(0,s.rows.length===6?6:4))cards.push([r[0],r[1],s.rowUnits?.[s.rows.indexOf(r)]||s.units?.[s.fields[1]]||'']);
       break;
     }
   }
@@ -262,7 +270,7 @@ for(const s of spec.sections){
   if(s.link && !s.rows.every(r=>r[0]!=null))issues.push('missing link key');
 }
 if(!cards.length)bar.remove();
-else for(const card of cards.slice(0,5))measure(bar,...card);
+else for(const card of cards.slice(0,cards.length===6?6:5))measure(bar,...card);
 const sections=Array.from(main.querySelectorAll('article section'));
 for(let i=0;i<sections.length;i++){
   const s=sections[i],next=sections[i+1];

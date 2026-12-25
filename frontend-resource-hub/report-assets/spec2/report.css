@@ -26,12 +26,22 @@ body[class] main .plot{margin:0;width:100%;min-width:0}
 body[class] main figure footer,body[class] main figure details{font-size:12px}
 body[class] main figure footer{margin:0;padding:0;border:none}
 body[class] main figure details{margin-top:0}body[class] main figure summary{padding:3px 0}
-.instruments,.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:1px;background:var(--line);border-radius:8px;overflow:hidden;border:1px solid var(--line)}
-.instruments{margin-top:14px}.metrics{margin:10px 0;display:flex;flex-wrap:wrap}.metrics>.measure{flex:1 1 180px}
-.measure{display:flex;min-width:0;flex-direction:column;gap:4px;padding:14px 18px;background:var(--paper);border-top:3px solid var(--accent)}
-.measure:nth-child(even){border-color:#376899}.measure small{color:var(--sub);font-size:13px}
-.measure strong{font-size:clamp(19px,1.65vw,27px);font-weight:650;line-height:1.3;letter-spacing:-.02em}
-.measure em{font-size:12px;font-style:normal;color:var(--sub);margin-left:6px}
+.instruments{margin-top:14px}.metrics{margin:10px 0}
+@media screen{body.financial-light:has(.measure){background:#F5F7FA}}
+:is(.metrics,.instruments){display:flex;flex-wrap:wrap;gap:12px;container-type:inline-size;min-width:0}
+.measure{flex:1 1 180px;min-width:0;background:#FFFFFF;border:1px solid #E5EAF0;border-radius:6px;box-shadow:none;padding:14px 12px;font-variant-numeric:tabular-nums}
+:is(.metrics,.instruments):has(>:nth-child(6):last-child)>.measure{flex-basis:calc((100% - 60px)/6 - 1px)}
+@container (max-width:1119px){:is(.metrics,.instruments):has(>:nth-child(6):last-child)>.measure{flex-basis:calc((100% - 24px)/3 - 1px)}}
+@container (max-width:539px){:is(.metrics,.instruments):has(>:nth-child(6):last-child)>.measure{flex-basis:calc(50% - 7px)}}
+@container (max-width:349px){:is(.metrics,.instruments):has(>:nth-child(6):last-child)>.measure{flex-basis:100%}}
+.measure>small{display:block;color:#64748B;font-size:14px;font-weight:400;overflow-wrap:anywhere}
+.metric-value,.metric-number{display:flex;align-items:baseline;min-width:0;gap:0 5px}
+.metric-value{flex-wrap:wrap;margin-top:5px;line-height:1.35}
+.metric-number{max-width:100%}
+.metric-number strong{color:#263550;font-size:26px;font-weight:600;overflow-wrap:anywhere}
+.metric-number strong.gain{color:#C62828}.metric-number strong.loss{color:#16834B}
+.metric-number small{color:#8491A4;font-size:13px;font-weight:400;white-space:nowrap}
+.metric-value em{color:#64748B;font-size:16px;font-weight:500;font-style:normal;white-space:nowrap}
 .controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;margin:12px 0 8px;color:var(--sub)}
 .controls input,.controls select{padding:6px 8px;border-radius:5px;border:1px solid var(--line);background:var(--paper);min-width:0;max-width:100%}
 .controls input{width:150px}.controls span{margin-right:auto}
@@ -74,7 +84,6 @@ body.financial-light main header p{color:#364B60}
 body.financial-light main .mast{color:#245A81}
 body.financial-light main .mast button{color:#245A81;background:#FFF;border-color:#B8C6D3}
 body.financial-light main figcaption{color:#183651}
-body.financial-light main .measure{background:#FFF;border-top-color:#245A81}
 
 body.financial-light .measure strong,body.financial-light .measure small{overflow-wrap:anywhere}
 body.financial-light .sheet td{font-variant-numeric:tabular-nums}

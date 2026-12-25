@@ -1,11 +1,11 @@
 {
   "protocol": 2,
-  "resourceVersion": "2-a43b5066b352c848",
+  "resourceVersion": "2-683dcc28b87ac923",
   "files": {
     "components.json": "046bfa0e23bd393711496445e19302115f0d63cd28367864c4941db4d043c1c4",
     "financial.js": "f43dfde5f1744000630e7c696caa3a3fd3cb397910df8a20b1cc3de966e8cb80",
     "layout.json": "7781863c551b474a7dbbef7802c9245c0d4edb414330fd98d5c83fd47391cd8f",
-    "report.css": "1ee69ed46e4b26cdda32c61ab637e38a1761ac3738db6f869b56708397f0e942",
-    "report.js": "2e5879207e9e72a825d2e3fc35eef807ebec4ac085660408fec96c9ed2fe0721"
+    "report.css": "5ade3ce729a57bfe8bdfce33eac486ab361d1e63e54b61901e0a7d237eed2f82",
+    "report.js": "f9549e9f6a19121622d9951821dd94f7a5d383b35e408e91912740939efd1b44"
   }
 }

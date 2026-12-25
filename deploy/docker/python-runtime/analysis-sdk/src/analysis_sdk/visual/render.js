@@ -120,6 +120,10 @@
         const value = aggregate === 'count' ? count : !count ? NaN
           : {sum:total, mean:total/count, min, max}[aggregate];
         node.textContent = Number.isFinite(value) ? format.format(value) : '—';
+        if (node.dataset.direction) {
+          node.classList.toggle('gain', value > 0);
+          node.classList.toggle('loss', value < 0);
+        }
       };
     });
     let focused = -1;

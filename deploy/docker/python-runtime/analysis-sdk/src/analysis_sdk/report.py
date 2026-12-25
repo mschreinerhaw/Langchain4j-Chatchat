@@ -5,6 +5,7 @@ from html import escape
 import json
 import math
 import os
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -16,6 +17,28 @@ THEMES = ("professional", "financial", "dashboard", "minimal", "presentation", "
 
 def _text(value):
     return escape(str(value))
+
+
+_DIRECTION = re.compile(r"(?:(?:当日|累计|已实现|未实现|浮动|持仓|净)?(?:盈亏|损益|利润|涨跌幅?|涨跌额)|pnl|profitLoss|priceChange)(?:[（(][^()（）]*[）)])?", re.I)
+_SHARE = re.compile(r"(.+?)\s*([（(]\s*[+−-]?[\d,.]+\s*[%％]\s*[）)])\s*")
+
+
+def _metric_card(label, value, unit, attributes=""):
+    # Split only a supplied percentage. Never infer a ratio from neighbouring metrics.
+    match = _SHARE.fullmatch(str(value))
+    number, share = match.groups() if match else (str(value), "")
+    direction = bool(_DIRECTION.fullmatch(str(label).strip()))
+    tone = ""
+    if direction and re.fullmatch(r"[+−-]?[\d,.]+[%％]?", number):
+        if re.search("[1-9]", number):
+            tone = "loss" if number.startswith(("-", "−")) else "gain"
+    if direction and attributes:
+        attributes += ' data-direction="true"'
+    suffix = f'<small>{_text(unit)}</small>' if unit else ""
+    ratio = f'<em>{_text(share)}</em>' if share else ""
+    return (f'<div class="card"><span>{_text(label)}</span><div class="metric-value">'
+            f'<span class="metric-number"><strong class="{tone}"{attributes}>{_text(number)}</strong>'
+            f'{suffix}</span>{ratio}</div></div>')
 
 
 def _clean(value):
@@ -86,8 +109,7 @@ class Report:
             value = item["value"]
             if item.get("format") == "percent":
                 value = f"{value:.2%}"
-            cards.append(f'<div class="card"><span>{_text(item["label"])}</span>'
-                         f'<strong>{_text(value)}</strong><small>{_text(item.get("unit", ""))}</small></div>')
+            cards.append(_metric_card(item["label"], value, item.get("unit", "")))
         return self._append('<div class="metrics">' + "".join(cards) + "</div>")
 
     def table(self, df, title=""):
@@ -188,10 +210,9 @@ class Report:
             if any(v is not None and (type(v) not in (float, int) or
                    (type(v) is int and abs(v) > 9007199254740991)) for v in values):
                 raise ValueError("Live metrics require numeric values or null within JS precision")
-            cards.append(f'<div class="card"><span>{_text(item["label"])}</span>'
-                         f'<strong data-aggregate="{_text(op)}" data-field="{list(df.columns).index(key)}" '
-                         f'data-scope="{scope}" data-digits="{digits}">—</strong>'
-                         f'<small>{_text(item.get("unit", ""))}</small></div>')
+            attributes = (f' data-aggregate="{_text(op)}" data-field="{list(df.columns).index(key)}" '
+                          f'data-scope="{scope}" data-digits="{digits}"')
+            cards.append(_metric_card(item["label"], "—", item.get("unit", ""), attributes))
         return '<div class="metrics" aria-live="polite">' + "".join(cards) + '</div>'
 
     def dashboard(self, df, x, charts, filters=(), columns=2, tabs=True, live_metrics=()):

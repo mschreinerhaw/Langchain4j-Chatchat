@@ -98,6 +98,34 @@ export function overview(entries){
   return [...entries].map(([guide,{path,error}])=>({guide,path,error}));
 }
 
+// Expose structure, never source SQL, free-form labels or step instructions in tool metadata.
+export function guideIndex(entries){
+  const index=[];
+  for(const [guide,entry] of entries){
+    if(!entry.bytes)continue;
+    try{
+      const plan=compile(JSON.parse(entry.bytes.toString('utf8').replace(/^\uFEFF/,'')));
+      if(plan.mode==='free')continue;
+      const steps=plan.steps.map(s=>({id:s.id,...(!s.required?{optional:true}:{}),
+        ...(s.check?{audit:true}:{}),...(s.metrics.length?{by:s.dimensions,measures:s.metrics.map(m=>m.field)}:{})}));
+      const row={guide,mode:plan.mode,steps,sections:plan.report?.sections.length};
+      if(JSON.stringify(row).length>640)row.steps=steps.length;
+      index.push(row);
+    }catch{/* Keep invalid resources inspectable via catalog, never offer execution. */}
+  }
+  return index;
+}
+
+export function runTool(index){
+  if(!index.length)return;
+  const ids=index.map(x=>x.guide);
+  return {name:'analysis_run_guide',description:'Execute verified analysis configuration via DuckDB after checking scope and formulas. Reuse complete results. Returns missing checks and layout if available. Optional extra SQL remains available. '+
+    (ids.length===1?'Call {} for all required steps. ':'Choose guide via analysis_catalog. ')+JSON.stringify(index.slice(0,2)),
+    inputSchema:{type:'object',additionalProperties:false,required:ids.length===1?[]:['guide'],
+      properties:{guide:{type:'string',enum:ids},steps:{type:'array',items:{type:'string'},minItems:1,maxItems:32},
+        bindings:{type:'object',additionalProperties:{type:'string'},description:'Corrected source step to registered resultTable. Rechecks dependents.'}}}};
+}
+
 export function layout(plan,state){
   assert(plan.report,'No report layout declared. Use resultTable directly.');
   const sections=plan.report.sections.map(({step,...section})=>{
@@ -185,6 +213,8 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
     const wanted=new Set(selected);
     for(const s of [...plan.steps].reverse())if(wanted.has(s.id))for(const k of s.dependsOn)wanted.add(k);
     const results=[];
+    const reused=plan.steps.filter(s=>wanted.has(s.id)&&state[s.id]?.status==='done')
+      .map(s=>({step:s.id,resultTable:state[s.id].resultTable}));
     for(const s of plan.steps){
       if(!wanted.has(s.id)||state[s.id]?.status==='done'||s.dependsOn.some(k=>state[k]?.status!=='done'))continue;
       const sql=s.sql.replace(/\{\{(\w+)\}\}/g,(_,dep)=>{
@@ -208,13 +238,23 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
         const rowKeys=result.preview.map((row,index)=>({row:index+1,
           where:Object.fromEntries(s.dimensions.map(k=>[k,row[k]]))}));
         result.rowKeys=rowKeys;
+        const key=s.dimensions[0];
+        if(rows<=2000 && s.dimensions.length===1 && rowKeys.length){
+          const v=rowKeys[0].where[key];
+          if(typeof v==='string'&&/^[^:{}\r\n]{1,80}$/.test(v))
+            result.lookupExample='{{lookup:'+resultTable+':'+s.metrics[0].field+':'+key+'='+v+'}}';
+        }
         if(rows<=2000)result.metricExample={tableRef:resultTable,field:s.metrics[0].field,where:rowKeys[0].where};
       }
       results.push(result);
       await persist();
     }
-    return {...status(),results,...(results.some(r=>r.rowKeys)?{
-      bindingHint:'Use metrics with exact where values and {{metric:id}} for named groups. Row positions belong only to that resultTable. Never borrow positions from a ranking or another query.'
+    const repeat=reused.length>0&&!results.length;
+    return {...status(),results,...(reused.length?{reused}:{}),...(repeat?{
+      computation:'reused',remaining:state.$report?'Inspect existing report and its desktop checks via analysis_catalog with guide.':
+        binding()?'Computation complete. Submit reportBinding.draft to frontend_generate_report.':'Use registered results directly. Only query missing measures.'
+    }:{}),...(results.some(r=>r.rowKeys)?{
+      bindingHint:'For one string dimension use lookupExample with the exact key. For other groups use metrics with exact where values and {{metric:id}} for named groups. Row positions belong only to that resultTable. Never borrow positions from a ranking or another query.'
     }:{}),...(args.title?{note:'title is presentation metadata. Pass it to frontend_generate_report.'}:{}),next:status().missing.length?
       'Review missing steps. For a corrected source use bindings with a registered resultTable to rerun dependent checks.':
       binding()?'Use reportBinding.draft with optional summary and sourceNote. Check desktop preview.':'Use registered resultTable values directly.'};
@@ -236,4 +276,32 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
     if(plan.mode==='standard')response.guideReview.layoutMatched=layoutMatched;
   }
   return response;
+}
+
+// Compare only complete small registered results. Equality is a recommendation,
+// never permission to bypass SDK execution, filters, registration or authorization.
+export function groupedEvidence(row,prior){
+  if(!row.outerSelect?.grouped||!row.registration||row.kind!=='DELIVERY'||row.sampleScope||
+     !row.previewComplete||row.rows<2||row.rows>64||row.preview?.length!==row.rows||
+     !row.preview.every(object)||!Array.isArray(row.fields))return;
+  const fields=row.fields.filter(k=>/^[^:{}=\r\n]{1,80}$/.test(k));
+  const key=fields.find(k=>row.preview.every(r=>typeof r[k]==='string'&&/^[^:{}\r\n]{1,80}$/.test(r[k]))&&
+    new Set(row.preview.map(r=>r[k])).size===row.rows && row.preview.some(r=>!/^[+-]?[\d.]+$/.test(r[k])));
+  if(!key)return;
+  const measures=fields.filter(k=>k!==key&&row.preview.every(r=>
+    Number.isFinite(r[k])||typeof r[k]==='string'&&/^-?\d+(?:\.\d+)?$/.test(r[k])));
+  if(!measures.length)return;
+  const hint={lookupExample:'{{lookup:'+row.resultTable+':'+measures[0]+':'+key+'='+row.preview[0][key]+'}}'};
+  for(const p of prior.slice(-12).reverse()){
+    if(p.resultTable===row.resultTable||!p.registration||!p.outerSelect?.grouped||p.kind!=='DELIVERY'||p.sampleScope||
+       !p.previewComplete||p.rows!==row.rows||p.preview?.length!==p.rows||!p.preview.every(object))continue;
+    const lookup=new Map(p.preview.map(v=>[v[key],v]));
+    if(lookup.size!==p.rows)continue;
+    const equal=measures.filter(k=>row.preview.every(v=>lookup.get(v[key])?.[k]===v[k]));
+    if(!equal.length)continue;
+    hint.overlap={resultTable:p.resultTable,key,fields:equal,
+      next:'Same observed values by key, not proof of identical scope. Verify filters and grain. Use FROM the registered result for missing measures or bind directly.'};
+    break;
+  }
+  return hint;
 }

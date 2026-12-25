@@ -124,8 +124,9 @@ def test_grouped_projection_scope():
     assert a["grouped"] and a["scope"]==b["scope"]
     assert a["fields"]["total"]==b["fields"]["amount"]
     assert key("select k, sum(v) as amount from t where v>0 group by k order by k")["scope"]!=b["scope"]
+    assert key("select k,sum(v) as n from t group by k order by n")["scope"] != b["scope"]
     for q in ("select k,sum(v) as n from t group by k limit 2",
-              "select k,sum(v) as n from t group by k order by n",
+              "select k,sum(v) as n from t group by k order by n+1",
               "select sum(v) as n from t group by k"):
         assert not key(q)
 
@@ -694,3 +695,43 @@ def test_native_fallback_can_use_sdk_frames():
     report = Report("Evidence").table(frame).dashboard(
         frame, "k", [charts.bar(frame,"k","v")], live_metrics=[dict(label="Volume",field="v",op="sum")])
     assert report.render().count("&lt;first&gt;") >= 2
+
+
+def test_lookup_is_keyed_not_positional(fixture, monkeypatch):
+    fixture["summary"] = "Selected {{lookup:" + fixture["tableRef"] + ":amount:k=001}}"
+    df = pl.DataFrame({"k":["1","001"],"n":[1,2],"amount":[8,12]})
+    for rows in [df, df.reverse()]:
+        monkeypatch.setattr(reports,"read_table",lambda _: rows)
+        result = reports.generate(fixture)
+        assert "Selected 12" in Path(result["path"]).read_text("utf8")
+    fixture["sections"] = [dict(title="Items",component="table",fields=["k","amount"])]
+    for keys in [["001","001"],["0010","1"],[1,2]]:
+        monkeypatch.setattr(reports,"read_table",lambda _: df.with_columns(pl.Series("k",keys)))
+        with pytest.raises(ValueError,match="exactly one string key"):
+            reports.generate(fixture)
+
+
+def test_grouped_projection_orders_use_bound_expression_identity():
+    from analysis_sdk.engine import reusable_select
+    def shape(order, extra="", where=""):
+        result = {}
+        sql = f"SELECT k, sum(v) AS total, max(v) AS high{extra} FROM t {where} GROUP BY k ORDER BY {order}"
+        reusable_select(sql, ["t"], fingerprint={}, projection=result)
+        return result.get("scope")
+    scope = shape("total DESC", ", count(*) AS n")
+    assert scope and shape("total DESC") == scope
+    assert shape("high DESC") != scope
+    assert shape("total ASC") != scope
+    assert shape("total DESC NULLS FIRST") != scope
+    assert shape("total DESC LIMIT 1") != scope
+    assert shape("total DESC", where="WHERE v>0") != scope
+    assert shape("unknown") is None
+
+
+def test_keyed_iso_date_label_is_not_a_measure(fixture, monkeypatch):
+    fixture["sections"] = [dict(title="Scope",component="table",fields=["k","v"])]
+    fixture["summary"] = "Period {{lookup:" + fixture["tableRef"] + ":v:k=start}}"
+    monkeypatch.setattr(reports,"read_table",lambda _:pl.DataFrame({"k":["start"],"v":["2026-02-28"]}))
+    result = reports.generate(fixture)
+    assert "Period 2026-02-28" in Path(result["path"]).read_text("utf8")
+    assert result["evidence"]["boundLabels"] == 1

@@ -44,3 +44,13 @@
 - 不需要引导时移除附件或取消绑定对应业务 Skill。版本回滚时同时恢复旧 Worker 和匹配的资源清单，保留已有归档。代码及配置调整仅对新任务生效。发现配置不自动执行，验收结果不阻断 OpenCode 自主交付。
 
 结构化聚合按声明维度稳定升序排列。短预览提供 rowKeys 和 metricExample。摘要引用分组值优先使用 metrics 的 where 和 {{metric:id}}。行号只对原 resultTable 有效，不得套用另一张表或前端排序后的顺序。普通 SQL 仍保留用户原始排序。
+
+## 发现、按维度取值与复用
+
+通过 Java 授权的配置在 MCP 启动时按大小和摘要核对。只有存在有效 guided 或 standard 配置并且已提供分析查询能力时，才增加 runtime_python_analysis_run_guide。原有 analysis_query 的 guide 入口与其共用状态。analysis_catalog 返回可用配置、步骤、分组维度、指标字段和章节数。检查配置是否符合问题后，单配置可以传空对象，多配置必须传 guide。free 仍可查阅定义。普通 SQL、编程、追加步骤与修订入口不受影响。
+
+报告的 summary、conclusion 可使用 `{{lookup:r_0123456789abcdef0123:amount:region=East}}`。替换为本次实际 resultTable 和原始字段名。匹配要求唯一、区分大小写的字符串维度，保留前导零。取值支持有限数值以及 v2 下有效的 ISO 日历日期文本。缺项、重名和不支持的类型会报错，不能用第一行或零值代替。冒号、花括号、多维组合或非字符串维度请使用原有 metrics.where 精确类型过滤。绑定清单记录表、行、条件、字段与展示结果。模型仍需核对结论措辞、统计范围与因果依据。
+
+重复执行已完成的配置只返回已登记结果及下一步，实际计算前仍会验证登记与源文件。确认单一分组维度时可按 lookupExample 绑定。普通分组 SQL 对完整小预览按唯一字符串键比较，keyedEvidence.overlap 只代表已观察到的值一致，不证明范围或计算口径一致。条件不同的 SQL 不会凭这个提示跳过计算。
+
+DuckDB 聚合投影复用扩展到按已选择的聚合别名排序，使用表达式摘要验证排序字段，并保留方向和空值规则。该扩展排除 WHERE、LIMIT、无法识别的列和表达式排序。命中时复用经过核验的结果列，outerSelect.reusedProjection 为 true。已有的原始查询、结果文件名和回执兼容。版本回退时应同时恢复 Worker 和对应 SDK。

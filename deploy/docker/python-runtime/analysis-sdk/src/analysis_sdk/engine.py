@@ -303,7 +303,7 @@ def _group_source(node, *, producer, keys_only=False):
 
 
 def _ordered_projection(node, *, keys_only=False):
-    """Resolve ORDER BY positions before comparing projections with different columns."""
+    """Match ORDER BY to selected expressions before reusing a verified grouped projection."""
     import json
     from hashlib import sha256
 
@@ -316,12 +316,25 @@ def _ordered_projection(node, *, keys_only=False):
         for item in modifier.get("orders", []):
             expr = item.get("expression") or {}
             literal = expr.get("literal", {})
-            if expr.get("class") != "CONSTANT" or literal.get("kind") != "INTEGER":
+            if expr.get("class") == "COLUMN_REF":
+                # Only an exact, unqualified output name. The shape builder already
+                # rejects ambiguous aliases. Bind the expression, not its spelling:
+                # ORDER BY total means different things for sum(x) and max(x).
+                names = expr.get("column_names") or []
+                if len(names) != 1 or names[0] not in shape["fields"]:
+                    return {}
+                if node.get("where_clause"):
+                    # A predicate may reference a projection alias.
+                    return {}
+                digest = shape["fields"][names[0]]
+            elif expr.get("class") == "CONSTANT" and literal.get("kind") == "INTEGER":
+                index = int(literal["text"])
+                if not 1 <= index <= len(fields):
+                    return {}
+                digest = fields[index-1]
+            else:
                 return {}
-            index = int(literal["text"])
-            if not 1 <= index <= len(fields):
-                return {}
-            order.append(dict(item, expression=fields[index-1]))
+            order.append(dict(item, expression=digest))
     if not order:
         return {}
     shape["scope"] = sha256(json.dumps([shape["scope"], order]).encode()).hexdigest()

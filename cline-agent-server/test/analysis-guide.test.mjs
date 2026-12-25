@@ -153,6 +153,45 @@ test('grouped metrics have stable ordering and exact keys from the registered pr
   ctx.query=async q=>({...await query(q),preview:[{category:'z',qty:2}]});
   const response=await call('analysis_query',{steps:['total']});
   assert.match(sql[0],/GROUP BY "category" ORDER BY "category"$/);
+  assert.equal(response.results[0].lookupExample,'{{lookup:'+live[0].resultTable+':qty:category=z}}');
   assert.deepEqual(response.results[0].rowKeys,[{row:1,where:{category:'z'}}]);
   assert.deepEqual(response.results[0].metricExample,{tableRef:live[0].resultTable,field:'qty',where:{category:'z'}});
+});
+
+test('guided discovery is optional, uses verified bytes only and omits prose and SQL',async()=>{
+  const {guideIndex,runTool}=await import('../src/analysis-guide.mjs');
+  const items=new Map([['bad',{error:'invalid'}],['other',{bytes:Buffer.from('{')}],
+    ['free',{bytes:Buffer.from(JSON.stringify({...doc(),mode:'free'}))}]]);
+  assert.equal(runTool(guideIndex(items)),undefined);
+  items.set('g',{bytes:Buffer.from(JSON.stringify(doc()))});
+  const tool=runTool(guideIndex(items));
+  assert.deepEqual(tool.inputSchema.required,[]);
+  assert.match(tool.description,/qty/);
+  assert.doesNotMatch(tool.description,/Quantity|SELECT/);
+  items.set('g2',items.get('g'));
+  assert.deepEqual(runTool(guideIndex(items)).inputSchema.required,['guide']);
+});
+
+test('a repeated calculation returns registered results and pending report without new SQL',async t=>{
+  const {call,sql}=await harness(t);
+  await call('analysis_query');
+  const replay=await call('analysis_query');
+  assert.equal(replay.computation,'reused');
+  assert.equal(replay.reused.length,2);
+  assert.match(replay.remaining,/frontend_generate_report/);
+  assert.equal(sql.length,2);
+});
+
+test('overlap by unique grouped key survives sorting and excludes changed values and samples',async()=>{
+  const {groupedEvidence}=await import('../src/analysis-guide.mjs');
+  const row={fields:['k','n','v'],resultTable:'new',outerSelect:{grouped:true},kind:'DELIVERY',registration:{},
+    rows:2,previewComplete:true,preview:[{k:'z',n:1,v:4},{k:'a',n:3,v:8}]};
+  const old={...row,resultTable:'old',preview:[{k:'a',n:3,v:7},{k:'z',n:1,v:4}]};
+  const result=groupedEvidence(row,[old]);
+  assert.deepEqual(result.overlap.fields,['n']);
+  assert.equal(result.lookupExample,'{{lookup:new:n:k=z}}');
+  for(const change of [{previewComplete:false},{sampleScope:true},{registration:null},{preview:[row.preview[0],row.preview[0]]}]){
+    assert.equal(groupedEvidence(row,[{...old,...change}]).overlap,undefined);
+    assert.equal(groupedEvidence({...row,...change},[old]),undefined);
+  }
 });

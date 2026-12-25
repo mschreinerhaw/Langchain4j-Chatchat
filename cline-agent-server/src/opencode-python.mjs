@@ -1,4 +1,4 @@
-import {discover,overview,guideCall,draftGuide} from './analysis-guide.mjs';
+import {discover,overview,guideCall,draftGuide,guideIndex,runTool,groupedEvidence} from './analysis-guide.mjs';
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -919,6 +919,10 @@ async function sdkCall(name,input={},bindingRepair){
         if(candidates.length)receipt.reuseCandidates={tables:candidates.sort((a,b)=>b.overlap-a.overlap).slice(0,3),
           next:'Coincident values are not proof. Verify the row grain and filters, then bind existing result cells directly or SELECT from these tables instead of literal measures.'};
       }
+      if(dashboard && receipt.resultTable && specTier!=='legacy'){
+        const keyed=groupedEvidence(summary,priorResults);
+        if(keyed){scope.keyedEvidence=keyed;receipt.keyedEvidence=keyed;}
+      }
       // Equal bytes are evidence about output only, never equivalent source scope.
       const same=priorResults.filter(r=>resultRef.sha256 && r.resultRef?.sha256===resultRef.sha256);
       if(dashboard && computation==='reused' && previewComplete && receipt.resultTable && !receipt.sampleScope &&
@@ -1374,7 +1378,9 @@ async function discoveredTools(){
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
 // Keep the validated input schemas intact. Load extended guidance only on request.
 async function fullTools(){
-  return [tool,...(progress?[helpers.statusTool,...await discoveredTools()]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[reportTool,helpers.dashboardTool,chartTool]:[])];
+  const available=progress?await discoveredTools():[];
+  const run=guideTool&&available.some(t=>t.name==='analysis_query')?[guideTool]:[];
+  return [tool,...run,...(progress?[helpers.statusTool,...available]:[]),...excelTools,...(fileInspection?[filesTool]:[]),...(dashboard?[reportTool,helpers.dashboardTool,chartTool]:[])];
 }
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
@@ -1403,13 +1409,15 @@ function advertise(t){
 
 const guideDir=progress?process.argv[progressIndex+1]:undefined;
 const guides=progress?await discover(guideDir,await helpers.guideInputs()).catch(()=>new Map()):new Map();
+const availableGuides=guideIndex(guides);
+const guideTool=runTool(availableGuides);
 function withGuides(t){
   if((specTier==='legacy'&&t.name===reportTool.name)||!guides.size||!['analysis_catalog','analysis_query','frontend_generate_report'].includes(t.name))return t;
   const guide={type:'string',enum:[...guides.keys()]};
   const query=t.name==='analysis_query';
   const hint=t.name==='analysis_catalog'?'Inspect steps, definitions, gaps and desktop evidence with guide.':
     query?'Use {guide} alone for the declared required computations via SDK or add steps:[ids]. Inspect definitions first. SQL remains available separately.':
-    'Use {guide,summary} to bind the declared layout to computed results. Custom reports remain available.';
+    'Keyed evidence in summary and conclusion: {{lookup:r_<id>:measure:dimension=value}} for one unique string key. Use {guide,summary} to bind the declared layout to computed results. Custom reports remain available.';
   const schema=t.inputSchema;
   return {...t,description:'Analysis configurations '+JSON.stringify(overview(guides).slice(0,4))+'. '+hint+' '+t.description,
     inputSchema:{...schema,...(query?{required:[]}:{}),properties:{...schema.properties,guide,
@@ -1449,6 +1457,14 @@ for await (const line of input) {
       case 'ping': result = {}; break;
       case 'tools/list': result = { tools: (await fullTools()).map(advertise).map(withGuides) }; break;
       case 'tools/call':
+        if(guideTool && request.params?.name===guideTool.name){
+          if(!(await discoveredTools()).some(t=>t.name==='analysis_query'))throw Error('Query unavailable');
+          const args=request.params.arguments??{};
+          const id=args.guide??(availableGuides.length===1?availableGuides[0].guide:null);
+          if(!availableGuides.some(x=>x.guide===id)){result=fileError('Choose a valid guide from analysis_catalog.');break;}
+          result=await useGuide('analysis_query',{...args,guide:id});
+          break;
+        }
         if(guides.size && dashboard && specTier!=='legacy' && request.params?.name===reportTool.name){
           try{request.params.arguments=draftGuide(request.params.arguments);}
           catch(error){result=fileError(error.message);break;}
@@ -1462,12 +1478,13 @@ for await (const line of input) {
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);
           if(guides.size && request.params.name==='analysis_catalog' && !result.isError)
-            result=resultContent({...JSON.parse(result.content[0].text),guides:overview(guides)});
+            result=resultContent({...JSON.parse(result.content[0].text),guides:overview(guides),
+              ...(guideTool?{configuredAnalysis:{tool:'runtime_python_analysis_run_guide',options:availableGuides.slice(0,3)}}:{})});
         } else if (progress && request.params?.name==='status') {
           if(dashboard && tableRefs && request.params.arguments?.describe!==undefined){
             const name=String(request.params.arguments.describe).replace(/^runtime_python_/,'');
             const definition=(await fullTools()).find(t=>t.name===name);
-            result=definition?resultContent(definition):fileError('Unknown Python tool');
+            result=definition?resultContent(withGuides(definition)):fileError('Unknown Python tool');
             break;
           }
           const status=await progress.status();

@@ -758,6 +758,39 @@ def generate(spec):
                 return "{{cell:1:" + str(i) + "}}" + match[2] + "{{cell:1:" + str(j) + "}}"
             return match[0]
 
+        def lookup(match):
+            name, field, key, expected = match.groups()
+            token = match[0]
+            if token in cells:
+                return cells[token]
+            require(len(values) + len(cells) < 48, "Use at most 48 report metrics")
+            frame = read("result:" + name)
+            require(frame.height <= 2000 and key in frame.columns and field in frame.columns,
+                    "Lookup requires exact column names on a registered table of at most 2000 rows")
+            positions = [i for i, v in enumerate(frame[key]) if isinstance(v, str) and v == expected]
+            require(len(positions) == 1,
+                    f"Lookup {key} must match exactly one string key. Use metrics.where for composite or typed keys.")
+            pos = positions[0]
+            raw = frame[pos, field]
+            if plan and isinstance(raw, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw):
+                from datetime import date
+                date.fromisoformat(raw)
+                cells[token] = raw
+                label_bindings.add(token)
+                bindings.append(dict(mode="lookup", resultTable=name, field=field, where={key:expected},
+                                     row=pos+1, displayed=raw))
+                return raw
+            number = bound_number(raw)
+            require(type(number) in (int, float, Decimal) and Decimal(str(number)).is_finite(),
+                    f"Lookup {field} requires a finite numeric measure")
+            cells[token] = format(Decimal(str(number)), ",f")
+            bindings.append(dict(mode="lookup", resultTable=name, field=field, where={key:expected},
+                                 row=pos+1, displayed=cells[token]))
+            return cells[token]
+
+        value = re.sub(r"\{\{lookup:(r_[a-f0-9]{20}):([^:{}]{1,128}):([^=:{}]{1,128})=([^:{}\r\n]{1,128})\}\}",
+                       lookup, value)
+        require("{{lookup:" not in value, "Use {{lookup:resultTable:measure:dimension=value}}")
         def exact_cell(match):
             ref, row, field = match.groups()
             row = int(row)

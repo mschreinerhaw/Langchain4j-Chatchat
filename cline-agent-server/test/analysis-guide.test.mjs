@@ -51,6 +51,7 @@ async function harness(t,mode){
 test('successful work is reused and stale registrations invalidate dependents',async t=>{
   const {call,live,sql}=await harness(t);
   assert.deepEqual((await call('analysis_catalog')).missing,['total','reconcile']);
+  assert.equal((await call('analysis_catalog')).execute.tool,'runtime_python_analysis_run_guide');
   const calculation=await call('analysis_query',{steps:['reconcile']});
   assert.deepEqual(calculation.reportBinding.draft,{guide:'example'});
   assert.equal(calculation.reportBinding.sections[0].tableRef,live[0].resultTable);
@@ -84,6 +85,11 @@ test('standard conformance needs matching report and verified desktop receipt',a
   assert.equal((await call('analysis_catalog')).conforms,false);
   dashboards.push({sha256:'h',paths:['output/a.html'],checks:[{path:'output/a.html',viewport:'desktop',status:'succeeded'}]});
   assert.equal((await call('analysis_catalog')).conforms,true);
+  const reused=await call('analysis_query');
+  assert.equal(reused.reportBinding,undefined);
+  assert.equal(reused.existingReport.path,'output/a.html');
+  dashboards.length=0;
+  assert.ok((await call('analysis_query')).reportBinding);
 });
 
 test('SDK lookup returns bounded recovery without repeating long input',async t=>{

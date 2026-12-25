@@ -164,7 +164,10 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
     if(r?.resultTable&&(!live.some(x=>x.resultTable===r.resultTable&&x.registration)||
         s.dependsOn.some(k=>state[k]?.status!=='done'))){delete state[s.id];delete state.$report;}
   }
+  const current=state.$report && (await progress.status()).dashboards?.find(x=>
+    x.sha256===state.$report.sha256 && x.paths?.includes(state.$report.path));
   const binding=()=>{
+    if(current && state.$report)return;
     if(!render || !plan.report || plan.mode==='free')return;
     const ready=plan.report.sections.every(s=>state[s.step]?.status==='done');
     if(ready)return {tool:'runtime_python_frontend_generate_report',draft:{guide:args.guide},
@@ -179,11 +182,10 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
   });
   if(name==='analysis_catalog'){
     assert(Object.keys(args).every(k=>k==='guide'),'Use guide separately from other catalog options');
-    const dashboards=state.$report?(await progress.status()).dashboards:[];
-    const checks=dashboards?.find(x=>x.sha256===state.$report?.sha256&&x.paths?.length)?.checks;
+    const checks=current?.checks;
     const desktop=checks?.find(x=>x.path===state.$report.path&&x.viewport==='desktop');
     const complete=!status().missing.length;
-    return {...status(),...(plan.mode==='free'?{}:{execute:{tool:'runtime_python_analysis_query',arguments:{guide:args.guide}}}),definitions:plan.steps,layout:plan.report,report:state.$report,
+    return {...status(),...(plan.mode==='free'?{}:{execute:{tool:'runtime_python_analysis_run_guide',arguments:{guide:args.guide}}}),definitions:plan.steps,layout:plan.report,report:state.$report,
       ...(plan.mode==='standard'?{conforms:complete&&!Object.values(state).some(x=>x.replaced)&&
         (!plan.report||Boolean(state.$report?.layoutMatched&&desktop?.status==='succeeded'))}:{}),
       desktop:checks?.length?checks:'unverified'};
@@ -255,14 +257,16 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
       await persist();
     }
     const repeat=reused.length>0&&!results.length;
-    return {...status(),results,...(reused.length?{reused}:{}),...(repeat?{
-      computation:'reused',remaining:state.$report?'Inspect existing report and its desktop checks via analysis_catalog with guide.':
+    const existing=current && state.$report;
+    const reuseHint='Report already assembled. Use existingReport for desktop checks or revise via base and changes.';
+    return {...status(),results,...(reused.length?{reused}:{}),...(existing?{existingReport:existing}:{}),...(repeat?{
+      computation:'reused',remaining:existing?reuseHint:
         binding()?'Computation complete. Submit reportBinding.draft to frontend_generate_report.':'Use registered results directly. Only query missing measures.'
     }:{}),...(results.some(r=>r.rowKeys)?{
       bindingHint:'For one string dimension use lookupExample with the exact key. For other groups use metrics with exact where values and {{metric:id}} for named groups. Row positions belong only to that resultTable. Never borrow positions from a ranking or another query.'
     }:{}),...(args.title?{note:'title is presentation metadata. Pass it to frontend_generate_report.'}:{}),next:status().missing.length?
       'Review missing steps. For a corrected source use bindings with a registered resultTable to rerun dependent checks.':
-      binding()?'Use reportBinding.draft with optional summary and sourceNote. Check desktop preview.':'Use registered resultTable values directly.'};
+      existing?reuseHint:binding()?'Use reportBinding.draft with optional summary and sourceNote. Check desktop preview.':'Use registered resultTable values directly.'};
   }
   assert(!args.base,'Use base and changes without guide to revise an existing report');
   const {guide,bindings,...overrides}=args;
@@ -270,7 +274,7 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
   if(!ready&&!Array.isArray(overrides.sections)){
     const missing=plan.report?.sections.find(s=>!state[s.step]?.resultTable);
     assert(plan.report,'No layout declared. Provide your own sections and tableRef.');
-    throw Error('Missing report source '+missing?.step+'. Use analysis_query with {guide:"'+guide+'"} or bind verified existing SQL via bindings:{'+missing?.step+':"r_..."} instead of repeating it.');
+    throw Error('Missing report source '+missing?.step+'. Use analysis_run_guide with {guide:"'+guide+'"} or bind verified existing SQL via bindings:{'+missing?.step+':"r_..."} instead of repeating it.');
   }
   const draft=ready?layout(plan,state):{...plan.report,version:2};
   if(Array.isArray(overrides.sections)){
@@ -285,7 +289,7 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
     await persist();
     response.guideReview={...status(),reportBinding:undefined,desktop:'unverified',next:'Use browserBatch then analysis_catalog with guide. Review evidence warnings and revise via base and changes.'};
     if(response.guideReview.missing.length)response.guideReview.next=
-      'Incomplete guide. Use analysis_query with guide to check outstanding steps. Do not repeat bound calculations. Verify the report in the browser.';
+      'Incomplete guide. Use analysis_run_guide with guide to check outstanding steps. Do not repeat bound calculations. Verify the report in the browser.';
     if(plan.mode==='standard')response.guideReview.layoutMatched=layoutMatched;
   }
   return response;

@@ -133,7 +133,18 @@ def revision(request):
             allowed = {"title", "summary", "sourceNote", "theme", "tableRef", "metrics"}
             if spec.get("version")==2:
                 allowed.update(("scene","layout"))
-            require(set(values) <= allowed, "Select a section for this change")
+            # A complete new data section has no legal report-level meaning.
+            # Never overwrite or infer a target for a partial or conflicting edit.
+            if (spec.get("version") == 2 and label(values.get("title"))
+                    and isinstance(values.get("tableRef"), str)
+                    and (values.get("fields") or (values.get("x") and values.get("y")))
+                    and not set(values) & {"summary","sourceNote","theme","scene","metrics"}
+                    and all(s.get("title") != values["title"] for s in spec["sections"])):
+                require(len(spec["sections"]) < 20, "Report already has 20 sections")
+                spec["sections"].append(dict(values))
+                continue
+            require(set(values) <= allowed,
+                    f"Select a 1-based section to edit or section {len(spec['sections'])+1} to append a new titled section")
             require(all(values[k]==request[k] for k in extra.intersection(values)), "Conflicting report changes")
         if "chart" in change:
             if "intent" in values and "chartType" not in values:

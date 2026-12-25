@@ -925,7 +925,7 @@ async function sdkCall(name,input={},bindingRepair){
       }
       // Equal bytes are evidence about output only, never equivalent source scope.
       const same=priorResults.filter(r=>resultRef.sha256 && r.resultRef?.sha256===resultRef.sha256);
-      if(dashboard && computation==='reused' && previewComplete && receipt.resultTable && !receipt.sampleScope &&
+      if(dashboard && rows>0 && computation==='reused' && previewComplete && receipt.resultTable && !receipt.sampleScope &&
           priorResults.some(r=>r.resultTable===receipt.resultTable && r.registration && r.kind==='DELIVERY')){
         receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
         receipt.reuseFeedback={useInSQL:receipt.resultTable,completeRows:rows,
@@ -942,7 +942,7 @@ async function sdkCall(name,input={},bindingRepair){
       }
       if(same.length && previewComplete && !receipt.sampleScope && !receipt.reuseFeedback){
         const guidance={identicalPriorOutputs:same.length,completeRows:rows,
-          next:'Full result shown. Renaming the file or changing maxRows does not extend this complete preview. Check scope, then move to remaining questions or assemble the requested report.',
+          next:rows===0?'Query succeeded: zero rows match this scope. No records are missing from the preview. Renaming the output cannot add evidence. Use the computed nonempty results for presentation or investigate a different question.':'Full result shown. Renaming the file or changing maxRows does not extend this complete preview. Check scope, then move to remaining questions or assemble the requested report.',
           ...(receipt.resultTable?{useInSQL:receipt.resultTable}:{})};
         receipt.reuseFeedback=guidance;
         // A replay of the same registered table needs no duplicate draft.
@@ -1416,7 +1416,7 @@ function withGuides(t){
   const guide={type:'string',enum:[...guides.keys()]};
   const query=t.name==='analysis_query';
   const hint=t.name==='analysis_catalog'?'Inspect steps, definitions, gaps and desktop evidence with guide.':
-    query?'Use {guide} alone for the declared required computations via SDK or add steps:[ids]. Inspect definitions first. SQL remains available separately.':
+    query?'For additional SQL use sql. For matching configured calculations prefer analysis_run_guide when available. Legacy guide calls supported.':
     'Keyed evidence in summary and conclusion: {{lookup:r_<id>:measure:dimension=value}} for one unique string key. Use {guide,summary} to bind the declared layout to computed results. Custom reports remain available.';
   const schema=t.inputSchema;
   return {...t,description:'Analysis configurations '+JSON.stringify(overview(guides).slice(0,4))+'. '+hint+' '+t.description,
@@ -1512,6 +1512,7 @@ for await (const line of input) {
               if(typeof args?.[field]==='string')args={...args,[field]:helpers.reportSections(args[field],field)};
             }
           }catch(error){result=fileError(JSON.stringify({code:'INVALID_REPORT_ARRAY',error:error.message}));break;}
+          if(specTier!=='legacy')args=helpers.normalizeReportChanges(args);
           result = await execute(specTier!=='legacy' && args && !args.base ? {version:2,...args} : args,'report');
         } else if (dashboard && request.params?.name===chartTool.name) {
           result = await execute(request.params.arguments, 'chart');
@@ -1534,6 +1535,19 @@ for await (const line of input) {
             await progress.recentQueries({tables:cycle.completed}).catch(()=>[]):[];
           const feedback=helpers.cycleReceipt(data,cycle,await outputSnapshot(),!!dashboard,
             verified.map(r=>({...r,allPagesReturned:pages.has(r.resultRef)})));
+          if(data.rows===0 && data.tool==='analysis.query' && !data.sampleScope && !data.scratch &&
+              data.status==='SUCCEEDED' && !cycle.repeatedErrors){
+            const hint=feedback.cycleFeedback??feedback.reuseFeedback;
+            hint.next='查询成功，当前条件返回 0 行，空数组是完整结果。更改文件名不会增加证据。请核对范围，引用已有非空结果完成交付，或探索其他问题。';
+            if(dashboard && availableGuides.length===1 && specTier!=='legacy'){
+              const catalog=await useGuide('analysis_catalog',{guide:availableGuides[0].guide});
+              if(!catalog.isError){
+                const state=JSON.parse(catalog.content[0].text);
+                if(state.reportBinding && !state.missing.length)hint.reportBinding=state.reportBinding;
+                else if(state.report)hint.checkReport=state.report.path;
+              }
+            }
+          }
           if(feedback.reuseFeedback?.draft && feedback.reportBinding){
             feedback.reportBinding.draft=feedback.reuseFeedback.draft;
             delete feedback.reuseFeedback.draft;

@@ -486,6 +486,16 @@ export function reportIdentity(input){
   });
 }
 
+export function normalizeReportChanges(input){
+  if(!input?.base || !Array.isArray(input.changes))return input;
+  return {...input,changes:input.changes.map(change=>{
+    const keys=Object.keys(change?.set??{});
+    if(Number.isInteger(change?.section) && change.section>=0 && Object.keys(change).length===2 &&
+        keys.length && keys.every(k=>k==='summary'||k==='sourceNote'))return {set:change.set};
+    return change;
+  })};
+}
+
 export function unchangedTextEdit(input,recipe){
   if(!Array.isArray(recipe?.sections) || recipe.version!==2 ||
       Object.keys(input).some(k=>!['base','changes'].includes(k)) ||
@@ -851,8 +861,13 @@ export function cycleObserver(limit=12){
     const query=['analysis_query','analysis_explore'].includes(name);
     const failed=body.isError===true;
     const verified=!failed && query && data?.status==='SUCCEEDED' && data.resultTable && data.resultRef?.sha256;
-    const signature=createHash('sha256').update(JSON.stringify([name,input,failed,
-      verified?[data.resultTable,data.resultRef.sha256]:
+    // A new destination gets a new registration. Ignore it for loop feedback
+    // only, never for execution, delivery, evidence or SQL cache identity.
+    const named=verified && typeof input?.sql==='string' && typeof input.resultPath==='string'
+      && !data.sampleScope && !data.scratch;
+    const args=named?Object.entries(input).filter(([k])=>k!=='resultPath').sort(([a],[b])=>a.localeCompare(b)):input;
+    const signature=createHash('sha256').update(JSON.stringify([name,args,failed,
+      verified?[named?null:data.resultTable,data.resultRef.sha256,data.fields,data.rows]:
       failed && query && data?.code==='SQL_EXECUTION_ERROR' && typeof data.detail==='string' ?
         [data.code,data.detail]:receipt])).digest('hex');
     const step={signature,name,failed,table:verified?data.resultTable:undefined};
@@ -876,7 +891,7 @@ export function cycleObserver(limit=12){
       ...(active.count%active.pattern.length?{partialPeriod:true}:{}),
       ...(active.pattern.some(s=>s.failed)?{repeatedErrors:true}:{}),
       tools:[...new Set(active.pattern.map(s=>s.name))],
-      completed:[...new Set(active.pattern.map(s=>s.table).filter(Boolean))]};
+      completed:[...new Set(history.slice(-active.pattern.length).map(s=>s.table).filter(Boolean))]};
   };
 }
 
@@ -977,8 +992,33 @@ export function priorBindingHint(input,receipt,prior,keyFor){
     next:'\u5df2\u6709\u7ed3\u679c\u4ec5\u5b57\u6bb5\u62fc\u5199\u4e0d\u540c\u3002\u8bf7\u6838\u5b9e\u5b57\u6bb5\u542b\u4e49\uff0c\u5339\u914d\u65f6\u76f4\u63a5\u5f15\u7528 tableRef\uff0c\u65e0\u9700\u91cd\u8dd1\u3002\u5f53\u524d SQL \u672a\u6210\u529f\u3002'};
 }
 
-// Some native calls carry a JSON string with an unescaped pair of quotes
-// inside a conclusion. Repair prose only, never data bindings or structure.
+// Remove only a redundant closing brace between complete top-level
+// objects or before the final bracket. Never modify quoted evidence.
+function trimSectionClosers(text,limit){
+  const stack=[],parts=[];
+  let start=0,quoted=false,last='';
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(quoted){
+      if(c==='\\')i++;
+      else if(c==='"')quoted=false;
+      continue;
+    }
+    if(/\s/.test(c))continue;
+    if(c==='"')quoted=true;
+    else if(c==='['||c==='{')stack.push(c);
+    else if(c==='}' && stack.length===1 && stack[0]==='[' && last==='}'){
+      if(parts.length>=limit || !/^\s*(?:,\s*\{|\])/.test(text.slice(i+1)))return text;
+      parts.push(text.slice(start,i));
+      start=i+1;
+    }else if(c==='}'||c===']'){
+      if(stack.pop()!==(c==='}'?'{':'['))return text;
+    }
+    last=c;
+  }
+  return parts.join('')+text.slice(start);
+}
+
 export function reportSections(value,field='sections'){
   if(typeof value!=='string')return value;
   const limit=field==='changes'?32:20;
@@ -991,8 +1031,7 @@ export function reportSections(value,field='sections'){
     const repaired=value.replace(/("conclusion"\s*:\s*")((?:[^"\\]|\\.|(?<=[\p{L}\p{N}])"[\p{L}\p{N}][^"\\{}\[\]\r\n:]{0,127}"(?=[\p{L}\p{N}]))*)("(?=\s*[,}]))/gu,
       (_,start,text,end)=>start+text.replace(/\\.|"/gu,x=>x==='"'?'\\"':x)+end);
     try{sections=JSON.parse(repaired);}catch{
-      // One surplus final object terminator, without guessing missing content.
-      try{sections=JSON.parse(repaired.replace(/}\s*}\s*\]\s*$/,'}]'));}catch{throw Error(error);}
+      try{sections=JSON.parse(trimSectionClosers(repaired,limit));}catch{throw Error(error);}
     }
   }
   if(!Array.isArray(sections)||!sections.length||sections.length>limit||

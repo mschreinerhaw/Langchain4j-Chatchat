@@ -132,6 +132,9 @@ test('authorized attachment SDK uses the same grants and HTML delivery boundary'
   const tools=(overrides={},agent='runtime-attachments')=>openCodeWorkerPermissions({...cfg,...overrides},agent)
     .permissions.filter(p=>p.effect==='allow' && p.action.startsWith('runtime_python_')).map(p=>p.action);
   assert.deepEqual(tools(),tools({},'runtime-analysis'));
+  for(const actions of [tools(),tools({openCodeStudio:true}),tools({},'runtime-coding'),
+    ...cfg.toolPermissions.map(absent=>tools({toolPermissions:cfg.toolPermissions.filter(t=>t!==absent)}))])
+    assert.equal(actions.includes('runtime_python_analysis_run_guide'),actions.includes('runtime_python_analysis_query'));
   assert.equal(tools().includes('runtime_python_analysis_query'),analysisTools.length>0);
   assert.ok(tools().includes('runtime_python_frontend_generate_report'));
   assert.ok(!tools({deliveryRules:[]}).includes('runtime_python_frontend_generate_report'));

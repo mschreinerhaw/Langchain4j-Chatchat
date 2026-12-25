@@ -62,6 +62,14 @@ test('three interleaved queries keep their own identity over many model requests
   assert.deepEqual(hits.at(-1).completed,['ref0','ref1','ref2']);
 });
 
+test('only unambiguous report-wide edits move out of sections',async()=>{
+  const {normalizeReportChanges}=await import('../src/analysis-progress.mjs');
+  const set={summary:'done'},mixed={section:1,set:{...set,title:'local'}};
+  const edit=normalizeReportChanges({base:'revision',changes:[{section:0,set},mixed]});
+  assert.deepEqual(edit.changes,[{set},mixed]);
+  assert.ok(unchangedTextEdit({...edit,changes:[edit.changes[0]]},{version:2,sections:[],...set}));
+});
+
 test('assembly identity preserves visible order and rejects actual edits',()=>{
   const sections=[{title:'First',metrics:{a:1,b:2}},{title:'Second'}];
   const base={version:2,sections};
@@ -130,6 +138,9 @@ test('recover exactly one missing authorized alias without overriding custom bin
 test('decode string sections without altering references or accepting partial JSON',()=>{
   const s=[{title:'test',conclusion:'a"example"b and c"two"d',x:'column'}];
   assert.equal(reportSections(s),s);
+  const two=[{conclusion:'{{stat:sum:n}} }, {"x"}'},{labels:{n:'Total'}}];
+  assert.deepEqual(reportSections(JSON.stringify(two).replace('},{','}},{')),two);
+  assert.throws(()=>reportSections('[{"x":"a"}},{"x":'),/sections must/);
   assert.deepEqual(reportSections('[{"section":3,"set":{"title":"T"}}}]','changes'),[{section:3,set:{title:'T'}}]);
   assert.throws(()=>reportSections('[{"set":{"title":"T"}}','changes'),/changes must/);
   assert.deepEqual(reportSections(JSON.stringify(s)),s);
@@ -184,4 +195,17 @@ test('only correct a stale UUID inside one exact authorized binding after lookup
   assert.equal(fix(stale,[row,{...row,alias:'b'}]),undefined);
   assert.equal(fix(stale,[{...row,alias:'b'}]),undefined);
   assert.equal(fix(stale,[row,{alias:'b',datasetReference:stale}]),undefined);
+});
+
+test('output renaming preserves delivery and detects repeated SQL even for empty tables',()=>{
+  const observe=cycleObserver();
+  const run=(i,sql='select a from t where false',sha256='empty')=>observe('analysis_query',
+    {sql,resultPath:i+'.json'},{content:[{text:JSON.stringify({status:'SUCCEEDED',rows:0,
+      resultTable:'r_'+i,resultRef:{sha256,path:i+'.json'},fields:['a']})}]});
+  assert.equal(run(1),undefined);
+  assert.equal(run(2),undefined);
+  assert.deepEqual(run(3).completed,['r_3']);
+  assert.equal(run(4,'select a from t where a is null'),undefined);
+  assert.equal(run(5),undefined);
+  assert.equal(run(6,undefined,'new'),undefined);
 });

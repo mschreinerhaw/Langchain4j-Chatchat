@@ -122,6 +122,25 @@ def preflight(spec, read, repairs):
             failed.add(ref)
             add(f"{path}: check registered result {ref} and its source snapshot")
 
+    # Resolve named summary statistics only if exactly one declared source
+    # contains every referenced field. Never guess by position or recency.
+    if ("tableRef" not in spec and refs and all(map(valid, refs)) and len(set(refs)) > 1
+            and all("tableRef" in s for s in sections) and not metrics):
+        text = "\n".join(str(spec.get(k, "")) for k in ("summary", "sourceNote"))
+        names = re.findall(r"\{\{stat:[a-z0-9]+:([^:{}]{1,128})\}\}", text)
+        if names and len(names) == len(local.findall(text)) and not any(n.isdigit() for n in names):
+            candidates = []
+            for ref in dict.fromkeys(refs):
+                frame = source(ref, "summary")
+                if frame is not None and set(names).issubset(frame.columns):
+                    candidates.append(ref)
+            if len(candidates) == 1 and not failed:
+                root = spec["tableRef"] = candidates[0]
+                repairs.append(dict(action="bind unique statistic source", tableRef=root))
+            else:
+                add("Set report tableRef for summary statistics. Matching sources: " +
+                    (", ".join(candidates) or "none"))
+
     def check_text(text, ref, path):
         if not isinstance(text, str) or len(text)>5000:
             add(f"{path}: expected plain text up to 5000 characters")

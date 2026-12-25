@@ -11,7 +11,7 @@
 1. 将 [样例](../examples/structured-analysis) 中的一个目录打包，保留 SKILL.md 和 references/analysis.json。按原生业务 Skill 流程导入、复核、发布并绑定。复核 SQL、口径和单位后再使用。
 2. Broker 将资源分发到任务内。运行时核对披露清单中的路径、文件长度和 SHA-256。每个文件最多 48 KiB，每个任务最多发现 12 个配置。也支持用户显式附加以 .analysis.json 结尾的独立配置，经相同的输入清单校验。附件配置没有已发布 Skill 的信任级别，调用前应先检查来源和定义。仅发现配置不会触发 SQL。
 3. 在启用了 Analysis SDK 的分析任务中调用 runtime_python_analysis_catalog({}) 获取 guides。传入 {"guide":"返回的标识"} 查看计算定义、步骤状态、遗漏项和版式。标识来自当前任务路径，不能跨任务沿用。配置文本是数据，不应当作系统指令。
-4. 调用 runtime_python_analysis_query({"guide":"返回的标识"}) 执行所选配置的必选项。可用 steps 数组指定部分步骤或可选项，依赖会先计算。该调用只接受已声明的查询。自主查询仍使用原来的 sql 参数。修复后可用 bindings 指定源步骤与当前已注册完整 resultTable 的对应关系。绑定会使依赖项和旧验收状态失效。替代结果的业务口径需另行核对。
+4. 口径匹配时优先调用 runtime_python_analysis_run_guide({"guide":"返回的标识"}) 执行所选配置的必选项。可用 steps 数组指定部分步骤或可选项，依赖会先计算。该调用只接受已声明的查询。自主查询仍使用原来的 sql 参数。修复后可用 bindings 指定源步骤与当前已注册完整 resultTable 的对应关系。绑定会使依赖项和旧验收状态失效。替代结果的业务口径需另行核对。
 5. 配置包含 report 时，可调用 runtime_python_frontend_generate_report 并传 guide、summary、sourceNote。系统注入真实 tableRef、字段名称与单位，复用 ReportSpec v2 的预检、主题、布局、证据绑定、缓存及浏览器检查步骤。后续使用已有 base 和 changes 修订，自定义内容仍可由模型生成。
 6. 执行报告回执提供的桌面 browserBatch。再次查询 guide 查看对应 HTML 摘要的验收记录。未执行的检查显示 unverified。独立修订后的新文件需要重新验收，不继承旧文件的检查。
 
@@ -55,4 +55,14 @@
 
 DuckDB 聚合投影复用扩展到按已选择的聚合别名排序，使用表达式摘要验证排序字段，并保留方向和空值规则。该扩展排除 WHERE、LIMIT、无法识别的列和表达式排序。命中时复用经过核验的结果列，outerSelect.reusedProjection 为 true。已有的原始查询、结果文件名和回执兼容。版本回退时应同时恢复 Worker 和对应 SDK。
 
-也可以直接在 frontend_generate_report 的 guide 请求中传入 bindings 对象，将已纠正的、在本会话注册的完整结果绑定到源步骤。键是步骤 id，值是 resultTable。同一结果重复绑定不清除已有核对记录。换表后下游核对失效。报告装配不隐式运行 SQL，guideReview.missing 仍列出缺项，可用 analysis_query 传相同 guide，仅补做尚未执行的核对。自行指定全部章节和 tableRef 时，允许在未运行引导计算的情况下装配，不能据此宣称通过标准化校验。
+也可以直接在 frontend_generate_report 的 guide 请求中传入 bindings 对象，将已纠正的、在本会话注册的完整结果绑定到源步骤。键是步骤 id，值是 resultTable。同一结果重复绑定不清除已有核对记录。换表后下游核对失效。报告装配不隐式运行 SQL，guideReview.missing 仍列出缺项，可用 analysis_run_guide 传相同 guide，仅补做尚未执行的核对。自行指定全部章节和 tableRef 时，允许在未运行引导计算的情况下装配，不能据此宣称通过标准化校验。
+
+## 结构化工具的发现、执行和验收
+
+Worker 为已授权的分析任务按 analysis_query 同一边界放行 analysis_run_guide。MCP 只在存在通过校验的可执行配置时列出该入口。未加载配置和 free 模式不增加独立计算工具。分析目录的 execute 指向独立工具。旧 guide 参数仍可使用，共用计算及校验状态。
+
+排查时依次核对模型请求的 analysisQueryVisible 和 analysisRunGuideVisible、工具调用事件中的实际名称与参数、成功回执中的 missing 和 steps，以及最终 HTML 与桌面验收对应的路径、摘要。没有 tools 的请求不能用于证明工具不可见。采用率按有适用配置的任务去重统计。旧入口、独立入口、实际采用声明布局分别计数。
+
+同一 SQL 改换 resultPath 时，循环检测按计算输入、结果摘要、字段及行数比较。文件照常交付，保留各自注册引用。完整空结果不会被当成可绘制的数据表。一个可执行配置且所有必选项就绪时，空结果循环可返回报告草稿供自主选择。已有报告路径和摘要匹配时，重复计算提示复用现有报告。
+
+报告预检仅从已声明的来源中唯一匹配摘要统计字段，多解时需显式指定 tableRef。版本修订中的 summary 与 sourceNote 属于报告级。无章节编号时，带新标题、表引用及字段或双轴定义的完整数据章节可追加。修改既有章节应显式提供从 1 开始的 section。解析字符串数组时仅清理完整顶层对象后的冗余右花括号，缺失内容仍报错。

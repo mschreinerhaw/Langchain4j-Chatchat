@@ -261,7 +261,9 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
     ...(config.toolPermissions.includes('python_execute') ? [allow('runtime_python_execute')] : []),
-    ...(progress ? [allow('runtime_python_status'),...analysisTools.map(t=>allow('runtime_python_'+t.name))] : []),
+    ...(progress ? [allow('runtime_python_status'),...analysisTools.map(t=>allow('runtime_python_'+t.name)),
+      // MCP advertises this companion only for verified executable guides.
+      ...(analysisTools.some(t=>t.name==='analysis_query')?[allow('runtime_python_analysis_run_guide')]:[])] : []),
     ...(fileInspection ? [allow('runtime_python_files'),allow('runtime_python_excel_inspect'),allow('runtime_python_excel_read'),allow('runtime_python_excel_profile'),allow('runtime_python_excel_search')] : []),
     ...(dashboard ? [allow('runtime_python_dashboard'),allow('runtime_python_frontend_generate_chart'),
       allow('runtime_python_frontend_generate_report')] : []),

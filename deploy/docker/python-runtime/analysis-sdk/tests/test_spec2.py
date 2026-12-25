@@ -735,3 +735,26 @@ def test_keyed_iso_date_label_is_not_a_measure(fixture, monkeypatch):
     result = reports.generate(fixture)
     assert "Period 2026-02-28" in Path(result["path"]).read_text("utf8")
     assert result["evidence"]["boundLabels"] == 1
+
+def test_summary_named_statistic_unique_source_only(fixture):
+    a, b = fixture.pop("tableRef"), "r_"+"b"*20
+    fixture.update(summary="{{stat:sum:n}}", sections=[
+        dict(title="A", tableRef=a, fields=["n"], component="table"),
+        dict(title="B", tableRef=b, fields=["k"], component="table")])
+    frames = {"result:"+a: pl.DataFrame({"n":[5]}), "result:"+b: pl.DataFrame({"k":["a"]})}
+    report_spec.preflight(fixture, frames.__getitem__, [])
+    assert fixture.pop("tableRef") == a
+    frames["result:"+b] = pl.DataFrame({"k":["a"],"n":[3]})
+    with pytest.raises(ValueError, match="Matching sources"):
+        report_spec.preflight(fixture, frames.__getitem__, [])
+    assert "tableRef" not in fixture
+
+def test_unindexed_new_data_sections_preserve_existing_sections(fixture):
+    base = reports.generate(fixture)
+    changes = [dict(set=dict(title=t, tableRef=fixture["tableRef"], component="table", fields=["k","n"]))
+               for t in ("Overview","More")]
+    request = dict(base=base["revision"], changes=changes)
+    assert reports.generate(request)["sections"] == 4
+    changes[0]["set"]["title"] = "Balances"
+    with pytest.raises(ValueError, match="section"):
+        reports.generate(request)

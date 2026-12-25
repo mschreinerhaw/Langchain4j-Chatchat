@@ -216,6 +216,8 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                         groups.update(_cte_groups(node, entries))
                 elif shape := _group_source(node, producer=True):
                     groups["produce"] = shape
+                    if not order_sensitive and (order := _reorder_plan(node, shape)):
+                        groups["reorder"] = order
         return True
     except (duckdb.Error, KeyError, ValueError, RecursionError, TypeError):
         return False
@@ -300,6 +302,43 @@ def _group_source(node, *, producer, keys_only=False):
     if any(not producer or m.get("type") != "ORDER_MODIFIER" for m in node.get("modifiers", [])):
         return {}
     return _aggregate_projection(dict(node, group_expressions=resolved, modifiers=[]), expressions=True, keys_only=keys_only)
+
+
+def _reorder_plan(node, shape):
+    """Same complete grouped SELECT, with only its top-level sort changed."""
+    import json
+    from hashlib import sha256
+    mods = node.get("modifiers") or []
+    names = list(shape["fields"])
+    if (len(mods) != 1 or mods[0]["type"] != "ORDER_MODIFIER" or
+            len(set(k.lower() for k in names)) != len(node["select_list"])):
+        return None
+    terms = []
+    for item in mods[0]["orders"]:
+        expr = item["expression"]
+        cols = expr.get("column_names") or []
+        direction = {"ASCENDING":"ASC", "DESCENDING":"DESC", "ORDER_DEFAULT":""}.get(item["type"])
+        nulls = {"NULLS FIRST":"NULLS FIRST", "NULLS LAST":"NULLS LAST", "ORDER_DEFAULT":""}.get(item["null_order"])
+        if (expr.get("class") != "COLUMN_REF" or len(cols) != 1 or cols[0] not in names
+                or direction is None or nulls is None):
+            return None
+        terms.append(f"v{names.index(cols[0])} {direction} {nulls}")
+    if terms:
+        return dict(scope=sha256(json.dumps(dict(node, modifiers=[])).encode()).hexdigest(),
+                    fields=names, order=", ".join(terms))
+
+
+def reorder_rows(rows, plan):
+    """Sort row indices in DuckDB. Keep every original Arrow type and value."""
+    if rows is None or rows.column_names != plan["fields"]:
+        return None
+    try:
+        frame = rows.rename_columns([f"v{i}" for i in range(rows.num_columns)])
+        frame = frame.append_column("seq", pa.array(range(rows.num_rows), type=pa.int64()))
+        indices = query("SELECT seq FROM prior ORDER BY " + plan["order"], tables={"prior": frame})
+        return rows.take(indices.column("seq"))
+    except (AnalysisError, pa.ArrowException, ValueError, TypeError):
+        return None
 
 
 def _ordered_projection(node, *, keys_only=False):

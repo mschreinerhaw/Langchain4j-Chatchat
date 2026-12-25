@@ -186,6 +186,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                   e.id == ref for e in ctx.list_datasets()) else
               (lambda ref=ref: ctx.load_dataset(ref), ctx.evidence(ref)) for ref in refs}
     cache_key = delivery_key = projection_key = group_key = group = None
+    reorder_key = None
+    reordered = False
     projection = {}
     groups = {}
     rows = None
@@ -214,6 +216,9 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 if grouped and request.parameters is None:
                     group_key = sha256(prefix + b":group-source:" +
                                        json.dumps([grouped["scope"], *typed[1:]]).encode()).digest()
+                if "reorder" in groups and request.parameters is None:
+                    reorder_key = sha256(prefix + b":reorder:" +
+                                         json.dumps([groups["reorder"]["scope"], *typed[1:]]).encode()).digest()
                 if "scope" in projection and request.parameters is None:
                     shape = [projection["scope"], *typed[1:]]
                     projection_key = sha256(prefix + b":aggregate:" + json.dumps(shape).encode()).digest()
@@ -258,6 +263,13 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 if previous is not None and (projection.get("grouped") or previous.num_rows == 1) and previous.num_columns == len(columns):
                     rows = previous.select([lookup[v] for v in fields.values()]).rename_columns(list(fields))
                     projected = True
+    if rows is None and reorder_key:
+        previous_key = tables.receipt_bytes(reorder_key)
+        if previous_key:
+            from .engine import reorder_rows
+            rows = reorder_rows(_verified_rows(ctx, bytes.fromhex(previous_key.decode()), scratch=False),
+                                groups["reorder"])
+            reordered = rows is not None
     reused = rows is not None
     if reused:
         for _, evidence in loaded.values():
@@ -390,6 +402,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         if group and group.get("used"):
             receipt["outerSelect"] = dict(receipt.get("outerSelect", {}), reusedGroupedCTE=True,
                                           reusedFields=len(groups["consume"]["fields"]))
+        if reordered:
+            receipt["outerSelect"] = dict(facts, reusedGroupedOrder=True)
         if projected:
             receipt["outerSelect"] = dict(facts, reusedProjection=True, grouped=projection.get("grouped",False))
         # Only the trusted query process may authorize an exact delivery replay.
@@ -405,6 +419,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 tables.receipt_bytes(cache_key, content)
             if delivery_key and "_registry" in receipt:
                 tables.receipt_bytes(delivery_key, content)
+                if reorder_key and rows.column_names == groups["reorder"]["fields"]:
+                    tables.receipt_bytes(reorder_key, delivery_key.hex().encode())
                 entry = None
                 if group_key and "produce" in groups:
                     if group and "excluded" in group:

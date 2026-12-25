@@ -133,6 +133,21 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       assert.equal(tools.some(t=>t.name===name),authorized===true);
       if(authorized!==true){assert.ok((await rpc(name)).error);continue;}
       if(csvProbe){
+        if(process.argv.includes('--reorder-report')){
+          const source=(await rpc('analysis_catalog')).tables[0].tableName;
+          const sql='SELECT category, count(*) AS n, sum(amount) AS amount FROM '+source+' GROUP BY category ORDER BY ';
+          const first=await rpc('analysis_query',{sql:sql+'amount DESC'});
+          const next=await rpc('analysis_query',{sql:sql+'category DESC'});
+          assert.equal(first.preview[0].category,'A');
+          assert.equal(next.preview[0].category,'B');
+          assert.equal(next.outerSelect.reusedGroupedOrder,true);
+          assert.equal(next.computation,'reused');
+          assert.notEqual(first.resultTable,next.resultTable);
+          const changed=await rpc('analysis_query',{sql:sql.replace(' GROUP BY',' WHERE amount>50 GROUP BY')+'category'});
+          assert.equal(changed.computation,'computed');
+          console.log('order-only reuse verified',first.resultTable,next.resultTable);
+          continue;
+        }
         if(process.argv.includes('--reuse-report')){
 
           const help=await rpc('analysis_get_api',{query:'ReportSpec'});

@@ -86,3 +86,7 @@ analysis_run_guide 与兼容入口返回 computed。每项包含步骤、注册�
 ```
 
 conclusions 按原始章节编号从 1 开始。appendSections 可使用已有 step 或显式 tableRef。整套自定义布局仍用 sections，与这两个增量参数互斥。guideReview.layoutUse 分别标明 declared、annotated、extended、explicit、custom。扩展章节保留原布局，但不视为完全匹配标准版式。对已有报告的修订仍使用 base 和 changes。
+
+## 分组结果换序
+
+当直接查询的分组主体完全相同，只有最外层排序变化时，SDK 可从当前快照的已核验交付中读取完整 Arrow 结果，仅由 DuckDB 重排索引。支持已选列名的升降序和空值顺序。更换筛选、参数化查询、抽样、探索、限制行数、复杂排序表达式或原结果不可验证时，跳过这项优化。依赖原始排序的窗口运算也不进入此路径。成功复用时可观察 computation 为 reused 和 outerSelect.reusedGroupedOrder 为 true。重新排序后使用新结果的行号和引用。

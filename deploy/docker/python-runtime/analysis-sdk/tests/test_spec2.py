@@ -768,3 +768,23 @@ def test_explicit_logical_sources_may_also_use_their_mounted_names():
     assert not tables.mixed_results(sql,{"o":"t1_s2","T1_S2":"another"},set())
     assert not tables.mixed_results("WITH t1_s1 AS (SELECT 1) SELECT 't1_s2' FROM t1_s1",aliases,set())
     assert not tables.mixed_results("SELECT * FROM t1_s3",aliases,set())
+
+def test_sort_only_group_reuse_preserves_filters_types_and_requested_order():
+    from analysis_sdk.engine import reusable_select, reorder_rows, query
+    import pyarrow as pa
+    table = pa.table({"k":["z","a",None],"v":[3,1,2]})
+    def plan(order,where=""):
+        groups = {}
+        sql = f"SELECT k, count(*) AS n, sum(v) AS s FROM t {where} GROUP BY k ORDER BY {order}"
+        reusable_select(sql,["t"],fingerprint={},projection={},groups=groups)
+        return sql, groups.get("reorder")
+    sql, old = plan("s DESC")
+    target, new = plan("k NULLS FIRST")
+    assert old and new and old["scope"] == new["scope"]
+    assert plan("k", "WHERE v > 0")[1]["scope"] != old["scope"]
+    assert plan("k LIMIT 1")[1] is None
+    assert plan("missing")[1] is None
+    rows = query(sql,tables={"t":table})
+    assert reorder_rows(rows,new).equals(query(target,tables={"t":table}))
+    assert reorder_rows(rows,old).equals(rows)
+    assert reorder_rows(rows.select(["k"]),new) is None

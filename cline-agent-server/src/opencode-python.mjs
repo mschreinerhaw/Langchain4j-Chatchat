@@ -18,6 +18,11 @@ const workspace = '/workspace';
 const python = '/usr/local/bin/python3';
 const safePath = path => typeof path === 'string' && path.length <= 512
   && path.split('/').every(part => /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. -]*$/u.test(part) && part.trim() === part);
+// Mounted file names are SDK argv, never executable paths. The SDK verifies the
+// exact manifest entry and digest. Keep script and request paths on safePath.
+const dataPath = path => typeof path === 'string' && path.length <= 512
+  && !path.startsWith('-') && path.split('/').every(part =>
+    /^[\p{L}\p{N}_()（）-][\p{L}\p{N}\p{M}_. ()（）-]*$/u.test(part) && part.trim() === part);
 const createSource = process.argv.includes('--create-source');
 const datasetProfile = process.argv.includes('--dataset-profile');
 const sectionArg = process.argv.indexOf('--output-tokens');
@@ -424,12 +429,12 @@ async function pythonArguments(input) {
     const [option, value] = args;
     if (args.length === 0
         || args.length === 1 && ['--files', '--help', '--report-help', '--discover', '--profile-all', '--explore'].includes(option)
-        || fileInspection && args.length===3 && option==='--workbook' && safePath(value) && !value.startsWith('-') && args[2].startsWith('{')
+        || fileInspection && args.length===3 && option==='--workbook' && dataPath(value) && args[2].startsWith('{')
         || fileInspection && args.length===1 && option==='--compare-selected'
         || fileInspection && (args.length===3 && option==='--compare'
             || args.length===2 && ['--first','--stats','--content'].includes(option))
-          && args.slice(1).every(name=>safePath(name) && !name.startsWith('-'))
-        || args.length === 2 && option === '--preview' && safePath(value) && !value.startsWith('-')
+          && args.slice(1).every(dataPath)
+        || args.length === 2 && option === '--preview' && dataPath(value)
         || args.length === 2 && option === '--dataset' && value.length > 0 && !value.startsWith('-')
         || args.length === 2 && option === '--query-request' && safePath(value)
           && value.startsWith('work/') && value.endsWith('.json'))

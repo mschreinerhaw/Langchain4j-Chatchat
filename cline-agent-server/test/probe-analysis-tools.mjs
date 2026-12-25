@@ -83,7 +83,7 @@ ${largeExcel ? "for i in range(51000):third.append([str(i),1])" : ""}
 book.save('/tmp/book.xlsx')
 pl.DataFrame({'n':[3,4]}).write_parquet('/tmp/sample.parquet')
 `]);
-  for(const file of ['book.xlsx','sample.parquet'])mount('input/data/0/'+file,readFileSync('/tmp/'+file));
+  for(const file of ['book.xlsx','sample.parquet'])mount('input/data/0/'+(file==='book.xlsx'?'报表（核对） (1).xlsx':file),readFileSync('/tmp/'+file));
 }
 if(logical)mount('input/data/0/large.csv','n\n'+Array.from({length:100000},(_,i)=>i+'\n').join(''));
 snapshot=mount('input/data/0/source.jsonl','{"n":3,"k":"a"}\n{"n":4,"k":"b"}\n');
@@ -680,7 +680,7 @@ for(const authorized of logical?[false,true]:[false,"text",true]){
       const inventory=await rpc('files');
       const discovered=(await rpc()).find(t=>t.name==='analysis_catalog').description;
       assert.match(discovered,/Mounted aliases include .*_s1/);
-      assert.ok(!discovered.includes('book.xlsx'));
+      assert.ok(!discovered.includes('报表（核对） (1).xlsx'));
       assert.equal(inventory.tableIndex?.headerSamples.length,3,JSON.stringify(inventory).slice(-500));
       const catalog=await rpc('analysis_catalog');
       const sheets=catalog.tables.filter(t=>t.sheet);
@@ -826,9 +826,9 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
     assert.deepEqual(files.files.find(x=>x.path.endsWith('lookup.json')).outline.sharedFields,['k','weight']);
     const csv=files.files.find(x=>x.format==='CSV').tableRef;
     const parquet=files.files.find(x=>x.format==='PARQUET').tableRef;
-    const book=await rpc('excel_inspect',{name:'book.xlsx',headerRow:2});
+    const book=await rpc('excel_inspect',{name:'报表（核对） (1).xlsx',headerRow:2});
     const excel=book.headerSamples[0].tableRef;
-    const profile=await rpc('excel_profile',{name:'book.xlsx',headerRow:2});
+    const profile=await rpc('excel_profile',{name:'报表（核对） (1).xlsx',headerRow:2});
     assert.equal(profile.profiles[0].tableRef,excel);
     assert.deepEqual(book.keyCoverage,profile.keyCoverage);
     assert.deepEqual(profile.keyCoverage,[{column:'id',matchedLeftToRight:'one-to-many',

@@ -22,7 +22,9 @@
     const series = [].concat(option.series || []);
     const legend = series.length > 1 && series.some(s => s.name);
     const config = {
-      color: [color('accent'), color('second'), '#d8862f', '#8b70c8', '#cd526a', '#5996b2'],
+      color: document.body.classList.contains('financial')
+        ? ['#2478E9', '#8B5CE7', '#5289BD', '#8999AC', '#94A3B8', '#AEC6DD']
+        : [color('accent'), color('second'), '#d8862f', '#8b70c8', '#cd526a', '#5996b2'],
       backgroundColor: 'transparent',
       textStyle: {color: color('ink'), fontFamily: css.fontFamily},
       grid: {left: 14, right: 16, top: legend ? 55 : 20, bottom: 28, containLabel: true},

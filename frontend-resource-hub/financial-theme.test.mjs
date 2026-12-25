@@ -31,16 +31,16 @@ test('independent magnitudes have labelled axes while historical lines share sca
   const bars=chart(['成交额','手续费'],values);
   assert.equal(bars.yAxis.length,2);
   assert.equal(bars.series[1].yAxisIndex,1);
-  assert.equal(bars.series[0].itemStyle.color,'#194C85');
-  assert.equal(bars.series[1].itemStyle.color,'#B27322');
+  assert.equal(bars.series[0].itemStyle.color,'#2478E9');
+  assert.equal(bars.series[1].itemStyle.color,'#8B5CE7');
   assert.equal(bars.series[1].itemStyle.borderRadius,0);
-  assert.equal(chart(['手续费'],[values[1]]).series[0].itemStyle.color,'#B27322');
+  assert.equal(chart(['手续费'],[values[1]]).series[0].itemStyle.color,'#8B5CE7');
   const lines=chart(['成交额','历史成交额'],values,'line');
   assert.equal(lines.yAxis.type,'value');
   assert.equal(lines.series[0].lineStyle.type,'solid');
   assert.equal(lines.series[1].lineStyle.type,'dashed');
   assert.equal(lines.series[1].lineStyle.color,'#8999AC');
-  assert.equal(chart(['成交额'],[values[0]],'area').series[0].areaStyle.color,'#194C85');
+  assert.equal(chart(['成交额'],[values[0]],'area').series[0].areaStyle.color,'#2478E9');
 });
 
 test('direction has explicit or clear semantic meaning, with neutral override',()=>{
@@ -49,8 +49,8 @@ test('direction has explicit or clear semantic meaning, with neutral override',(
     const color=chart([name],values,'bar',opts).series[0].itemStyle.color;
     assert.deepEqual(values[0].map(value=>color({value})),['#C62828','#94A3B8','#16834B']);
   }
-  assert.equal(chart(['变化量'],values).series[0].itemStyle.color,'#194C85');
-  assert.equal(chart(['盈亏'],values,'bar',{semantic:'neutral'}).series[0].itemStyle.color,'#194C85');
+  assert.equal(chart(['变化量'],values).series[0].itemStyle.color,'#2478E9');
+  assert.equal(chart(['盈亏'],values,'bar',{semantic:'neutral'}).series[0].itemStyle.color,'#2478E9');
   assert.equal(financialNumber({unit:'元'})(123456.789),'123,456.79元');
   assert.equal(financialNumber({format:'fraction'})(.123),'12.30%');
   assert.equal(financialNumber({format:'percent'})(12.3),'12.30%');

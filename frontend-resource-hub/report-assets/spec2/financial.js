@@ -54,8 +54,8 @@ function financialAxes(option,kind,roles,axis){
 
 // Resolve exact financial measure names and explicit roles across this report.
 function createFinancialTheme(models) {
-  const blue='#194C85',gold='#B27322',reference='#8999AC',neutral='#94A3B8',auxiliary='#DCE3EB';
-  const palette=[blue,gold,'#5289BD',reference,neutral,'#AEC6DD'];
+  const blue='#2478E9',purple='#8B5CE7',reference='#8999AC',neutral='#94A3B8',auxiliary='#DCE3EB';
+  const palette=[blue,purple,'#5289BD',reference,neutral,'#AEC6DD'];
   const positive='#C62828',negative='#16834B',label='#182D44',axis='#526477';
   const roles=new Map(),colors=new Map(),slices=new Map();
   const own=(map,name)=>map && Object.hasOwn(map,name)?map[name]:undefined;
@@ -74,7 +74,7 @@ function createFinancialTheme(models) {
   for(const [name,role] of roles){
     if(colors.has(name))continue;
     if(role==='primary')colors.set(name,blue);
-    if(role==='secondary')colors.set(name,gold);
+    if(role==='secondary')colors.set(name,purple);
     if(role==='benchmark'||role==='history')colors.set(name,reference);
     if(role==='auxiliary')colors.set(name,neutral);
   }

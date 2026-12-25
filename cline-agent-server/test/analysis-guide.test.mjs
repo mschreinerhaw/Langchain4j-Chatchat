@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {compile,layout,guideCall,continuation} from '../src/analysis-guide.mjs';
+import {compile,layout,guideCall,continuation,keepGuideHandoff} from '../src/analysis-guide.mjs';
 
 const metric={field:'qty',formula:'sum(n)',definition:'units by group',precision:2,unit:'units',label:'Quantity'};
 function doc(){
@@ -282,4 +282,18 @@ test('appended tables do not displace uniquely cited summary measures',async t=>
   }
   await call('frontend_generate_report',{summary,appendSections,tableRef:appendSections[0].tableRef});
   assert.equal(spec.tableRef,appendSections[0].tableRef);
+});
+
+test('a repeated scalar check retains the verified pending guide after cycle compaction',async t=>{
+  const {call}=await harness(t);
+  const result=await call('analysis_query');
+  const receipt={status:'SUCCEEDED',computation:'reused',fields:['n'],rows:1,resultTable:'other',preview:[{n:3}]};
+  const configured=continuation(result,receipt);
+  assert.equal(configured.candidate,undefined);
+  const handoff=keepGuideHandoff({...receipt,notice:'old',reuseFeedback:{draft:{sections:[]}}},configured);
+  assert.deepEqual(handoff.reportBinding.draft,{guide:'example'});
+  assert.equal(handoff.reuseFeedback.draft,undefined);
+  assert.equal(handoff.resultTable,'other');
+  assert.deepEqual(handoff.preview,receipt.preview);
+  assert.equal(keepGuideHandoff(receipt,undefined),receipt);
 });

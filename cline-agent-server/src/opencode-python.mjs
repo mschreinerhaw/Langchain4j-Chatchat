@@ -1,4 +1,4 @@
-import {discover,overview,guideCall,draftGuide,guideIndex,runTool,groupedEvidence,continuation} from './analysis-guide.mjs';
+import {discover,overview,guideCall,draftGuide,guideIndex,runTool,groupedEvidence,continuation,keepGuideHandoff} from './analysis-guide.mjs';
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -1488,12 +1488,13 @@ for await (const line of input) {
              request.params.name==='analysis_query' && !result.isError){
             const receipt=JSON.parse(result.content[0].text);
             if(receipt.resultTable && !receipt.sampleScope && !receipt.scratch &&
-                (receipt.rows===0 || receipt.keyedEvidence || receipt.outerSelect?.grouped ||
+                (receipt.rows<=1 || receipt.computation==='reused' || receipt.keyedEvidence || receipt.outerSelect?.grouped ||
                  availableGuides[0].steps?.some?.(s=>s.by?.length && s.by.every(k=>receipt.fields?.includes(k))))){
               const catalog=await useGuide('analysis_catalog',{guide:availableGuides[0].guide});
               if(!catalog.isError){
                 const configured=continuation(JSON.parse(catalog.content[0].text),receipt);
-                if(configured)result=resultContent({configuredReport:configured,...receipt});
+                if(configured)result=resultContent(receipt.computation==='reused' && receipt.rows>0?
+                  keepGuideHandoff(receipt,configured):{configuredReport:configured,...receipt});
               }
             }
           }
@@ -1569,7 +1570,7 @@ for await (const line of input) {
             feedback.reportBinding.draft=feedback.reuseFeedback.draft;
             delete feedback.reuseFeedback.draft;
           }
-          result={...result,content:[{...result.content[0],text:JSON.stringify(feedback)},...result.content.slice(1)]};
+          result={...result,content:[{...result.content[0],text:JSON.stringify(data.rows>0 && !cycle.repeatedErrors?keepGuideHandoff(feedback,data.configuredReport):feedback)},...result.content.slice(1)]};
         }
       }
     }

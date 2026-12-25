@@ -149,10 +149,26 @@ export function continuation(catalog,receipt){
   const match=catalog.computed?.find(r=>r.tableRef===receipt.keyedEvidence?.overlap?.resultTable ||
     r.tableRef===receipt.resultTable || (r.by.length && r.by.every(k=>receipt.fields.includes(k)) &&
       r.measures.some(m=>receipt.fields.includes(m.field))));
-  if(!match && receipt.rows!==0)return;
+  // A scalar check is not a substitute for a grouped table. Still surface
+  // the independently verified pending layout, even across different grains.
+  if(!match && receipt.rows!==0 && receipt.rows!==1 && receipt.computation!=='reused')return;
   const {tool,draft}=catalog.reportBinding;
   return {tool,draft,...(match?{candidate:match.tableRef,by:match.by}:{}),
     next:'Verify grain and filters. Keep the configured layout via guide. Add only new findings via conclusions or appendSections. Use sections for a custom layout.'};
+}
+
+export function keepGuideHandoff(feedback,configured){
+  if(!configured?.draft?.guide)return feedback;
+  const next='已完成配置计算，复查未产生新数据。可直接调用 '+configured.tool+' '+JSON.stringify(configured.draft)+
+    ' 添加 summary、conclusions 或 appendSections。仍可自主补充分析或编程。';
+  const update=hint=>{
+    const {draft,...rest}=hint;
+    return {...rest,next};
+  };
+  return {...feedback,notice:next,configuredReport:configured,
+    reportBinding:{...feedback.reportBinding,tool:configured.tool,draft:configured.draft},
+    ...(feedback.reuseFeedback?{reuseFeedback:update(feedback.reuseFeedback)}:{}),
+    ...(feedback.cycleFeedback?{cycleFeedback:update(feedback.cycleFeedback)}:{})};
 }
 
 export function layout(plan,state){

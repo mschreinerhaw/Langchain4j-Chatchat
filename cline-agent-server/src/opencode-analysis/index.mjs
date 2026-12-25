@@ -247,6 +247,23 @@ export default {
         const returned = /\breturn\s+JSON\.stringify\(\s*([\w$]+)\.(rows|preview)\s*\)\s*;?\s*$/.exec(input.code);
         if (!direct || !returned || direct[1] !== returned[1]) return;
         if (returned[2]==='preview' && /^(?:\[|null$)/.test(result.content[0].text)) {
+          const binding=progressBinding();
+          if(binding?.id===sessionID){
+            try{
+              const raw=result.content[0].text;
+              const literal=/\bsql\s*:\s*("(?:[^"\\]|\\.)*"|'[^'\\]*'|`[^`\\]*`)/.exec(input.code)?.[1];
+              const sql=literal?.startsWith('"')?JSON.parse(literal):literal?.slice(1,-1);
+              const digest=v=>createHash('sha256').update(v).digest('hex');
+              const meta=execFileSync('/usr/local/bin/node',[
+                fileURLToPath(new URL('./resume.mjs',import.meta.url)),binding.progressDir,binding.draftDir??'',
+                'preview',digest(raw),sql?digest(sql):''],
+                {env:{},timeout:2000,maxBuffer:4096,encoding:'utf8',stdio:['ignore','pipe','ignore']});
+              if(meta){
+                result.content[0].text+='\n[Runtime query] '+meta;
+                return;
+              }
+            }catch{} // No verified match: keep the generic discovery hint.
+          }
           result.content[0].text += '\n[Runtime: preview only. This projection omits rows, previewComplete and resultTable. Use runtime_python_status pastQueryReceipts for registered results. Repeating SQL does not advance the preview.]';
         } else if (returned[2]==='rows' && /^\d+$/.test(result.content[0].text)) {
           result.content[0].text += '\n[Runtime: rows is a count only. Use runtime_python_status for pastQueryReceipts and resultTable. For new queries return the receipt including preview, previewComplete, fields and resultTable. Repeating this code only returns the count.]';

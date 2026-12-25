@@ -2603,7 +2603,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if(consoleCandidate)cancelWorkspace(r);
             tasks.finishStoppedWithoutExecution(r.c.scope(),r.c.taskId(),outcome(r).revision(),startupFailure(r));return;
         }
-        String proof=stopReference(r,remote);reconcile(r,proof);
+        String proof=stopReference(r,remote);
+        // The stop proof fences dispatch. Capture late usage before reconciling outstanding
+        // starts. Normal poll cursors and operation IDs keep replay idempotent.
+        if(outcome(r).executionControl().stopReason()!=null){
+            try { poll(r,"provider",false); }
+            catch(RuntimeException unavailable){
+                log.warn("Final provider accounting incomplete for {} ({})",r.c.taskId(),unavailable.getClass().getSimpleName());
+            }
+        }
+        reconcile(r,proof);
         var stopped=outcome(r);
         if(stopped.status().terminal())return;
         if(!consoleCandidate)archiveStoppedArtifacts(r,b,remote,proof,false);

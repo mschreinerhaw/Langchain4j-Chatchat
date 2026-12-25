@@ -956,6 +956,7 @@ class NativeS3CodingAdapterTest {
         assertThat(result.get("status")).isEqualTo("CANCELLED");
         assertThat(authorized(()->tasks.get(fixture.scope,submitted.taskId())).executionControl().executorStopped()).isTrue();
         verify(nativeEvidence,never()).archive(any(),eq("core-event-2"),anyString(),any(byte[].class));
+        assertThat(authorized(()->tasks.get(fixture.scope,submitted.taskId())).usage().consumed().modelCalls()).isEqualTo(1);
     }
 
     @Test void expiredBudgetYieldsBeforeTheNextObservationInTheSamePage()throws Exception{
@@ -1244,6 +1245,13 @@ class NativeS3CodingAdapterTest {
                     var events=List.of(Map.of("eventId",1,"eventType","permission.requested"),
                         Map.of("eventId",2,"eventType","permission.resolved"));
                     reply(exchange,200,Map.of("events",events,"nextEventId",2,"hasMore",false));return;
+                }
+                if(cancellationBacklog&&sealed&&path.endsWith("/receipts")
+                        &&exchange.getRequestURI().getRawQuery().contains("afterEventId=0")){
+                    var usage=Map.of("totalTokens",50,"inputTokens",42,"outputTokens",8);
+                    var row=Map.of("eventId",1,"eventType","model.request.completed","requestId","late-receipt",
+                        "model","published-model","status","SUCCEEDED","usage",usage,"durationMs",40);
+                    reply(exchange,200,Map.of("events",List.of(row),"nextEventId",1,"hasMore",false));return;
                 }
                 if(sealed&&missingStoppedTelemetry){reply(exchange,410,Map.of("code","HISTORICAL_TELEMETRY_UNAVAILABLE"));return;}
                 if(path.endsWith("/receipts")&&"temporal-native-model-wait".equals(grant.path("taskId").asText())

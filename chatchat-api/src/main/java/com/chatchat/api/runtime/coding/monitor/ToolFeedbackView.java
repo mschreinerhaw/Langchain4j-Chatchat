@@ -17,7 +17,24 @@ public final class ToolFeedbackView {
     // Only describe the literal call site. Never run or return arbitrary wrapper code.
     private static final Pattern CALL = Pattern.compile(
         "^\\s*(?:const|let|var)\\s+([a-zA-Z_$][\\w$]*)\\s*=\\s*await\\s+tools\\.(runtime_python_analysis_\\w+)\\s*\\(\\s*\\{");
-    private static final Pattern SQL = Pattern.compile("\\s*sql\\s*:\\s*`([^`\\\\]{1,16384})`\\s*[,}]");
+    private static final Pattern SQL = Pattern.compile(
+        "\\s*(?:sql|\"sql\"|'sql')\\s*:\\s*([\u0060'\"])((?:[^\\x60'\"\\\\]|(?!\\1)['\"\\x60]|\\\\.){1,16384}+)\\1\\s*[,}]");
+
+    private static void projectedQuery(Map<String,Object> view, String output) {
+        if (output.length()>65536) return;
+        int marker=output.lastIndexOf("\n[Runtime query] ");
+        try {
+            var data=JSON.readTree(marker<0 ? output : output.substring(marker+17));
+            if (data==null) return;
+            if (data.isArray() && output.contains("\n[Runtime: preview only.")) {
+                view.put("previewRows",data.size());
+            } else if (data.isObject() && (marker>=0 || "analysis.query".equals(data.path("tool").asText()))) {
+                if(data.path("rows").canConvertToInt())view.put("rows",data.get("rows").asInt());
+                if(data.path("previewComplete").isBoolean())view.put("previewComplete",data.get("previewComplete").asBoolean());
+                if(data.path("pagination").isObject())view.put("pagination",true);
+            }
+        } catch(java.io.IOException ignored) { /* Never display unparsed wrapper output. */ }
+    }
 
     public static boolean supports(String tool) {
         return "execute".equals(tool) || "read".equals(tool) || tool.startsWith(PREFIX) && ANALYSIS.contains(tool.substring(PREFIX.length()))
@@ -48,13 +65,20 @@ public final class ToolFeedbackView {
                 if (!call.find() || !supports(call.group(2))) return Map.of();
                 view.put("requestedTool",call.group(2));
                 var sql = SQL.matcher(code).region(call.end(),code.length());
-                if (sql.lookingAt() && !sql.group(1).contains("${"))
-                    view.put("sql",AgentWorkbenchView.redactText(sql.group(1)));
+                if (sql.lookingAt() && !sql.group(2).contains("${")) {
+                    String literal=sql.group(2);
+                    try {
+                        if ("\"".equals(sql.group(1))) literal=JSON.readValue("\""+literal+"\"",String.class);
+                        else if(literal.contains("\\")) return view;
+                        view.put("sql",AgentWorkbenchView.redactText(literal));
+                    } catch(java.io.IOException ignored) { /* Not a literal. */ }
+                }
                 if (Pattern.compile("\\breturn\\s+JSON\\.stringify\\(\\s*"+Pattern.quote(call.group(1))+
                     "\\.rows\\s*\\)\\s*;?\\s*$").matcher(code).find()) view.put("returnsRowCount",true);
             } else if ("tool.completed".equals(type)) {
                 String output = p.path("output").asText("");
                 if (output.matches("[0-9]{1,9}")) view.put("scalar",output);
+                else projectedQuery(view,output);
             }
             return view;
         }

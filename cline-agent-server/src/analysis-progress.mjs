@@ -548,7 +548,55 @@ const queryPath = path => typeof path==='string' && path.length<=512 &&
   !/[\\:\x00-\x1f]/.test(path) && path.split('/').every(p=>p && p!=='.' && p!=='..');
 const identityDigest = scope => createHash('sha256').update(scope.before).digest('hex');
 
-async function queryPage(db,path,offset){
+// Suggestions only. Never merge or cancel SQL with different windows.
+export function queryWindow(input,prior){
+  const sql=input.sql?.trim().replace(/;$/, '').trimEnd();
+  if(!sql)return;
+  const base=sql.replace(/(?:\s+limit\s+\d+(?:\s+offset\s+\d+)?|\s+offset\s+\d+(?:\s+limit\s+\d+)?)$/i,'');
+  const family=createHash('sha256').update(JSON.stringify([base,input.tables,input.parameters])).digest('hex');
+  const paged=base!==sql;
+  const matches=prior.filter(r=>r.window?.family===family && !r.sampleScope);
+  const full=matches.findLast(r=>!r.window.paged && r.resultTable);
+  const hint=paged && matches.length ? {
+    kind:'pagination',relatedQueries:matches.length,
+    ...(full?{resultTable:full.resultTable,rows:full.rows,
+      ...(full.resultRef.path.endsWith('.json')?{name:full.resultRef.path}:{})}:{}),
+    next:full?'Reuse unpaged result in FROM or report. For JSON use runtime_python_files content with name, startRow and rowCount.':
+      'Related paged queries. Aggregate before paging. Pages can overlap or omit rows.'
+  }:undefined;
+  return {family,paged,hint};
+}
+
+// Slice the verified JSON bytes directly so integer and decimal text survives a JS round trip.
+export function resultRange(text,startRow,rowCount){
+  if(!Number.isSafeInteger(startRow)||startRow<0||!Number.isSafeInteger(rowCount)||rowCount<1)
+    return {error:'INVALID_REQUEST: startRow is zero-based and rowCount must be positive.'};
+  if(!text.trimStart().startsWith('['))return {error:'Expected a JSON row array.'};
+  let depth=0,quoted=false,first=-1,total=0,size=2;
+  const rows=[];
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(quoted){if(ch==='\\')i++;else if(ch==='"')quoted=false;continue;}
+    if(depth===1 && (ch===','||ch===']') && first!==-1){
+      if(total>=startRow && total===startRow+rows.length && rows.length<rowCount){
+        const raw=text.slice(first,i).trim();
+        size+=Buffer.byteLength(raw)+1;
+        if(size<=6144)rows.push(raw);
+      }
+      total++;first=-1;
+    }else if(depth===1 && first===-1 && !/\s/.test(ch))first=i;
+    if(ch==='"')quoted=true;
+    if(ch==='['||ch==='{')depth++;
+    if(ch===']'||ch==='}')depth--;
+  }
+  if(startRow>total)return {error:'INVALID_REQUEST: startRow exceeds result length.',total};
+  if(!rows.length && startRow<total)return {error:'Row exceeds page budget. Read with byte offset or project fewer fields.'};
+  const end=startRow+rows.length;
+  return {text:'['+rows.join(',')+']',total,startRow,returnedRows:rows.length,
+    ...(end<total?{nextStartRow:end}:{}),complete:startRow===0 && end===total};
+}
+
+async function queryPage(db,path,offset,range){
   if(!queryPath(path))return;
   const scope=await verifiedQueryScope();
   if(!scope)return;
@@ -563,7 +611,7 @@ async function queryPage(db,path,offset){
        await realpath('/proc/self/fd/'+file.fd)!==absolute)return;
     if(offset>=info.size)return {error:'INVALID_REQUEST: Use a returned nextOffset.'};
     const hash=createHash('sha256');
-    const page=Buffer.alloc(6144);
+    const page=Buffer.alloc(range?info.size:6144);
     let length=0,bytes=0;
     for await(const chunk of file.createReadStream({autoClose:false})){
       if(bytes+chunk.length>info.size)return;
@@ -575,6 +623,8 @@ async function queryPage(db,path,offset){
     if(bytes!==info.size||hash.digest('hex')!==record.sha||scope.before!==await inventoryKey())
       return {error:'SCHEMA_MISMATCH: Query output or inputs changed. Check runtime_python_status.'};
     const text=new TextDecoder('utf-8',{fatal:true}).decode(page.subarray(0,length),{stream:offset+length<bytes});
+    if(range)return {path,format:'JSON',sha256:record.sha,bytes,sampleScope:JSON.parse(record.coverage),
+      ...resultRange(text,range.startRow,range.rowCount)};
     const next=offset+Buffer.byteLength(text);
     return {path,format:'JSON',sha256:record.sha,bytes,offset,text,complete:offset===0&&next===bytes,
       ...(next<bytes?{nextOffset:next}:{}),sampleScope:JSON.parse(record.coverage)};
@@ -594,7 +644,7 @@ export async function progressStore(directory,draftDir) {
     async source(path) {
       return (await inspect(path).catch(()=>null))?.sha256;
     },
-    queryContent(path,offset=0){return queryPage(db,path,offset);},
+    queryContent(path,offset=0,range){return queryPage(db,path,offset,range);},
     async rememberQuery(summary, reportMode=false) {
       const scope=await verifiedQueryScope();
       if(!scope)return false;

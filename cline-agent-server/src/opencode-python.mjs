@@ -190,7 +190,9 @@ const filesTool = {
   name:'files',
   description:tableHint+(formats?'Mounted: '+formats+'. ':'')+excelHint+pairHint+'List versions (empty args), content (name: complete small UTF-8 JSON/MD/TXT, including nested values), preview (name), stats, first or compare. recent lists valid receipts or mounted outlines. Inspect sharedFields on prior JSON results and use content for exact values when sufficient; receiptId alone replays a result without executing Python. One comparison returns paths, version times, bytes, full SHA-256, encoding, schema, row counts, first rows and changes. Python analysis_sdk: compare_files(left,right), field_stats(file_or_frame), first_row(file_or_frame) returns dict or None, read_file(name) returns Polars.',
   inputSchema:{type:'object',additionalProperties:false,properties:{
-    ...(tableRefs?{offset:{type:'integer',minimum:0,description:'For SQL JSON content, pass nextOffset from the previous page.'}}:{}),
+    ...(tableRefs?{startRow:{type:'integer',minimum:0,description:'Read saved query JSON by zero-based row, with rowCount instead of byte offset.'},
+      rowCount:{type:'integer',minimum:1,description:'Requested rows. Continue at nextStartRow if clipped.'},
+      offset:{type:'integer',minimum:0,description:'For SQL JSON content, pass nextOffset from the previous page.'}}:{}),
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'+(tableRefs?'; for SQL JSON use content with exact resultRef.path':'')},
     operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. content accepts small JSON/MD/TXT only. JSONL/NDJSON content returns a bounded preview. Supply manifests are metadata, not data tables. stats counts distinct non-null values and nulls per column.'},
     receiptId:{type:'string',maxLength:36,description:'From this workspace. Use alone to replay the full inspection.'},
@@ -255,11 +257,16 @@ async function inspectFiles(input={},excelOptions={}) {
   }
   if(tableRefs && typeof input?.name==='string' && /^(output|work)\//.test(input.name)){
     if(!['content','preview'].includes(input.operation??'preview') ||
-       Object.keys(input).some(k=>!['operation','name','offset','full'].includes(k)) ||
+       Object.keys(input).some(k=>!['operation','name','offset','full','startRow','rowCount'].includes(k)) ||
        (Object.hasOwn(input,'full') && typeof input.full!=='boolean') ||
        (Object.hasOwn(input,'offset') && (!Number.isSafeInteger(input.offset)||input.offset<0)))
       return fileError('INVALID_REQUEST: Use content with resultRef.path and optional nextOffset as offset.');
-    const page=await progress.queryContent(input.name,input.offset).catch(()=>null);
+    const range='startRow' in input || 'rowCount' in input ? {startRow:input.startRow,rowCount:input.rowCount}:null;
+    if(range && ('offset' in input || !Number.isSafeInteger(range.startRow) || range.startRow<0 ||
+        !Number.isSafeInteger(range.rowCount) || range.rowCount<1))
+      return fileError('INVALID_REQUEST: use startRow >= 0 and rowCount >= 1 without offset.');
+    const page=await progress.queryContent(input.name,input.offset,range).catch(()=>null);
+    if(range && page && !page.error)return resultContent(page);
     if(!page)return fileError('RECEIPT_UNAVAILABLE: Use the exact current SQL JSON resultRef.path or check runtime_python_status.');
     return page.error?fileError(page.error):resultContent(pages.record(page));
   }
@@ -793,6 +800,13 @@ async function sdkCall(name,input={},bindingRepair){
       }
       const kind=receipt.scratch?'TEMP':'DELIVERY';
       const summary={...scope,kind,resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
+      summary.window=helpers.queryWindow(input,priorResults);
+      if(summary.window?.hint)receipt.pagination=summary.window.hint;
+      if(Array.isArray(preview) && input.sql){
+        summary.previewKey=createHash('sha256').update(JSON.stringify(preview)).digest('hex');
+        summary.previewRows=preview.length;
+        summary.sqlKey=createHash('sha256').update(input.sql).digest('hex');
+      }
       if(previewComplete)Object.assign(summary,{preview,previewComplete});
       // Preserve the SDK's eligibility decision only for verified single-file deliveries.
       const eligible=stableDelivery && registration && kind==='DELIVERY' && name==='analysis_query'
@@ -982,7 +996,7 @@ async function sdkCall(name,input={},bindingRepair){
         delete receipt.inputSnapshotVersion;
       }
       if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
-        return resultContent({...scope,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,reuseSource:run.replayed?"verifiedDelivery":receipt.reuseSource,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,pagination:receipt.pagination,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,reuseSource:run.replayed?"verifiedDelivery":receipt.reuseSource,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,preview,previewComplete:previewComplete===true,
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -990,7 +1004,7 @@ async function sdkCall(name,input={},bindingRepair){
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({sourceSemantics:receipt.sourceSemantics,semanticHint:receipt.semanticHint,status,tool,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({pagination:receipt.pagination,sourceSemantics:receipt.sourceSemantics,semanticHint:receipt.semanticHint,status,tool,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);
@@ -1385,7 +1399,7 @@ async function fullTools(){
 const shortDescriptions={
  execute:'Custom Python for explicit requests or gaps in SQL and SDK tools. After decoding bind frames with analysis_sdk.query(sql,tables={"t":df}) for DuckDB analysis. SQL charts and narratives: frontend_generate_report accepts reportBinding.draft. For Python methods call analysis_get_api.',
  analysis_catalog:'List tableName, path, sampleFields, sheet headers, joins and resultTables. Use relation for key checks. Page with offset and sheetOffset.',
- analysis_query:'rows is a count, preview contains data. In execute return the receipt, not just rows. Use verified inventory facts first. Combine scope checks and final measures at the requested grain in one query when possible. resultFormat only controls exported JSON. Never switch formats to bind a report. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Each query already saves a result. Omit resultPath unless a specific file is requested. Never repeat SQL just to label a report section; use its title and tableRef. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
+ analysis_query:'For clipped JSON use runtime_python_files content with name=resultRef.path,startRow,rowCount without rerunning SQL. rows is a count, preview contains data. In execute return the receipt, not just rows. Use verified inventory facts first. Combine scope checks and final measures at the requested grain in one query when possible. resultFormat only controls exported JSON. Never switch formats to bind a report. Prefer DuckDB SQL for structured analysis. Fix schema or binding errors before switching tools. Reuse a sufficient resultTable in FROM for derived measures. Use catalog tableName or explicit tables. Combine related measures, ratios and checks in one SELECT with CTEs. For several groups at distinct grains, aggregate separately before combining. previewComplete=true means all returned rows. Compute from sources or resultTable, never retype observed numbers into VALUES. Each query already saves a result. Omit resultPath unless a specific file is requested. Never repeat SQL just to label a report section; use its title and tableRef. Reuse resultTable in frontend_generate_report for series (x,y) and snapshots (row,columns).',
  dashboard:'Linked filters and tabs with inline rows or dashboardInputs. For standalone SQL chapters use frontend_generate_report.',
  frontend_generate_report:'Use section.labels or maintain work/catalog.json with {"version":1,"tables":{"r_<id>":{"fields":{"alias":"display name"}}}} for derived fields. Use original field keys in bindings. '+(specTier==='quality'?'ReportSpec v2. Discover parameters via runtime_python_analysis_get_api({query:"ReportSpec.components"}), then ReportSpec.<component> for an example. ':'')+
   'Financial charts: funnel preserves order. options.roles maps series names to benchmark/history/auxiliary. Use options.semantic priceChange or profitLoss only for explicit market direction or P&L, never generic changes. Use readable labels:{rawField:displayName} per section for aliases and codes. Use component kpi or table with fields:[selected column names], units:{field:unit}, scene, layout and link for a shared first key. For reconciliation use compare:[actual,reference]. ' +narrativeHint+' Build standalone HTML from reportBinding.draft, even for one result. Set title, summary and section conclusions. For mixed units use {tableRef,x,y,unitField} per section. Reuse exact resultTable across sections. Reuse one ordered SQL result: {title,tableRef,row:1,columns:["field1","field2"]} for a snapshot (1-based row). Multi-row: {tableRef,x:1,y:[2]}. Include sources and limitations in sourceNote before preview. Default financial-light. Replace draft chartType with intent: trend, ranking (preordered), composition (mutually exclusive parts of one whole, exclude totals), comparison, change, relationship (numeric x). Use options.unit. Or text-only {title,sections:[{title,conclusion}]}. Preview with browserBatch. For revisions send only base and changes, omit fileName for a fresh path.',
@@ -1510,7 +1524,7 @@ for await (const line of input) {
           }
           const status=await progress.status();
           const receipts=await recentFiles();
-          const pastQueryReceipts=tableRefs?(await progress.recentQueries().catch(()=>[])).slice(-3).map(({registration,...publicFields})=>publicFields):[];
+          const pastQueryReceipts=tableRefs?(await progress.recentQueries().catch(()=>[])).slice(-3).map(({registration,window,previewKey,sqlKey,...publicFields})=>publicFields):[];
           result=resultContent({...status,...(pastQueryReceipts.length?{pastQueryReceipts}:{}),
             ...(receipts.length?{fileReceipts:receipts}:{})});
         } else if (excelTools.some(t=>t.name===request.params?.name)) {

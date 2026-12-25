@@ -24,6 +24,15 @@ class ToolFeedbackViewTest {
         assertThat(project("tool.started","execute",Map.of("input",Map.of("code","return secret;")))).isEmpty();
         assertThat(project("tool.completed","read",Map.of("output","private"))).isEmpty();
     }
+    @Test void doubleQuotedQueryAndProjectedReceipt(){
+        String dynamic="const r = await tools.runtime_python_analysis_query({sql: `SELECT "+ "$" + "{secret} FROM t`});";
+        assertThat(project("tool.started","execute",Map.of("input",Map.of("code",dynamic)))).doesNotContainKey("sql");
+        String code="const out = await tools.runtime_python_analysis_query({sql: \"SELECT x FROM t WHERE a='q' OFFSET 3\",tables:{}});";
+        assertThat(project("tool.started","execute",Map.of("input",Map.of("code",code))))
+            .containsEntry("sql","SELECT x FROM t WHERE a='q' OFFSET 3");
+        assertThat(project("tool.completed","execute",Map.of("output","[123]\n[Runtime query] {\"rows\":10,\"previewComplete\":false}")))
+            .containsEntry("rows",10).containsEntry("previewComplete",false).doesNotContainKey("preview");
+    }
     @Test void preservesQueryButHidesParametersAndRawResults(){
         var input=project("tool.started","runtime_python_analysis_query",Map.of("input",Map.of(
             "sql","SELECT * FROM q WHERE password='secret123'","parameters",Map.of("key","raw-value"))));

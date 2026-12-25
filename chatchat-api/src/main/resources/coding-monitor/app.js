@@ -971,6 +971,22 @@ const detailTabs=['process','run','model','diagnosis','workbench'];
 if(candidate&&$('tab-run'))$('tab-run').hidden=true;
 // Owner-scoped archival lookup. Keep only the current task, batch visible failures,
 // and defer successful tool payloads until the operator opens their details.
+// A compact reading aid for redacted SQL. Never execute it or infer a business intent.
+function queryCaption(args,receipt){
+ const sql=args.sql?.replace(/\s+/g,' ').trim();
+ if(!sql)return '';
+ const clip=(s,n)=>s?.length>n?s.slice(0,n)+'\u2026':s;
+ const tables=[...new Set(Array.from(sql.matchAll(/\b(?:from|join)\s+("[^"]+"|[\w.$\u0080-\uffff]+)/gi),x=>x[1]))];
+ const fields=/\bselect\s+(.+?)\s+from\b/i.exec(sql)?.[1];
+ const condition=/\bwhere\s+(.+?)(?=\s+(?:group by|order by|limit|offset|union|having)\b|$)/i.exec(sql)?.[1];
+ const window=sql.match(/\b(?:offset|limit)\s+\d+/gi);
+ const purpose=args.title|| (window?'\u5206\u9875\u8bfb\u53d6':/\bgroup by\b/i.test(sql)?'\u5206\u7ec4\u6c47\u603b':
+   /\b(count|sum|avg|min|max)\s*\(/i.test(sql)?'\u7edf\u8ba1\u6c47\u603b':/\bjoin\b/i.test(sql)?'\u5173\u8054\u67e5\u8be2':condition?'\u7b5b\u9009\u660e\u7ec6':'\u8bfb\u53d6\u660e\u7ec6');
+ return [clip(purpose,48),tables.length?'\u8868 '+clip(tables.join('\u3001'),64):null,
+   fields?'\u5b57\u6bb5 '+clip(fields,88):clip(sql,88),condition?'\u6761\u4ef6 '+clip(condition,72):null,window?.join(' '),
+   receipt.rows!=null?'\u7ed3\u679c '+receipt.rows+' \u884c':receipt.previewRows!=null?'\u9884\u89c8 '+receipt.previewRows+' \u884c':'\u884c\u6570\u672a\u8bb0\u5f55',
+   receipt.previewComplete===false?'\u9884\u89c8\u4e0d\u5b8c\u6574':null,receipt.pagination?'\u5173\u8054\u5206\u9875':null].filter(Boolean).join(' \u00b7 ');
+}
 let feedbackState;
 function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}={}){
  const last=end||start;
@@ -1026,9 +1042,9 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
    const inner=args.requestedTool;
    const count=args.returnsRowCount&&receipt.scalar!=null;
    if(receiptTitle&&inner){
-    const snippet=args.sql?.replace(/\s+/g,' ').trim();
+    const snippet=queryCaption(args,receipt);
     receiptTitle.textContent=[inner.replace('runtime_python_',''),count?'仅返回行数 '+receipt.scalar:null,
-      snippet?snippet.slice(0,72)+(snippet.length>72?'…':''):null].filter(Boolean).join(' · ');
+      snippet].filter(Boolean).join(' · ');
    }
    if(count)panel.append(text('p','代码只返回了 rows（'+receipt.scalar+' 行）。该次回执未包含数据预览、结果表引用和工具建议。','tool-reason'));
   }
@@ -1040,10 +1056,9 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
     try{cycles=JSON.parse(feedback)?.cycle?.cycles;}
     catch{cycles=/^\{"cycle":\{"period":\d+,"cycles":(\d+),/.exec(feedback)?.[1];}
    }
-   const sql=args.sql?.replace(/\s+/g,' ').trim();
    receiptTitle.textContent=['SQL',receipt.computation==='reused'?'\u590d\u7528':receipt.computation==='computed'?'\u8ba1\u7b97':null,
-    receipt.rows!=null?receipt.rows+' \u884c':null,cycles?'\u5faa\u73af '+cycles+' \u8f6e':null,
-    sql?sql.slice(0,80)+(sql.length>80?'\u2026':''):null].filter(Boolean).join(' \u00b7 ');
+    cycles?'\u5faa\u73af '+cycles+' \u8f6e':null,
+    queryCaption(args,receipt)].filter(Boolean).join(' \u00b7 ');
    if(cycles)receiptTitle.className='error';
   }
   const lines=String(reason||'').split(/\r?\n/);

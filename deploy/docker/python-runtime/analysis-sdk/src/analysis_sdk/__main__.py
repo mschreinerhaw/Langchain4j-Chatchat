@@ -336,31 +336,31 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
                 extra["outerSelect"] = facts
             elif facts.get("resultLiteralPositions"):
                 extra["outerSelect"] = {"resultLiteralPositions": facts["resultLiteralPositions"]}
-        # Preview only the computed result, using the artifact's exact JSON conventions.
-        # Keep wide values out of the model context and preserve the receipt envelope.
-        sizes = [3]
-        # Even an empty record needs two brackets and a separator in the
-        # JSON list. Reject impossible fits before converting Arrow to Python.
-        if 3 < rows.num_rows and 3 * rows.num_rows + 1 <= 1024:
-            sizes.insert(0, rows.num_rows)
-        for size in sizes:
-            sample = rows.slice(0, size)
-            if sample.nbytes > 2048:
-                continue
-            values = sample.to_pylist() if request.resultFormat == "records" else data[:size]
-            encoded = json.dumps(values, default=_json_value, ensure_ascii=False, allow_nan=False)
-            if len(encoded.encode()) <= 1024:
-                extra.update(preview=json.loads(encoded), previewComplete=rows.num_rows <= size)
-                break
         if scratch:
             extra["scratch"] = True
         if (not scratch and not parquet and request.resultFormat == "records" and rows.num_rows
                 and Path(result_path).parent == Path("output/result") and artifacts[0].stat().st_size <= 1048576):
             extra["dashboardInputs"] = dict(rowsFile=result_path, rowsSha256=outputs[0]["sha256"])
-    if "preview" in extra:
-        budget = json.dumps([extra, rows.column_names, outputs, [loaded[r][1] for r in refs]], ensure_ascii=False)
-        if len(budget.encode()) > 7200:
-            del extra["preview"], extra["previewComplete"]
+    def add_preview(target):
+        # Register evidence first. Spend only the remaining transport budget on whole rows.
+        envelope = [target, [loaded[r][1] for r in refs]]
+        remaining = 7200 - len(json.dumps(envelope, ensure_ascii=False).encode()) - 64
+        if remaining < 0:
+            return
+        preview = []
+        for index in range(rows.num_rows):
+            row = rows.slice(index, 1)
+            if row.nbytes > 65536:
+                break
+            value = row.to_pylist()[0] if request.resultFormat == "records" else data[index]
+            encoded = json.dumps(value, default=_json_value, ensure_ascii=False, allow_nan=False)
+            remaining -= len(encoded.encode()) + 2
+            if remaining < 0:
+                break
+            preview.append(json.loads(encoded))
+        if preview or not rows.num_rows:
+            target.update(preview=preview, previewComplete=len(preview) == rows.num_rows)
+
     if direct:
         receipt = dict(extra, rows=rows.num_rows, fields=rows.column_names, outputs=outputs,
                        resultBytes=artifacts[0].stat().st_size, computation="reused" if reused else "computed")
@@ -413,6 +413,7 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
             parents = [r[7:] for r in refs if r.startswith("result:")]
             if parents:
                 receipt["_parents"] = parents
+        add_preview(receipt)
         if cache_key or delivery_key:
             content = json.dumps(receipt, ensure_ascii=False).encode()
             if cache_key:

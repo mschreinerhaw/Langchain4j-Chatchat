@@ -1,5 +1,6 @@
 package com.chatchat.api.assets;
 
+import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.api.security.ObjectAccessService;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,40 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SharedSpaceControllerTest {
+    @Test
+    void delegatedQuotaManagementRequiresAnActivePlatformAdminInTheSameTenant() {
+        var identity = mock(ObjectAccessService.class);
+        var users = mock(EnterpriseAdminService.class);
+        var spaces = mock(SharedSpaceService.class);
+        var silo = mock(SiloAssetBlobStore.class);
+        var controller = new SharedSpaceController(spaces,identity,users,silo,new AssetStorageProperties());
+        var request = new MockHttpServletRequest();
+        var actor = mock(EnterpriseAdminService.UserView.class);
+        request.setAttribute(ApiAuthenticationFilter.AUTHENTICATION_TYPE, "session");
+        request.setAttribute(ApiAuthenticationFilter.CURRENT_USER_VIEW, actor);
+        when(identity.user(request)).thenReturn("operator");
+        when(identity.tenant(request)).thenReturn("company");
+        when(actor.id()).thenReturn("operator");
+        when(actor.tenantId()).thenReturn("company");
+        when(actor.status()).thenReturn("enabled");
+        when(users.hasPermission("operator",SharedSpaceService.MANAGE)).thenReturn(true);
+        when(users.getUserView("operator")).thenReturn(actor);
+        var limit = new SharedSpaceController.Quota(3L << 30);
+        assertThatThrownBy(() -> controller.setPersonalQuota(request,"operator",limit)).hasMessageContaining("403");
+        when(users.isPlatformSuperAdmin(actor)).thenReturn(true);
+        assertThat(controller.access(request).getData().platformAdmin()).isTrue();
+        controller.setPersonalQuota(request,"operator",limit);
+        verify(spaces).personalQuota("company","operator",3L << 30);
+        var other = mock(EnterpriseAdminService.UserView.class);
+        when(users.getUserView("outside")).thenReturn(other);
+        when(other.tenantId()).thenReturn("other");
+        assertThatThrownBy(() -> controller.setPersonalQuota(request,"outside",limit)).hasMessageContaining("404");
+        request.setAttribute(ApiAuthenticationFilter.AUTHENTICATION_TYPE, "open_page");
+        assertThatThrownBy(() -> controller.setPersonalQuota(request,"operator",limit)).hasMessageContaining("403");
+        verifyNoMoreInteractions(spaces);
+        verifyNoInteractions(silo);
+    }
+
     @Test
     void doesNotTrustAnUnverifiedForwardedHttpsHeader() {
         var identity = mock(ObjectAccessService.class);

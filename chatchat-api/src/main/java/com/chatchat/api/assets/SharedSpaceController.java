@@ -1,6 +1,7 @@
 package com.chatchat.api.assets;
 
 import com.chatchat.api.enterprise.OpenPageService;
+import com.chatchat.api.security.ApiAuthenticationFilter;
 import com.chatchat.api.security.ObjectAccessService;
 import com.chatchat.common.response.ApiResponse;
 import com.chatchat.enterprise.service.EnterpriseAdminService;
@@ -34,10 +35,19 @@ public class SharedSpaceController {
     public record UserOption(String id, String name) {}
     private record Elevation(String tenant, String user, String tokenHash, long expires) implements java.io.Serializable {}
 
+    public record Access(boolean authorized, boolean platformAdmin, String userId, long minQuotaBytes) {}
+
+    @GetMapping("/access")
+    ApiResponse<Access> access(HttpServletRequest request) {
+        requireManager(request);
+        boolean direct = platformAdmin(request);
+        return ApiResponse.success(new Access(direct || elevated(request), direct, identity.user(request), settings.getMaxFileBytes()));
+    }
+
     @GetMapping("/session")
     ApiResponse<Boolean> status(HttpServletRequest request) {
         requireManager(request);
-        return ApiResponse.success(elevated(request));
+        return ApiResponse.success(platformAdmin(request) || elevated(request));
     }
 
     @PostMapping("/session")
@@ -204,7 +214,15 @@ public class SharedSpaceController {
 
     private void requireAdmin(HttpServletRequest request) {
         requireManager(request);
-        if (!elevated(request)) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"请重新登录 Silo 管理员账号");
+        if (!platformAdmin(request) && !elevated(request)) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"请重新登录 Silo 管理员账号");
+    }
+
+    // Scope delegated administration to this tenant and the authenticated platform session.
+    private boolean platformAdmin(HttpServletRequest request) {
+        return "session".equals(request.getAttribute(ApiAuthenticationFilter.AUTHENTICATION_TYPE))
+            && request.getAttribute(ApiAuthenticationFilter.CURRENT_USER_VIEW) instanceof EnterpriseAdminService.UserView actor
+            && identity.user(request).equals(actor.id()) && tenant(request).equals(actor.tenantId())
+            && "enabled".equalsIgnoreCase(actor.status()) && users.isPlatformSuperAdmin(actor);
     }
 
     private boolean elevated(HttpServletRequest request) {

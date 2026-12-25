@@ -4,10 +4,10 @@
       <div>
         <nav aria-label="面包屑">{{ admin ? '权限管理 / 空间管理' : '用户空间 / 共享空间' }}</nav>
         <h1>{{ admin ? '空间管理' : '共享空间' }}</h1>
-        <p>{{ admin ? '管理共享空间、成员权限、存储配额和文件。' : '查看已分配给你的共享文件。' }}</p>
+        <p>{{ admin ? '管理用户资产配额、共享空间、成员权限和文件。' : '查看已分配给你的共享文件。' }}</p>
       </div>
       <button v-if="!admin" class="ghost-button" type="button" @click="$emit('back')">返回用户空间</button>
-      <button v-else-if="authorized" class="ghost-button" type="button" :disabled="busy" @click="logout">退出 Silo</button>
+      <button v-else-if="authorized && !platformAdmin" class="ghost-button" type="button" :disabled="busy" @click="logout">退出 Silo</button>
     </header>
     <p v-if="error" class="permission-notice error" role="alert">{{ error }}</p>
     <p v-if="notice" class="permission-notice" role="status">{{ notice }}</p>
@@ -24,17 +24,32 @@
         <button :class="{ active: area === 'files' }" :aria-pressed="area === 'files'" :disabled="busy" type="button" @click="switchArea('files')">文件管理</button>
         <button :class="{ active: area === 'quotas' }" :aria-pressed="area === 'quotas'" :disabled="busy" type="button" @click="switchArea('quotas')">用户配额</button>
       </nav>
-      <form v-if="area === 'quotas'" class="shared-space-fields" @submit.prevent="savePersonal">
-        <label>用户
-          <select v-model="quotaUser" :disabled="busy" @change="readPersonal">
-            <option value="">选择用户</option>
-            <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }}</option>
-          </select>
-        </label>
+      <form v-if="area === 'quotas'" class="shared-space-detail personal-quota" @submit.prevent="savePersonal">
+        <div class="shared-space-title">
+          <h3>用户资产配额</h3>
+          <button class="ghost-button" type="button" :disabled="busy || !quotaUser" @click="readPersonal">刷新用量</button>
+        </div>
+        <div class="shared-space-fields">
+          <label>用户
+            <select v-model="quotaUser" :disabled="busy" @change="readPersonal">
+              <option value="">选择用户</option>
+              <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }}</option>
+            </select>
+          </label>
+        </div>
         <template v-if="personal">
-          <label>配额（MiB）<input v-model.number="personal.limit" type="number" min="1" required /></label>
-          <span>已使用 {{ size(personal.usedBytes) }}</span>
-          <button class="permission-primary" type="submit" :disabled="busy">保存配额</button>
+          <div class="shared-space-title">
+            <span>已用 {{ size(personal.usedBytes) }} / {{ size(personal.quotaBytes) }}</span>
+            <span>剩余 {{ size(Math.max(0, personal.quotaBytes - personal.usedBytes)) }}</span>
+          </div>
+          <progress aria-label="资产空间使用量" :value="personal.usedBytes" :max="personal.quotaBytes"></progress>
+          <div class="shared-space-fields">
+            <label>调整配额<input v-model.number="personal.limit" type="number" step="any" min="0" :disabled="busy" required /></label>
+            <label>单位<select :value="unit" :disabled="busy" @change="changeUnit"><option>GiB</option><option>MiB</option></select></label>
+            <button class="permission-primary" type="submit" :disabled="busy || !!quotaError || proposed === personal.quotaBytes">保存配额</button>
+          </div>
+          <p v-if="quotaError" class="permission-notice error" role="alert">{{ quotaError }}</p>
+          <small>保存后立即生效，已有文件保留。配额不能低于已用空间，最高 1 TiB。</small>
         </template>
       </form>
       <div v-else class="shared-space-layout">

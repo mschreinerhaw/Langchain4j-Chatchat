@@ -1,5 +1,6 @@
 import { computed, defineComponent, onMounted, reactive, ref } from 'vue';
 import { apiRequest } from '../../services/api';
+import '../../styles/pages/permission-workspace.css';
 
 export default defineComponent({
   name: 'SharedSpaceView',
@@ -27,6 +28,27 @@ export default defineComponent({
     const fileInput = ref(null);
     const quotaUser = ref('');
     const personal = ref(null);
+    const platformAdmin = ref(false);
+    const minBytes = ref(mib);
+    const unit = ref('GiB');
+    const factor = computed(() => unit.value === 'GiB' ? mib * 1024 : mib);
+    const proposed = computed(() => Math.round(personal.value?.limit * factor.value));
+    const quotaError = computed(() => {
+      if (!personal.value) return '';
+      if (!Number.isSafeInteger(proposed.value) || proposed.value > 1024 ** 4) return '配额上限为 1 TiB';
+      if (proposed.value < personal.value.usedBytes) return '配额不能低于当前已用空间';
+      if (proposed.value < minBytes.value) return '配额不能低于单文件上限 ' + size(minBytes.value);
+      return '';
+    });
+    function changeUnit(event) {
+      const bytes = proposed.value;
+      unit.value = event.target.value;
+      personal.value.limit = bytes / factor.value;
+    }
+    function applyQuota(quota) {
+      unit.value = quota.quotaBytes % mib === 0 && quota.quotaBytes % (1024 * mib) !== 0 ? 'MiB' : 'GiB';
+      personal.value = { ...quota, limit: quota.quotaBytes / factor.value };
+    }
     const memberUser = ref('');
     const memberAccess = ref('READER');
     const canEdit = computed(() => props.admin || selected.value?.access === 'EDITOR');
@@ -34,7 +56,7 @@ export default defineComponent({
     const request = (path = '', options = {}) => apiRequest(root + path, { cache: 'no-store', ...options });
     const json = (method, data) => ({ method, body: JSON.stringify(data) });
     const itemPath = () => '/' + encodeURIComponent(selected.value.id);
-    const size = bytes => bytes < mib ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / mib).toFixed(1) + ' MiB';
+    const size = bytes => bytes >= 1024 * mib ? Number((bytes / (1024 * mib)).toFixed(2)) + ' GiB' : bytes < mib ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / mib).toFixed(1) + ' MiB';
     const showError = failure => { error.value = failure.message; };
 
     async function run(operation, message = '') {
@@ -55,6 +77,8 @@ export default defineComponent({
     }
 
     function resetAdmin() {
+      platformAdmin.value = false;
+      quotaUser.value = '';
       authorized.value = false;
       selected.value = null;
       editing.value = null;
@@ -190,19 +214,21 @@ export default defineComponent({
         await refreshDetails();
       }, '成员授权已撤销');
     }
+    async function fetchQuota() {
+      const quota = await request('/users/' + encodeURIComponent(quotaUser.value) + '/quota');
+      applyQuota(quota);
+    }
     function readPersonal() {
       personal.value = null;
       if (!quotaUser.value) return;
-      return run(async () => {
-        const quota = await request('/users/' + encodeURIComponent(quotaUser.value) + '/quota');
-        personal.value = { ...quota, limit: Math.ceil(quota.quotaBytes / mib) };
-      });
+      return run(fetchQuota);
     }
     function savePersonal() {
+      if (!personal.value || quotaError.value || proposed.value === personal.value.quotaBytes) return;
       return run(async () => {
         const quota = await request('/users/' + encodeURIComponent(quotaUser.value) + '/quota',
-          json('PUT', { quotaBytes: personal.value.limit * mib }));
-        personal.value = { ...quota, limit: Math.ceil(quota.quotaBytes / mib) };
+          json('PUT', { quotaBytes: proposed.value }));
+        applyQuota(quota);
       }, '用户配额已保存');
     }
     function upload(event) {
@@ -244,15 +270,27 @@ export default defineComponent({
     onMounted(async () => {
       try {
         if (props.admin) {
-          authorized.value = await request('/session');
-          if (authorized.value) await loadAdmin();
+          const access = await request('/access');
+          authorized.value = access.authorized;
+          platformAdmin.value = access.platformAdmin;
+          minBytes.value = access.minQuotaBytes;
+          if (authorized.value) {
+            await loadAdmin();
+            if (platformAdmin.value) {
+              area.value = 'quotas';
+              if (users.value.some(user => user.id === access.userId)) {
+                quotaUser.value = access.userId;
+                await fetchQuota();
+              }
+            }
+          }
         } else await refreshSpaces();
       } catch (failure) { showError(failure); }
       finally { loading.value = false; }
     });
 
     return {
-      authorized, loading, busy, error, notice, credentials, area, users, quotaUser, personal,
+      platformAdmin, unit, proposed, quotaError, changeUnit, authorized, loading, busy, error, notice, credentials, area, users, quotaUser, personal,
       spaces, selected, editing, tab, canEdit, memberUser, memberAccess, members, fileInput, files, page,
       size, login, logout, readPersonal, savePersonal, startCreate, startEdit, selectSpace, saveSpace,
       switchArea, switchTab, refreshFiles, assign, revoke, upload, download, changeFile, changePage,

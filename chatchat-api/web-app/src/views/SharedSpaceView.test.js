@@ -29,6 +29,7 @@ const button = name => Array.from(host.querySelectorAll('button')).find(item => 
 
 test('administrator enters the Silo login before viewing and assigning shared members', async () => {
   apiRequest.mockImplementation(async (path, options) => {
+    if (path === '/shared-spaces/access') return { authorized: false };
     if (path === '/shared-spaces/session') return options.method === 'POST';
     if (path === '/shared-spaces?admin=true') return [space];
     if (path === '/shared-spaces/users') return [{ id: 'user-a', name: '成员甲' }];
@@ -39,7 +40,7 @@ test('administrator enters the Silo login before viewing and assigning shared me
   });
   await mount(true);
   expect(host.textContent).toContain('Silo 管理员登录');
-  expect(apiRequest.mock.calls.map(call => call[0])).toEqual(['/shared-spaces/session']);
+  expect(apiRequest.mock.calls.map(call => call[0])).toEqual(['/shared-spaces/access']);
   const [key, password] = host.querySelectorAll('input');
   key.value = 'fixture-admin';
   key.dispatchEvent(new Event('input'));
@@ -64,7 +65,7 @@ test('administrator enters the Silo login before viewing and assigning shared me
 });
 
 test('file management is reachable before any shared spaces exist', async () => {
-  apiRequest.mockImplementation(async path => path === '/shared-spaces/session' ? true : []);
+  apiRequest.mockImplementation(async path => path === '/shared-spaces/access' ? { authorized: true } : []);
   await mount(true);
   button('文件管理').click();
   await flush();
@@ -81,7 +82,7 @@ test('administrators can upload a file and move and restore it from the dedicate
   let trashed = false;
   const filesPath = '/shared-spaces/team/files';
   apiRequest.mockImplementation(async (path, options) => {
-    if (path === '/shared-spaces/session') return true;
+    if (path === '/shared-spaces/access') return { authorized: true };
     if (path === '/shared-spaces?admin=true') return [space];
     if (path === '/shared-spaces/users') return [];
     if (path === filesPath + '?admin=true' && options.method === 'POST') {
@@ -130,4 +131,42 @@ test('a read-only member sees assigned files without Silo credentials or write a
   expect(button('上传文件')).toBeUndefined();
   expect(button('移入回收站')).toBeUndefined();
   expect(apiRequest.mock.calls.every(call => !call[0].includes('/session'))).toBe(true);
+});
+
+test('platform admin sees own usage, can resize and switch users without storage credentials', async () => {
+  const gib = 1024 ** 3;
+  apiRequest.mockImplementation(async (path, options) => {
+    if (path === '/shared-spaces/access') return { authorized: true, platformAdmin: true, userId: 'a', minQuotaBytes: gib / 16 };
+    if (path === '/shared-spaces/users') return [{id: 'a', name: 'Alice'}, {id: 'b', name: 'Bob'}];
+    if (path === '/shared-spaces/users/a/quota') return { quotaBytes: options.method === 'PUT' ? 4 * gib : 3 * gib, usedBytes: 2 * gib };
+    if (path === '/shared-spaces/users/b/quota') return { quotaBytes: gib, usedBytes: 0 };
+    return [];
+  });
+  await mount(true);
+  expect(host.textContent).not.toContain('Silo');
+  expect(host.textContent).toContain('剩余 1 GiB');
+  const input = host.querySelector('input[type=number]');
+  const [user, unit] = host.querySelectorAll('select');
+  expect(input.value).toBe('3');
+  unit.value = 'MiB';
+  unit.dispatchEvent(new Event('change'));
+  await flush();
+  expect(input.value).toBe('3072');
+  input.value = '1024';
+  input.dispatchEvent(new Event('input'));
+  await flush();
+  expect(button('保存配额').disabled).toBe(true);
+  input.value = '4096';
+  input.dispatchEvent(new Event('input'));
+  await flush();
+  button('保存配额').click();
+  await flush();
+  expect(apiRequest).toHaveBeenCalledWith('/shared-spaces/users/a/quota', expect.objectContaining({
+    method: 'PUT', body: JSON.stringify({ quotaBytes: 4 * gib }),
+  }));
+  expect(host.textContent).toContain('剩余 2 GiB');
+  user.value = 'b';
+  user.dispatchEvent(new Event('change'));
+  await flush();
+  expect(host.textContent).toContain('剩余 1 GiB');
 });

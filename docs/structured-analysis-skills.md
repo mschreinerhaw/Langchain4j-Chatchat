@@ -42,3 +42,5 @@
 - 纯 guide 的 draft 可直接传给报告工具。覆盖章节可以混用常规 ReportSpec 章节和引用 step 的章节。step 与 tableRef 同时给出时须指向同一已登记结果。工具不会依据名称猜测结果表。计算入口容忍附带 title，但报告标题应在装配时传入。
 - 模型改用自定义代码时，analysis_get_api 查询 Report 或 charts 可获得方法签名。analysis_get_examples 查询 Report.metrics 可获得随镜像执行过的卡片、图表与表格例子。Report.table 与 Report.dashboard 支持 read_table 返回的 Polars 表。只包含允许交付的列。
 - 不需要引导时移除附件或取消绑定对应业务 Skill。版本回滚时同时恢复旧 Worker 和匹配的资源清单，保留已有归档。代码及配置调整仅对新任务生效。发现配置不自动执行，验收结果不阻断 OpenCode 自主交付。
+
+结构化聚合按声明维度稳定升序排列。短预览提供 rowKeys 和 metricExample。摘要引用分组值优先使用 metrics 的 where 和 {{metric:id}}。行号只对原 resultTable 有效，不得套用另一张表或前端排序后的顺序。普通 SQL 仍保留用户原始排序。

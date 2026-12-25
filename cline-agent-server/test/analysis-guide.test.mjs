@@ -146,3 +146,13 @@ test('custom sections may mix declared step sources and native sections without 
   await assert.rejects(call('frontend_generate_report',{sections:[{...section,tableRef:'wrong'}]}),/Conflicting/);
   await assert.rejects(call('frontend_generate_report',{sections:[{...section,step:'reconcile'}]}),/Missing/);
 });
+
+test('grouped metrics have stable ordering and exact keys from the registered preview',async t=>{
+  const {ctx,call,sql,live}=await harness(t);
+  const query=ctx.query;
+  ctx.query=async q=>({...await query(q),preview:[{category:'z',qty:2}]});
+  const response=await call('analysis_query',{steps:['total']});
+  assert.match(sql[0],/GROUP BY "category" ORDER BY "category"$/);
+  assert.deepEqual(response.results[0].rowKeys,[{row:1,where:{category:'z'}}]);
+  assert.deepEqual(response.results[0].metricExample,{tableRef:live[0].resultTable,field:'qty',where:{category:'z'}});
+});

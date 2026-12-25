@@ -29,7 +29,7 @@ export function compile(doc){
       columns.push('round(('+m.formula+'),'+m.precision+') AS '+quote(m.field));
     }
     const sql=metrics.length?'SELECT '+columns.join(', ')+' FROM ('+s.sql+') AS source_rows'+
-      (dims.length?' GROUP BY '+dims.map(quote).join(', '):''):s.sql;
+      (dims.length?' GROUP BY '+dims.map(quote).join(', ')+' ORDER BY '+dims.map(quote).join(', '):''):s.sql;
     assert(sql.length<=16384,s.id+': query too long');
     for(const [,ref] of sql.matchAll(/\{\{(\w+)\}\}/g))assert(deps.includes(ref),s.id+': undeclared dependency '+ref);
     steps.set(s.id,{...s,sql,metrics,dimensions:dims,dependsOn:deps,required:s.required!==false});
@@ -201,10 +201,21 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
       }
       state[s.id]={status:issues.length?'review':'done',resultTable,resultRef,rows,fields,issues};
       const sample=preview?.slice(0,3);
-      results.push({id:s.id,preview:JSON.stringify(sample??[]).length<=1500?sample:undefined,grainReview:receipt.grainReview});
+      const result={id:s.id,preview:JSON.stringify(sample??[]).length<=1500?sample:undefined,grainReview:receipt.grainReview};
+      if(!issues.length && result.preview?.length && s.dimensions.length && s.metrics.length &&
+          result.preview.every(row=>object(row)&&s.dimensions.every(k=>Object.hasOwn(row,k)))){
+        // These are the registered result positions, independent of subsequent ranking or UI sort.
+        const rowKeys=result.preview.map((row,index)=>({row:index+1,
+          where:Object.fromEntries(s.dimensions.map(k=>[k,row[k]]))}));
+        result.rowKeys=rowKeys;
+        if(rows<=2000)result.metricExample={tableRef:resultTable,field:s.metrics[0].field,where:rowKeys[0].where};
+      }
+      results.push(result);
       await persist();
     }
-    return {...status(),results,...(args.title?{note:'title is presentation metadata. Pass it to frontend_generate_report.'}:{}),next:status().missing.length?
+    return {...status(),results,...(results.some(r=>r.rowKeys)?{
+      bindingHint:'Use metrics with exact where values and {{metric:id}} for named groups. Row positions belong only to that resultTable. Never borrow positions from a ranking or another query.'
+    }:{}),...(args.title?{note:'title is presentation metadata. Pass it to frontend_generate_report.'}:{}),next:status().missing.length?
       'Review missing steps. For a corrected source use bindings with a registered resultTable to rerun dependent checks.':
       binding()?'Use reportBinding.draft with optional summary and sourceNote. Check desktop preview.':'Use registered resultTable values directly.'};
   }

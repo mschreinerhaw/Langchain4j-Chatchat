@@ -557,14 +557,25 @@ export function queryWindow(input,prior){
   const paged=base!==sql;
   const matches=prior.filter(r=>r.window?.family===family && !r.sampleScope);
   const full=matches.findLast(r=>!r.window.paged && r.resultTable);
+  const suffix=sql.slice(base.length);
+  const offset=Number(suffix.match(/\boffset\s+(\d+)/i)?.[1]??0);
+  const limit=Number(suffix.match(/\blimit\s+(\d+)/i)?.[1]);
+  const previous=matches.at(-1)?.window;
+  const range=Number.isSafeInteger(offset+limit)?{offset,limit}:{};
+  const overlap=Number.isSafeInteger(previous?.limit) && range.limit
+    ?Math.max(0,Math.min(offset+limit,previous.offset+previous.limit)-Math.max(offset,previous.offset)):0;
+  const end=full && Number.isSafeInteger(offset) && offset>=full.rows;
   const hint=paged && matches.length ? {
-    kind:'pagination',relatedQueries:matches.length,
+    kind:'pagination',relatedQueries:matches.length,...(overlap?{overlapPositions:overlap,offset,limit}:{}),
     ...(full?{resultTable:full.resultTable,rows:full.rows,
       ...(full.resultRef.path.endsWith('.json')?{name:full.resultRef.path}:{})}:{}),
-    next:full?'Reuse unpaged result in FROM or report. For JSON use runtime_python_files content with name, startRow and rowCount.':
+    ...(end?{endOfResult:true,offset}:{}),
+    next:end?'Offset is at or beyond the full result. No rows remain. Reuse the unpaged resultTable for this scope.':
+      full?'Reuse unpaged result in FROM or report. For JSON use runtime_python_files content with name, startRow and rowCount.':
+      overlap?'Overlapping row positions. For adjacent comparisons use lag/lead over a stable order in one query. For full detail remove the final OFFSET/LIMIT once and reuse the registered result.':
       'Related paged queries. Aggregate before paging. Pages can overlap or omit rows.'
   }:undefined;
-  return {family,paged,hint};
+  return {family,paged,...range,hint};
 }
 
 // Slice the verified JSON bytes directly so integer and decimal text survives a JS round trip.
@@ -711,7 +722,7 @@ export async function progressStore(directory,draftDir) {
     reportDependencies(base){
       if(typeof base!=='string')return [];
       return last.all().map(row=>JSON.parse(row.value))
-        .find(r=>r.report?.revision===base)?.resultDependencies??[];
+        .find(r=>r.report?.revision===base || r.failedDraft===base)?.resultDependencies??[];
     },
     async recentQueries(request, calculationKey) {
       const scope=await verifiedQueryScope();
@@ -986,7 +997,16 @@ export function cycleReceipt(data,cycle,snapshot,canReport,verified=[]){
       data.reuseSource!=='verifiedBytes' && data.tool==='analysis.query'){
     const {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat}=data;
     // Code Mode reads these fields directly. A partial preview is still data.
-    const projection={fields:data.fields,preview:data.preview,previewComplete:data.previewComplete===true};
+    const projection={fields:data.fields,preview:data.preview,previewComplete:data.previewComplete===true,
+      ...(data.pagination?{pagination:data.pagination}:{})};
+    if(rows===0){
+      const page=data.pagination;
+      const full=page?.endOfResult && verified.find(r=>r.resultTable===page.resultTable &&
+        r.registration && r.kind==='DELIVERY' && !r.sampleScope && !r.outerSelect?.constantRows &&
+        r.rows>0 && r.rows===page.rows);
+      if(full)feedback.unpagedResult={tableRef:full.resultTable,rows:full.rows,fields:full.fields?.slice(0,8)};
+      return {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat,...projection,reuseFeedback:feedback};
+    }
     if(feedback.draft && cycle.cycles>=2){
       // Distinguish a verified replay from a new partial preview. Keep the
       // machine-readable locator and the first draft, but don't echo the same

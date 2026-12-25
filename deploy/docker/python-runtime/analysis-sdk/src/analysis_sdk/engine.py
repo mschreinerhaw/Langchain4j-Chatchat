@@ -144,6 +144,34 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
                 projections(node)
                 if positions:
                     facts["resultLiteralPositions"] = sorted(positions)[:8]
+            def constant_rows(part):
+                if not isinstance(part, dict):
+                    return False
+                if part.get("type") == "SET_OPERATION_NODE":
+                    branches = part.get("children") or [part.get("left"), part.get("right")]
+                    return all(constant_rows(child) for child in branches)
+                def literal(expr):
+                    if expr.get("class") == "CAST":
+                        return literal(expr.get("child") or {})
+                    return expr.get("class") == "CONSTANT"
+                items = part.get("select_list")
+                return bool(items) and all(literal(expr) for expr in items)
+            # Literal denominators may be unit factors or user parameters. Never rewrite them.
+            def literal_divisor(expr):
+                if isinstance(expr,list):
+                    return any(map(literal_divisor,expr))
+                if not isinstance(expr,dict):
+                    return False
+                if expr.get("function_name")=="/":
+                    args = expr.get("children") or [a.get("expression") for a in expr.get("arguments") or []]
+                    if len(args)==2 and isinstance(args[1],dict) and args[1].get("class")=="CONSTANT":
+                        return True
+                return any(map(literal_divisor,expr.values()))
+            divisors = [i for i,expr in enumerate(node.get("select_list") or [],1) if literal_divisor(expr)]
+            if divisors:
+                facts["literalDivisors"] = divisors[:8]
+            if constant_rows(node):
+                facts["constantRows"] = True
             if literal_projection(node):
                 facts["literalProjection"] = True
             if numeric_rows(node):

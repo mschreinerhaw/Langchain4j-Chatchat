@@ -72,7 +72,7 @@ const reportTool={
     metrics:{type:'object',description:'Use {{metric:id}} in summary or conclusion. Example {id:{tableRef:resultTable,field:"value",where:{key:"A"},minusWhere:{key:"B"},decimals:2}}. Each filter selects exactly one row. Omit filters for a scalar, omit minusWhere for a direct value. Optional percentOf:{field,where} divides the value or difference by that cell and formats as %.'},
     base:{type:'string',description:'Previous report revision. Rechecks sources and creates a new HTML version.'},
     changes:{type:['array','string'],maxLength:131072,minItems:1,maxItems:32,items:{type:'object',required:['set'],properties:{
-      section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},set:{type:'object'}
+      section:{type:'integer',minimum:1},chart:{type:'integer',minimum:1},replace:{type:'boolean'},set:{type:'object'}
     }},description:'1-based. Append with section = previous section count + 1 and set containing the full new section, including title. Example [{section:1,chart:2,set:{chartType:"bar",y:[2,3]}}] or [{section:1,set:{conclusion:"..."}}]'},
     title:{type:'string'},summary:{type:'string'},sourceNote:{type:'string',description:'Sources, scope, citations and limitations inside the HTML before preview.'},theme:chartTool.inputSchema.properties.theme,
     fileName:{type:'string'},tableRef:{type:'string'},sections:{type:['array','string'],maxLength:131072,minItems:1,maxItems:20,description:'JSON array of objects. For SQL charts use flat {title,tableRef,x:1,y:[2,3]} directly. Keep values in tableRef.',
@@ -91,7 +91,8 @@ const specSchema=reportTool.inputSchema.properties;
 Object.assign(specSchema,{version:{type:'integer',enum:[1,2]},layout:{type:'string',enum:['auto','single','paired']},scene:{type:'string',enum:['analysis','briefing','reconciliation']}});
 const fieldsList={type:'array',items:{type:'string'}};
 Object.assign(specSchema.sections.items.properties,{
-  component:{type:'string',enum:['auto','chart','table','kpi','reconcile','risk','ranking','returns','benchmark','dashboard','ledger']},
+  rows:{type:'array',description:'For unbound risk or text only, strings or {item,detail} for commentary. Never create SQL constants to hold prose.',items:{anyOf:[{type:'string'},{type:'object',required:['item','detail'],properties:{item:{type:'string'},detail:{type:'string'}}}]}},
+  component:{type:'string',enum:['text','narrative','auto','chart','table','kpi','reconcile','risk','ranking','returns','benchmark','dashboard','ledger']},
   fields:{...fieldsList,description:'Select only approved result fields. No x/y needed for a table or kpi.'},
   labels:{type:'object',additionalProperties:{type:'string'},description:'Map selected raw fields to unique reader-facing names in the report language. Use declared meanings or SQL expressions. Never show v1, col2 or unexplained codes. Keep raw keys in fields/x/y/units.'},
   units:{type:'object'},groups:{type:'object'},totals:fieldsList,compare:fieldsList,detail:fieldsList,
@@ -833,7 +834,7 @@ async function sdkCall(name,input={},bindingRepair){
       }else delete receipt.resultTable;
       if(receipt.scratch && receipt.resultTable && !receipt.sampleScope)
         receipt.reportBinding={tableRef:receipt.resultTable,usage:'Temporary result. Reuse in FROM while registered. Use analysis_query for durable report inputs.'};
-      if(dashboard && receipt.resultTable && !receipt.scratch && rows>0 && rows<=2000){
+      if(dashboard && receipt.resultTable && !receipt.scratch && !receipt.outerSelect?.constantRows && rows>0 && rows<=2000){
         receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
         if(section){
           if(typeof input.title==='string' && input.title.trim() && input.title.length<=120)section.title=input.title;
@@ -899,7 +900,7 @@ async function sdkCall(name,input={},bindingRepair){
           : 'All returned groups shown. Keep filters. Bind numbers with cell. Keep dates and labels as text.';
         if(specTier==='quality' && fields.length>1 && fields.length<=12 && rows>0 &&
             fields.every(k=>typeof k==='string' && k.trim() && k.length<=60) &&
-            receipt.outerSelect.aggregates && !receipt.outerSelect.resultLiteralPositions &&
+            receipt.outerSelect.aggregates && !receipt.outerSelect.constantRows && !receipt.outerSelect.resultLiteralPositions &&
             !receipt.outerSelect.literalProjection && !receipt.outerSelect.numericValues &&
             binding.draft?.sections?.at(-1)?.tableRef===receipt.resultTable && !binding.draft.sections.at(-1).charts){
           // A grouped snapshot needs an executable draft. Preserve the raw keys and source grain.
@@ -913,6 +914,9 @@ async function sdkCall(name,input={},bindingRepair){
       }
       if(receipt.outerSelect?.numericValues)
         receipt.evidenceNote='Numeric VALUES detected. Constants may define labels or parameters. Derive observed measures from verified tables or prior resultTable, not copied totals.';
+      if(receipt.outerSelect?.literalDivisors)
+        receipt.evidenceNote='Literal divisor in SELECT item(s) '+receipt.outerSelect.literalDivisors.join(',')+
+          '. A unit conversion or declared parameter is fine. For a measured total bind the prior resultTable in SQL or compute the denominator with a window over the intended population.';
       if(receipt.outerSelect?.literalProjection)
         receipt.evidenceNote='Numeric SELECT without FROM detected. A supplied table or unused CTE does not ground these numbers. For measured values query FROM the earlier resultTable directly, e.g. use lag(value) OVER (ORDER BY position) for adjacent comparisons. Constants are valid for parameters or labels.';
       if(receipt.outerSelect?.patternJoin)
@@ -984,6 +988,11 @@ async function sdkCall(name,input={},bindingRepair){
           const next='Check name alignment before using these rows. UNION ALL BY NAME fills missing aliases with NULL. For matching column positions use UNION ALL without BY NAME, or repeat every AS alias in every branch.';
           receipt.reuseFeedback={...receipt.reuseFeedback,blankPreviewRows:blank,sparsePreviewRows:sparse,next};
         }
+      }
+      if(receipt.outerSelect?.constantRows){
+        delete receipt.reportBinding;
+        delete receipt.reuseFeedback;
+        receipt.evidenceNote='SQL literals only. These rows may be labels or parameters, not observed measures. Use text or risk for commentary.';
       }
       // Only reduce the model-facing view, after evidence and registration are saved.
       if(dashboard && receipt.resultTable && !receipt.scratch && receipt.outputs?.length===1 &&
@@ -1270,15 +1279,24 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           const request=JSON.stringify([input,progress.reportDependencies(input.base)]);
           const resultDependencies=Object.keys(resultTables).filter(name=>request.includes(name));
           const reviewSources=registered.filter(r=>resultDependencies.includes(r.resultTable) &&
-            (r.outerSelect?.resultLiteralPositions || r.outerSelect?.literalProjection || r.outerSelect?.numericValues || r.outerSelect?.patternJoin));
+            (r.outerSelect?.constantRows || r.outerSelect?.literalDivisors || r.outerSelect?.resultLiteralPositions || r.outerSelect?.literalProjection || r.outerSelect?.numericValues || r.outerSelect?.patternJoin));
           if(reviewSources.length)receipt.report.evidence.sourceReview=reviewSources.slice(0,6).map(r=>({
-            tableRef:r.resultTable,selectItems:r.outerSelect.resultLiteralPositions,check:r.outerSelect.patternJoin?'Verify pattern join, exact keys and filters':'Verify literal measures against original result tables'}));
+            tableRef:r.resultTable,selectItems:r.outerSelect.resultLiteralPositions,check:r.outerSelect.literalDivisors?'Verify literal denominators in SELECT items '+r.outerSelect.literalDivisors.join(','):r.outerSelect.patternJoin?'Verify pattern join, exact keys and filters':'Verify literal measures against original result tables'}));
           const repeated=progress.checks(receipt.report.sha256,true);
           progress.save({...receipt,resultDependencies,reportKey:replay.key,reportScope:replay.scopeKey});
           if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
         }else progress.save(receipt);
       } catch { receipt.progressSaved=false; }
       if (render) {
+        if(failure && render==='report'){
+          try{
+            const {base}=JSON.parse(stdout.text);
+            if(/^[a-f0-9]{64}$/.test(base)){
+              const request=JSON.stringify([input,progress.reportDependencies(input.base)]);
+              progress.save({failedDraft:base,resultDependencies:Object.keys(resultTables).filter(k=>request.includes(k))});
+            }
+          }catch{} // Non-JSON errors retain their original diagnostics.
+        }
         if (failure) return fileError(binding ? reportFailure(stdout.text || failure,binding) : stdout.text || failure);
         if(binding?.repairs.length)receipt.correctedRefs=binding.repairs.slice(0,12);
         // Keep per-chart steps in the progress store, out of the model context.
@@ -1564,13 +1582,16 @@ for await (const line of input) {
         try{data=JSON.parse(result.content[0].text);}catch{}
         if(data && typeof data==='object' && !Array.isArray(data)){
           const verified=dashboard && specTier==='quality' && data.computation==='reused' && cycle.completed.length?
-            await progress.recentQueries({tables:cycle.completed}).catch(()=>[]):[];
+            await progress.recentQueries({tables:[...cycle.completed,data.pagination?.resultTable]}).catch(()=>[]):[];
           const feedback=helpers.cycleReceipt(data,cycle,await outputSnapshot(),!!dashboard,
             verified.map(r=>({...r,allPagesReturned:pages.has(r.resultRef)})));
           if(data.rows===0 && data.tool==='analysis.query' && !data.sampleScope && !data.scratch &&
               data.status==='SUCCEEDED' && !cycle.repeatedErrors){
             const hint=feedback.cycleFeedback??feedback.reuseFeedback;
-            hint.next='查询成功，当前条件返回 0 行，空数组是完整结果。更改文件名不会增加证据。请核对范围，引用已有非空结果完成交付，或探索其他问题。';
+            hint.next=data.pagination?.endOfResult && data.pagination.rows>0
+              ?'OFFSET '+data.pagination.offset+' is beyond the last row. The full query already returned '+data.pagination.rows+
+               ' rows in '+data.pagination.resultTable+'. This empty page has no report data. Use the full result for this scope or continue another analysis.'
+              :'查询成功，当前条件返回 0 行，空数组是完整结果。更改文件名不会增加证据。请核对范围，引用已有非空结果完成交付，或探索其他问题。';
             if(dashboard && availableGuides.length===1 && specTier!=='legacy'){
               const catalog=await useGuide('analysis_catalog',{guide:availableGuides[0].guide});
               if(!catalog.isError){

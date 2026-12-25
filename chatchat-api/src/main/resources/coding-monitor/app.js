@@ -932,6 +932,15 @@ function renderRunMetrics(panel,row){
  const outcome=t.queryCalls?'调用 '+number(t.queryCalls)+' 次，失败 '+number(t.queryErrors||0)+' 次'
    :t.queryVisible?'工具可见，未观察到调用，模型选择原因未知'
    :t.queryObserved?'已记录的工具清单中未出现':'未记录工具清单，无法判断是否可见';
+ const staged=n=>n==null?'未记录':number(n);
+ panel.append(text('p','业务 Skill 已注册（单回合最多） '+staged(t.businessSkillsStaged)+' · MCP 读取（单回合最多） '+staged(t.mcpSkillReads)+' · 结构化配置 '+staged(t.analysisConfigsStaged)+' · 原生 skill 工具成功加载 '+number(t.skillLoaded||0)+' 次。分发不代表模型已阅读，直接读文件不计入加载次数。','muted'));
+ for(const [key,name,hint] of [
+   ['analysisRunGuide','结构化分析 analysis_run_guide',t.analysisConfigsStaged===0?'未记录随 Skill 分发的 analysis.json，可检查附件配置和绑定':'请检查配置校验结果及分析工具授权'],
+   ['frontendReport','报告装配 frontend_generate_report',t.nonInteractiveRequests?'存在未指定 HTML_JS 的请求，请核对报告模式':'请核对报告模式和工具授权']]){
+   const seen=t[key+'Observed'],visible=t[key+'Visible']||0,used=t[key+'Used']||0;
+   const reason=used?'':!seen?'工具清单未记录':visible?'可见但未观察到成功调用，选择原因未知':'清单未出现该工具，'+hint;
+   panel.append(text('p',name+' · 可见请求 / 已记录清单的请求 '+(seen?number(visible)+' / '+number(seen):'未记录')+' · 成功调用 '+number(used)+' 次 '+reason,'muted'));
+ }
  panel.append(text('p','结构化查询 analysis_query · 可见请求 / 已记录清单的请求 '+exposure+' · '+outcome,'muted'));
  panel.append(text('p','文件 SDK 统计通用文件、Excel 和结构化分析工具，不含脚本内调用或独立 Skill。工具按已返回的调用统计，含失败。重复读取结果按 read 回执摘要相同的次数统计，分母为有摘要的成功读取。相同内容可能来自不同文件。','muted'));
  panel.append(text('h3','各回合明细'));

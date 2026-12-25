@@ -788,3 +788,52 @@ def test_sort_only_group_reuse_preserves_filters_types_and_requested_order():
     assert reorder_rows(rows,new).equals(query(target,tables={"t":table}))
     assert reorder_rows(rows,old).equals(rows)
     assert reorder_rows(rows.select(["k"]),new) is None
+
+
+def test_independent_issues_and_commentary(fixture,monkeypatch):
+    spec=dict(title="Review",version=2,sections=[
+        dict(title="A",tableRef="missing",fields=["v"]),
+        dict(title="B",component="risk",rows=[{"bad":1}]),
+        dict(title="C",component="text",conclusion="hello")])
+    with pytest.raises(report_spec.PreflightError) as err:
+        reports.generate(spec)
+    assert all(any("Section "+i in issue for issue in err.value.issues) for i in ("1","2"))
+    spec["sections"][0]=dict(title="A",component="text",text="No inference")
+    spec["sections"][1]["conclusion"]="Review scope"
+    spec["sections"][1]["rows"]=[dict(item="Coverage",detail="<script>limited</script>")]
+    result=reports.generate(spec)
+    page=Path(result["path"]).read_text()
+    assert "Review scope" in page and "No inference" in page and "Coverage" in page and "<script>limited</script>" not in page
+    assert result["charts"]==0 and 'data-evidence="commentary"' in page
+    monkeypatch.setattr(tables,"_results",lambda:{fixture["tableRef"]:{"constantRows":True}})
+    with pytest.raises(report_spec.PreflightError,match="only SQL constants"):
+        reports.generate(fixture)
+
+
+def test_constant_projection_with_source():
+    from analysis_sdk.engine import reusable_select
+    facts={}
+    reusable_select("select 'message' as item,'opinion' as detail from s union all select 'x','y'",{"s"},facts)
+    assert facts.get("constantRows")
+    facts={}
+    reusable_select("select 'total' as item,sum(value) as detail from s",{"s"},facts)
+    assert not facts.get("constantRows")
+
+
+def test_preflight_across_charts_and_metrics(fixture):
+    ref=fixture["tableRef"]
+    spec=dict(version=2,title="Check",tableRef=ref,summary="{{metric:absent}} {{stat:sum:not_here}} {{stat:abs:bad}}",
+              metrics={"bad":dict(field="no_such_measure")},
+              sections=[dict(title="Chart",charts=[dict(x="missing_key",y=["missing_value"])]),
+                        dict(title="Table",component="table",tableRef="wrong")])
+    with pytest.raises(report_spec.PreflightError) as err:
+        reports.generate(spec)
+    for expected in ("Unknown metric absent","not_here","unsupported statistic","Metric bad","missing_key","missing_value","set fields","registered resultTable"):
+        assert expected in str(err.value)
+
+
+def test_literal_divisor_is_advisory():
+    from analysis_sdk.engine import reusable_select
+    facts={}
+    reusable_select("select id,round(value/123.45*100,2),value/sum(value) over() from s",{"s"},facts)
+    assert facts.get("literalDivisors")==[2] and not facts.get("constantRows")

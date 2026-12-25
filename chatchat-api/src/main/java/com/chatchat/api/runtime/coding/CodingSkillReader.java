@@ -104,6 +104,16 @@ public final class CodingSkillReader {
                 throw new IllegalArgumentException("Skill resource cannot be disclosed",invalid);
             }
         }
+        if (nativeTask && !nativeOriginal) {
+            String guide=com.chatchat.chat.skills.domain.application.StructuredAnalysis.extract(skill.instructions());
+            if (guide!=null) {
+                if(resources.size()>=64 || resources.stream().anyMatch(r ->
+                    Set.of("analysis.json","references/analysis.json").contains(r.get("path"))))
+                    throw new IllegalArgumentException("Duplicate analysis configuration or Skill resource limit reached");
+                resources.add(Map.of("path","references/analysis.json","content",guide,"encoding","utf-8",
+                    "sha256",com.chatchat.api.assets.UserAssetService.hash(guide.getBytes(StandardCharsets.UTF_8))));
+            }
+        }
         snapshot=json.valueToTree(Map.of("version",version,"instructions",skill.instructions(),"contentSha256",hash,"resources",resources,"nativeOriginal",nativeOriginal));
         if (snapshot.toString().length()>(nativeTask?6*1024*1024:250000)) throw new IllegalArgumentException("Skill snapshot exceeds disclosure budget");
         tasks.privateState(contract.scope(),contract.taskId(),lease,snapshotKey,null,snapshot);

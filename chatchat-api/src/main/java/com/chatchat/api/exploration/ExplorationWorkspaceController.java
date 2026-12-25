@@ -105,7 +105,7 @@ public class ExplorationWorkspaceController {
         validateFiles(owner,files);
         var node=state.withArray("nodes").addObject();node.put("id",UUID.randomUUID().toString());node.put("parentId",parentId);
         if(requested!=null)node.put("codingReasoningEffort",requested);
-        node.set("reportPresentation",json.valueToTree(com.chatchat.common.runtime.coding.ReportPresentation.read(body.reportPresentation()==null?Map.of():Map.of("reportPresentation",body.reportPresentation()))));
+        node.set("reportPresentation",json.valueToTree(com.chatchat.common.runtime.coding.ReportPresentation.forVisual(body.reportPresentation()==null?Map.of():Map.of("reportPresentation",body.reportPresentation()))));
         node.put("question",body.question().strip());node.put("modelName",Objects.toString(model,""));node.put("status","PREPARED");
         long now=System.currentTimeMillis();node.put("createdAt",now);node.put("updatedAt",now);
         if(!agentId.isBlank())node.put("agentId",agentId);

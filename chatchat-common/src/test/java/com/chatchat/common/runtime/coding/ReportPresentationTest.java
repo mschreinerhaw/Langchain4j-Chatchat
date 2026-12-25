@@ -6,6 +6,13 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
 class ReportPresentationTest {
+    @Test void visualDefaultsOnlyAtCreation(){
+        assertThat(ReportPresentation.forVisual(Map.of())).containsEntry("chartOutputMode","HTML_JS");
+        assertThat(ReportPresentation.read(Map.of())).containsEntry("chartOutputMode","MARKDOWN_PNG");
+        for(var mode:ReportPresentation.OutputMode.values())
+            assertThat(ReportPresentation.forVisual(Map.of("reportPresentation",Map.of("chartOutputMode",mode.name()))))
+                .containsEntry("chartOutputMode",mode.name());
+    }
     @Test void forwardsAnOpaqueStyleProfileWithoutBusinessRulesOrExecutableValues(){
         var attributes=Map.<String,Object>of("reportPresentation",Map.of("styleProfile","financial-cn","scenario","financial-analysis"));
         assertThat(ReportPresentation.read(attributes)).containsEntry("styleProfile","financial-cn");

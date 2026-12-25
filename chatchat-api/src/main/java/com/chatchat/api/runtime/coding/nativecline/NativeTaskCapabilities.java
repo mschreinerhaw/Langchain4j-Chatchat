@@ -53,7 +53,7 @@ public class NativeTaskCapabilities {
             if(!frozen.isEmpty()) value.put(com.chatchat.common.runtime.coding.CodingReasoning.CONTEXT_KEY,frozen);
         }
         if(com.chatchat.common.runtime.coding.VisualReportMode.active(attributes)){
-            value.put("reportMode","visual");value.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(attributes));
+            value.put("reportMode","visual");value.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.forVisual(attributes));
         }
         String agent=Objects.toString(attributes.get("authorizationAgentId"),"");
         if (Boolean.TRUE.equals(attributes.get("plannerEnhancementInputOnly")))

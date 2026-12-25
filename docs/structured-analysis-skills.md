@@ -15,6 +15,40 @@
 5. 配置包含 report 时，可调用 runtime_python_frontend_generate_report 并传 guide、summary、sourceNote。系统注入真实 tableRef、字段名称与单位，复用 ReportSpec v2 的预检、主题、布局、证据绑定、缓存及浏览器检查步骤。后续使用已有 base 和 changes 修订，自定义内容仍可由模型生成。
 6. 执行报告回执提供的桌面 browserBatch。再次查询 guide 查看对应 HTML 摘要的验收记录。未执行的检查显示 unverified。独立修订后的新文件需要重新验收，不继承旧文件的检查。
 
+## 从 Markdown 业务 Skill 发布配置
+
+已有 Markdown Skill 可选用一个独立的 `analysis.json` 围栏代码块。以下示例假定已授权的表别名为 `t1`，发布前按实际数据目录核对别名和统计口径。
+
+```analysis.json
+{
+  "version": 1,
+  "mode": "guided",
+  "steps": [{
+    "id": "coverage",
+    "sql": "SELECT * FROM t1",
+    "metrics": [{
+      "field": "records", "label": "样本记录数",
+      "definition": "输入范围内的物理行数，不代表去重实体数",
+      "formula": "count(*)", "unit": "行", "precision": 0
+    }]
+  }]
+}
+```
+
+发布时校验 JSON、依赖图、指标声明和章节来源。沿用原有助手绑定和授权。在新原生任务首次读取时，Java 将配置作为 `references/analysis.json` 固定到该 Skill 快照。Worker 按原有资源摘要校验和编译规则发现配置。发布成功不代表 SQL 与任意输入兼容。无配置时不推测业务口径。原生 ZIP 沿用独立资源文件方式。
+
+监控分开统计注册、MCP 读取、原生 skill 工具成功加载、实际模型请求中的工具可见性和成功调用。读取次数不证明模型采纳了方法。历史任务没有工具清单时显示未记录。
+
+## 报告装配及修订
+
+新视觉任务未指定图表输出模式时使用 `HTML_JS`，显式模式和历史契约保持原样。ReportSpec v2 可用 `{"title":"限制","component":"risk","conclusion":"当前样本无法支持长期推断。"}` 或 `component:"text"` 展示独立评论。纯常量投影不作为统计证据，SQL 仍可执行。
+
+预检失败时，使用返回的 `base` 和 `issues` 修订同一工作区内的草稿。`section` 从 1 开始。默认合并字段，`replace:true` 替换整节。以下示例只替换第二节。
+
+```json
+{"base":"<回执中的摘要>","changes":[{"section":2,"replace":true,"set":{"title":"说明","component":"text","conclusion":"仅描述样本覆盖范围。"}}]}
+```
+
 ## 配置和证据
 
 - version 取 1。mode 默认 guided。free 只展示定义，模型自行计算。guided 按需计算并返回缺项。standard 另核对必选项、原版式、是否替换计算和桌面验收，不会阻塞其他原生工具。符合检查不代表因果结论成立。

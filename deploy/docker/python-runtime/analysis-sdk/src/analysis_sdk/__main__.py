@@ -371,6 +371,8 @@ def execute_query(ctx, payload, *, exploration=False, direct=False):
         if not sampled and os.getenv("SDK_FRAME_CHANNEL") == "3" and os.getenv("SDK_REGISTER_RESULTS") == "1":
             try:
                 item = tables.register_result(ctx, rows, refs, outputs[0])
+                if item and facts.get("constantRows"):
+                    item["constantRows"] = True
                 if item and facts.get("extremaPairs"):
                     item["extremaPairs"] = facts["extremaPairs"]
                 if item and len(json.dumps([receipt, item, [loaded[r][1] for r in refs]]).encode()) < 7000:

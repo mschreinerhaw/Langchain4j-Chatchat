@@ -460,7 +460,10 @@ async function broker(r,path){
     if(!nativeSkillTransport(r.contract,tenant)||!r.skillPins)throw error('MCP Skills unavailable',403);
     const rpc=await body(req,64*1024);
     const reply=await skillRpc(rpc,r.skillPins,()=>authorizedPackages(r,tenant),payload=> {
-     if(live(r))event(r,'skills.resource_read',payload);
+     if(live(r)){
+      if(r.skillExposure)r.skillExposure.mcpSkillReads++;
+      event(r,'skills.resource_read',payload);
+     }
     });
     if(!live(r))throw error('Task lease inactive',403);
     if(!reply){res.writeHead(202);res.end();return;}
@@ -697,6 +700,8 @@ async function broker(r,path){
        ...(r.nodeValidationAttempt?.response?.receipt?.valid===false?{executionStage:'NODE_STRUCTURE_REPAIR'}:{}),...reasoning},
       emit:(type,payload)=>{
        if(type==='model.request.completed'){
+        if(r.skillExposure && payload.requestContext)
+         payload={...payload,requestContext:{...payload.requestContext,...r.skillExposure}};
         r.permanentModelFailure??=permanentModelFailure(payload);
         settleStudioModel(r,payload);
         if(reservation)settlements.complete(reservation,{
@@ -915,6 +920,12 @@ async function allocate(r){
     },{engineType:r.contract.engineType,nativeTaskKind:r.contract.nativeTaskKind,composableReport,chartOutputMode:r.contract.chartOutputMode,
        nativeCoding:isNativeCoding(r.contract)&&!r.contract.chartOutputMode,
      analysisFramework});
+    r.skillExposure={
+     businessSkillsStaged:r.nativeSkillIndex.filter(s=>s.source==='agent').length+Object.keys(r.skillPins??{}).length,
+     mcpSkillReads:0,
+     analysisConfigsStaged:disclosedSkillFiles.filter(f=>/\/analysis\.json$/.test(f.path)).length,
+     reportOutputMode:r.contract.chartOutputMode??'UNSPECIFIED'
+    };
     if(isNativeCoding(r.contract)){
      r.codingSkillIndex=await nativeCodingSkillIndex(join(cfg.workerRoot,r.workerId,'workspace'),r.nativeSkillIndex);
      for(const skill of r.codingSkillIndex.filter(skill=>skill.source==='project'))

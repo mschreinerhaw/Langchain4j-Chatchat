@@ -7,7 +7,7 @@ from datetime import date
 from decimal import Decimal
 from .frontend_chart import bound_number, require
 
-COMPONENTS = ("auto","chart","table","kpi","reconcile","risk","ranking","returns","benchmark","dashboard","ledger")
+COMPONENTS = ("text","narrative","auto","chart","table","kpi","reconcile","risk","ranking","returns","benchmark","dashboard","ledger")
 
 ASSETS = Path("/opt/chatchat/report-spec")
 if not ASSETS.is_dir():
@@ -66,6 +66,9 @@ class PreflightError(ValueError):
         super().__init__(" | ".join(issues))
 
 
+STAT_PATTERN = r"\{\{stat:(first|last|countmin|countmax|min|max|sum|delta|min2|max2|argmin2?|argmax2?):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}"
+
+
 def preflight(spec, read, repairs):
     """Check independent bindings before rendering. Never select a table by recency."""
     from . import AnalysisError
@@ -75,7 +78,7 @@ def preflight(spec, read, repairs):
 
     def add(message):
         message = message[:240]
-        if len(issues) < 16 and message not in issues:
+        if message not in issues:
             issues.append(message)
 
     def valid(ref):
@@ -89,6 +92,8 @@ def preflight(spec, read, repairs):
         add("Check scene")
     refs = []
     for s in sections:
+        if not isinstance(s,dict):
+            continue
         if "tableRef" in s:
             refs.append(s["tableRef"])
         if isinstance(s.get("charts"), list):
@@ -109,8 +114,13 @@ def preflight(spec, read, repairs):
         root = spec["tableRef"] = refs[0]
         repairs.append(dict(action="bind unique report table", tableRef=root))
 
+    from . import tables
+    literal_tables = {name for name, entry in tables._results().items() if entry.get("constantRows")}
     failed = set()
     def source(ref, path):
+        if isinstance(ref,str) and ref in literal_tables:
+            add(f"{path}: {ref} contains only SQL constants, not calculated evidence. Use component text or risk with conclusion and no tableRef for commentary.")
+            return
         if not valid(ref):
             add(f"{path}: use a registered resultTable as tableRef")
             return
@@ -147,6 +157,23 @@ def preflight(spec, read, repairs):
             return
         if local.search(text) and not valid(ref):
             add(f"{path}: Set tableRef on the section or report for local numeric bindings")
+        for name in re.findall(r"\{\{metric:([\w-]+)\}\}", text):
+            if not isinstance(metrics,dict) or name not in metrics:
+                add(f"{path}: Unknown metric {name}")
+        if "{{stat:" in text:
+            frame = source(ref, path) if valid(ref) else None
+            if "{{stat:" in re.sub(STAT_PATTERN, "", text):
+                add(path+": unsupported statistic. Use {{stat:min:2}} or {{stat:argmin:2:1}} for labels. Bind other operations to an SQL result cell.")
+            for match in re.finditer(STAT_PATTERN,text):
+                op, field, dimension = match.groups()
+                if (dimension is not None) != op.startswith("arg"):
+                    add(path+": Use {{stat:argmax:2:1}} for labels at a maximum or {{stat:max:2}} for the value")
+                for key in (field,dimension):
+                    if frame is None or key is None:
+                        continue
+                    ok = (len(key)<=4 and 1<=int(key)<=frame.width) if key.isascii() and key.isdigit() else key in frame.columns
+                    if not ok:
+                        add(f"{path}: statistic {op} field {key} missing from {ref}. Use an exact field or 1-based column. Bind cross-table values with explicit cell refs.")
         for m in re.finditer(r"\{\{cell:(?:(r_[a-f0-9]{20}):)?(\d{1,4}):([^:{}]{1,128})\}\}", text):
             name, row, field = m.groups()
             if not name and not valid(ref):
@@ -181,40 +208,26 @@ def preflight(spec, read, repairs):
         check_text(spec.get(key,""), root, key)
     for pos, s in enumerate(sections, 1):
         path = f"Section {pos}"
+        if not isinstance(s,dict):
+            add(f"{path}: expected a section object")
+            continue
+        allowed = {"title","conclusion","component","span","link","labels","fields","units","groups","detail",
+                   "compare","totals","charts","tableRef","chartType","x","y","intent","row","columns","options","unitField"}
+        unknown = set(s)-allowed
+        if unknown:
+            add(f"{path}: unknown keys {str(sorted(unknown))[:100]}. Use conclusion for prose; no SQL needed.")
+        if s.get("component") in ("text","narrative","risk") and not set(s) & {"charts","fields","x","y","columns","rows"}:
+            if not isinstance(s.get("conclusion"),str) or not s["conclusion"].strip():
+                add(f"{path}: supply conclusion text or structured risk items")
+        if s.get("component") in ("text","narrative") and set(s) & {"charts","fields","x","y","columns"}:
+            add(f"{path}: text uses conclusion only. Use a data component for projections.")
         if not label(s.get("title")):
             add(f"{path}: provide a title")
         ref = s.get("tableRef", root)
-        check_text(s.get("conclusion",""), ref, path)
-        if s.get("intent","auto") not in REPORT_INTENTS:
-            add(f"{path}: check intent")
-        if s.get("chartType","auto") not in ("auto", *TYPES):
-            add(f"{path}: check chartType")
-        if s.get("span","auto") not in ("half","full","auto"):
-            add(f"{path}: use span half or full")
-        if s.get("component","auto") not in COMPONENTS:
-            add(f"{path}: unknown component")
-        if "charts" in s and not isinstance(s["charts"], list):
-            add(f"{path}: charts must be an array")
-        for j, chart in enumerate(s.get("charts", [])[:12] if isinstance(s.get("charts"), list) else [], 1):
-            location = f"{path} chart {j}"
-            if not isinstance(chart,dict):
-                add(f"{location}: expected a chart object")
-                continue
-            if chart.get("chartType","auto") not in ("auto", *TYPES):
-                add(f"{location}: check chartType")
-            if chart.get("intent","auto") not in REPORT_INTENTS:
-                add(f"{location}: check intent")
-            chart_ref = chart.get("tableRef", ref)
-            if valid(chart_ref) and "data" not in chart:
-                source(chart_ref, location)
-        if not set(s) & {"x","y","fields","columns","row","compare","totals","detail"}:
-            continue
-        frame = source(ref, path)
-        if frame is None:
-            continue
         axis = s.get("x")
         text = s.get("conclusion")
-        if (isinstance(text,str) and isinstance(axis,str) and axis in frame.columns
+        frame = source(ref,path) if isinstance(axis,str) and ":label}}" in str(text) else None
+        if (frame is not None and isinstance(text,str) and axis in frame.columns
                 and "label" not in frame.columns and "charts" not in s and not re.search(r"[:{}]",axis)):
             def bind_axis(m):
                 return m[1]+axis+"}}"
@@ -222,6 +235,68 @@ def preflight(spec, read, repairs):
             if n:
                 s["conclusion"]=bound
                 repairs.append(dict(section=pos,action="bind statistic label to explicit x",field=axis))
+        check_text(s.get("conclusion",""), ref, path)
+        if s.get("intent","auto") not in tuple(REPORT_INTENTS):
+            add(f"{path}: check intent")
+        if s.get("chartType","auto") not in ("auto", *TYPES):
+            add(f"{path}: check chartType")
+        if s.get("span","auto") not in ("half","full","auto"):
+            add(f"{path}: use span half or full")
+        if s.get("component","auto") not in COMPONENTS:
+            add(f"{path}: unknown component")
+        kind = s.get("component")
+        if kind in ("table","kpi","reconcile","returns","ledger","dashboard","benchmark"):
+            if ref is None:
+                add(f"{path}: use a registered resultTable as tableRef")
+            if kind in ("ledger","dashboard") and not s.get("fields"):
+                add(f"{path}: use fields for {kind}")
+            elif kind=="benchmark":
+                if "x" not in s or not isinstance(s.get("y"), list) or len(s["y"])!=2:
+                    add(f"{path}: benchmark requires x and y=[primary,reference] field names")
+            elif not any(s.get(k) for k in ("fields","columns","y","charts","labels","compare","detail")):
+                add(f"{path} ({kind}): set fields to the exact result column names to display")
+        if "options" in s and not isinstance(s["options"],dict):
+            add(f"{path}: options must be an object")
+        if "charts" in s and not isinstance(s["charts"], list):
+            add(f"{path}: charts must be an array")
+        for key in ("fields","columns","y","totals","compare","detail"):
+            if key in s and not isinstance(s[key],list):
+                add(f"{path}.{key}: expected array")
+        for j, chart in enumerate(s.get("charts", []) if isinstance(s.get("charts"), list) else [], 1):
+            location = f"{path} chart {j}"
+            if not isinstance(chart,dict):
+                add(f"{location}: expected a chart object")
+                continue
+            bad = set(chart)-{"chartType","title","x","y","tableRef","options","data","columns","row","intent"}
+            if bad:
+                add(f"Check section {pos} chart {j} keys: {str(sorted(bad))[:100]}")
+            if "options" in chart and not isinstance(chart["options"],dict):
+                add(f"{location}: options must be an object")
+            if chart.get("chartType","auto") not in ("auto", *TYPES):
+                add(f"{location}: check chartType")
+            if chart.get("intent","auto") not in tuple(REPORT_INTENTS):
+                add(f"{location}: check intent")
+            chart_ref = chart.get("tableRef", ref)
+            if "data" not in chart and (chart_ref is not None or set(chart) & {"x","y","columns"}):
+                frame = source(chart_ref, location)
+                for key in ("x","y","columns"):
+                    if key not in chart:
+                        continue
+                    selected = [chart[key]] if key=="x" else chart[key]
+                    if not isinstance(selected,list):
+                        add(f"{location}.{key}: expected array")
+                    elif frame is not None:
+                        for value in selected:
+                            if not ((type(value) is int and 1<=value<=frame.width)
+                                    or isinstance(value,str) and value in frame.columns):
+                                add(f"{location}.{key}: check result field {str(value)[:64]}")
+        if "tableRef" in s and not set(s) & {"x","y","fields","columns","row","compare","totals","detail"}:
+            source(ref, path)
+        if not set(s) & {"x","y","fields","columns","row","compare","totals","detail"}:
+            continue
+        frame = source(ref, path)
+        if frame is None:
+            continue
         for key in ("labels", "groups", "units"):
             mapping = s.get(key,{})
             if not isinstance(mapping,dict):
@@ -361,6 +436,8 @@ def normalize(spec, read, bindings, catalog=None):
         view.update(kind=kind)
         plan["sections"].append(view)
         clean["sections"].append(s)
+        if kind in ("text","narrative") or (kind=="risk" and not set(original) & {"fields","columns","x","y","charts","tableRef"}):
+            continue
         if kind in ("benchmark","dashboard","ledger"):
             require(ref and not set(s) & {"charts","columns","unitField"},
                     f"Section {pos}: {kind} needs a resultTable and a single projection")

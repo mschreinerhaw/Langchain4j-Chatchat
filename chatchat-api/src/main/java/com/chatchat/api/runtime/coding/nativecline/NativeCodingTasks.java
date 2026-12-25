@@ -129,7 +129,7 @@ public final class NativeCodingTasks {
         if (userAttachmentTask)
             runtimeContext.put(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS, true);
         if(VisualReportMode.active(runtimeContext))
-            runtimeContext.put("reportPresentation",ReportPresentation.read(runtimeContext));
+            runtimeContext.put("reportPresentation",ReportPresentation.forVisual(runtimeContext));
         boolean analysis=CodingRuntimeContext.isNativeAnalysis(runtimeContext);
         if (openCode && !validationBaseline && frozen.isEmpty() && (analysis || userAttachmentTask)
                 && VisualReportMode.active(runtimeContext))

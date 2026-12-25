@@ -45,7 +45,7 @@ public class ExplorationAgentBridge {
         request.setAgentId(skill.id());request.setSkillId(skill.id());request.setMode(skill.executionMode().code());
         request.setIdempotencyKey("exploration:"+owner.user()+":"+node.path("id").asText());
         request.setSessionId(sessionId(node));request.setRequestSource("PLATFORM_UI");
-        var input=new LinkedHashMap<String,Object>();input.put("reportMode","visual");input.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(node.path("reportPresentation").isObject()?Map.of("reportPresentation",json.convertValue(node.path("reportPresentation"),Map.class)):Map.of()));input.put("visualizationSupportedTypes",List.of("bar","line","scatter","pie"));
+        var input=new LinkedHashMap<String,Object>();input.put("reportMode","visual");input.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.forVisual(node.path("reportPresentation").isObject()?Map.of("reportPresentation",json.convertValue(node.path("reportPresentation"),Map.class)):Map.of()));input.put("visualizationSupportedTypes",List.of("bar","line","scatter","pie"));
         String selected=node.path("modelName").asText("");
         String model=selected.isBlank()?skill.modelName():selected;
         String requested=node.path("codingReasoningEffort").asText(null);

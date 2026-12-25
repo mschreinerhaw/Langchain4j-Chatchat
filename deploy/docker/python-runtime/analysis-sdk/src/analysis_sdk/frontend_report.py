@@ -110,7 +110,7 @@ def revision(request):
     if "fileName" in request:
         spec["fileName"] = request["fileName"]
     for change in changes:
-        require(isinstance(change, dict) and set(change) <= {"section", "chart", "set"}
+        require(isinstance(change, dict) and set(change) <= {"section", "chart", "set","replace"} and type(change.get("replace",False)) is bool
                 and isinstance(change.get("set"), dict) and change["set"], "Use section, optional chart and set")
         require("chart" not in change or "section" in change, "Select a section for this chart")
         target = spec
@@ -156,6 +156,8 @@ def revision(request):
                 data = target.pop("data", None)
                 if isinstance(data, dict) and "tableRef" in data:
                     target.update(data)
+        if change.get("section") and not change.get("chart") and change.get("replace"):
+            target.clear()
         target.update(values)
     return spec
 
@@ -513,18 +515,28 @@ def generate(spec):
         spec = revision(spec)
     from . import report_spec
     require(isinstance(spec,dict), "Use a ReportSpec object")
-    require(isinstance(spec, dict) and not set(spec)-{"version","layout","scene","title","summary","sourceNote","sections","theme","tableRef","fileName","metrics"},
-            "Use title, summary, sections, theme, tableRef and fileName")
+    extra = set(spec)-{"version","layout","scene","title","summary","sourceNote","sections","theme","tableRef","fileName","metrics"}
+    if spec.get("version")!=2:
+        require(not extra, "Use title, summary, sections, theme, tableRef and fileName")
     sections, theme = spec.get("sections"), spec.get("theme", "financial-light")
     if spec.get("version") != 2:
         require(label(spec.get("title")) and theme in THEMES, "Provide a title and supported theme")
     require(isinstance(sections,list) and 1 <= len(sections) <= 20, "Provide 1–20 sections")
     repairs = []
+    errors = [f"Report: unknown keys {str(sorted(extra))[:160]}"] if extra else []
     normalized = []
     for pos, section in enumerate(sections, 1):
+        if not isinstance(section,dict) and spec.get("version")==2:
+            errors.append(f"Section {pos}: provide a section object")
+            normalized.append({})
+            continue
         require(isinstance(section, dict), f"Section {pos}: use an object with title and conclusion or charts")
         section = dict(section)
         aliases = set(section).intersection(("markdown", "text", "content"))
+        if spec.get("version")==2:
+            if aliases and (len(aliases)!=1 or "conclusion" in section or not isinstance(section[next(iter(aliases))],str)):
+                errors.append(f"Section {pos}: conflicting text fields. Use one plain text field: conclusion")
+                aliases.clear()
         if aliases:
             require(len(aliases)==1 and "conclusion" not in section,
                     f"Section {pos}: conflicting text fields {sorted(aliases | (set(section) & {'conclusion'}))}. Merge into conclusion only.")
@@ -532,6 +544,18 @@ def generate(spec):
             require(isinstance(section[key], str), f"Section {pos}: {key} must be plain text. Use conclusion for prose.")
             section["conclusion"] = section.pop(key)
             repairs.append(dict(section=pos, action=key+" -> conclusion (plain text)"))
+        if (spec.get("version")==2 and section.get("component") in ("text","narrative","risk")
+                and "rows" in section and not set(section) & {"fields","x","y","columns","charts","tableRef"}):
+            items = section.pop("rows")
+            intro = section.get("conclusion","")
+            if isinstance(intro,str) and isinstance(items,list) and items and all(
+                    isinstance(v,str) and v.strip() or isinstance(v,dict) and set(v)=={"item","detail"} and
+                    all(isinstance(k,str) and k.strip() for k in v.values()) for v in items):
+                lines = [v if isinstance(v,str) else v["item"]+" \u2014 "+v["detail"] for v in items]
+                section["conclusion"] = "\n".join(([intro] if intro.strip() else []) + lines)
+                repairs.append(dict(section=pos, action="display text items as commentary, not calculated evidence"))
+            else:
+                errors.append(f"Section {pos}: rows must contain plain strings or item/detail text pairs")
         normalized.append(section)
     original_spec = spec = dict(spec, sections=normalized)
     models, blocks, links, checks, bindings = [], [], [], [], []
@@ -547,8 +571,28 @@ def generate(spec):
             frames[ref] = frame
         return frame
 
+    values = None
     if spec.get("version") == 2:
-        report_spec.preflight(spec, read, repairs)
+        try:
+            report_spec.preflight(spec, read, repairs)
+        except PreflightError as exc:
+            errors.extend(exc.issues)
+        # Resolve independent metrics once, preserving their evidence for rendering.
+        values = {}
+        metrics = spec.get("metrics", {})
+        if not isinstance(metrics,dict) or len(metrics)>48:
+            errors.append("Use at most 48 named metrics")
+        else:
+            for name, item in metrics.items():
+                if any(e.startswith(f"Metric {name}:") for e in errors):
+                    continue
+                try:
+                    values.update(metric_values(dict(spec,metrics={name:item}),read,bindings))
+                except (ValueError,AnalysisError,TypeError,KeyError) as error:
+                    detail = str(error)[:180] if type(error) is ValueError else "check binding"
+                    errors.append(detail if detail.startswith("Metric ") else f"Metric {name}: {detail}")
+        if errors:
+            raise PreflightError(errors)
     catalog, catalog_digest = report_spec.field_catalog() if spec.get("version")==2 else ({},None)
     plan, spec = report_spec.normalize(spec, read, bindings, catalog)
     if plan and catalog_digest:
@@ -608,7 +652,8 @@ def generate(spec):
     recipe = json.dumps(dict(original_spec,version=2) if plan else spec, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
     require(len(recipe) <= 1048576, "Report specification too large")
     key = hashlib.sha256(recipe).hexdigest()
-    values = metric_values(spec, read, bindings)
+    if values is None:
+        values = metric_values(spec, read, bindings)
     cells = {}
     used_metrics = set()
     tied = {}
@@ -831,7 +876,7 @@ def generate(spec):
             return cells[match[0]]
         value = re.sub(r"\{\{stat:min:([^:{}]{1,128})\}\}(\s*(?:[-–—~～至]|to)\s*)\{\{stat:max:\1\}\}",
                        scalar_range, value)
-        value = re.sub(r"\{\{stat:(first|last|countmin|countmax|min|max|sum|delta|min2|max2|argmin2?|argmax2?):([^:{}]{1,128})(?::([^:{}]{1,128}))?\}\}", statistic, value)
+        value = re.sub(report_spec.STAT_PATTERN, statistic, value)
         require("{{stat:" not in value, "Use {{stat:min:2}} or {{stat:argmin:2:1}} for labels")
         value = re.sub(r"\{\{cell:(\d{1,4}):([^:{}]{1,128})\}\}",
                        lambda m: "{{cell:" + local_ref() + ":" + m[1] + ":" + m[2] + "}}", value)
@@ -1011,6 +1056,10 @@ def generate(spec):
             conflicts.extend(rank_conflicts(conclusion, models[first_chart:], pos))
         wide = len(figures)!=1 or (len(models[-1]["categories"])>12 or len(models[-1]["names"])>3)
         text = narrative(section.get("conclusion",""), section.get("tableRef", spec.get("tableRef")), pos)
+        if plan and text and not figures and plan["sections"][pos-1]["kind"] in ("risk","text","narrative"):
+            kind = plan["sections"][pos-1]["kind"]
+            text = text.replace("\n", "<br>")
+            text = f'<aside class="commentary {kind}" data-evidence="commentary">{text}</aside>'
         width = "wide" if wide else "compact"
         if layout:
             blocks.append(layout["section"].substitute(width=width, index=pos, number=f"{pos:02}",
@@ -1188,9 +1237,23 @@ reportModels.forEach((model,i)=>{{
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(generate(json.load(sys.stdin)),ensure_ascii=False))
+        request = json.load(sys.stdin)
+        if isinstance(request,dict) and "base" in request:
+            request = revision(request)
+            require("base" not in request, "Nested base not allowed")
+        print(json.dumps(generate(request),ensure_ascii=False))
     except PreflightError as exc:
-        print(json.dumps(dict(error=str(exc)[:180], issues=exc.issues,
+        draft = {}
+        if isinstance(request,dict) and request.get("version")==2:
+            raw = json.dumps(request, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+            if len(raw)<=1048576:
+                key = hashlib.sha256(raw).hexdigest()
+                try:
+                    publish("work","report-"+key+".json",raw)
+                    draft = dict(base=key, retry="Keep base; send changes only: [{section:1,set:{tableRef:'r_...'}}]. Use replace:true with a full section to remove invalid keys.")
+                except (OSError,ValueError):
+                    pass
+        print(json.dumps(dict(error=str(exc)[:180], issues=exc.issues, **draft,
                               query="frontend_generate_report"), ensure_ascii=False))
         sys.exit(1)
     except (ValueError, TypeError, OSError, AnalysisError, OverflowError) as exc:

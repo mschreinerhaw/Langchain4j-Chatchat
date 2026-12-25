@@ -101,7 +101,7 @@ public class AssetAnalysisController {
                 var capabilities=new LinkedHashMap<String,Object>(nativeCapabilities==null?Map.of():nativeCapabilities.forAgent(scope,body.agentId(),body.modelName(),false,body.instruction()));
                 capabilities.put(com.chatchat.common.runtime.coding.CodingRuntimeContext.NATIVE_TASK_KIND,
                     com.chatchat.common.runtime.coding.CodingRuntimeContext.DATA_ANALYSIS);
-                if(visual){capabilities.put("reportMode","visual");capabilities.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(body.reportPresentation()==null?Map.of():Map.of("reportPresentation",body.reportPresentation())));}
+                if(visual){capabilities.put("reportMode","visual");capabilities.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.forVisual(body.reportPresentation()==null?Map.of():Map.of("reportPresentation",body.reportPresentation())));}
                 var admitted=nativeTasks.submit(scope,visual?"primary-data-analysis-visual-v1":"primary-data-analysis-v1",ids,body.instruction(),body.modelName(),types,Map.of(),capabilities);
                 return ApiResponse.success(nativeTasks.await(scope,admitted.taskId(),()->false));
             });
@@ -118,7 +118,7 @@ public class AssetAnalysisController {
             attributes.put("resourceExplorationApproved",true);
             attributes.put("taskType","DATA_ANALYSIS"); // Preserve optional Python/immutable-data tools alongside text submission.
         }
-        if(visual){attributes.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(body.reportPresentation()==null?Map.of():Map.of("reportPresentation",body.reportPresentation())));attributes.put("reportMode","visual");attributes.put("taskType","DATA_ANALYSIS");attributes.put("contextOnlyAnswer",false);}
+        if(visual){attributes.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.forVisual(body.reportPresentation()==null?Map.of():Map.of("reportPresentation",body.reportPresentation())));attributes.put("reportMode","visual");attributes.put("taskType","DATA_ANALYSIS");attributes.put("contextOnlyAnswer",false);}
         String instruction=(body.agentId()==null?"Analyze only these explicitly authorized files. ":
             "Analyze these explicitly authorized files; when insufficient, explore only the selected Agent's existing authorized resources through the provided tools. ")
             +"Prefer manifest nativeFiles, the exact verified original bytes in their actual format. "

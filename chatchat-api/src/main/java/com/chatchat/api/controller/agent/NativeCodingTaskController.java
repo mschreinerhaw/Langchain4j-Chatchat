@@ -70,7 +70,12 @@ public final class NativeCodingTaskController {
                     throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Published template outside the task grant");
                 }
             }
-            if(request.reportMode()!=null){snapshot.put("reportMode",com.chatchat.common.runtime.coding.VisualReportMode.read(Map.of("reportMode",request.reportMode())));snapshot.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(request.reportPresentation()==null?Map.of():Map.of("reportPresentation",request.reportPresentation())));}
+            if(request.reportMode()!=null){snapshot.put("reportMode",com.chatchat.common.runtime.coding.VisualReportMode.read(Map.of("reportMode",request.reportMode())));
+                Map<String,?> options=request.reportPresentation()==null?Map.of():Map.of("reportPresentation",request.reportPresentation());
+                snapshot.put("reportPresentation","visual".equals(request.reportMode())
+                    ?com.chatchat.common.runtime.coding.ReportPresentation.forVisual(options)
+                    :com.chatchat.common.runtime.coding.ReportPresentation.read(options));
+            }
             var result=coding.submit(scope,request.requestId(),request.fileIds(),request.instruction(),request.modelName(),request.artifactTypes(),request.resultSchema(),snapshot,request.maxDurationSeconds());
             return ResponseEntity.accepted().body(ApiResponse.success(result));
         });

@@ -579,6 +579,7 @@ public class DomainSkillService implements DomainSkillRuntimePort, SkillSource {
     @Transactional
     public synchronized DomainSkillEntity publish(String tenantId, String id) {
         DomainSkillEntity skill = owned(id, tenantId);
+        if(!skill.isNativeSkill()) StructuredAnalysis.extract(skill.getMarkdownContent());
         if(skill.isNativeSkill() && !nativeLoadable(skill) && !runtimeEligible(skill))
             throw new IllegalArgumentException("Native Skill is incompatible or restricted; original package is retained as a draft");
         if(runtimeEligible(skill)) packageReader.latestCompilation(tenantId, id).ifPresent(compilation -> {

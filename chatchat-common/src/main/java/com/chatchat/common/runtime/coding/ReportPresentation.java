@@ -15,6 +15,16 @@ public final class ReportPresentation {
         return attributes != null && attributes.get("reportPresentation") instanceof Map<?,?> presentation
             && "composable".equals(presentation.get("renderer")) && outputMode(attributes)==OutputMode.HTML_JS;
     }
+    /** Resolve once at visual task creation. Frozen legacy contracts retain their original defaults. */
+    public static Map<String,Object> forVisual(Map<String,?> attributes) {
+        var validated=read(attributes);
+        if(attributes!=null && attributes.get("reportPresentation") instanceof Map<?,?> map
+                && map.containsKey("chartOutputMode")) return validated;
+        var result=new LinkedHashMap<>(validated);
+        result.put("chartOutputMode",OutputMode.HTML_JS.name());
+        return Collections.unmodifiableMap(result);
+    }
+
     public static Map<String,Object> read(Map<String,?> attributes) {
         Object raw=attributes==null?null:attributes.get("reportPresentation");
         if(raw==null)return defaults();

@@ -813,7 +813,7 @@ public class AgentChatModeHandler implements InteractionModeHandler {
             Object responseContract = request.getToolInput().get("responseContract");
             if(com.chatchat.common.runtime.coding.VisualReportMode.active(request.getToolInput())){
                 attributes.put("reportMode","visual");
-                attributes.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.read(request.getToolInput()));
+                attributes.put("reportPresentation",com.chatchat.common.runtime.coding.ReportPresentation.forVisual(request.getToolInput()));
             }
             Object visualizationTypes = request.getToolInput().get("visualizationSupportedTypes");
             if (visualizationTypes instanceof java.util.Collection<?> types) {

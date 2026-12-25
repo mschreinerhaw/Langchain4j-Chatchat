@@ -374,12 +374,15 @@ test('observe query disclosure on actual requests without persisting tool schema
     [[{function:{name:'runtime_python_analysis_query',description:'private schema'}}],true],
     [[{name:'runtime_python_analysis_run_guide'}],false],
     [[{function:{name:'runtime_python_analysis_run_guide',description:'private schema'}}],false],
+    [[{function:{name:'runtime_python_frontend_generate_report',description:'private schema'}}],false],
     [[{name:'runtime_python_analysis_explore'}],false]]){
   const body={messages:[],tools};
   const events=[];
   const receipt=modelReceipt({body,request:JSON.stringify(body),model:'test',emit:(_,data)=>events.push(data)});
   receipt.finish({httpStatus:200});
   assert.equal(events.at(-1).requestContext.analysisQueryVisible,expected);
+  assert.equal(events.at(-1).requestContext.frontendReportVisible,tools?.some(t=>
+    (t.function?.name??t.name)==='runtime_python_frontend_generate_report'));
   assert.equal(events.at(-1).requestContext.analysisRunGuideVisible,tools?.some(t=>
     (t.function?.name??t.name)==='runtime_python_analysis_run_guide'));
   assert.ok(!JSON.stringify(events).includes('private schema'));

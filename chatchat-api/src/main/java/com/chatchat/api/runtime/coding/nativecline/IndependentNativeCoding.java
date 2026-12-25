@@ -71,7 +71,7 @@ public class IndependentNativeCoding implements IndependentCodingPort {
             settings.put(CodingReasoning.CONTEXT_KEY, reasoning.freeze(effort, model, files, 0));
         if (VisualReportMode.active(input) && !ReportPresentation.composable(input)) {
             settings.put("reportMode", "visual");
-            settings.put("reportPresentation", ReportPresentation.read(input));
+            settings.put("reportPresentation", ReportPresentation.forVisual(input));
         }
         return settings;
     }

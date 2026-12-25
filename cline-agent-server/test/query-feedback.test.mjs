@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {queryWindow,resultRange} from '../src/analysis-progress.mjs';
+import {queryWindow,resultRange,cycleReceipt} from '../src/analysis-progress.mjs';
 
 test('pagination only suggests an unpaged, compatible result',()=>{
   const input={sql:'select k from t where k>5 order by k',tables:{t:'ref:a'}};
@@ -28,4 +28,23 @@ test('row ranges preserve JSON strings, nesting and exact integers',()=>{
   const first=resultRange(large,0,50);
   assert.ok(Buffer.byteLength(first.text)<=6144 && first.nextStartRow>3);
   assert.equal(JSON.parse(first.text).length,first.nextStartRow);
+});
+
+test('overlap is advisory for descending offsets, including LIMIT after OFFSET',()=>{
+  const at=n=>({sql:'select * from t order by k offset '+n+' limit 2'});
+  const last={window:queryWindow(at(16),[])};
+  assert.equal(queryWindow(at(15),[last]).hint.overlapPositions,1);
+  assert.equal(queryWindow(at(14),[last]).hint.overlapPositions,undefined);
+});
+
+test('replaying an empty page retains the full result locator and never binds the empty table',()=>{
+  const full={window:queryWindow({sql:'select * from t'},[]),rows:9,resultTable:'r_full',
+    resultRef:{path:'output/result/a.json'},registration:{},kind:'DELIVERY',fields:['k']};
+  const pagination=queryWindow({sql:'select * from t OFFSET 9 LIMIT 3'},[full]).hint;
+  const data={tool:'analysis.query',status:'SUCCEEDED',computation:'reused',rows:0,
+    resultTable:'r_empty',resultRef:{sha256:'hash'},pagination};
+  const out=cycleReceipt(data,{completed:['r_empty']},null,true,[full]);
+  assert.equal(out.pagination.endOfResult,true);
+  assert.equal(out.reuseFeedback.unpagedResult.tableRef,'r_full');
+  assert.equal(out.reportBinding,undefined);
 });

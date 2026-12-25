@@ -358,6 +358,16 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                         counts.merge("outputTokens",output.longValue(),Long::sum);
                         counts.merge("outputReceipts",1L,Long::sum);
                     }
+                    for(String key:List.of("analysisRunGuide","frontendReport")){
+                        if(event.get(key+"Visible") instanceof Boolean visible){
+                            counts.merge(key+"Observed",1L,Long::sum);
+                            if(visible) counts.merge(key+"Visible",1L,Long::sum);
+                        }
+                    }
+                    for(String key:List.of("businessSkillsStaged","analysisConfigsStaged","mcpSkillReads"))
+                        if(event.get(key) instanceof Number count) counts.merge(key,count.longValue(),Long::max);
+                    if(event.get("reportOutputMode") instanceof String mode && !mode.equals("HTML_JS"))
+                        counts.merge("nonInteractiveRequests",1L,Long::sum);
                     if (event.get("analysisQueryVisible") instanceof Boolean visible) {
                         counts.merge("queryObserved", 1L, Long::sum);
                         if (visible) counts.merge("queryVisible", 1L, Long::sum);
@@ -375,6 +385,13 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
                 String tool=CodingMonitorMetrics.string(event.get("tool"));
                 cycles.observe(rs.getString("view_id"),rs.getString("native_type"),event);
                 analysis.observe(rs.getString("view_id"),rs.getLong("sequence"),rs.getString("native_type"),event);
+                if ("tool.completed".equals(rs.getString("native_type"))) {
+                    switch(tool){
+                        case "skill" -> counts.merge("skillLoaded",1L,Long::sum);
+                        case "runtime_python_analysis_run_guide" -> counts.merge("analysisRunGuideUsed",1L,Long::sum);
+                        case "runtime_python_frontend_generate_report" -> counts.merge("frontendReportUsed",1L,Long::sum);
+                    }
+                }
                 if ("runtime_python_analysis_query".equals(tool)) {
                     counts.merge("queryCalls", 1L, Long::sum);
                     if ("tool.failed".equals(rs.getString("native_type")))
@@ -512,9 +529,13 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     }
     public static Map<String,Object> event(CodingExecutionEvent event){
         var payload=event.payload();var result=new LinkedHashMap<String,Object>();
-        if (payload.get("requestContext") instanceof Map<?,?> context
-                && context.get("analysisQueryVisible") instanceof Boolean visible)
-            result.put("analysisQueryVisible", visible);
+        if (payload.get("requestContext") instanceof Map<?,?> context) {
+            for(String key:List.of("analysisQueryVisible","analysisRunGuideVisible","frontendReportVisible"))
+                if(context.get(key) instanceof Boolean visible) result.put(key,visible);
+            for(String key:List.of("businessSkillsStaged","analysisConfigsStaged","mcpSkillReads"))
+                if(context.get(key) instanceof Number count) result.put(key,count.longValue());
+            if(context.get("reportOutputMode") instanceof String mode) result.put("reportOutputMode",mode);
+        }
         result.put("eventId",event.eventId());result.put("sequence",event.sequence());result.put("occurredAt",event.occurredAt());result.put("taskId",event.taskId());result.put("runId",event.scope().runId());
         result.put("nativeEventType",payload.getOrDefault("nativeEventType",event.type().name()));
         result.put("nativeEventId",payload.get("nativeEventId"));result.put("sessionId",payload.get("sessionId"));result.put("toolCallId",payload.get("toolCallId"));

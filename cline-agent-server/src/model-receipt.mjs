@@ -172,6 +172,7 @@ function contextShape(body, request) {
   toolResultObservationTruncated:toolResults.size>recentToolResults.length,
   ...(Array.isArray(body.tools)?{analysisQueryVisible:body.tools.some(t=>
     (t?.function?.name??t?.name)==='runtime_python_analysis_query'),
+    frontendReportVisible:body.tools.some(t=>(t?.function?.name??t?.name)==='runtime_python_frontend_generate_report'),
     analysisRunGuideVisible:body.tools.some(t=>(t?.function?.name??t?.name)==='runtime_python_analysis_run_guide')}:{}),
   toolsChars: Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0,
   skillsChars, profileResultChars, catalogResultChars, codeEditArgumentChars, failedReceiptChars,

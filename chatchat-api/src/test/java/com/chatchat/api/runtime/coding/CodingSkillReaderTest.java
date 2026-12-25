@@ -168,6 +168,24 @@ class CodingSkillReaderTest {
         verify(resolver,never()).readResource(any());
         verify(authority,never()).allowedSideEffects();
     }
+    @Test void structuredMarkdownFollowsTheAuthorizedSnapshot(){
+        when(contract.schemaVersion()).thenReturn(CodingProtocol.WORKSPACE_VERSION);
+        var output=mock(CodingTaskContract.OutputContract.class);
+        when(contract.outputContract()).thenReturn(output);
+        when(output.resultFormat()).thenReturn(CodingTaskContract.ResultFormat.WORKSPACE_FILES);
+        when(contract.metadataRefs()).thenReturn(List.of(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.PROFILE));
+        String raw="{\"version\":1,\"steps\":[{\"id\":\"inspect\",\"sql\":\"select * from source\"}]}";
+        resolve("Method\n```analysis.json\n"+raw+"\n```",List.of());
+        reader.freezeCatalog(contract,lease);
+        resolve("Later publication",List.of());
+        assertThat(reader.read(contract,lease,"method","references/analysis.json"))
+            .containsEntry("content",raw).containsEntry("authority","METHODOLOGY_ONLY")
+            .containsEntry("sha256",com.chatchat.api.assets.UserAssetService.hash(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        when(scopes.resolve(anyString(),anyString(),anyString(),anyList(),anyList())).thenReturn(
+            new SkillExecutionScopePort.EffectiveScope(List.of(),List.of(),List.of("role"),true,false));
+        assertThatThrownBy(()->reader.read(contract,lease,"method","references/analysis.json")).isInstanceOf(SecurityException.class);
+    }
+
     @Test void standaloneProfileRetainsAuthorizedScriptsBeyondTheLegacyTextOnlyBudget() throws Exception {
         when(contract.schemaVersion()).thenReturn(CodingProtocol.WORKSPACE_VERSION);
         var output=mock(CodingTaskContract.OutputContract.class);

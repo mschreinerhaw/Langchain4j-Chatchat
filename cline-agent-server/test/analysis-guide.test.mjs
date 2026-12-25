@@ -106,6 +106,10 @@ test('desktop feedback identifies raw tables without exposing report cells or ch
   assert.deepEqual(ok.review,['possible_unrendered_table']);
   assert.equal(ok.status,'PASSED');
   assert.ok(!JSON.stringify(ok).includes('private'));
+  const markup={status:'PASSED'};
+  reviewReport(project('<aside>&lt;strong&gt;confidential&lt;/strong&gt;</aside>'),markup);
+  assert.deepEqual(markup.review,['possible_escaped_markup']);
+  assert.ok(!JSON.stringify(markup).includes('confidential'));
   const failed={status:'FAILED',errors:['Missing selector .card']};
   reviewReport(project(''),failed);
   assert.ok(failed.selectorHint);

@@ -7,7 +7,7 @@ export function reviewReport(project,receipt){
   }
   if(!reports.some(r=>r.status==='PASSED'))return;
   const text=JSON.parse(project.input).files[project.path];
-  if(!text?.includes('|'))return;
+  if(typeof text!=='string'||(!text.includes('|')&&!text.includes('&lt;')))return;
   const separator=/\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|/;
   // Skip source listings and scripts. Inspect bounded text nodes, never execute the HTML.
   let skip='';
@@ -21,7 +21,13 @@ export function reviewReport(project,receipt){
       skip=tag;
       continue;
     }
-    if(separator.test(part.slice(end+1))){
+    const node=part.slice(end+1);
+    if(/&lt;(strong|em|b|i|span|h[1-6]|p)&gt;[^&]{1,512}&lt;\/\1&gt;/i.test(node)){
+      receipt.deliveryHint='Possible escaped formatting tags in visible text. Plain-text fields escape HTML. Remove unintended markup and check the desktop page again.';
+      receipt.review=['possible_escaped_markup'];
+      break;
+    }
+    if(separator.test(node)){
       receipt.deliveryHint='Possible raw Markdown table in HTML. Check the rendered page. If visible, use a ReportSpec table or semantic HTML and rerun desktop checks.';
       receipt.review=['possible_unrendered_table'];
       break;

@@ -126,6 +126,35 @@ export function runTool(index){
         bindings:{type:'object',additionalProperties:{type:'string'},description:'Corrected source step to registered resultTable. Rechecks dependents.'}}}};
 }
 
+// Keep the verified result grain beside its executable reference. A replacement
+// proves column availability only, not the configured formulas.
+function reusePlan(step,row){
+  if(!step.metrics.length || row?.status!=='done' || !row.resultTable || row.replaced)return;
+  const measures=step.metrics.slice(0,12).map(({field,formula,unit,precision,label})=>({
+    field,unit:unit.slice(0,40),precision,label:label.slice(0,80),
+    ...(formula.length<=160?{formula}:{})}));
+  return {step:step.id,tableRef:row.resultTable,by:step.dimensions,measures,
+    ...(measures.length<step.metrics.length?{more:true}:{}),
+    from:'FROM '+row.resultTable,
+    ...(row.rows>0 && row.rows<=2000 && step.dimensions.length===1?{
+      evidence:{tableRef:row.resultTable,highest:'{{stat:argmax:'+measures[0].field+':'+step.dimensions[0]+'}}',
+        maximum:'{{stat:max:'+measures[0].field+'}}'}}:{})};
+}
+
+// Only suggest the guide alongside a related result. Never substitute a query
+// on the basis of field names or equal preview values.
+export function continuation(catalog,receipt){
+  if(!catalog?.reportBinding || catalog.missing?.length || receipt?.status!=='SUCCEEDED' ||
+      receipt.scratch || receipt.sampleScope || !receipt.resultTable || !Array.isArray(receipt.fields))return;
+  const match=catalog.computed?.find(r=>r.tableRef===receipt.keyedEvidence?.overlap?.resultTable ||
+    r.tableRef===receipt.resultTable || (r.by.length && r.by.every(k=>receipt.fields.includes(k)) &&
+      r.measures.some(m=>receipt.fields.includes(m.field))));
+  if(!match && receipt.rows!==0)return;
+  const {tool,draft}=catalog.reportBinding;
+  return {tool,draft,...(match?{candidate:match.tableRef,by:match.by}:{}),
+    next:'Verify grain and filters. Keep the configured layout via guide. Add only new findings via conclusions or appendSections. Use sections for a custom layout.'};
+}
+
 export function layout(plan,state){
   assert(plan.report,'No report layout declared. Use resultTable directly.');
   const sections=plan.report.sections.map(({step,...section})=>{
@@ -171,10 +200,13 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
     if(!render || !plan.report || plan.mode==='free')return;
     const ready=plan.report.sections.every(s=>state[s.step]?.status==='done');
     if(ready)return {tool:'runtime_python_frontend_generate_report',draft:{guide:args.guide},
-      sections:plan.report.sections.map(s=>({step:s.step,tableRef:state[s.step].resultTable,component:s.component??'auto'}))};
+      sections:plan.report.sections.map((s,i)=>({section:i+1,step:s.step,tableRef:state[s.step].resultTable,
+        title:s.title?.slice?.(0,80),component:s.component??'auto',x:s.x,y:s.y,fields:s.fields})),
+      extend:'Keep guide and omit sections. Optional conclusions keyed by section number and appendSections for extra results.'};
   };
   const status=()=>({
     reportBinding:binding(),
+    ...(name==='frontend_generate_report'?{}:{computed:plan.steps.map(s=>reusePlan(s,state[s.id])).filter(Boolean).slice(0,6)}),
     guide:args.guide,mode:plan.mode,digest:entry.digest,
     missing:plan.steps.filter(s=>s.required&&state[s.id]?.status!=='done').map(s=>s.id),
     steps:plan.steps.map(s=>({id:s.id,required:s.required,dependsOn:s.dependsOn,
@@ -238,7 +270,7 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
       }
       state[s.id]={status:issues.length?'review':'done',resultTable,resultRef,rows,fields,issues};
       const sample=preview?.slice(0,3);
-      const result={id:s.id,preview:JSON.stringify(sample??[]).length<=1500?sample:undefined,grainReview:receipt.grainReview};
+      const result={id:s.id,resultTable,previewComplete:receipt.previewComplete===true && sample?.length===rows && JSON.stringify(sample).length<=1500,preview:JSON.stringify(sample??[]).length<=1500?sample:undefined,grainReview:receipt.grainReview};
       if(!issues.length && result.preview?.length && s.dimensions.length && s.metrics.length &&
           result.preview.every(row=>object(row)&&s.dimensions.every(k=>Object.hasOwn(row,k)))){
         // These are the registered result positions, independent of subsequent ranking or UI sort.
@@ -266,10 +298,10 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
       bindingHint:'For one string dimension use lookupExample with the exact key. For other groups use metrics with exact where values and {{metric:id}} for named groups. Row positions belong only to that resultTable. Never borrow positions from a ranking or another query.'
     }:{}),...(args.title?{note:'title is presentation metadata. Pass it to frontend_generate_report.'}:{}),next:status().missing.length?
       'Review missing steps. For a corrected source use bindings with a registered resultTable to rerun dependent checks.':
-      existing?reuseHint:binding()?'Use reportBinding.draft with optional summary and sourceNote. Check desktop preview.':'Use registered resultTable values directly.'};
+      existing?reuseHint:binding()?'Computed measures are ready. Send reportBinding.draft plus summary directly to frontend_generate_report. For additional ratios or ordering use computed.from at the same grain and precision. Query raw data only for missing evidence.':'Use registered resultTable values directly.'};
   }
   assert(!args.base,'Use base and changes without guide to revise an existing report');
-  const {guide,bindings,...overrides}=args;
+  const {guide,bindings,appendSections,conclusions,...overrides}=args;
   const ready=plan.report?.sections.every(section=>state[section.step]?.status==='done'&&state[section.step].resultTable);
   if(!ready&&!Array.isArray(overrides.sections)){
     const missing=plan.report?.sections.find(s=>!state[s.step]?.resultTable);
@@ -279,6 +311,23 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
   const draft=ready?layout(plan,state):{...plan.report,version:2};
   if(Array.isArray(overrides.sections)){
     overrides.sections=layout({...plan,report:{sections:overrides.sections}},state).sections;
+  }
+  if(appendSections!==undefined || conclusions!==undefined){
+    assert(ready && overrides.sections===undefined,'Use guide with conclusions or appendSections for the configured layout, or sections alone for a custom layout');
+    if(conclusions!==undefined){
+      assert(object(conclusions),'Use conclusions as a map of 1-based section number to text');
+      for(const [key,text] of Object.entries(conclusions)){
+        assert(/^[1-9]\d*$/.test(key) && Number(key)<=draft.sections.length && typeof text==='string',
+          'Invalid conclusion section '+key+'. Choose 1–'+draft.sections.length);
+        draft.sections[Number(key)-1].conclusion=text;
+      }
+    }
+    if(appendSections!==undefined){
+      assert(Array.isArray(appendSections) && appendSections.length && appendSections.every(object) &&
+        draft.sections.length+appendSections.length<=20,'Append complete sections, up to 20 total');
+      const extra=layout({...plan,report:{sections:appendSections}},state).sections;
+      overrides.sections=[...draft.sections,...extra];
+    }
   }
   const response=await render({...draft,...overrides});
   if(response.report){
@@ -290,7 +339,9 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
     response.guideReview={...status(),reportBinding:undefined,desktop:'unverified',next:'Use browserBatch then analysis_catalog with guide. Review evidence warnings and revise via base and changes.'};
     if(response.guideReview.missing.length)response.guideReview.next=
       'Incomplete guide. Use analysis_run_guide with guide to check outstanding steps. Do not repeat bound calculations. Verify the report in the browser.';
-    if(plan.mode==='standard')response.guideReview.layoutMatched=layoutMatched;
+    response.guideReview.layoutMatched=layoutMatched;
+    response.guideReview.layoutUse=!ready?'custom':appendSections?'extended':
+      overrides.sections!==undefined?'explicit':conclusions?'annotated':'declared';
   }
   return response;
 }

@@ -66,3 +66,23 @@ Worker 为已授权的分析任务按 analysis_query 同一边界放行 analysis
 同一 SQL 改换 resultPath 时，循环检测按计算输入、结果摘要、字段及行数比较。文件照常交付，保留各自注册引用。完整空结果不会被当成可绘制的数据表。一个可执行配置且所有必选项就绪时，空结果循环可返回报告草稿供自主选择。已有报告路径和摘要匹配时，重复计算提示复用现有报告。
 
 报告预检仅从已声明的来源中唯一匹配摘要统计字段，多解时需显式指定 tableRef。版本修订中的 summary 与 sourceNote 属于报告级。无章节编号时，带新标题、表引用及字段或双轴定义的完整数据章节可追加。修改既有章节应显式提供从 1 开始的 section。解析字符串数组时仅清理完整顶层对象后的冗余右花括号，缺失内容仍报错。
+
+## 从计算结果继续分析和装配
+
+analysis_run_guide 与兼容入口返回 computed。每项包含步骤、注册表、分组维度、指标口径和展示精度。最多返回 6 项，每项最多展示 12 个指标，长公式及完整定义通过 analysis_catalog 查询。已替换的结果不继承原公式声明。previewComplete 只表示本次工具展示的行已完整返回。
+
+同一粒度下，排序、比较及允许使用已舍入数值的派生分析可以直接使用 computed.from。分组后的记录数代表分组数。原始笔数、不同筛选范围、不同精度或更细粒度应按实际证据补算。补充查询后返回的 configuredReport 是候选入口，字段相同不能证明筛选或口径相同，系统不会自动替换 SQL。
+
+有已就绪的声明布局时，复制 reportBinding.draft 的 guide。可在首次调用 frontend_generate_report 时补充正文及额外章节。下面的示例中，第一节已绑定含有 qty 字段的分组结果，total 是已完成的步骤。按实际配置替换标识和字段。
+
+```json
+{
+  "guide": "<guide>",
+  "conclusions": {"1": "最高值为 {{stat:max:qty}}。"},
+  "appendSections": [
+    {"step":"total","title":"补充核对","component":"table","fields":["category","qty"]}
+  ]
+}
+```
+
+conclusions 按原始章节编号从 1 开始。appendSections 可使用已有 step 或显式 tableRef。整套自定义布局仍用 sections，与这两个增量参数互斥。guideReview.layoutUse 分别标明 declared、annotated、extended、explicit、custom。扩展章节保留原布局，但不视为完全匹配标准版式。对已有报告的修订仍使用 base 和 changes。

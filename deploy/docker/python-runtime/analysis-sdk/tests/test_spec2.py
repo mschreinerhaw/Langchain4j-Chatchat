@@ -758,3 +758,13 @@ def test_unindexed_new_data_sections_preserve_existing_sections(fixture):
     changes[0]["set"]["title"] = "Balances"
     with pytest.raises(ValueError, match="section"):
         reports.generate(request)
+
+def test_explicit_logical_sources_may_also_use_their_mounted_names():
+    aliases = {"o":"t1_s2", "d":"t1_s1"}
+    sql = ("SELECT o.k FROM t1_s2 o LEFT JOIN "
+           "(SELECT k, count(*) AS n FROM t1_s1 GROUP BY k) d USING(k) WHERE d.k IS NULL")
+    assert tables.mixed_results(sql,aliases,set()) == {"t1_s2":"t1_s2","t1_s1":"t1_s1"}
+    assert tables.mixed_results(sql,aliases,{"t1_s2"}) == {"t1_s1":"t1_s1"}
+    assert not tables.mixed_results(sql,{"o":"t1_s2","T1_S2":"another"},set())
+    assert not tables.mixed_results("WITH t1_s1 AS (SELECT 1) SELECT 't1_s2' FROM t1_s1",aliases,set())
+    assert not tables.mixed_results("SELECT * FROM t1_s3",aliases,set())

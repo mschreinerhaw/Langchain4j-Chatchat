@@ -503,12 +503,17 @@ def _statement_names(statement):
 def mixed_results(statement, explicit, dataset_ids):
     # An explicit source map may coexist with live result names. Only bind
     # actual references from the DuckDB tree, never comments, CTEs or strings.
-    if not re.search(r"\br_[a-f0-9]{20}\b", statement, re.I):
+    # A caller may declare {"src": "t1_s2"} but use FROM t1_s2 AS src.
+    # Add only already declared logical inputs. Preserve explicit bindings
+    # and dataset IDs, including collisions, and use the normal resolver below.
+    declared = {v for v in explicit.values() if v.startswith("t") and _valid_name(v)}
+    live = set(_results()) if re.search(r"\br_[a-f0-9]{20}\b", statement, re.I) else set()
+    eligible = declared | {n for n in live if re.fullmatch(r"r_[a-f0-9]{20}", n)}
+    eligible.difference_update(k.lower() for k in explicit)
+    eligible.difference_update(dataset_ids)
+    if not eligible:
         return {}
-    omitted = set(_results()).difference(k.lower() for k in explicit).difference(dataset_ids)
-    if not omitted:
-        return {}
-    return {n: n for n in _statement_names(statement) if n in omitted and re.fullmatch(r"r_[a-f0-9]{20}", n)}
+    return {n: n for n in _statement_names(statement) if n in eligible}
 
 
 def bindings(workspace, statement):

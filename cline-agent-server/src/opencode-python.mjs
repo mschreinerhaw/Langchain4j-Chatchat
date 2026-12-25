@@ -1,4 +1,4 @@
-import {discover,overview,guideCall,draftGuide,guideIndex,runTool,groupedEvidence} from './analysis-guide.mjs';
+import {discover,overview,guideCall,draftGuide,guideIndex,runTool,groupedEvidence,continuation} from './analysis-guide.mjs';
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -1423,6 +1423,8 @@ function withGuides(t){
     inputSchema:{...schema,...(query?{required:[]}:{}),properties:{...schema.properties,guide,
       ...(query?{steps:{type:'array',items:{type:'string'},maxItems:32},
         bindings:{type:'object',description:'Optional corrected resultTable by source step. Rechecks dependents.',additionalProperties:{type:'string'}}}:t.name===reportTool.name?{
+        conclusions:{type:'object',additionalProperties:{type:'string'},description:'With guide, add text by 1-based section number without replacing the layout.'},
+        appendSections:{type:['array','string'],items:{type:'object'},maxItems:19,minItems:1,maxLength:131072,description:'With guide, append extra sections after configured ones. Omit sections.'},
         bindings:{anyOf:[{type:'object',additionalProperties:{type:'string'}},{type:'string'}],
           description:'With guide only. Bind verified resultTable by source step. Outstanding checks remain visible.'}
       }:{})}}};
@@ -1434,6 +1436,8 @@ async function useGuide(name,args){
     return JSON.parse(text);
   };
   try{
+    if(name===reportTool.name && typeof args.appendSections==='string')
+      args={...args,appendSections:helpers.reportSections(args.appendSections,'sections')};
     if(name===reportTool.name && typeof args.sections==='string')
       args={...args,sections:helpers.reportSections(args.sections,'sections')};
     const data=await guideCall({directory:guideDir,progress,entry:guides.get(args.guide),
@@ -1480,6 +1484,19 @@ for await (const line of input) {
         }
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);
+          if(guideTool && dashboard && specTier!=='legacy' && availableGuides.length===1 &&
+             request.params.name==='analysis_query' && !result.isError){
+            const receipt=JSON.parse(result.content[0].text);
+            if(receipt.resultTable && !receipt.sampleScope && !receipt.scratch &&
+                (receipt.rows===0 || receipt.keyedEvidence || receipt.outerSelect?.grouped ||
+                 availableGuides[0].steps?.some?.(s=>s.by?.length && s.by.every(k=>receipt.fields?.includes(k))))){
+              const catalog=await useGuide('analysis_catalog',{guide:availableGuides[0].guide});
+              if(!catalog.isError){
+                const configured=continuation(JSON.parse(catalog.content[0].text),receipt);
+                if(configured)result=resultContent({configuredReport:configured,...receipt});
+              }
+            }
+          }
           if(guides.size && request.params.name==='analysis_catalog' && !result.isError)
             result=resultContent({...JSON.parse(result.content[0].text),guides:overview(guides),
               ...(guideTool?{configuredAnalysis:{tool:'runtime_python_analysis_run_guide',options:availableGuides.slice(0,3)}}:{})});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {compile,layout,guideCall} from '../src/analysis-guide.mjs';
+import {compile,layout,guideCall,continuation} from '../src/analysis-guide.mjs';
 
 const metric={field:'qty',formula:'sum(n)',definition:'units by group',precision:2,unit:'units',label:'Quantity'};
 function doc(){
@@ -224,4 +224,44 @@ test('fully specified custom sections need no prior guide execution and do not c
   assert.equal(result.guideReview.layoutMatched,false);
   assert.deepEqual(result.guideReview.missing,['total','reconcile']);
   assert.equal(sql.length,0);
+});
+
+test('computed grain, accuracy and evidence follow the live registration, not a replacement',async t=>{
+  const {call,live,ctx}=await harness(t);
+  const result=await call('analysis_query');
+  const [computed]=result.computed;
+  assert.equal(computed.from,'FROM '+live[0].resultTable);
+  assert.deepEqual(computed.by,['category']);
+  assert.equal(computed.measures[0].formula,'sum(n)');
+  assert.equal(computed.measures[0].precision,2);
+  assert.equal(computed.evidence.highest,'{{stat:argmax:qty:category}}');
+  const receipt={status:'SUCCEEDED',fields:['qty','category','extra'],resultTable:'other',rows:3};
+  assert.equal(continuation(result,receipt).candidate,live[0].resultTable);
+  assert.equal(continuation(result,{...receipt,sampleScope:true}),undefined);
+  assert.equal(continuation(result,{...receipt,fields:['qty']}),undefined);
+  assert.equal(continuation({...result,missing:['check']},receipt),undefined);
+  const other=await ctx.query({sql:'changed'});
+  assert.deepEqual((await call('analysis_query',{bindings:{total:other.resultTable}})).computed,[]);
+  live.length=0;
+  assert.deepEqual((await call('analysis_catalog')).computed,[]);
+});
+
+test('narrative and appended analyses reuse the declared layout without extra SQL',async t=>{
+  const {call,ctx,sql,live}=await harness(t,'standard');
+  await call('analysis_query');
+  const before=sql.length;
+  let spec;
+  ctx.render=async input=>{spec=input;return {report:{path:'output/report.html',sha256:'s'}};};
+  const conclusions={'1':'Highest {{stat:max:qty}}'};
+  const notes=await call('frontend_generate_report',{conclusions});
+  assert.equal(notes.guideReview.layoutMatched,true);
+  assert.equal(spec.sections[0].conclusion,conclusions[1]);
+  const extra=await call('frontend_generate_report',{conclusions,appendSections:[{step:'total',title:'More'}]});
+  assert.equal(extra.guideReview.layoutMatched,false);
+  assert.equal(extra.guideReview.layoutUse,'extended');
+  assert.equal(spec.sections.length,2);
+  assert.ok(spec.sections.every(s=>s.tableRef===live[0].resultTable && s.labels.qty==='Quantity'));
+  await assert.rejects(call('frontend_generate_report',{conclusions:{2:'bad'}}),/Invalid conclusion/);
+  await assert.rejects(call('frontend_generate_report',{conclusions,sections:[]}),/custom layout/);
+  assert.equal(sql.length,before);
 });

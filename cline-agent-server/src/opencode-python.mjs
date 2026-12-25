@@ -1,3 +1,4 @@
+import {discover,overview,guideCall} from './analysis-guide.mjs';
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -1369,7 +1370,7 @@ async function discoveredTools(){
     new Promise(resolve=>setTimeout(()=>resolve(sdkTools),2000).unref())]);
 }
 
-const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+
 const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
 // Keep the validated input schemas intact. Load extended guidance only on request.
 async function fullTools(){
@@ -1400,6 +1401,39 @@ function advertise(t){
   return {...t,inputSchema,description:short+hint};
 }
 
+const guideDir=progress?process.argv[progressIndex+1]:undefined;
+const guides=progress?await discover(guideDir,await helpers.guideInputs()).catch(()=>new Map()):new Map();
+function withGuides(t){
+  if((specTier==='legacy'&&t.name===reportTool.name)||!guides.size||!['analysis_catalog','analysis_query','frontend_generate_report'].includes(t.name))return t;
+  const guide={type:'string',enum:[...guides.keys()]};
+  const query=t.name==='analysis_query';
+  const hint=t.name==='analysis_catalog'?'Inspect steps, definitions, gaps and desktop evidence with guide.':
+    query?'Use {guide} alone for the declared required computations via SDK or add steps:[ids]. Inspect definitions first. SQL remains available separately.':
+    'Use {guide,summary} to bind the declared layout to computed results. Custom reports remain available.';
+  const schema=t.inputSchema;
+  return {...t,description:'Analysis configurations '+JSON.stringify(overview(guides).slice(0,4))+'. '+hint+' '+t.description,
+    inputSchema:{...schema,...(query?{required:[]}:{}),properties:{...schema.properties,guide,
+      ...(query?{steps:{type:'array',items:{type:'string'},maxItems:32},
+        bindings:{type:'object',description:'Optional corrected resultTable by source step. Rechecks dependents.',additionalProperties:{type:'string'}}}:{})}}};
+}
+async function useGuide(name,args){
+  const decode=r=>{
+    const text=r.content[0].text;
+    if(r.isError)return {error:text.slice(0,500)};
+    return JSON.parse(text);
+  };
+  try{
+    const data=await guideCall({directory:guideDir,progress,entry:guides.get(args.guide),
+      query:async q=>decode(await sdkCall('analysis_query',q)),
+      render:async draft=>{
+        if(existsSync(resolve(guideDir,'..','report-code-only')))throw Error('REPORT_CODE_ONLY: use existing results and custom code');
+        return decode(await execute(draft,'report'));
+      }},name,args);
+    return data.error?fileError(data.error):resultContent(data);
+  }catch(e){return fileError('ANALYSIS_GUIDE: '+e.message.slice(0,500));}
+}
+
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of input) {
   let request;
   try {
@@ -1411,10 +1445,18 @@ for await (const line of input) {
       case 'initialize': void discoveredTools().catch(()=>{}); result = { protocolVersion: '2025-03-26', capabilities: { tools: {} },
         serverInfo: { name: 'runtime-python', version: '1.0.0' } }; break;
       case 'ping': result = {}; break;
-      case 'tools/list': result = { tools: (await fullTools()).map(advertise) }; break;
+      case 'tools/list': result = { tools: (await fullTools()).map(advertise).map(withGuides) }; break;
       case 'tools/call':
+        if(guides.size && request.params?.arguments?.guide!==undefined &&
+            (['analysis_catalog','analysis_query'].includes(request.params.name) ||
+              (dashboard && specTier!=='legacy' && request.params.name===reportTool.name))){
+          result=await useGuide(request.params.name,request.params.arguments);
+          break;
+        }
         if (progress && analysisTools.some(t=>t.name===request.params?.name)) {
           result=await sdkCall(request.params.name,request.params.arguments);
+          if(guides.size && request.params.name==='analysis_catalog' && !result.isError)
+            result=resultContent({...JSON.parse(result.content[0].text),guides:overview(guides)});
         } else if (progress && request.params?.name==='status') {
           if(dashboard && tableRefs && request.params.arguments?.describe!==undefined){
             const name=String(request.params.arguments.describe).replace(/^runtime_python_/,'');

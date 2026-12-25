@@ -1,0 +1,202 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {constants} from 'node:fs';
+import {open,readFile,realpath,rename,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const object=x=>x && typeof x==='object' && !Array.isArray(x);
+const id=x=>typeof x==='string' && !Object.hasOwn(Object.prototype,x) && /^[a-zA-Z][\w]{0,47}$/.test(x);
+const assert=(ok,message)=>{if(!ok)throw Error(message);};
+const quote=k=>'"'+k+'"';
+export function compile(doc){
+  assert(object(doc) && doc.version===1 && Array.isArray(doc.steps) && doc.steps.length>0 && doc.steps.length<=32,'Use version 1 and 1–32 steps');
+  const mode=doc.mode??'guided';
+  assert(['free','guided','standard'].includes(mode),'Unknown analysis mode');
+  const steps=new Map();
+  for(const s of doc.steps){
+    assert(id(s?.id) && !steps.has(s.id),'Invalid or duplicate step id');
+    const deps=s.dependsOn??[],dims=s.dimensions??[],metrics=s.metrics??[];
+    assert(Array.isArray(deps)&&deps.every(id)&&Array.isArray(dims)&&dims.every(id)&&Array.isArray(metrics),s.id+': invalid dependencies or dimensions');
+    assert(typeof s.sql==='string' && s.sql.trim() && (s.required===undefined || typeof s.required==='boolean'),s.id+': specify sql and boolean required');
+    assert(s.check===undefined || s.check==='empty',s.id+': check queries return violation rows');
+    assert(!s.check||!metrics.length,s.id+': checks cannot aggregate away violation rows');
+    const fields=new Set(dims),columns=dims.map(quote);
+    for(const m of metrics){
+      assert(id(m?.field)&&!fields.has(m.field)&&typeof m.formula==='string'&&m.formula.trim()&&
+        typeof m.label==='string'&&m.label.trim()&&typeof m.definition==='string'&&m.definition.trim()&&
+        typeof m.unit==='string'&&Number.isInteger(m.precision)&&m.precision>=0&&m.precision<=10,s.id+': invalid metric definition');
+      fields.add(m.field);
+      columns.push('round(('+m.formula+'),'+m.precision+') AS '+quote(m.field));
+    }
+    const sql=metrics.length?'SELECT '+columns.join(', ')+' FROM ('+s.sql+') AS source_rows'+
+      (dims.length?' GROUP BY '+dims.map(quote).join(', '):''):s.sql;
+    assert(sql.length<=16384,s.id+': query too long');
+    for(const [,ref] of sql.matchAll(/\{\{(\w+)\}\}/g))assert(deps.includes(ref),s.id+': undeclared dependency '+ref);
+    steps.set(s.id,{...s,sql,metrics,dimensions:dims,dependsOn:deps,required:s.required!==false});
+  }
+  const ordered=[],visiting=new Set();
+  function visit(key){
+    const s=steps.get(key);
+    assert(s&&!visiting.has(key),'Missing or cyclic dependency '+key);
+    if(ordered.includes(s))return;
+    visiting.add(key);
+    for(const dep of s.dependsOn)visit(dep);
+    visiting.delete(key);
+    ordered.push(s);
+  }
+  for(const key of steps.keys())visit(key);
+  if(doc.report){
+    assert(Array.isArray(doc.report.sections)&&doc.report.sections.length,'Missing sections');
+    for(const section of doc.report.sections)
+      assert(object(section)&&steps.has(section.step)&&!steps.get(section.step).check,'Unknown report source');
+  }
+  return {mode,steps:ordered,report:doc.report};
+}
+
+async function verified(path,sha256,size){
+  const file=join('/workspace',path);
+  assert(await realpath(file)===file,'Redirected resource');
+  const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+  try{
+    const stat=await handle.stat();
+    assert(stat.isFile()&&stat.nlink===1&&stat.size<=49152&&stat.size===size,'Invalid resource size');
+    const bytes=await handle.readFile();
+    assert(hash(bytes)===sha256,'Resource digest mismatch');
+    return bytes;
+  }finally{await handle.close();}
+}
+
+export async function discover(directory,inputs){
+  let grants=[];
+  try{grants=JSON.parse(await readFile(join(directory,'..','disclosed-skills.json'),'utf8'));}
+  catch{}
+  const skill=/^\.agents\/skills\/runtime-(?:agent|image)-[a-z0-9-]+\/(?:references\/)?analysis\.json$/;
+  const attachment=/^input\/data\/\d+\/[^/\\]+\.analysis\.json$/;
+  const entries=new Map();
+  for(const file of [...grants.filter(x=>skill.test(x.path)),...inputs.filter(x=>attachment.test(x.path))].slice(0,12)){
+    const key=hash(file.path).slice(0,12);
+    try{
+      const bytes=await verified(file.path,file.sha256,file.size);
+      entries.set(key,{path:file.path,digest:hash(bytes),bytes});
+    }catch{entries.set(key,{path:file.path,error:'Unverified resource'});}
+  }
+  return entries;
+}
+
+export function overview(entries){
+  return [...entries].map(([guide,{path,error}])=>({guide,path,error}));
+}
+
+export function layout(plan,state){
+  assert(plan.report,'No report layout declared. Use resultTable directly.');
+  const sections=plan.report.sections.map(({step,...section})=>{
+    const s=plan.steps.find(x=>x.id===step),row=state[step];
+    assert(row?.status==='done'&&row.resultTable,'Missing report source '+step);
+    const labels={},units={};
+    for(const m of s.metrics){
+      const projection=section.fields??(Array.isArray(section.y)?[section.x,...section.y]:null);
+      if(projection && !projection.includes(m.field))continue;
+      labels[m.field]=m.label;
+      if(m.unit)units[m.field]=m.unit;
+    }
+    return {...section,labels:{...labels,...section.labels},units:{...units,...section.units},tableRef:row.resultTable};
+  });
+  return {...plan.report,version:2,sections};
+}
+
+export async function guideCall({entry,directory,progress,query,render},name,args){
+  assert(entry?.bytes,'Select a verified guide from analysis_catalog');
+  const plan=compile(JSON.parse(entry.bytes.toString('utf8').replace(/^\uFEFF/,'')));
+  const path=join(directory,'guide-'+entry.digest+'.json');
+  let state={};
+  try{state=JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+  const persist=async()=>{
+    const tmp=path+'.'+randomUUID();
+    await writeFile(tmp,JSON.stringify(state),{flag:'wx',mode:0o600});
+    await rename(tmp,path);
+  };
+  const refs=Object.values(state).map(r=>r.resultTable).filter(Boolean);
+  const live=refs.length?await progress.recentQueries({tables:refs}):[];
+  for(const s of plan.steps){
+    const r=state[s.id];
+    if(r?.resultTable&&(!live.some(x=>x.resultTable===r.resultTable&&x.registration)||
+        s.dependsOn.some(k=>state[k]?.status!=='done'))){delete state[s.id];delete state.$report;}
+  }
+  const status=()=>({
+    guide:args.guide,mode:plan.mode,digest:entry.digest,
+    missing:plan.steps.filter(s=>s.required&&state[s.id]?.status!=='done').map(s=>s.id),
+    steps:plan.steps.map(s=>({id:s.id,required:s.required,dependsOn:s.dependsOn,
+      status:s.dependsOn.some(k=>state[k]?.status!=='done')?'waiting':'pending',...state[s.id]}))
+  });
+  if(name==='analysis_catalog'){
+    assert(Object.keys(args).every(k=>k==='guide'),'Use guide separately from other catalog options');
+    const dashboards=state.$report?(await progress.status()).dashboards:[];
+    const checks=dashboards?.find(x=>x.sha256===state.$report?.sha256&&x.paths?.length)?.checks;
+    const desktop=checks?.find(x=>x.path===state.$report.path&&x.viewport==='desktop');
+    const complete=!status().missing.length;
+    return {...status(),definitions:plan.steps,layout:plan.report,report:state.$report,
+      ...(plan.mode==='standard'?{conforms:complete&&!Object.values(state).some(x=>x.replaced)&&
+        (!plan.report||Boolean(state.$report?.layoutMatched&&desktop?.status==='succeeded'))}:{}),
+      desktop:checks?.length?checks:'unverified'};
+  }
+  assert(plan.mode!=='free','Free mode: choose analysis_query SQL and report sections yourself');
+  if(name==='analysis_query'){
+    assert(Object.keys(args).every(k=>['guide','steps','bindings'].includes(k)),'Use guide with steps separately from custom SQL');
+    if(args.bindings!==undefined){
+      assert(object(args.bindings),'Expected step to resultTable mapping');
+      const rows=await progress.recentQueries(args.bindings);
+      const dirty=new Set();
+      for(const [key,ref] of Object.entries(args.bindings)){
+        const step=plan.steps.find(s=>s.id===key);
+        const result=rows.find(x=>x.resultTable===ref&&x.registration&&x.kind==='DELIVERY'&&!x.sampleScope);
+        assert(step&&!step.check&&!step.dependsOn.length&&result&&
+          [...step.dimensions,...step.metrics.map(m=>m.field)].every(k=>result.fields.includes(k)),
+          'Bind only a registered full result with matching columns to a source step: '+key);
+        state[key]={status:'done',resultTable:ref,rows:result.rows,fields:result.fields,replaced:true};
+        dirty.add(key);
+      }
+      for(const s of plan.steps)if(s.dependsOn.some(k=>dirty.has(k))){delete state[s.id];dirty.add(s.id);}
+      delete state.$report;
+      await persist();
+    }
+    const selected=args.steps??plan.steps.filter(x=>x.required).map(x=>x.id);
+    assert(Array.isArray(selected)&&selected.length&&selected.every(k=>plan.steps.some(s=>s.id===k)),'Select valid step ids');
+    const wanted=new Set(selected);
+    for(const s of [...plan.steps].reverse())if(wanted.has(s.id))for(const k of s.dependsOn)wanted.add(k);
+    const results=[];
+    for(const s of plan.steps){
+      if(!wanted.has(s.id)||state[s.id]?.status==='done'||s.dependsOn.some(k=>state[k]?.status!=='done'))continue;
+      const sql=s.sql.replace(/\{\{(\w+)\}\}/g,(_,dep)=>{
+        assert(s.dependsOn.includes(dep)&&/^r_[a-f0-9]{20}$/.test(state[dep]?.resultTable),'Unknown result '+dep);
+        return state[dep].resultTable;
+      });
+      const receipt=await query({sql});
+      const {rows,resultTable,fields,preview}=receipt;
+      const issues=[];
+      if(!resultTable||!Number.isInteger(rows)||!Array.isArray(fields))issues.push(String(receipt.error||receipt.message||'No registered result').slice(0,450));
+      else{
+        if(s.check==='empty'&&rows!==0)issues.push('Validation found '+rows+' violation rows. Inspect the result and correct the calculation or disclose discrepancies.');
+        for(const k of [...s.dimensions,...s.metrics.map(m=>m.field)])if(!fields.includes(k))issues.push('Missing field '+k);
+      }
+      state[s.id]={status:issues.length?'review':'done',resultTable,rows,fields,issues};
+      const sample=preview?.slice(0,3);
+      results.push({id:s.id,preview:JSON.stringify(sample??[]).length<=1500?sample:undefined,grainReview:receipt.grainReview});
+      await persist();
+    }
+    return {...status(),results,next:plan.report?'Use frontend_generate_report with guide and optional summary. Check missing items and desktop preview.':'Use registered resultTable values directly.'};
+  }
+  assert(!args.base,'Use base and changes without guide to revise an existing report');
+  const {guide,...overrides}=args;
+  const draft=layout(plan,state);
+  const response=await render({...draft,...overrides});
+  if(response.report){
+    const {sha256,path:output,revision}=response.report;
+    const layoutMatched=['sections','scene','layout','theme'].every(k=>!Object.hasOwn(overrides,k)||
+      JSON.stringify(overrides[k])===JSON.stringify(draft[k]));
+    state.$report={sha256,path:output,revision,layoutMatched};
+    await persist();
+    response.guideReview={...status(),desktop:'unverified',next:'Use browserBatch then analysis_catalog with guide. Review evidence warnings and revise via base and changes.'};
+    if(plan.mode==='standard')response.guideReview.layoutMatched=layoutMatched;
+  }
+  return response;
+}

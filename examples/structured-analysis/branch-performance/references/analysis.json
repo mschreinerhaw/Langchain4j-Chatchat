@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "mode": "guided",
+  "steps": [
+    {
+      "id": "metrics",
+      "sql": "SELECT * FROM t1_s1",
+      "dimensions": [
+        "branch"
+      ],
+      "metrics": [
+        {
+          "field": "amount",
+          "label": "成交额",
+          "formula": "sum(amount)",
+          "definition": "成交额按branch分组，按记录统计",
+          "unit": "元",
+          "precision": 2
+        },
+        {
+          "field": "fee",
+          "label": "手续费",
+          "formula": "sum(fee)",
+          "definition": "手续费按branch分组，按记录统计",
+          "unit": "元",
+          "precision": 2
+        }
+      ]
+    },
+    {
+      "id": "details",
+      "required": false,
+      "sql": "SELECT * FROM t1_s1 ORDER BY amount DESC LIMIT 3"
+    },
+    {
+      "id": "audit",
+      "dependsOn": [
+        "metrics"
+      ],
+      "sql": "SELECT 1 WHERE (SELECT sum(amount) FROM {{metrics}}) IS DISTINCT FROM (SELECT sum(amount) FROM t1_s1) OR (SELECT sum(fee) FROM {{metrics}}) IS DISTINCT FROM (SELECT sum(fee) FROM t1_s1)",
+      "check": "empty"
+    }
+  ],
+  "report": {
+    "title": "营业部经营对比",
+    "sections": [
+      {
+        "step": "metrics",
+        "title": "营业部经营对比",
+        "x": "branch",
+        "y": [
+          "amount"
+        ],
+        "intent": "comparison",
+        "labels": {
+          "branch": "营业部"
+        },
+        "span": "full"
+      },
+      {
+        "step": "metrics",
+        "title": "核对明细",
+        "component": "table",
+        "fields": [
+          "branch",
+          "amount",
+          "fee"
+        ],
+        "labels": {
+          "branch": "营业部"
+        },
+        "span": "full"
+      }
+    ]
+  }
+}

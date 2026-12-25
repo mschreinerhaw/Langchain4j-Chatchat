@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "mode": "guided",
+  "steps": [
+    {
+      "id": "metrics",
+      "sql": "SELECT trade_id, net-(amount-fee) AS delta FROM t1_s1 FULL JOIN t1_s3_h2 USING(trade_id) WHERE net IS DISTINCT FROM amount-fee",
+      "dimensions": [
+        "trade_id"
+      ],
+      "metrics": [
+        {
+          "field": "difference",
+          "label": "结算差额",
+          "formula": "sum(delta)",
+          "definition": "结算差额按trade_id分组，按记录统计",
+          "unit": "元",
+          "precision": 2
+        }
+      ]
+    },
+    {
+      "id": "details",
+      "required": false,
+      "sql": "SELECT * FROM t1_s1 ORDER BY amount DESC LIMIT 3"
+    },
+    {
+      "id": "audit",
+      "dependsOn": [
+        "metrics"
+      ],
+      "sql": "SELECT trade_id FROM {{metrics}} WHERE difference IS NULL OR difference=0 UNION ALL SELECT trade_id FROM t1_s3_h2 GROUP BY trade_id HAVING count(*)<>1",
+      "check": "empty"
+    }
+  ],
+  "report": {
+    "title": "结算差异核对",
+    "sections": [
+      {
+        "step": "metrics",
+        "title": "核对明细",
+        "component": "table",
+        "fields": [
+          "trade_id",
+          "difference"
+        ],
+        "labels": {
+          "trade_id": "交易编号"
+        },
+        "span": "full"
+      }
+    ]
+  }
+}

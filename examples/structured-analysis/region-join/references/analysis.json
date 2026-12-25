@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "mode": "guided",
+  "steps": [
+    {
+      "id": "metrics",
+      "sql": "SELECT d.*,o.region FROM t1_s1 d LEFT JOIN t1_s2 o USING(branch)",
+      "dimensions": [
+        "region"
+      ],
+      "metrics": [
+        {
+          "field": "amount",
+          "label": "成交额",
+          "formula": "sum(amount)",
+          "definition": "成交额按region分组，按记录统计",
+          "unit": "元",
+          "precision": 2
+        },
+        {
+          "field": "records",
+          "label": "成交记录",
+          "formula": "count(*)",
+          "definition": "成交记录按region分组，按记录统计",
+          "unit": "条",
+          "precision": 0
+        }
+      ]
+    },
+    {
+      "id": "details",
+      "required": false,
+      "sql": "SELECT * FROM t1_s1 ORDER BY amount DESC LIMIT 3"
+    },
+    {
+      "id": "audit",
+      "dependsOn": [
+        "metrics"
+      ],
+      "sql": "SELECT 1 WHERE (SELECT sum(records) FROM {{metrics}}) IS DISTINCT FROM (SELECT count(*) FROM t1_s1) OR EXISTS (SELECT * FROM {{metrics}} WHERE region IS NULL)",
+      "check": "empty"
+    }
+  ],
+  "report": {
+    "title": "区域成交对比",
+    "sections": [
+      {
+        "step": "metrics",
+        "title": "区域成交对比",
+        "x": "region",
+        "y": [
+          "amount"
+        ],
+        "intent": "comparison",
+        "labels": {
+          "region": "区域"
+        },
+        "span": "full"
+      },
+      {
+        "step": "metrics",
+        "title": "核对明细",
+        "component": "table",
+        "fields": [
+          "region",
+          "amount",
+          "records"
+        ],
+        "labels": {
+          "region": "区域"
+        },
+        "span": "full"
+      }
+    ]
+  }
+}

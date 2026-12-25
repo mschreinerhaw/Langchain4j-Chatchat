@@ -182,6 +182,10 @@ async function verifiedQueryScope(){
   }finally{await manifest.close();}
 }
 
+export async function guideInputs() {
+  try{return (await inventory()).files;}catch{return [];}
+}
+
 async function inventory() {
   const path='input/manifest.json';
   const version=await identity(path);

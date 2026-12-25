@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "mode": "guided",
+  "steps": [
+    {
+      "id": "metrics",
+      "sql": "SELECT * FROM t1_s1",
+      "dimensions": [
+        "day"
+      ],
+      "metrics": [
+        {
+          "field": "amount",
+          "label": "成交额",
+          "formula": "sum(amount)",
+          "definition": "成交额按day分组，按记录统计",
+          "unit": "元",
+          "precision": 2
+        },
+        {
+          "field": "largest",
+          "label": "最大单笔成交",
+          "formula": "max(amount)",
+          "definition": "最大单笔成交按day分组，按记录统计",
+          "unit": "元",
+          "precision": 2
+        }
+      ]
+    },
+    {
+      "id": "details",
+      "required": false,
+      "sql": "SELECT * FROM t1_s1 ORDER BY amount DESC LIMIT 3"
+    },
+    {
+      "id": "audit",
+      "dependsOn": [
+        "metrics"
+      ],
+      "sql": "SELECT 1 WHERE (SELECT max(largest) FROM {{metrics}}) IS DISTINCT FROM (SELECT max(amount) FROM t1_s1) OR (SELECT sum(amount) FROM {{metrics}}) IS DISTINCT FROM (SELECT sum(amount) FROM t1_s1)",
+      "check": "empty"
+    }
+  ],
+  "report": {
+    "title": "每日成交波动",
+    "sections": [
+      {
+        "step": "metrics",
+        "title": "每日成交波动",
+        "x": "day",
+        "y": [
+          "amount"
+        ],
+        "intent": "comparison",
+        "labels": {
+          "day": "交易日"
+        },
+        "span": "full"
+      },
+      {
+        "step": "metrics",
+        "title": "核对明细",
+        "component": "table",
+        "fields": [
+          "day",
+          "amount",
+          "largest"
+        ],
+        "labels": {
+          "day": "交易日"
+        },
+        "span": "full"
+      }
+    ]
+  }
+}

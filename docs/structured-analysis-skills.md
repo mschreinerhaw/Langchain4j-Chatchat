@@ -54,3 +54,5 @@
 重复执行已完成的配置只返回已登记结果及下一步，实际计算前仍会验证登记与源文件。确认单一分组维度时可按 lookupExample 绑定。普通分组 SQL 对完整小预览按唯一字符串键比较，keyedEvidence.overlap 只代表已观察到的值一致，不证明范围或计算口径一致。条件不同的 SQL 不会凭这个提示跳过计算。
 
 DuckDB 聚合投影复用扩展到按已选择的聚合别名排序，使用表达式摘要验证排序字段，并保留方向和空值规则。该扩展排除 WHERE、LIMIT、无法识别的列和表达式排序。命中时复用经过核验的结果列，outerSelect.reusedProjection 为 true。已有的原始查询、结果文件名和回执兼容。版本回退时应同时恢复 Worker 和对应 SDK。
+
+也可以直接在 frontend_generate_report 的 guide 请求中传入 bindings 对象，将已纠正的、在本会话注册的完整结果绑定到源步骤。键是步骤 id，值是 resultTable。同一结果重复绑定不清除已有核对记录。换表后下游核对失效。报告装配不隐式运行 SQL，guideReview.missing 仍列出缺项，可用 analysis_query 传相同 guide，仅补做尚未执行的核对。自行指定全部章节和 tableRef 时，允许在未运行引导计算的情况下装配，不能据此宣称通过标准化校验。

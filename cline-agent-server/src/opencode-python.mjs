@@ -1422,7 +1422,10 @@ function withGuides(t){
   return {...t,description:'Analysis configurations '+JSON.stringify(overview(guides).slice(0,4))+'. '+hint+' '+t.description,
     inputSchema:{...schema,...(query?{required:[]}:{}),properties:{...schema.properties,guide,
       ...(query?{steps:{type:'array',items:{type:'string'},maxItems:32},
-        bindings:{type:'object',description:'Optional corrected resultTable by source step. Rechecks dependents.',additionalProperties:{type:'string'}}}:{})}}};
+        bindings:{type:'object',description:'Optional corrected resultTable by source step. Rechecks dependents.',additionalProperties:{type:'string'}}}:t.name===reportTool.name?{
+        bindings:{anyOf:[{type:'object',additionalProperties:{type:'string'}},{type:'string'}],
+          description:'With guide only. Bind verified resultTable by source step. Outstanding checks remain visible.'}
+      }:{})}}};
 }
 async function useGuide(name,args){
   const decode=r=>{

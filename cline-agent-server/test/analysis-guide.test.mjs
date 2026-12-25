@@ -195,3 +195,27 @@ test('overlap by unique grouped key survives sorting and excludes changed values
     assert.equal(groupedEvidence({...row,...change},[old]),undefined);
   }
 });
+
+test('report binds an explicit registered SQL correction without silently recomputing or certifying it',async t=>{
+  const {ctx,call,sql,live}=await harness(t,'standard');
+  const row=await ctx.query({sql:'corrected'});
+  const bindings={total:row.resultTable};
+  const response=await call('frontend_generate_report',{bindings:JSON.stringify(bindings)});
+  assert.deepEqual(response.guideReview.missing,['reconcile']);
+  assert.equal((await call('analysis_catalog')).conforms,false);
+  assert.equal(sql.length,1);
+  await call('analysis_query');
+  assert.equal(sql.length,2);
+  assert.deepEqual((await call('frontend_generate_report',{bindings})).guideReview.missing,[]);
+  assert.equal(sql.length,2);
+  live.shift();
+  await assert.rejects(call('frontend_generate_report',{bindings}),/registered/);
+});
+
+test('fully specified custom sections need no prior guide execution and do not certify missing steps',async t=>{
+  const {call,sql}=await harness(t,'standard');
+  const result=await call('frontend_generate_report',{sections:[{title:'Scope',conclusion:'Unverified'}]});
+  assert.equal(result.guideReview.layoutMatched,false);
+  assert.deepEqual(result.guideReview.missing,['total','reconcile']);
+  assert.equal(sql.length,0);
+});

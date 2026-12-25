@@ -183,31 +183,36 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
     const checks=dashboards?.find(x=>x.sha256===state.$report?.sha256&&x.paths?.length)?.checks;
     const desktop=checks?.find(x=>x.path===state.$report.path&&x.viewport==='desktop');
     const complete=!status().missing.length;
-    return {...status(),definitions:plan.steps,layout:plan.report,report:state.$report,
+    return {...status(),...(plan.mode==='free'?{}:{execute:{tool:'runtime_python_analysis_query',arguments:{guide:args.guide}}}),definitions:plan.steps,layout:plan.report,report:state.$report,
       ...(plan.mode==='standard'?{conforms:complete&&!Object.values(state).some(x=>x.replaced)&&
         (!plan.report||Boolean(state.$report?.layoutMatched&&desktop?.status==='succeeded'))}:{}),
       desktop:checks?.length?checks:'unverified'};
   }
   assert(plan.mode!=='free','Free mode: choose analysis_query SQL and report sections yourself');
-  if(name==='analysis_query'){
+  if(name==='analysis_query')
     assert(Object.keys(args).every(k=>['guide','steps','bindings','title'].includes(k)),'Use guide with steps or bindings alone. Results already include resultRef and resultTable. See analysis_catalog with guide to recover saved files without rerunning SQL.');
-    if(args.bindings!==undefined){
-      assert(object(args.bindings),'Expected step to resultTable mapping');
-      const rows=await progress.recentQueries(args.bindings);
-      const dirty=new Set();
-      for(const [key,ref] of Object.entries(args.bindings)){
-        const step=plan.steps.find(s=>s.id===key);
-        const result=rows.find(x=>x.resultTable===ref&&x.registration&&x.kind==='DELIVERY'&&!x.sampleScope);
-        assert(step&&!step.check&&!step.dependsOn.length&&result&&
-          [...step.dimensions,...step.metrics.map(m=>m.field)].every(k=>result.fields.includes(k)),
-          'Bind only a registered full result with matching columns to a source step: '+key);
-        state[key]={status:'done',resultTable:ref,resultRef:result.resultRef,rows:result.rows,fields:result.fields,replaced:true};
-        dirty.add(key);
-      }
-      for(const s of plan.steps)if(s.dependsOn.some(k=>dirty.has(k))){delete state[s.id];dirty.add(s.id);}
-      delete state.$report;
-      await persist();
+  if(args.bindings!==undefined){
+    assert(!args.base,'Revise a base without guide or bindings');
+    if(typeof args.bindings==='string'){
+      try{args={...args,bindings:JSON.parse(args.bindings)};}catch{throw Error('Use bindings as a step to resultTable object');}
     }
+    assert(object(args.bindings),'Expected step to resultTable mapping');
+    const rows=await progress.recentQueries(args.bindings);
+    const dirty=new Set();
+    for(const [key,ref] of Object.entries(args.bindings)){
+      const step=plan.steps.find(s=>s.id===key);
+      const result=rows.find(x=>x.resultTable===ref&&x.registration&&x.kind==='DELIVERY'&&!x.sampleScope);
+      assert(step&&!step.check&&!step.dependsOn.length&&result&&
+        [...step.dimensions,...step.metrics.map(m=>m.field)].every(k=>result.fields.includes(k)),
+        'Bind only a registered full result with matching columns to a source step: '+key);
+      if(state[key]?.status==='done' && state[key].resultTable===ref)continue;
+      state[key]={status:'done',resultTable:ref,resultRef:result.resultRef,rows:result.rows,fields:result.fields,replaced:true};
+      dirty.add(key);
+    }
+    for(const s of plan.steps)if(s.dependsOn.some(k=>dirty.has(k))){delete state[s.id];dirty.add(s.id);}
+    if(dirty.size){delete state.$report;await persist();}
+  }
+  if(name==='analysis_query'){
     const selected=args.steps??plan.steps.filter(x=>x.required).map(x=>x.id);
     assert(Array.isArray(selected)&&selected.length&&selected.every(k=>plan.steps.some(s=>s.id===k)),'Select valid step ids');
     const wanted=new Set(selected);
@@ -260,19 +265,27 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
       binding()?'Use reportBinding.draft with optional summary and sourceNote. Check desktop preview.':'Use registered resultTable values directly.'};
   }
   assert(!args.base,'Use base and changes without guide to revise an existing report');
-  const {guide,...overrides}=args;
-  const draft=layout(plan,state);
+  const {guide,bindings,...overrides}=args;
+  const ready=plan.report?.sections.every(section=>state[section.step]?.status==='done'&&state[section.step].resultTable);
+  if(!ready&&!Array.isArray(overrides.sections)){
+    const missing=plan.report?.sections.find(s=>!state[s.step]?.resultTable);
+    assert(plan.report,'No layout declared. Provide your own sections and tableRef.');
+    throw Error('Missing report source '+missing?.step+'. Use analysis_query with {guide:"'+guide+'"} or bind verified existing SQL via bindings:{'+missing?.step+':"r_..."} instead of repeating it.');
+  }
+  const draft=ready?layout(plan,state):{...plan.report,version:2};
   if(Array.isArray(overrides.sections)){
     overrides.sections=layout({...plan,report:{sections:overrides.sections}},state).sections;
   }
   const response=await render({...draft,...overrides});
   if(response.report){
     const {sha256,path:output,revision}=response.report;
-    const layoutMatched=['sections','scene','layout','theme'].every(k=>!Object.hasOwn(overrides,k)||
+    const layoutMatched=Boolean(ready)&&['sections','scene','layout','theme'].every(k=>!Object.hasOwn(overrides,k)||
       JSON.stringify(overrides[k])===JSON.stringify(draft[k]));
     state.$report={sha256,path:output,revision,layoutMatched};
     await persist();
     response.guideReview={...status(),reportBinding:undefined,desktop:'unverified',next:'Use browserBatch then analysis_catalog with guide. Review evidence warnings and revise via base and changes.'};
+    if(response.guideReview.missing.length)response.guideReview.next=
+      'Incomplete guide. Use analysis_query with guide to check outstanding steps. Do not repeat bound calculations. Verify the report in the browser.';
     if(plan.mode==='standard')response.guideReview.layoutMatched=layoutMatched;
   }
   return response;

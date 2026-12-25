@@ -19,7 +19,48 @@ def _text(value):
     return escape(str(value))
 
 
-_DIRECTION = re.compile(r"(?:(?:当日|累计|已实现|未实现|浮动|持仓|净)?(?:盈亏|损益|利润|涨跌幅?|涨跌额)|pnl|profitLoss|priceChange)(?:[（(][^()（）]*[）)])?", re.I)
+_DIRECTION = re.compile(
+    r"(?:(?:当日|累计|已实现|未实现|浮动|持仓|净|同比|环比|最大|最小|总)?"
+    r"(?:盈亏|损益|利润|涨跌幅?|涨跌额|增减额?|增减幅度|增长额|增长率|差异[值额]?|差额|变动额|变化率)"
+    r"|pnl|profit[_ ]?loss|price[_ ]?change|growth[_ ]?rate|delta|difference|diff)(?:[（(][^()（）]*[）)])?", re.I)
+_NUMBER = re.compile(r"([+−-]?)([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)([%％]?)")
+
+
+def _signed(value):
+    text = str(value)
+    m = _NUMBER.fullmatch(text)
+    if not m:
+        return text, ""
+    if not re.search("[1-9]", m[2]):
+        return m[2]+m[3], "flat"
+    if m[1] in ("-", "−"):
+        return text, "loss"
+    return "+"+m[2]+m[3], "gain"
+
+
+def _summary_html(text):
+    # Only style adjacent metric/value pairs and explicit emphasis. Escape all input.
+    pattern = r"(?P<key>"+_DIRECTION.pattern+r")(?P<sep>\s*(?:为|是|[：:])?\s*)(?P<num>"+_NUMBER.pattern+r")(?![0-9.]|[-/]\d)"
+    def highlight(part):
+        result, start = [], 0
+        for match in re.finditer(pattern, part, re.I):
+            number, tone = _signed(match["num"])
+            result.extend((_text(part[start:match.start()]), _text(match["key"]+match["sep"]),
+                           f'<strong class="{tone}">{_text(number)}</strong>'))
+            start = match.end()
+        return "".join(result)+_text(part[start:])
+    return "".join(f"<strong>{highlight(t[2:-2])}</strong>" if i % 2 else highlight(t)
+                   for i,t in enumerate(re.split(r"(\*\*[^*\n]+\*\*)", str(text))))
+
+
+def _cell(value, direction):
+    if direction:
+        number, tone = _signed(value)
+        if tone:
+            return f'<td class="{tone}" data-raw="{_text(value)}">{_text(number)}</td>'
+    return f"<td>{_text(value)}</td>"
+
+
 _SHARE = re.compile(r"(.+?)\s*([（(]\s*[+−-]?[\d,.]+\s*[%％]\s*[）)])\s*")
 
 
@@ -28,12 +69,11 @@ def _metric_card(label, value, unit, attributes=""):
     match = _SHARE.fullmatch(str(value))
     number, share = match.groups() if match else (str(value), "")
     direction = bool(_DIRECTION.fullmatch(str(label).strip()))
-    tone = ""
-    if direction and re.fullmatch(r"[+−-]?[\d,.]+[%％]?", number):
-        if re.search("[1-9]", number):
-            tone = "loss" if number.startswith(("-", "−")) else "gain"
+    number, tone = _signed(number) if direction else (number, "")
     if direction and attributes:
         attributes += ' data-direction="true"'
+    if direction and unit in ("%", "％") and not attributes and tone and not number.endswith(("%", "％")):
+        number, unit = number+unit, ""
     suffix = f'<small>{_text(unit)}</small>' if unit else ""
     ratio = f'<em>{_text(share)}</em>' if share else ""
     return (f'<div class="card"><span>{_text(label)}</span><div class="metric-value">'
@@ -75,6 +115,8 @@ class Report:
             raise ValueError(f"Choose one of {THEMES}")
         self.title, self.theme, self.subtitle = title, theme, subtitle
         self._blocks = []
+        self._summaries = []
+        self._cards = []
         self._options = []
         self._tabs = 0
 
@@ -86,7 +128,8 @@ class Report:
         return self._append(f"<h2>{_text(title)}</h2>")
 
     def summary(self, text):
-        return self._append(f'<aside>{_text(text)}</aside>')
+        self._summaries.append(f'<p class="report-summary">{_summary_html(text)}</p>')
+        return self
 
     def notice(self, text):
         return self._append(f'<aside class="note">{_text(text)}</aside>')
@@ -110,7 +153,8 @@ class Report:
             if item.get("format") == "percent":
                 value = f"{value:.2%}"
             cards.append(_metric_card(item["label"], value, item.get("unit", "")))
-        return self._append('<div class="metrics">' + "".join(cards) + "</div>")
+        self._cards.append('<div class="metrics">' + "".join(cards) + "</div>")
+        return self
 
     def table(self, df, title=""):
         return self._append(self._table(df, title))
@@ -120,8 +164,9 @@ class Report:
         head = "".join(f"<th>{_text(c)}</th>" for c in df.columns)
         rows = []
         records = df.iter_rows() if hasattr(df, "iter_rows") else df.itertuples(index=False, name=None)
+        directions = [_DIRECTION.fullmatch(str(k).strip()) for k in df.columns]
         for row in records:
-            rows.append("<tr>" + "".join(f"<td>{_text(v)}</td>" for v in row) + "</tr>")
+            rows.append("<tr>" + "".join(_cell(v, d) for v, d in zip(row, directions)) + "</tr>")
         return (f'<article><table><caption>{_text(title)}</caption><thead><tr>{head}</tr>'
                 f'</thead><tbody>{"".join(rows)}</tbody></table></article>')
 
@@ -129,7 +174,11 @@ class Report:
         if not isinstance(chart, Chart):
             raise TypeError("Expected a charts.* component")
         index = len(self._options)
-        self._options.append(chart.option)
+        option = dict(chart.option)
+        series = option.get("series") or []
+        option["_signedSeries"] = [i for i, item in enumerate(series if isinstance(series, list) else [series])
+                                   if isinstance(item, dict) and _DIRECTION.fullmatch(str(item.get("name", "")).strip())]
+        self._options.append(option)
         return (f'<figure><figcaption>{_text(chart.title)}</figcaption>'
                 f'<div class="chart" id="chart-{index}" role="img" aria-label="{_text(chart.title)}"></div></figure>')
 
@@ -253,6 +302,11 @@ class Report:
         elif self._tabs:
             scripts = f'<script type="application/json" id="options">[]</script><script>{_asset("render.js")}</script>'
         title = _text(self.title)
+        # Keep explicitly grouped sections and interactive panels intact.
+        blocks = self._blocks
+        if self._options and not any(b.startswith("<h2>") for b in blocks):
+            blocks = sorted(blocks, key=lambda b: b.startswith("<article><table>"))
+
         return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width,initial-scale=1">'
                 '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
@@ -260,7 +314,7 @@ class Report:
                 'base-uri \'none\'; form-action \'none\'">'
                 f'<title>{title}</title><style>{_asset("report.css")}</style></head>'
                 f'<body class="{self.theme}"><main><header><h1>{title}</h1>'
-                f'<div>{_text(self.subtitle)}</div></header>{"".join(self._blocks)}</main>{scripts}</body></html>')
+                f'<div>{_text(self.subtitle)}</div></header>{"".join(self._summaries)}{"".join(self._cards)}{"".join(blocks)}</main>{scripts}</body></html>')
 
     def save(self, path):
         path = Path(path)

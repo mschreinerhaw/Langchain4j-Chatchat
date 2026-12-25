@@ -29,6 +29,15 @@ function financialRole(name){
   if(/^(?:(?:当日|累计|已实现|未实现|浮动|持仓|净)?(?:盈亏|损益|利润|涨跌幅?|涨跌额)|(?:同比|环比)?增长(?:额|率)?|pnl|profitloss|pricechange|growthrate)$/.test(n))return 'direction';
 }
 
+// Directional number labels do not change the palette of marks or axes.
+function financialLabelDirection(name,assigned,semantic){
+  const role=assigned||financialRole(name);
+  if(['history','benchmark','auxiliary'].includes(role))return false;
+  if(semantic||role)return ['profitLoss','priceChange','growth','direction'].includes(semantic||role);
+  return /^(?:(?:最大|最小|总|同比|环比)?(?:差异[值额]?|差额|增减额?|增减幅度|变动额|变化率|盈亏|利润)|delta|diff|difference)$/i.test(
+    String(name).replace(/[（(][^()（）]*[）)]$/u,''));
+}
+
 // Split only independent magnitudes. Stacks, history and benchmarks must share a scale.
 function financialAxes(option,kind,roles,axis){
   const series=option.series;
@@ -56,7 +65,7 @@ function financialAxes(option,kind,roles,axis){
 function createFinancialTheme(models) {
   const blue='#2478E9',purple='#8B5CE7',reference='#8999AC',neutral='#94A3B8',auxiliary='#DCE3EB';
   const palette=[blue,purple,'#5289BD',reference,neutral,'#AEC6DD'];
-  const positive='#C62828',negative='#16834B',ink='#182D44',label='#65738A',axis='#738098';
+  const positive='#C62828',negative='#16834B',ink='#182D44',label='#263550',axis='#738098';
   const roles=new Map(),colors=new Map(),slices=new Map();
   const own=(map,name)=>map && Object.hasOwn(map,name)?map[name]:undefined;
   const blend=(a,b,t)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('');
@@ -127,7 +136,16 @@ function createFinancialTheme(models) {
       const directional=signed(role) && !own(o.colors,s.name);
       s.label={...s.label,color:label};
       s.labelLayout={hideOverlap:true};
-      if(['line','bar'].includes(s.type))s.label.formatter=p=>format(p.value);
+      if(['line','bar','scatter','heatmap'].includes(s.type)){
+        if(financialLabelDirection(s.name,assigned,o.semantic)){
+          s.label.rich={gain:{color:'#DC5555'},loss:{color:'#26966F'},flat:{color:'#8491A4'}};
+          s.label.formatter=p=>{
+            const n=Array.isArray(p.value)?p.value[s.type==='heatmap'?2:1]:p.value;
+            if(!Number.isFinite(n))return format(n);
+            return '{'+(n>0?'gain':n<0?'loss':'flat')+'|'+(n>0?'+':'')+format(n)+'}';
+          };
+        }else if(['line','bar'].includes(s.type))s.label.formatter=p=>format(p.value);
+      }
       if(s.type==='bar'||s.type==='scatter'){
         s.itemStyle={color:directional?p=>sign(Array.isArray(p.value)?p.value[1]:p.value):base};
         if(s.type==='bar'){

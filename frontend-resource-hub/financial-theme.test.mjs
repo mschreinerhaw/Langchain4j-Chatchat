@@ -31,7 +31,7 @@ test('independent magnitudes have labelled axes while historical lines share sca
   const bars=chart(['成交额','手续费'],values);
   assert.equal(bars.yAxis.length,2);
   assert.ok([bars.xAxis,...bars.yAxis].every(a=>a.axisLabel.color==='#738098'));
-  assert.ok(bars.series.every(s=>s.label.color==='#65738A'));
+  assert.ok(bars.series.every(s=>s.label.color==='#263550'));
   assert.equal(bars.legend.textStyle.color,'#182D44');
   assert.equal(bars.series[1].yAxisIndex,1);
   assert.equal(bars.series[0].itemStyle.color,'#2478E9');
@@ -57,4 +57,15 @@ test('direction has explicit or clear semantic meaning, with neutral override',(
   assert.equal(financialNumber({unit:'元'})(123456.789),'123,456.79元');
   assert.equal(financialNumber({format:'fraction'})(.123),'12.30%');
   assert.equal(financialNumber({format:'percent'})(12.3),'12.30%');
+});
+
+test('signed labels preserve data, neutral counts and explicit semantics',()=>{
+  const values=[[12.36,-8.52,0]];
+  const [change,count]=chart(['差异值','差异笔数'],[...values,...values]).series;
+  assert.deepEqual(values[0].map(value=>change.label.formatter({value})),['{gain|+12.36}','{loss|-8.52}','{flat|0}']);
+  assert.equal(change.label.rich.gain.color,'#DC5555');
+  assert.equal(change.label.rich.loss.color,'#26966F');
+  assert.equal(change.label.rich.flat.color,'#8491A4');
+  assert.equal(count.label.formatter({value:156}),'156');
+  assert.equal(chart(['盈亏'],values,'bar',{semantic:'neutral'}).series[0].label.formatter({value:3}),'3');
 });

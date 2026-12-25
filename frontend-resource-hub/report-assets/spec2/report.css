@@ -4,7 +4,7 @@ body{font:14px/1.62 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric
 body[class] main{max-width:1510px!important;padding:22px clamp(18px,3.4vw,52px) 42px!important}
 body[class] main header{padding:26px 32px 24px;border:0;border-radius:10px;background:linear-gradient(118deg,#0b2941 8%,#103d56 72%,#0a5859);color:white;position:relative}
 header h1{font-size:clamp(23px,2vw,32px)!important;line-height:1.35;letter-spacing:.02em}
-body[class] main header p{color:#e1ecf3;max-width:108ch;font-size:14px;line-height:1.8;margin:12px 0 0}
+body[class] main header p{color:#e1ecf3;max-width:108ch;font-size:15px;line-height:1.8;margin:12px 0 0}
 body[class] main .mast{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;color:#a5e7da;font-size:12px;letter-spacing:.08em;margin-bottom:12px}
 button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button{background:var(--paper);border:1px solid var(--line);color:var(--ink);border-radius:5px;padding:5px 10px;white-space:nowrap}button:hover,button:focus-visible{color:var(--accent);border-color:var(--accent)}
 .mast button{background:transparent;color:white;border-color:#ffffff55;font-size:12px}
@@ -39,7 +39,7 @@ body[class] main figure details{margin-top:0}body[class] main figure summary{pad
 .metric-value{flex-wrap:wrap;margin-top:5px;line-height:1.35}
 .metric-number{max-width:100%}
 .metric-number strong{color:#263550;font-size:26px;font-weight:600;overflow-wrap:anywhere}
-.metric-number strong.gain{color:#C62828}.metric-number strong.loss{color:#16834B}
+
 .metric-number small{color:#8491A4;font-size:13px;font-weight:400;white-space:nowrap}
 .metric-value em{color:#64748B;font-size:16px;font-weight:500;font-style:normal;white-space:nowrap}
 .controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;margin:12px 0 8px;color:var(--sub)}
@@ -53,7 +53,7 @@ body[class] main figure details{margin-top:0}body[class] main figure summary{pad
 .sheet th button{color:inherit;font-weight:600;padding:0;background:none;border:0}
 .sheet tbody tr{cursor:pointer}.sheet tbody tr:hover td,.sheet tbody tr.selected td{background:var(--tint)}
 .sheet tfoot{position:sticky;bottom:0;z-index:2}.sheet tfoot td{font-weight:600;background:var(--tint)}
-.sheet td.negative{color:#aa5014}.sheet td.positive{color:#007b73}
+
 .sheet td.exception{box-shadow:inset 3px 0 #cc8622;background:#fff2d6;color:#723b0f}
 .drawer{margin-top:10px;background:var(--tint);padding:14px;border-radius:6px}.drawer dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:8px 0}
 .drawer dt,.origin{font-size:12px;color:var(--sub)}.drawer dd{margin:0;font-weight:600}.origin{margin-top:10px;word-break:break-all}
@@ -80,14 +80,20 @@ body[class] main .grid figure:last-child:nth-child(odd){grid-column:1/-1}
 @media print{body[class] main article section{break-inside:auto!important;box-shadow:none}body[class] main article{display:block}body[class] main nav{display:none}}
 
 body.financial-light main header{background:#F5F8FB;color:#183651;box-shadow:inset 0 3px #245A81}
-body.financial-light main header p{color:#364B60}
+
 body.financial-light main .mast{color:#245A81}
 body.financial-light main .mast button{color:#245A81;background:#FFF;border-color:#B8C6D3}
 body.financial-light main figcaption{color:#183651}
 
 body.financial-light .measure strong,body.financial-light .measure small{overflow-wrap:anywhere}
 body.financial-light .sheet td{font-variant-numeric:tabular-nums}
-body.financial-light .sheet td.positive{color:#C94A4A}
-body.financial-light .sheet td.negative{color:#26866A}
+
+
 
 .metrics .measure svg{display:block;width:100%;max-width:300px;height:52px;margin:6px 0}
+
+body.financial-light main header p.report-summary{color:#364B60}
+body:not(.dashboard):not(.dashboard-dark) main td:not(.gain,.loss,.flat){color:#263550}
+body main :is(.metric-number strong,.report-summary strong,.sheet td,td,.drawer dd).gain{color:#DC5555}
+body main :is(.metric-number strong,.report-summary strong,.sheet td,td,.drawer dd).loss{color:#26966F}
+body main :is(.metric-number strong,.report-summary strong,.sheet td,td,.drawer dd).flat{color:#8491A4}

@@ -11,12 +11,24 @@ class DashboardTest(unittest.TestCase):
     def test_metric_hierarchy(self):
         html = Report("Summary", theme="financial").metrics([
             dict(label="Matched", value="105 (67.3%)"),
-            dict(label="Difference", value=-2, unit="<units>"),
+            dict(label="Amount", value=-2, unit="<units>"),
             dict(label="PnL", value=-2),
         ]).render()
         self.assertIn('>105</strong></span><em>(67.3%)</em>', html)
         self.assertIn('class="">-2</strong><small>&lt;units&gt;</small>', html)
         self.assertIn('class="loss">-2</strong>', html)
+
+    def test_signed_summary_and_table(self):
+        report = Report("Overview", theme="financial")
+        report.table(pd.DataFrame({"差异值": [3, -2, 0], "差异笔数": [3, 2, 1]}))
+        report.metrics([dict(label="涨跌幅", value=12.36, unit="%")])
+        html = report.summary("**净盈亏**，盈亏 -2 元，增减额 0.00，差异值 3。<x>").render()
+        self.assertLess(html.index("<strong>净盈亏"), html.index('class="metrics"'))
+        self.assertLess(html.index("+12.36%"), html.index("<table>"))
+        self.assertIn('class="flat">0.00</strong>', html)
+        self.assertIn('class="loss">-2</strong>', html)
+        self.assertIn('data-raw="3">+3</td><td>3</td>', html)
+        self.assertIn("&lt;x&gt;", html)
 
     def test_inline_library(self):
         self.assertEqual(charts.echarts_script(), "<script>" + charts.echarts_js() + "</script>")

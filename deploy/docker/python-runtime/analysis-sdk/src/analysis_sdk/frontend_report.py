@@ -909,7 +909,11 @@ def generate(spec):
         require("{{metric:" not in text, "Malformed metric placeholder")
         if index is not None:
             rendered_texts[index] = text
-        return prose(text)
+        result = prose(text)
+        if index == 0 and result:
+            from .report import _summary_html
+            return f'<p class="report-summary">{_summary_html(text)}</p>'
+        return result
 
     def grouped_charts(items, section):
         for item in items:
@@ -1067,6 +1071,15 @@ def generate(spec):
         else:
             blocks.append(f'<section class="{width}" id="s{pos}"><h2><span>{pos:02}</span> {heading}</h2>'
                           + text + '<div class="grid">' + "".join(figures) + '</div></section>')
+    if plan and models:
+        # Keep section IDs and model indices stable for bindings, navigation and repairs.
+        def detail(i):
+            item = plan["sections"][i]
+            return not item["charts"] and item["kind"] in ("table", "ledger", "reconcile", "kpi")
+        order = sorted(range(len(blocks)), key=detail)
+        blocks = [blocks[i].replace(f"<span>{i+1:02}</span>", f"<span>{n:02}</span>", 1)
+                  for n, i in enumerate(order, 1)]
+        links = [links[i].replace(f">{i+1:02} · ", f">{n:02} · ", 1) for n, i in enumerate(order, 1)]
     if not models:
         checks.extend([dict(action="click", selector=f'nav a[href="#s{len(sections)}"]'),
                        dict(action="text", selector=f"#s{len(sections)} h2 span", value=f"{len(sections):02}")])
@@ -1098,7 +1111,17 @@ reportModels.forEach((model,i)=>{{
   target.parentNode.addEventListener("toggle",()=>{{
     if(!target.parentNode.open || target.firstChild)return;
     const table=document.createElement("table");
-    function row(values){{const tr=table.insertRow();for(const v of values)tr.insertCell().textContent=v??"—"}}
+    function row(values){{
+      const tr=table.insertRow();
+      values.forEach((v,j)=>{{
+        const td=tr.insertCell();
+        if(j && typeof v==="number" && typeof financialLabelDirection==="function" &&
+           financialLabelDirection(model.names[j-1],model.options.roles?.[model.names[j-1]],model.options.semantic)){{
+          td.className=v>0?"gain":v<0?"loss":"flat";
+          td.textContent=(v>0?"+":"")+v;
+        }}else td.textContent=v??"—";
+      }});
+    }}
     row(["分类",...model.names]);
     model.categories.forEach((x,k)=>row([x,...model.values.map(v=>v[k])]));
     target.append(table);
@@ -1108,7 +1131,7 @@ reportModels.forEach((model,i)=>{{
     if not plan:
         page = f"""<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>{css}</style><body class="{theme}" style="--accent:{THEMES[theme]}">
-<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1>{summary}</header>
+<main><header><div class="mast"><span>数据分析报告</span><span>{len(sections):02} 章节　/　{len(models):02} 图表</span></div><h1>{title}</h1></header>{summary}
 <nav aria-label="章节">{"".join(links)}</nav><article>{"".join(blocks)}</article>{footer}</main>
 {scripts}</body></html>""".encode()
     if plan:

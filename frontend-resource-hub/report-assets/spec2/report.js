@@ -23,17 +23,29 @@ function hasUnit(label,unit){
   const name=String(label).trim();
   return unit && (name.endsWith('（'+unit+'）')||name.endsWith('('+unit+')'));
 }
+const direction=name=>String(name).split(' · ').some(part=>
+  /^(?:(?:当日|累计|已实现|未实现|浮动|持仓|净|同比|环比|最大|最小|总)?(?:盈亏|损益|利润|涨跌幅?|涨跌额|增减额?|增减幅度|增长额|增长率|差异[值额]?|差额|变动额|变化率)|pnl|profit[_ ]?loss|price[_ ]?change|growth[_ ]?rate|delta|difference|diff)(?:[（(][^()（）]*[）)])?$/i.test(part.trim()));
+function paint(node,name,text,unit=''){
+  const parts=direction(name)&&/^([+−-]?)([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)([%％]?)$/.exec(text);
+  if(parts){
+    const flat=!/[1-9]/.test(parts[2]),loss=/^[−-]$/.test(parts[1]);
+    node.classList.add(flat?'flat':loss?'loss':'gain');
+    text=(flat?'':loss?parts[1]:'+')+parts[2]+parts[3];
+  }
+  node.textContent=text+unit;
+}
 function measure(root,label,value,unit){
   const box=el('div',root,null,'measure');
   el('small',box,label);
   const line=el('div',box,null,'metric-value');
   const group=el('span',line,null,'metric-number');
   const text=fmt(value),parts=text.match(/^(.+?)\s*([（(]\s*[+−-]?[\d,.]+\s*[%％]\s*[）)])\s*$/u);
-  const number=parts?parts[1]:text;
-  const n=el('strong',group,number);
-  if(/^(?:(?:当日|累计|已实现|未实现|浮动|持仓|净)?(?:盈亏|损益|利润|涨跌幅?|涨跌额)|pnl|profitLoss|priceChange)(?:[（(][^()（）]*[）)])?$/i.test(String(label).trim())
-      && /^[+−-]?[\d,.]+[%％]?$/.test(number) && /[1-9]/.test(number))
-    n.className=/^[−-]/.test(number)?'loss':'gain';
+  const number=el('strong',group);
+  paint(number,label,parts?parts[1]:text);
+  if(number.className && /^[%％]$/.test(unit) && !hasUnit(label,unit)){
+    number.textContent+=unit;
+    unit='';
+  }
   if(unit&&!hasUnit(label,unit))el('small',group,unit);
   if(parts)el('em',line,parts[2]);
 }
@@ -100,12 +112,13 @@ function grid(root,s,index,fields,source,key){
   }
   if(!s.groups && display.length<3)group.remove();
   const maxValues=display.map((_,i)=>Math.max(0,...rows.map(r=>typeof r[i]==='number'?Math.abs(r[i]):0)));
+  const metric=(row,i)=>i===1 && (s.rowUnits||display.length===2) && direction(row[0])?row[0]:displayName(s,display[i]);
   const open=row=>{
     selection=row;drawer.hidden=false;drawer.replaceChildren();
     btn(drawer,'收起明细',()=>{drawer.hidden=true;select(key,null,view)});
     const dl=el('dl',drawer);
     display.forEach((k,i)=>{
-      const wrap=el('div',dl);el('dt',wrap,displayName(s,k));el('dd',wrap,fmt(row[i],s.rowUnits && i===1?s.rowUnits[rows.indexOf(row)]:Object.hasOwn(units,k)?units[k]:''));
+      const wrap=el('div',dl);el('dt',wrap,displayName(s,k));paint(el('dd',wrap),metric(row,i),fmt(row[i]),s.rowUnits && i===1?s.rowUnits[rows.indexOf(row)]:Object.hasOwn(units,k)?units[k]:'');
     });
     if(s.ref)el('div',drawer,'计算结果 · '+s.ref+'  /  行 '+(rows.indexOf(row)+1),'origin');
     select(key,row[0],view);
@@ -126,12 +139,12 @@ function grid(root,s,index,fields,source,key){
       tr.onkeydown=e=>{if(e.key==='Enter')open(row)};
       tr.classList.toggle('selected',row===selection);
       row.forEach((v,i)=>{
-        const td=el('td',tr,fmt(v,s.rowUnits && i===1?s.rowUnits[rows.indexOf(row)] : ''));
+        const td=el('td',tr);
+        paint(td,metric(row,i),fmt(v),s.rowUnits && i===1?s.rowUnits[rows.indexOf(row)]:'');
         if(!s.rowUnits && typeof v==='number' && maxValues[i] && rows.length>1 && ['ranking','table','reconcile'].includes(s.kind)){
           const size=Math.abs(v)/maxValues[i]*88;
           td.style.backgroundImage='linear-gradient(to right,rgba(20,143,136,.1) '+size+'%, transparent '+size+'%)';
         }
-        if(typeof v==='number' && s.kind==='returns' && v!==0)td.classList.add(v<0?'negative':'positive');
         if(i===fields.length && v!=null && v!==0)td.classList.add('exception');
       });
     }
@@ -140,7 +153,9 @@ function grid(root,s,index,fields,source,key){
       display.forEach((k,i)=>{
         const vals=rendered.map(r=>r[i]).filter(x=>typeof x==='number');
         const value=total.includes(k)&&vals.length?fmt(Number(vals.reduce((a,b)=>a+b,0).toPrecision(14))):'';
-        el('td',tr,(i===0?'筛选合计 ':'')+value);
+        const cell=el('td',tr);
+        paint(cell,displayName(s,k),value);
+        if(!i)cell.prepend('筛选合计 ');
       });
     }
   }
@@ -165,7 +180,7 @@ function setupChart(i,key){
     const labels=financial?model.values[0].map(financialNumber(model.options)):model.values[0].map(v=>v==null?'':fmt(Number((v*factor).toPrecision(12)),labelUnit));
     const maxLen=Math.max(...labels.map(v=>v.length));
     const show=model.kind==='horizontal_bar'?maxLen<16:maxLen*8<node.clientWidth/model.categories.length;
-    if(show && model.options.labels!==false)chart.setOption({series:[{label:{show:true,position:model.kind==='horizontal_bar'?'right':'top',formatter:p=>labels[p.dataIndex],fontWeight:600,color:model.theme==='financial-light'?'#65738A':getComputedStyle(document.body).getPropertyValue('--ink').trim()},labelLayout:{hideOverlap:true}}]});
+    if(show && model.options.labels!==false)chart.setOption({series:[{label:{show:true,position:model.kind==='horizontal_bar'?'right':'top',fontWeight:600,...(financial?{}:{formatter:p=>labels[p.dataIndex],color:getComputedStyle(document.body).getPropertyValue('--ink').trim()})},labelLayout:{hideOverlap:true}}]});
   }
   const horizontal=model.kind==='horizontal_bar';
   if(['bar','horizontal_bar','line'].includes(model.kind)){
@@ -271,6 +286,13 @@ for(const s of spec.sections){
 }
 if(!cards.length)bar.remove();
 else for(const card of cards.slice(0,cards.length===6?6:5))measure(bar,...card);
+if(bar.childElementCount){
+  const headline=bar.cloneNode(true);
+  headline.className='metrics';
+  for(const band of main.querySelectorAll('section .metrics')){
+    if(band.isEqualNode(headline))band.remove();
+  }
+}
 const sections=Array.from(main.querySelectorAll('article section'));
 for(let i=0;i<sections.length;i++){
   const s=sections[i],next=sections[i+1];

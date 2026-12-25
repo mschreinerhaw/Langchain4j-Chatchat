@@ -20,6 +20,17 @@
   options.forEach((option, i) => {
     const node = document.getElementById('chart-' + i);
     const series = [].concat(option.series || []);
+    for (const index of option._signedSeries || []) {
+      const item = series[index];
+      if (!['line','bar','scatter','heatmap'].includes(item.type) || item.label?.formatter) continue;
+      item.label = {...item.label,rich:{gain:{color:'#DC5555'},loss:{color:'#26966F'},flat:{color:'#8491A4'}},
+        formatter: p => {
+          const n = Array.isArray(p.value) ? p.value[item.type === 'heatmap' ? 2 : 1] : p.value;
+          if (!Number.isFinite(n)) return '';
+          return '{'+(n>0?'gain':n<0?'loss':'flat')+'|'+(n>0?'+':'')+n+'}';
+        }};
+    }
+    delete option._signedSeries;
     const legend = series.length > 1 && series.some(s => s.name);
     const config = {
       color: document.body.classList.contains('financial')
@@ -37,10 +48,10 @@
         axis.axisLabel = {color: '#738098', ...axis.axisLabel};
       }
       for (const s of series) {
-        s.label = {color: '#65738A', ...s.label};
+        s.label = {color: '#263550', ...s.label};
         if (s.type === 'gauge') {
           s.axisLabel = {color: '#738098', ...s.axisLabel};
-          s.detail = {color: '#65738A', ...s.detail};
+          s.detail = {color: '#263550', ...s.detail};
         }
       }
     }
@@ -85,7 +96,7 @@
     const start = board.querySelector('[data-start]');
     const end = board.querySelector('[data-end]');
     const filters = [...board.querySelectorAll('[data-column]')];
-    const cell = (row, index) => row.cells[index].textContent;
+    const cell = (row, index) => row.cells[index].dataset.raw ?? row.cells[index].textContent;
     const label = row => cell(row, board.dataset.axis);
     rows.forEach((row, i) => {
       start.add(new Option(label(row), i));
@@ -121,6 +132,8 @@
           : {sum:total, mean:total/count, min, max}[aggregate];
         node.textContent = Number.isFinite(value) ? format.format(value) : '—';
         if (node.dataset.direction) {
+          if (value > 0) node.textContent = '+' + node.textContent;
+          node.classList.toggle('flat', value === 0);
           node.classList.toggle('gain', value > 0);
           node.classList.toggle('loss', value < 0);
         }

@@ -1044,7 +1044,7 @@ const draw={renderer};
 const reportModels=JSON.parse(document.getElementById("models").textContent);
 const applyTheme=typeof createFinancialTheme==="function"?createFinancialTheme(reportModels):null;
 reportModels.forEach((model,i)=>{{
-  draw(model,"-"+i,applyTheme);
+  draw(applyTheme?financialChartView(model):model,"-"+i,applyTheme);
   const target=document.getElementById("rows-"+i);
   target.parentNode.addEventListener("toggle",()=>{{
     if(!target.parentNode.open || target.firstChild)return;

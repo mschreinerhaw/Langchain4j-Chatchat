@@ -145,26 +145,32 @@ function grid(root,s,index,fields,source,key){
   render();
 }
 function setupChart(i,key){
-  const node=$('chart-'+i),model=models[i],chart=echarts.getInstanceByDom(node);
+  const node=$('chart-'+i),original=models[i],chart=echarts.getInstanceByDom(node);
+  const financial=original.theme==='financial-light';
+  const model=financial?financialChartView(original):original;
   if(!chart){issues.push('chart '+i+' unavailable');return}
   charts.push({chart,model,key});
   chart.on('click',p=>select(key,model.categories[p.dataIndex],null));
-  if(model.names.length===1 && model.categories.length<=12 && ['bar','horizontal_bar','line'].includes(model.kind)){
+  if(model.names.length===1 && model.categories.length<=12 && !(financial && model.kind==='horizontal_bar') && ['bar','horizontal_bar','line'].includes(model.kind)){
     const labelUnit=model.options.format==='fraction'||model.options.format==='percent'?'%':model.options.unit||'';
     const factor=model.options.format==='fraction'?100:1;
-    const labels=model.values[0].map(v=>v==null?'':fmt(Number((v*factor).toPrecision(12)),labelUnit));
+    const labels=financial?model.values[0].map(financialNumber(model.options)):model.values[0].map(v=>v==null?'':fmt(Number((v*factor).toPrecision(12)),labelUnit));
     const maxLen=Math.max(...labels.map(v=>v.length));
     const show=model.kind==='horizontal_bar'?maxLen<16:maxLen*8<node.clientWidth/model.categories.length;
-    if(show && model.options.labels!==false)chart.setOption({series:[{label:{show:true,position:model.kind==='horizontal_bar'?'right':'top',formatter:p=>labels[p.dataIndex],fontWeight:600,color:model.theme==='financial-light'?'#334155':getComputedStyle(document.body).getPropertyValue('--ink').trim()},labelLayout:{hideOverlap:true}}]});
+    if(show && model.options.labels!==false)chart.setOption({series:[{label:{show:true,position:model.kind==='horizontal_bar'?'right':'top',formatter:p=>labels[p.dataIndex],fontWeight:600,color:model.theme==='financial-light'?'#182D44':getComputedStyle(document.body).getPropertyValue('--ink').trim()},labelLayout:{hideOverlap:true}}]});
   }
   const horizontal=model.kind==='horizontal_bar';
   if(['bar','horizontal_bar','line'].includes(model.kind)){
     const dimension=horizontal?'yAxis':'xAxis';
     const width=Math.max(...model.categories.map(v=>Array.from(String(v)).reduce((n,c)=>n+(/[\x00-\xff]/.test(c)?7:13),0)));
     const patch={legend:{show:model.names.length>1},grid:{top:model.names.length>1?48:22,bottom:18,left:14,right:horizontal?106:28,containLabel:true}};
+    if(financial && horizontal){
+      patch.grid.right=chart.getOption().grid[0].right;
+      if(chart.getOption().xAxis.length>1)patch.grid.top=72;
+    }
     const room=horizontal?Math.min(200,Math.round(node.clientWidth*.38)):Math.max(36,Math.floor((node.clientWidth-90)/model.categories.length));
     if(width>room)repairs.push('chart '+(i+1)+' labels wrapped');
-    patch[dimension]={axisLabel:{width:Math.min(Math.max(48,room),200),overflow:'breakAll',lineHeight:15,hideOverlap:true,interval:horizontal||(model.theme==='financial-light'&&width+12<=room)?0:'auto'}};
+    patch[dimension]={axisLabel:{width:financial?Math.min(Math.max(width+4,32),room,200):Math.min(Math.max(48,room),200),overflow:'breakAll',lineHeight:15,hideOverlap:true,interval:horizontal||(model.theme==='financial-light'&&width+12<=room)?0:'auto'}};
     if(horizontal)node.style.height=Math.min(1100,Math.max(205,model.categories.length*Math.max(32,Math.ceil(width/room)*17+6)+65))+'px';
     chart.setOption(patch);chart.resize();
   }

@@ -131,8 +131,8 @@ def prepare(spec, reader=read_table, *, report_intent=None):
     require(isinstance(title, str) and len(title) <= 160 and theme in THEMES, "Invalid title or theme")
     require(isinstance(opts, dict) and not set(opts)-{"unit", "format", "labels", "min", "max", "semantic", "roles", "colors"},
             "Allowed options: unit, format, labels, min, max, semantic, roles, colors")
-    require(opts.get("semantic", "neutral") in ("neutral","profitLoss","priceChange"),
-            "Only explicit profitLoss or priceChange enables directional colors")
+    require(opts.get("semantic", "neutral") in ("neutral","profitLoss","priceChange","growth"),
+            "Use neutral, profitLoss, priceChange or growth for chart semantics")
     for key in ("roles","colors"):
         mapping = opts.get(key,{})
         require(isinstance(mapping,dict) and len(mapping)<=16 and all(label(k) and isinstance(v,str)

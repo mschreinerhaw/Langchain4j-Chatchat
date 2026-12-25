@@ -74,7 +74,7 @@
   {
     "id": "ReportSpec.chart",
     "scenario": "chart 图表 ranking returns",
-    "documentation": "Ordered time x and trend for line. Ranking uses supplied order. Composition requires disjoint positive shares without totals. Relationship uses numeric axes. Use separate units or unitField. Use chartType funnel for ordered stages. Intent change remains neutral. Only for explicit profit or market direction set options.semantic to profitLoss or priceChange (red positive, green negative). Set options.roles by exact series name to benchmark for a dashed baseline, history or auxiliary. Override options.colors by series with #RRGGBB. Reuse series names across charts. Never infer causes or sum nonadditive quantities.",
+    "documentation": "Ordered time x and trend for line. Financial ranking displays descending first-series values without reordering evidence rows. Composition requires disjoint positive shares without totals. Relationship uses numeric axes. Use separate units or unitField. Use chartType funnel for ordered stages. Intent change remains neutral. Use options.semantic profitLoss, priceChange or growth for directional measures. Use neutral to override name inference. Financial charts use red for gains, green for losses and grey for zero. Set options.roles by exact series name to benchmark for a dashed baseline, history or auxiliary. Override options.colors by series with #RRGGBB. Reuse series names across charts. Never infer causes or sum nonadditive quantities.",
     "example": {
       "intent": "trend",
       "x": "period",

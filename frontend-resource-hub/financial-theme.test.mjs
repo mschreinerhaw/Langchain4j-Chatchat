@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+const source=readFileSync(new URL('./report-assets/spec2/financial.js',import.meta.url),'utf8');
+const {createFinancialTheme,financialChartView,financialNumber}=runInNewContext(
+  source+';({createFinancialTheme,financialChartView,financialNumber})');
+function chart(names,values,kind='bar',options={}){
+  const categories=['A','B','C'];
+  const model={categories,names,values,kind,options};
+  const option={xAxis:{type:'category'},yAxis:{type:'value'},
+    series:names.map((name,i)=>({name,data:values[i],type:kind==='area'?'line':kind}))};
+  return createFinancialTheme([model])(option,model);
+}
+
+test('ranking is stable, aligned and presentation only',()=>{
+  const raw={kind:'horizontal_bar',intent:'ranking',categories:['A','B','C','D'],
+    values:[[null,2,3,2],[8,7,6,5]]};
+  const view=financialChartView(raw);
+  assert.equal(view.categories.join(), 'C,B,D,A');
+  assert.equal(financialChartView({...raw,kind:'bar'}).kind,'horizontal_bar');
+  assert.equal(financialChartView({...raw,kind:'line'}).kind,'line');
+  assert.equal(view.values[1].join(), '6,7,5,8');
+  assert.equal(raw.categories.join(), 'A,B,C,D');
+  assert.equal(financialChartView({...raw,intent:'comparison'}).categories,raw.categories);
+});
+
+test('independent magnitudes have labelled axes while historical lines share scales',()=>{
+  const values=[[100,200,300],[1,2,3]];
+  const bars=chart(['成交额','手续费'],values);
+  assert.equal(bars.yAxis.length,2);
+  assert.equal(bars.series[1].yAxisIndex,1);
+  assert.equal(bars.series[0].itemStyle.color,'#194C85');
+  assert.equal(bars.series[1].itemStyle.color,'#B27322');
+  assert.equal(bars.series[1].itemStyle.borderRadius,0);
+  assert.equal(chart(['手续费'],[values[1]]).series[0].itemStyle.color,'#B27322');
+  const lines=chart(['成交额','历史成交额'],values,'line');
+  assert.equal(lines.yAxis.type,'value');
+  assert.equal(lines.series[0].lineStyle.type,'solid');
+  assert.equal(lines.series[1].lineStyle.type,'dashed');
+  assert.equal(lines.series[1].lineStyle.color,'#8999AC');
+  assert.equal(chart(['成交额'],[values[0]],'area').series[0].areaStyle.color,'#194C85');
+});
+
+test('direction has explicit or clear semantic meaning, with neutral override',()=>{
+  const values=[[1,0,-1]];
+  for(const [name,opts] of [['盈亏',{}],['x',{semantic:'growth'}]]){
+    const color=chart([name],values,'bar',opts).series[0].itemStyle.color;
+    assert.deepEqual(values[0].map(value=>color({value})),['#C62828','#94A3B8','#16834B']);
+  }
+  assert.equal(chart(['变化量'],values).series[0].itemStyle.color,'#194C85');
+  assert.equal(chart(['盈亏'],values,'bar',{semantic:'neutral'}).series[0].itemStyle.color,'#194C85');
+  assert.equal(financialNumber({unit:'元'})(123456.789),'123,456.79元');
+  assert.equal(financialNumber({format:'fraction'})(.123),'12.30%');
+  assert.equal(financialNumber({format:'percent'})(12.3),'12.30%');
+});

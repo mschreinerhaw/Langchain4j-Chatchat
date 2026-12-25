@@ -30,6 +30,9 @@ test('independent magnitudes have labelled axes while historical lines share sca
   const values=[[100,200,300],[1,2,3]];
   const bars=chart(['成交额','手续费'],values);
   assert.equal(bars.yAxis.length,2);
+  assert.ok([bars.xAxis,...bars.yAxis].every(a=>a.axisLabel.color==='#738098'));
+  assert.ok(bars.series.every(s=>s.label.color==='#65738A'));
+  assert.equal(bars.legend.textStyle.color,'#182D44');
   assert.equal(bars.series[1].yAxisIndex,1);
   assert.equal(bars.series[0].itemStyle.color,'#2478E9');
   assert.equal(bars.series[1].itemStyle.color,'#8B5CE7');

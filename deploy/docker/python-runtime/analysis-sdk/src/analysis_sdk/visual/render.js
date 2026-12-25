@@ -32,6 +32,18 @@
       ...option,
       animation: false
     };
+    if (document.body.classList.contains('financial')) {
+      for (const axis of [config.xAxis, config.yAxis].flat().filter(Boolean)) {
+        axis.axisLabel = {color: '#738098', ...axis.axisLabel};
+      }
+      for (const s of series) {
+        s.label = {color: '#65738A', ...s.label};
+        if (s.type === 'gauge') {
+          s.axisLabel = {color: '#738098', ...s.axisLabel};
+          s.detail = {color: '#65738A', ...s.detail};
+        }
+      }
+    }
     if (option.tooltip !== false) {
       config.tooltip = {trigger: node.closest('.board') ? 'axis' : 'item', ...option.tooltip, renderMode: 'richText'};
     }

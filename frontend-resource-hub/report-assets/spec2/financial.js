@@ -56,7 +56,7 @@ function financialAxes(option,kind,roles,axis){
 function createFinancialTheme(models) {
   const blue='#2478E9',purple='#8B5CE7',reference='#8999AC',neutral='#94A3B8',auxiliary='#DCE3EB';
   const palette=[blue,purple,'#5289BD',reference,neutral,'#AEC6DD'];
-  const positive='#C62828',negative='#16834B',label='#182D44',axis='#526477';
+  const positive='#C62828',negative='#16834B',ink='#182D44',label='#65738A',axis='#738098';
   const roles=new Map(),colors=new Map(),slices=new Map();
   const own=(map,name)=>map && Object.hasOwn(map,name)?map[name]:undefined;
   const blend=(a,b,t)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('');
@@ -92,12 +92,12 @@ function createFinancialTheme(models) {
   return function apply(option,{kind,options:o={},categories:x,names}){
     const series=option.series,format=financialNumber(o);
     option.tooltip={...option.tooltip,confine:true,renderMode:'richText',valueFormatter:format,shadowBlur:0,shadowOffsetY:0};
-    if(option.title)option.title.textStyle={...option.title.textStyle,color:label};
+    if(option.title)option.title.textStyle={...option.title.textStyle,color:ink};
     if(option.xAxis && option.yAxis && !option.grid)option.grid={containLabel:true,left:14,right:24,top:48,bottom:18};
     option.color=palette.slice();
     option.backgroundColor='#FFFFFF';
-    option.textStyle={...option.textStyle,fontFamily:'Segoe UI, Microsoft YaHei, sans-serif',color:label};
-    option.legend={...option.legend,top:12,itemWidth:16,itemHeight:9,itemGap:18,textStyle:{color:label}};
+    option.textStyle={...option.textStyle,fontFamily:'Segoe UI, Microsoft YaHei, sans-serif',color:ink};
+    option.legend={...option.legend,top:12,itemWidth:16,itemHeight:9,itemGap:18,textStyle:{color:ink}};
     const line={color:auxiliary,width:1,type:'dashed'};
     for(const a of [option.xAxis,option.yAxis].flat().filter(Boolean)){
       a.axisLine={show:true,lineStyle:{color:auxiliary}};
@@ -164,7 +164,7 @@ function createFinancialTheme(models) {
       }
       if(s.type==='funnel'){
         s.color=x.map((_,j)=>blend(blue,'#C2D6E6',j/Math.max(1,x.length-1)));
-        s.label={show:o.labels!==false,position:'right',color:label,formatter:'{b}'};
+        s.label={show:o.labels!==false,position:'right',color:ink,formatter:'{b}'};
       }
       if(s.type==='candlestick'){
         // OHLC explicitly identifies price movement.

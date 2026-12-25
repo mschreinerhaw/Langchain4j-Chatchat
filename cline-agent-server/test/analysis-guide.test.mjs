@@ -265,3 +265,21 @@ test('narrative and appended analyses reuse the declared layout without extra SQ
   await assert.rejects(call('frontend_generate_report',{conclusions,sections:[]}),/custom layout/);
   assert.equal(sql.length,before);
 });
+
+test('appended tables do not displace uniquely cited summary measures',async t=>{
+  const {call,ctx,live}=await harness(t);
+  await call('analysis_query');
+  let spec;
+  ctx.render=async input=>{spec=input;return {};};
+  const ref=live[0].resultTable;
+  const appendSections=[{title:'More',tableRef:'r_'+'b'.repeat(20),fields:['qty']}];
+  const summary='{{lookup:'+ref+':qty:category=x}} {{stat:sum:qty}}';
+  await call('frontend_generate_report',{summary,appendSections});
+  assert.equal(spec.tableRef,ref);
+  for(const text of ['{{stat:sum:qty}}',summary+' {{stat:max:other}}',summary.replace(ref,appendSections[0].tableRef)]){
+    await call('frontend_generate_report',{summary:text,appendSections});
+    assert.equal(spec.tableRef,undefined);
+  }
+  await call('frontend_generate_report',{summary,appendSections,tableRef:appendSections[0].tableRef});
+  assert.equal(spec.tableRef,appendSections[0].tableRef);
+});

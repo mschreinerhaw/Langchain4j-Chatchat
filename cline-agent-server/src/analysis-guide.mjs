@@ -326,6 +326,20 @@ export async function guideCall({entry,directory,progress,query,render},name,arg
       assert(Array.isArray(appendSections) && appendSections.length && appendSections.every(object) &&
         draft.sections.length+appendSections.length<=20,'Append complete sections, up to 20 total');
       const extra=layout({...plan,report:{sections:appendSections}},state).sections;
+      // Adding a detail table must not detach a summary from its declared
+      // source. Require a matching keyed citation for every local statistic.
+      const summary=overrides.summary??draft.summary;
+      if(typeof summary==='string' && draft.tableRef===undefined && overrides.tableRef===undefined &&
+          !overrides.metrics && !draft.metrics && !String(overrides.sourceNote??draft.sourceNote??'').includes('{{stat:') &&
+          !summary.includes('{{cell:') && draft.sections.length){
+        const ref=draft.sections[0].tableRef;
+        const names=[...summary.matchAll(/\{\{stat:[a-z0-9]+:([a-zA-Z]\w*)\}\}/g)].map(m=>m[1]);
+        const keys=[...summary.matchAll(/\{\{lookup:(r_[a-f0-9]{20}):([^:{}]+):/g)];
+        if(ref && names.length && names.length===summary.split('{{stat:').length-1 &&
+           draft.sections.every(s=>s.tableRef===ref) && keys.every(m=>m[1]===ref) &&
+           names.every(k=>keys.some(m=>m[2]===k)) && extra.every(s=>s.tableRef))
+          overrides.tableRef=ref;
+      }
       overrides.sections=[...draft.sections,...extra];
     }
   }

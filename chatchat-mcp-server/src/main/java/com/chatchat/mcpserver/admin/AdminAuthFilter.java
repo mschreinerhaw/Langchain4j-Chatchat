@@ -43,6 +43,7 @@ public class AdminAuthFilter extends OncePerRequestFilter {
         return "OPTIONS".equalsIgnoreCase(request.getMethod())
             || !path.startsWith(API_PREFIX)
             || LOGIN_PATH.equals(path)
+            || ("GET".equals(request.getMethod()) && AdminCaptcha.PATH.equals(path))
             || HEARTBEAT_PATH.equals(path)
             || LICENSE_CATALOG_PATH.equals(path);
     }

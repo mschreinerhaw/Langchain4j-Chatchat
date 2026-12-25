@@ -1,6 +1,5 @@
 <template>
   <main class="login-page">
-    <div class="login-grid-bg"></div>
 
     <header class="login-topbar">
       <div class="login-brand-mini">
@@ -15,40 +14,8 @@
 
     <section class="login-shell">
       <section class="login-hero" aria-label="灵动智联平台能力">
-        <h1>企业级智能能力 <span>连接中心</span></h1>
-        <p> 统一管理数据、知识、工具与智能服务，让企业系统安全、可信地接入 AI Agent。 </p>
-
-        <div class="runtime-stage">
-          <div class="runtime-stage-head">
-            <strong>360° AI 能力协同体系</strong>
-            <small>数据、知识、业务能力、智能体与安全治理形成可信闭环</small>
-          </div>
-          <div class="runtime-tags">
-            <span>任务规划</span>
-            <span>企业知识</span>
-            <span>业务能力</span>
-            <span>流程编排</span>
-            <span>安全接入</span>
-          </div>
-          <div class="runtime-orbit">
-            <svg
-              viewBox="0 0 620 410"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <path d="M310 62 C514 62 538 205 408 328" />
-              <path d="M408 328 C290 390 118 345 132 182" />
-              <path d="M132 182 C138 66 252 38 310 62" />
-            </svg>
-            <div class="orbit-center">智能体</div>
-            <div class="orbit-node node-memory">企业知识</div>
-            <div class="orbit-node node-tool">业务能力</div>
-            <div class="orbit-node node-gateway">安全接入</div>
-            <div class="orbit-node node-workflow">流程编排</div>
-            <div class="orbit-node node-planner">任务规划</div>
-          </div>
-        </div>
+        <p>统一管理数据、知识、工具与智能服务，让企业系统安全、可信地接入 AI Agent。</p>
+        <img :src="publicPath + 'nexus-login.webp'" alt="" fetchpriority="high" />
       </section>
 
       <aside class="login-card">
@@ -95,9 +62,23 @@
             </el-input>
           </el-form-item>
 
+          <el-form-item label="验证码">
+            <div class="nexus-captcha">
+              <el-input v-model.trim="captcha" autocomplete="off" maxlength="4"
+                placeholder="输入验证码" aria-label="验证码" size="large" required>
+                <template #prefix><el-icon><CircleCheck /></el-icon></template>
+              </el-input>
+              <button type="button" :disabled="refreshing || busy" @click="refreshCaptcha"
+                aria-label="刷新图片验证码" title="看不清？点击刷新验证码">
+                <img v-if="challenge" :src="challenge.image" alt="图片验证码" />
+                <span v-else>{{ refreshing ? '加载中…' : '点击重试' }}</span>
+              </button>
+            </div>
+          </el-form-item>
+
           <div class="login-options">
             <el-checkbox v-model="remember">记住登录</el-checkbox>
-            <button class="login-link" type="button">忘记密码？</button>
+            <button class="login-link" type="button" @click="showHelp">忘记密码？</button>
           </div>
 
           <el-alert
@@ -113,7 +94,7 @@
             type="primary"
             size="large"
             native-type="submit"
-            :loading="busy"
+            :loading="busy" :disabled="!challenge || refreshing"
           >
             登录
           </el-button>

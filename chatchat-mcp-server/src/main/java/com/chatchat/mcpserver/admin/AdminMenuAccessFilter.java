@@ -18,6 +18,7 @@ public class AdminMenuAccessFilter extends OncePerRequestFilter {
     @Override protected boolean shouldNotFilter(HttpServletRequest request){
         String path=request.getRequestURI().substring(request.getContextPath().length());
         return "OPTIONS".equalsIgnoreCase(request.getMethod()) || !path.startsWith("/api/v1/")
+            || ("GET".equals(request.getMethod()) && AdminCaptcha.PATH.equals(path))
             || path.equals("/api/v1/admin/auth/login") || path.equals("/api/v1/license/menu-catalog")
             || path.equals("/api/v1/mcp-services/heartbeat");
     }

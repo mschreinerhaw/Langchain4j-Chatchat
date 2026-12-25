@@ -5,92 +5,9 @@
     </header>
 
     <section class="login-shell" aria-label="灵动智策登录首页">
-      <section class="login-hero" aria-label="企业智能决策闭环">
-        <div class="ai-cycle" aria-label="企业智能决策闭环">
-          <div class="cycle-halo"></div>
-          <svg class="cycle-svg" viewBox="0 0 640 640" aria-hidden="true" focusable="false">
-            <defs>
-              <linearGradient id="loginCycleGradient" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#2563eb" />
-                <stop offset="45%" stop-color="#2f7df6" />
-                <stop offset="76%" stop-color="#14b8a6" />
-                <stop offset="100%" stop-color="#22c55e" />
-              </linearGradient>
-              <marker
-                id="loginCycleArrowHead"
-                markerWidth="22"
-                markerHeight="22"
-                refX="18"
-                refY="11"
-                orient="auto"
-                markerUnits="userSpaceOnUse"
-              >
-                <path d="M2,2 L20,11 L2,20 Q7,11 2,2 Z" fill="#22c55e"></path>
-              </marker>
-            </defs>
-            <circle class="ring-bg" cx="320" cy="320" r="232"></circle>
-            <path
-              class="ring-main"
-              marker-end="url(#loginCycleArrowHead)"
-              d="M320 88 A232 232 0 1 1 319.8 88"
-            ></path>
-            <path class="ring-light" d="M320 88 A232 232 0 1 1 319.8 88"></path>
-          </svg>
-
-          <div class="center-card">
-            <div class="ai-title">AI</div>
-            <div class="ai-desc">企业智能决策中心</div>
-          </div>
-
-          <div
-            class="node-card node-top"
-            :class="{ active: cycleFeatureIndex === 0 }"
-            @mouseenter="setCycleFeature(0)"
-          >
-            <div class="node-icon"></div>
-            <div class="node-title">数据洞察</div>
-            <div class="node-desc">经营分析</div>
-          </div>
-
-          <div
-            class="node-card node-right green"
-            :class="{ active: cycleFeatureIndex === 1 }"
-            @mouseenter="setCycleFeature(1)"
-          >
-            <div class="node-icon"></div>
-            <div class="node-title">知识智能</div>
-            <div class="node-desc">制度检索</div>
-          </div>
-
-          <div
-            class="node-card node-bottom green"
-            :class="{ active: cycleFeatureIndex === 2 }"
-            @mouseenter="setCycleFeature(2)"
-          >
-            <div class="node-icon"></div>
-            <div class="node-title">决策辅助</div>
-            <div class="node-desc">分析研判</div>
-          </div>
-
-          <div
-            class="node-card node-left"
-            :class="{ active: cycleFeatureIndex === 3 }"
-            @mouseenter="setCycleFeature(3)"
-          >
-            <div class="node-icon"></div>
-            <div class="node-title">智能协同</div>
-            <div class="node-desc">流程闭环</div>
-          </div>
-
-          <article class="cycle-info-card" :key="activeCycleFeature.title">
-            <h3>{{ activeCycleFeature.title }}</h3>
-            <p>{{ activeCycleFeature.detail }}</p>
-            <div class="cycle-tag-row">
-              <span v-for="tag in activeCycleFeature.tags" :key="tag">{{ tag }}</span>
-            </div>
-          </article>
-        </div>
-      </section>
+      <div class="login-hero" aria-hidden="true">
+        <img src="/insight-login.webp" alt="" fetchpriority="high" />
+      </div>
 
       <section class="login-card" aria-labelledby="login-title">
         <div class="login-card-head">

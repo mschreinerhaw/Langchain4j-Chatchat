@@ -1,41 +1,16 @@
-import { BadgeCheck, LockKeyhole, LogIn, ShieldCheck, UserRound } from "@lucide/vue";
+import { BadgeCheck, LockKeyhole, LogIn, UserRound } from "@lucide/vue";
 import "../../styles/pages/login.css";
 import { beginOidc, finishOidc, takeOidcCallback } from "../../services/oidcBrowser";
 import { receivePortalToken } from "../../services/portalLogin";
 import { fetchLoginOptions, loginEnterprise, loginExternal } from "../../services/api";
 
 const REMEMBER_KEY = "chatchat.login.remember";
-const CYCLE_FEATURE_INTERVAL = 30 * 1000;
-const CYCLE_FEATURES = [
-  {
-    title: "数据洞察",
-    detail: "融合经营数据、指标和业务资产，形成可追溯的分析结论与趋势判断。",
-    tags: ["经营分析", "指标洞察", "结果追溯"]
-  },
-  {
-    title: "知识智能",
-    detail: "理解制度、文档与企业知识，形成有依据、可验证的专业回答。",
-    tags: ["制度检索", "知识问答", "证据引用"]
-  },
-  {
-    title: "决策辅助",
-    detail: "综合数据事实与企业知识，辅助风险研判、方案比较和经营决策。",
-    tags: ["风险研判", "方案比较", "决策建议"]
-  },
-  {
-    title: "智能协同",
-    detail: "连接待办、审批和业务流程，让分析结论形成可执行、可审计的闭环。",
-    tags: ["任务协同", "流程治理", "闭环执行"]
-  }
-];
-
 export default {
   name: "LoginView",
   components: {
     BadgeCheck,
     LockKeyhole,
     LogIn,
-    ShieldCheck,
     UserRound
   },
   props: { portalProviderCode: { type: String, default: null } },
@@ -49,9 +24,6 @@ export default {
       portalAbort: null,
       error: "",
       captchaCode: "",
-      cycleFeatureIndex: 1,
-      cycleFeatureTimer: null,
-      cycleFeatures: CYCLE_FEATURES,
       form: {
         username: "",
         password: "",
@@ -63,19 +35,14 @@ export default {
   computed: {
     selectedProvider() {
       return this.policy?.providers.find(source => source.code === this.providerCode);
-    },
-    activeCycleFeature() {
-      return this.cycleFeatures[this.cycleFeatureIndex] || this.cycleFeatures[0];
     }
   },
   mounted() {
     this.restoreRememberedLogin();
     this.resumeLogin();
     this.refreshCaptcha();
-    this.startCycleFeatureTimer();
   },
   beforeUnmount() {
-    this.stopCycleFeatureTimer();
     this.portalAbort?.abort();
   },
   methods: {
@@ -156,23 +123,6 @@ export default {
         window.history.replaceState(null, "", "#" + hash);
       }
       this.$emit("login-success", session);
-    },
-    startCycleFeatureTimer() {
-      this.stopCycleFeatureTimer();
-      this.cycleFeatureTimer = window.setInterval(() => {
-        this.cycleFeatureIndex = (this.cycleFeatureIndex + 1) % this.cycleFeatures.length;
-      }, CYCLE_FEATURE_INTERVAL);
-    },
-    stopCycleFeatureTimer() {
-      if (!this.cycleFeatureTimer) {
-        return;
-      }
-      window.clearInterval(this.cycleFeatureTimer);
-      this.cycleFeatureTimer = null;
-    },
-    setCycleFeature(index) {
-      this.cycleFeatureIndex = index;
-      this.startCycleFeatureTimer();
     },
     restoreRememberedLogin() {
       try {

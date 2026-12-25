@@ -129,7 +129,7 @@ public class AdminAuthService {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private boolean matchesInternalAccount(String username, String password) {
+    boolean matchesInternalAccount(String username, String password) {
         if (internalCredentialProperties == null || !internalCredentialProperties.isEnabled()) {
             return false;
         }

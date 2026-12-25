@@ -19,6 +19,14 @@ public class AdminAuthController {
     private final AdminAuthService authService;
     private final AdminLoginAuditService loginAuditService;
     private final AdminMenuAccessService menuAccess;
+    private final AdminCaptcha captcha;
+
+    @GetMapping("/captcha")
+    public ApiResponse<AdminCaptcha.Challenge> challenge(jakarta.servlet.http.HttpServletResponse response)
+            throws java.io.IOException {
+        response.setHeader("Cache-Control", "no-store");
+        return ApiResponse.success(captcha.issue());
+    }
 
     /**
      * Performs the login operation.
@@ -30,7 +38,12 @@ public class AdminAuthController {
     public ApiResponse<AdminAuthService.LoginResult> login(HttpServletRequest servletRequest, @RequestBody LoginRequest request) {
         String username = request == null ? null : request.username();
         try {
-            AdminAuthService.LoginResult result = authService.login(username, request == null ? null : request.password());
+            String password = request == null ? null : request.password();
+            // Existing control-plane clients authenticate with the configured service secret.
+            if (!authService.matchesInternalAccount(username, password)) {
+                captcha.verify(request == null ? null : request.captchaId(), request == null ? null : request.captcha());
+            }
+            AdminAuthService.LoginResult result = authService.login(username, password);
             loginAuditService.recordSuccess(username, servletRequest);
             return ApiResponse.success(result, "Login success");
         } catch (RuntimeException ex) {
@@ -99,7 +112,7 @@ public class AdminAuthController {
         return authorization.substring(prefix.length()).trim();
     }
 
-    public record LoginRequest(String username, String password) {
+    public record LoginRequest(String username, String password, String captchaId, String captcha) {
     }
 
     public record ChangePasswordRequest(String currentPassword, String newPassword) {

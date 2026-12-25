@@ -24,11 +24,20 @@ export function getUser() {
   return sessionStorage.getItem(USER_KEY) || '';
 }
 
-export async function login(username, password) {
+export async function fetchCaptcha() {
+  const response = await fetch(API_BASE + '/admin/auth/captcha', { cache: 'no-store' });
+  const payload = await response.json();
+  if (!response.ok || payload.code !== 200 || !payload.data?.id || !payload.data?.image) {
+    throw new Error('验证码加载失败，请点击重试');
+  }
+  return payload.data;
+}
+
+export async function login(username, password, captchaId, captcha) {
   const response = await fetch(`${API_BASE}/admin/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-    body: JSON.stringify({ username, password })
+    body: JSON.stringify({ username, password, captchaId, captcha })
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.code !== 200) {

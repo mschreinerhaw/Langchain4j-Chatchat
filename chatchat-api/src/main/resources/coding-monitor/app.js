@@ -213,8 +213,15 @@ function networkTable(network,issues){
  const section=document.createElement('section');
  section.append(text('h3','容器网络'));
  if(!network?.containers){
-  section.append(text('p',network?.status==='INVALID'?'网络采样格式异常，请检查采集服务。':'未收到网络采样，请检查宿主机采集服务与只读挂载。','muted'));
-  if(network?.status==='INVALID')issues('网络采样格式异常。');
+  const message=network?.status==='INVALID'?'网络采样格式异常，请检查采集服务。':'未收到容器网络快照，请检查采集服务和 API 只读挂载。';
+  section.append(text('p',message,'muted'));
+  const help=document.createElement('details');
+  help.append(text('summary','查看现场排查步骤'),
+   text('p','在部署主机检查定时器和最近一次采集日志。旧版安装包可能未启用监控服务。'),
+   text('pre','systemctl status ros21-network-monitor.timer\njournalctl -u ros21-network-monitor.service -n 20'),
+   text('p','确认 API 可只读访问 /run/ros-runtime-switches/network-monitor.json。多项目部署请检查 /etc/ros21/network-monitor.json 的容器清单。'));
+  section.append(help);
+  issues(message);
   return section;
  }
  const stale=network.status!=='OK';
@@ -352,7 +359,7 @@ function renderScheduler(panel,value){
   else if(q.backlog>0&&q.oldestSeconds>=60)issues(label(q)+'队列积压约 '+q.backlog+' 项，最早已等待 '+duration(q.oldestSeconds*1000)+'。');
  }
  const workerPanel=value.workerTasks?workerTables(value.workerTasks,queues,label,issues):null;
- const network=value.queues?networkTable(value.network,issues):null;
+ const network=value.network||value.queues?networkTable(value.network,issues):null;
  const critical=alerts.some(a=>a.className==='scheduler-danger');
  panel.dataset.level=critical?'danger':alerts.length?'warning':'ok';
  if(alerts.length||value.queues)summary.append(text('span',alerts.length?alerts.length+' 条告警':'正常','scheduler-state'));

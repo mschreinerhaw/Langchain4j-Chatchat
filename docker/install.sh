@@ -36,7 +36,9 @@ else
     install -D -m 755 install-config/docker-config/cli-plugins/docker-compose "$root/bin/docker-compose"
     [[ $action != prepare ]] || exit 0
 fi
+export ROS21_NETWORK_MONITOR=1
 run deploy
 bash "$root/ops.sh" network-repair
 sh install-network.sh
+bash install-monitor.sh
 bash "$root/ops.sh" status

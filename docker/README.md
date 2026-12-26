@@ -1,19 +1,22 @@
 # ROS21 单机离线部署
 
-### 可选的容器网络监控
+### 容器网络监控
 
-任务监控的 Temporal 调度页读取宿主机的只读快照。此定时器独立于自动修复服务，只做检测。先确认 API 将宿主机目录 `/opt/ros21/config/api/runtime-switches` 只读挂载到 `/run/ros-runtime-switches`，并确认目标容器支持 `getent ahostsv4`、宿主机有 Python 3 和 nsenter。使用 root 在包目录执行以下命令。
+新装使用包内 `bash install.sh install` 或 prepare、deploy 两步部署。安装器为 API 设置只读目录挂载，并启用独立的 ros21-network-monitor.timer。宿主机需要 systemd、Docker、Python 3.7+ 和 nsenter，使用域名的源容器需要 getent ahostsv4。API 不接入 Docker socket。
+
+已有标准站点在匹配版本的包目录以 root 运行 `bash install-monitor.sh`。该命令保留已有配置，不重启业务服务。若缺少挂载，先安全备份 /opt/ros21/compose.json，在维护窗口执行 `bash install-monitor.sh prepare` 写入只读挂载，再按站点流程重建 API 及共享其网络的服务，重新执行安装命令。脚本不会自动重建容器。需使用支持容器网络面板的 API 和监控页面版本。
+
+检查定时器、日志和快照的命令如下。
 
 ```sh
-install -D -m644 network_monitor.py /usr/local/lib/ros21-ops/network_monitor.py
-install -m644 ros21-network-monitor.service ros21-network-monitor.timer /etc/systemd/system/
-install -d /etc/ros21
-test -e /etc/ros21/network-monitor.json || echo '{}' > /etc/ros21/network-monitor.json
-systemctl daemon-reload
-systemctl enable --now ros21-network-monitor.timer
+systemctl status ros21-network-monitor.timer
+journalctl -u ros21-network-monitor.service -n 20
+ls -l /opt/ros21/config/api/runtime-switches/network-monitor.json
 ```
 
-默认从标准 Compose 读取共享 API 网络的容器，并从 API 和两个 Worker 检查 Temporal。非标准站点在开启前填写独立配置，例如
+默认配置文件 /etc/ros21/network-monitor.json 内容为 `{}`。每次读取 /opt/ros21/compose.json，优先使用明确的 container_name，否则按同一项目的服务标签发现运行中的副本。项目名可用 project 覆盖。标准 API 和共享其网络的 Worker 检查 Temporal，其他依赖按 depends_on 与目标 ports 或 expose 声明的容器 TCP 端口核验。没有声明的链路不会猜测。checks 可逐个角色覆盖，空数组表示禁用该角色检查。
+
+跨项目或自定义部署可用 containers 提供完整清单，此时关闭自动发现。例如
 
 ```json
 {"containers":{"api":"api-1","temporal":"temporal-1","worker":"worker-1"},

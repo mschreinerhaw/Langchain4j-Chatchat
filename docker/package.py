@@ -147,6 +147,7 @@ def assemble(prepared, root, version, gateway_image):
     for src, name in [(HERE / "install.sh", "install.sh"), (HERE / "ops.sh", "ops.sh"),
                       (HERE / "README.md", "README.md"), (HERE / "scheduler.py", "scheduler.py"),
                       (HERE / "network_monitor.py", "network_monitor.py"),
+                      (HERE / "install-monitor.sh", "install-monitor.sh"),
                       (HERE / "ros21-network-monitor.service", "ros21-network-monitor.service"),
                       (HERE / "ros21-network-monitor.timer", "ros21-network-monitor.timer"),
                       (SOURCE / "portable-package/install.sh", "install-config/install.sh"),

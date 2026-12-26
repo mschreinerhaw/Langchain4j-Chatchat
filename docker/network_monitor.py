@@ -99,26 +99,119 @@ def sample(config):
         # A restart may keep the container ID but invalidate all observations.
         for key, current in zip(names, pool.map(inspect, names.values())):
             if current != rows[key]:
-                raise RuntimeError('Container changed during sample')
+                result[key].update(state='UNKNOWN', checks=[])
+                for source, links in config.get('checks', {}).items():
+                    for label, _, port, *peer in links:
+                        if peer and peer[0] == key:
+                            for check in result.get(source, {}).get('checks', []):
+                                if check['label'] == label and check['port'] == port:
+                                    check['status'] = 'CHANGED'
     return dict(sampledAt=int(time.time()*1000), containers=list(result.values()))
 
 
-def site_config(config):
-    # Use the same peers as scheduler.py on standard installations. Custom
-    # topologies supply explicit container names, shared peers and paths.
+def discover(project):
+    # Only deployment labels and names, never the Docker socket inside the API.
+    fmt = '{{.Names}} {{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.oneoff"}}'
+    lines = run('docker', 'ps', '--filter', 'label=com.docker.compose.project=' + project,
+                '--format', fmt)
+    found = {}
+    for line in lines.splitlines():
+        parts = line.split()
+        if len(parts) < 2 or parts[-1].lower() == 'true':
+            continue
+        found.setdefault(parts[1], []).append(parts[0])
+    return found
+
+
+def site_config(config, compose=Path('/opt/ros21/compose.json')):
+    # Explicit inventories remain authoritative, including multi-project sites.
     if 'containers' in config:
         return config
-    services = json.loads(Path('/opt/ros21/compose.json').read_bytes())['services']
-    peers = {'worker1', 'worker2'} | {k for k,v in services.items()
-                                      if v.get('network_mode') == 'service:api'}
-    roles = ['api', 'temporal', 'temporal-db', *sorted(peers)]
-    checks = {k: [['Temporal','temporal',7233,'temporal']] for k in ('api','worker1','worker2')}
-    checks.update(config.get('checks', {}))
-    return dict(containers={k: services[k]['container_name'] for k in roles},
-                shared=sorted(peers), checks=checks)
+    spec = json.loads(compose.read_bytes())
+    services = spec['services']
+    project = config.get('project') or spec.get('name') or compose.parent.name
+    found = discover(project)
+    names, roles, shared, checks = {}, {}, [], {}
+    for role, service in services.items():
+        # Explicit container_name cannot be scaled by Compose. A restored
+        # deployment can retain obsolete labels on replaced containers.
+        fixed = service.get('container_name')
+        instances = [fixed] if fixed else sorted(found.get(role, []))
+        if not instances:
+            if service.get('profiles') or service.get('restart') == 'no':
+                continue
+            instances = [project + '-' + role + '-1']
+        for index, container in enumerate(instances, 1):
+            key = role if index == 1 else role + '.' + str(index)
+            while key in names or (key != role and key in services):
+                key += '.replica'
+            names[key], roles[key] = container, role
+            if service.get('network_mode') == 'service:api':
+                shared.append(key)
+    if not 0 < len(names) <= 128:
+        raise ValueError('Expected 1..128 deployment containers; configure a smaller inventory')
+    for key, role in roles.items():
+        configured = config.get('checks', {})
+        if key in configured or role in configured:
+            checks[key] = configured.get(key, configured.get(role))
+            continue
+        # Preserve Temporal checks on standard sites. Other links require a
+        # declared dependency and its container TCP port, never the host port.
+        links = []
+        if 'temporal' in names and (role == 'api' or role.startswith('worker') and key in shared):
+            links.append(['Temporal', 'temporal', 7233, 'temporal'])
+        for peer in services[role].get('depends_on', []):
+            if peer not in names or len(found.get(peer, [])) > 1:
+                continue
+            target = services[peer]
+            for port in list(target.get('expose', [])) + list(target.get('ports', [])):
+                if isinstance(port, dict):
+                    if port.get('protocol', 'tcp') != 'tcp':
+                        continue
+                    port = port.get('target')
+                number, _, protocol = str(port).rsplit(':', 1)[-1].partition('/')
+                if protocol not in ('', 'tcp') or not number.isdecimal() or not 0 < int(number) <= 65535:
+                    continue
+                if not any(link[3] == peer and link[2] == int(number) for link in links):
+                    links.append([peer, peer, int(number), peer])
+        checks[key] = links[:64]
+    return dict(containers=names, shared=shared, checks=checks)
+
+
+def prepare_mount(root):
+    path = root / 'compose.json'
+    service_path = '/run/ros-runtime-switches'
+    folder = root / 'config/api/runtime-switches'
+    if folder.resolve() != folder or path.is_symlink():
+        raise ValueError('Use physical installation paths')
+    spec = json.loads(path.read_bytes())
+    mounts = spec['services']['api'].setdefault('volumes', [])
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o755)
+    for m in mounts:
+        if isinstance(m, str):
+            if m == str(folder) + ':' + service_path + ':ro':
+                return
+            if service_path not in m.split(':'):
+                continue
+        elif m.get('target') != service_path:
+            continue
+        elif m.get('type') == 'bind' and m.get('source') == str(folder) and m.get('read_only') is True:
+            return
+        raise ValueError('Conflicting API monitor mount; check source and read-only mode')
+    mounts.append(dict(type='bind', source=str(folder), target=service_path, read_only=True))
+    with tempfile.NamedTemporaryFile(dir=root, delete=False, mode='w') as f:
+        json.dump(spec, f)
+    os.replace(f.name, path)
 
 
 def main():
+    if sys.argv[1] == '--prepare-mount':
+        prepare_mount(Path(sys.argv[2]))
+        return
+    if sys.argv[1] == '--api':
+        print(site_config(json.loads(Path(sys.argv[2]).read_bytes()))['containers']['api'])
+        return
     config = site_config(json.loads(Path(sys.argv[1]).read_bytes()))
     data = sample(config)
     dest = Path(sys.argv[2])

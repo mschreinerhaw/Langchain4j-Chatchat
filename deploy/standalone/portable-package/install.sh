@@ -182,7 +182,14 @@ deploy() {
     if ((max_maps < 262144)); then sysctl -w vm.max_map_count=262144; fi
     compose up -d --wait --wait-timeout 240 --pull never \
         postgresql temporal-db redis opensearch silo executor-daemon
+    # Bootstrap can rewrite compose.json. Keep the API mount stable across both launches.
+    if [[ ${ROS21_NETWORK_MONITOR:-0} == 1 ]]; then
+        python3 -I "$CONFIG/../network_monitor.py" --prepare-mount "$ROOT"
+    fi
     installer "$INSTALLER" bootstrap-compose
+    if [[ ${ROS21_NETWORK_MONITOR:-0} == 1 ]]; then
+        python3 -I "$CONFIG/../network_monitor.py" --prepare-mount "$ROOT"
+    fi
     patch_monitor_route
     if [[ -n $(compose ps --all -q gateway) ]]; then
         compose up -d --no-deps --force-recreate --wait --wait-timeout 90 --pull never gateway

@@ -24,13 +24,7 @@
         <button :class="{ active: area === 'files' }" :aria-pressed="area === 'files'" :disabled="busy" type="button" @click="switchArea('files')">文件管理</button>
         <button :class="{ active: area === 'quotas' }" :aria-pressed="area === 'quotas'" :disabled="busy" type="button" @click="switchArea('quotas')">用户配额</button>
       </nav>
-      <div v-if="admin && area === 'files'" class="shared-space-row-actions" aria-label="文件来源">
-        <button class="ghost-button" :class="{ 'permission-primary': fileSource === 'bucket' }" :aria-pressed="fileSource==='bucket'"
-          :disabled="busy" @click="switchArea('files','bucket')">Silo 存储桶</button>
-        <button class="ghost-button" :class="{ 'permission-primary': fileSource === 'shared' }" :aria-pressed="fileSource==='shared'"
-          :disabled="busy" @click="switchArea('files','shared')">共享空间文件</button>
-      </div>
-      <SiloBucketView v-if="admin && area === 'files' && fileSource === 'bucket'" />
+      <SiloBucketView v-if="admin && area === 'files'" />
       <form v-else-if="area === 'quotas'" class="shared-space-detail personal-quota" @submit.prevent="savePersonal">
         <div class="shared-space-title">
           <h3>用户资产配额</h3>
@@ -70,8 +64,8 @@
           </button>
         </aside>
         <div class="shared-space-detail">
-          <div v-if="area === 'files'" class="shared-space-title shared-space-file-heading">
-            <h2>{{ admin ? '文件管理' : '共享文件' }}</h2>
+          <div v-if="!admin" class="shared-space-title shared-space-file-heading">
+            <h2>共享文件</h2>
             <button class="ghost-button" type="button" :disabled="busy" @click="refreshFiles">刷新</button>
           </div>
           <form v-if="admin && editing" class="shared-space-fields" @submit.prevent="saveSpace">
@@ -87,11 +81,15 @@
               <h3 v-else>{{ selected.name }}</h3>
               <div v-if="area === 'spaces' && !editing" class="shared-space-row-actions">
                 <button class="ghost-button" type="button" :disabled="busy" @click="startEdit">编辑空间</button>
-                <button class="ghost-button" type="button" :disabled="busy" @click="switchArea('files','shared')">管理文件</button>
+                <button class="ghost-button" type="button" :disabled="busy" @click="refreshFiles">刷新</button>
               </div>
             </div>
-            <template v-if="area === 'spaces'">
-              <h3>成员管理</h3>
+            <nav class="permission-category-tabs" aria-label="共享空间内容">
+              <button v-if="admin" :class="{ active: tab === 'members' }" :aria-pressed="tab === 'members'" type="button" :disabled="busy" @click="switchTab('members')">成员管理</button>
+              <button :class="{ active: tab === 'files' }" :aria-pressed="tab === 'files'" type="button" :disabled="busy" @click="switchTab('files')">文件</button>
+              <button v-if="canEdit" :class="{ active: tab === 'trash' }" :aria-pressed="tab === 'trash'" type="button" :disabled="busy" @click="switchTab('trash')">回收站</button>
+            </nav>
+            <template v-if="admin && tab === 'members'">
               <form class="shared-space-fields" @submit.prevent="assign">
                 <label>用户<select v-model="memberUser" required>
                   <option value="">选择用户</option>
@@ -112,10 +110,7 @@
               </div>
             </template>
             <template v-else>
-              <nav class="permission-category-tabs" aria-label="文件视图">
-                <button :class="{ active: tab === 'files' }" :aria-pressed="tab === 'files'" type="button" :disabled="busy" @click="switchTab('files')">文件</button>
-                <button v-if="canEdit" :class="{ active: tab === 'trash' }" :aria-pressed="tab === 'trash'" type="button" :disabled="busy" @click="switchTab('trash')">回收站</button>
-              </nav>
+
               <div v-if="canEdit && tab === 'files'" class="permission-toolbar">
                 <button class="permission-primary" type="button" :disabled="busy" @click="fileInput.click()">上传文件</button>
                 <input ref="fileInput" type="file" hidden @change="upload" />
@@ -145,9 +140,7 @@
           </template>
           <div v-else-if="!editing" class="shared-space-empty">
             <p v-if="spaces.length">请从列表选择要浏览的共享空间。</p>
-            <p v-else>{{ admin ? '创建共享空间后，即可上传和管理文件。' : '你还没有可访问的共享空间。' }}</p>
-            <button v-if="admin && area === 'files' && !spaces.length" class="permission-primary" type="button"
-              :disabled="busy" @click="startCreate">新建共享空间</button>
+            <p v-else>{{ admin ? '请点击左侧“新建空间”，创建后可管理成员和共享文件。' : '你还没有可访问的共享空间。' }}</p>
           </div>
         </div>
       </div>

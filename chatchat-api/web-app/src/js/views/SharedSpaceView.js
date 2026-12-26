@@ -26,8 +26,7 @@ export default defineComponent({
     const files = ref([]);
     const page = ref(1);
     const area = ref(props.admin ? 'spaces' : 'files');
-    const tab = ref('files');
-    const fileSource = ref('bucket');
+    const tab = ref(props.admin ? 'members' : 'files');
     const fileInput = ref(null);
     const quotaUser = ref('');
     const personal = ref(null);
@@ -146,7 +145,7 @@ export default defineComponent({
       editing.value = null;
       files.value = [];
       members.value = [];
-      tab.value = 'files';
+      tab.value = props.admin ? 'members' : 'files';
       page.value = 1;
       memberUser.value = '';
       await refreshDetails();
@@ -154,8 +153,8 @@ export default defineComponent({
     const selectSpace = space => run(() => pickSpace(space));
 
     async function refreshDetails() {
-      if (!selected.value || area.value === 'quotas') return;
-      if (area.value === 'spaces') {
+      if (!selected.value || (props.admin && area.value !== 'spaces')) return;
+      if (props.admin && tab.value === 'members') {
         members.value = await request(itemPath() + '/members');
       } else {
         files.value = await requestFiles(tab.value, page.value);
@@ -165,18 +164,12 @@ export default defineComponent({
     const requestFiles = (view, pageNumber) =>
       request(itemPath() + '/files' + mode.value + '&trash=' + (view === 'trash') + '&page=' + pageNumber);
 
-    function switchArea(nextArea, source = 'bucket') {
-      if (nextArea === area.value && (nextArea !== 'files' || fileSource.value === source)) return;
+    function switchArea(nextArea) {
+      if (nextArea === area.value) return;
       return run(async () => {
         area.value = nextArea;
         editing.value = null;
-        if (nextArea === 'files') {
-          fileSource.value = source;
-          if (source === 'bucket') return;
-          await pickSpace(selected.value || spaces.value.find(space => !space.archived) || spaces.value[0]);
-        } else {
-          await refreshDetails();
-        }
+        await refreshDetails();
       });
     }
 
@@ -186,7 +179,7 @@ export default defineComponent({
         if (!selected.value) {
           await pickSpace(spaces.value.find(space => !space.archived) || spaces.value[0]);
         } else {
-          if (!canEdit.value) tab.value = 'files';
+          if (tab.value === 'trash' && !canEdit.value) tab.value = 'files';
           await refreshDetails();
         }
       });
@@ -194,7 +187,8 @@ export default defineComponent({
 
     function switchTab(name) {
       return run(async () => {
-        files.value = await requestFiles(name, 1);
+        if (props.admin && name === 'members') members.value = await request(itemPath() + '/members');
+        else files.value = await requestFiles(name, 1);
         tab.value = name;
         page.value = 1;
       });
@@ -296,7 +290,7 @@ export default defineComponent({
 
     return {
       platformAdmin, unit, proposed, quotaError, changeUnit, authorized, loading, busy, error, notice, credentials, area, users, quotaUser, personal,
-      spaces, selected, editing, tab, fileSource, canEdit, memberUser, memberAccess, members, fileInput, files, page,
+      spaces, selected, editing, tab, canEdit, memberUser, memberAccess, members, fileInput, files, page,
       size, login, logout, readPersonal, savePersonal, startCreate, startEdit, selectSpace, saveSpace,
       switchArea, switchTab, refreshFiles, assign, revoke, upload, download, changeFile, changePage,
     };

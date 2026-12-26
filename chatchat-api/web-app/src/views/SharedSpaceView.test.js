@@ -105,15 +105,18 @@ test('file management is reachable before any shared spaces exist', async () => 
   expect(button('文件管理').getAttribute('aria-pressed')).toBe('true');
   expect(host.textContent).toContain('test-bucket');
   expect(button('上传文件')).toBeDefined();
-  button('共享空间文件').click();
+  expect(button('共享空间文件')).toBeUndefined();
+  expect(host.querySelector('.shared-space-list')).toBeNull();
+  expect(button('新建空间')).toBeUndefined();
+  button('共享空间').click();
   await flush();
-  expect(host.textContent).toContain('创建共享空间后，即可上传和管理文件。');
-  button('新建共享空间').click();
+  expect(host.querySelector('.bucket')).toBeNull();
+  button('新建空间').click();
   await nextTick();
   expect(host.querySelector('.shared-space-detail form').textContent).toContain('空间名称');
 });
 
-test('administrators can upload a file and move and restore it from the dedicated file view', async () => {
+test('administrators manage members, files and trash within the same shared space', async () => {
   const file = { id: 'upload', name: '汇总.csv', size: 10, createdAt: 1700000000000 };
   let uploaded = false;
   let trashed = false;
@@ -121,7 +124,7 @@ test('administrators can upload a file and move and restore it from the dedicate
   apiRequest.mockImplementation(async (path, options) => {
     if (path === '/shared-spaces/access') return { authorized: true };
     if (path === '/shared-spaces?admin=true') return [space];
-    if (path.startsWith('/shared-spaces/silo/objects')) return {bucket:'test-bucket',prefix:'',items:[]};
+    if (path === '/shared-spaces/team/members') return [];
     if (path === '/shared-spaces/users') return [];
     if (path === filesPath + '?admin=true' && options.method === 'POST') {
       expect(options.body.get('file').name).toBe(file.name);
@@ -135,10 +138,12 @@ test('administrators can upload a file and move and restore it from the dedicate
     } else throw new Error(path);
   });
   await mount(true);
-  button('文件管理').click();
+  host.querySelector('.shared-space-row').click();
   await flush();
-  button('共享空间文件').click();
+  expect(button('成员管理').getAttribute('aria-pressed')).toBe('true');
+  button('文件').click();
   await flush();
+  expect(button('共享空间').getAttribute('aria-pressed')).toBe('true');
   expect(host.textContent).toContain('暂无文件');
   const input = host.querySelector('input[type=file]');
   Object.defineProperty(input, 'files', { value: [new File(['a,b'], file.name)] });

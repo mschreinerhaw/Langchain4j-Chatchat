@@ -29,12 +29,6 @@
   align-items: center;
 }
 .login-hero { position: relative; transform: translateY(clamp(0px, calc(50dvh - 17vw - 62px), 10vh)); }
-.login-hero p {
-  margin: 0 0 22px 13.5%;
-  font-size: clamp(15px, 1.2vw, 22px);
-  color: #405d86;
-  line-height: 1.6;
-}
 .login-hero img {
   display: block;
   width: 96%;
@@ -48,7 +42,7 @@
 .login-card-head { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
 .login-card-head .product-mark { width: 66px; height: 66px; flex: none; }
 .login-card-head h2 { font-size: clamp(30px, 2vw, 36px); font-weight: 750; margin: 0 0 5px; line-height: 1.24; }
-.login-card-head p { margin: 0; color: #405b86; font-size: clamp(14px, .96vw, 17px); }
+.login-card-head p { margin: 0; color: #6b7280; font-size: 13px; font-weight: 400; }
 .login-form .el-form-item { margin-bottom: 16px; }
 .login-form .el-form-item__label { font-size: 16px; color: #101d3e; font-weight: 650; margin-bottom: 8px; }
 .login-form .el-input__wrapper {
@@ -91,7 +85,6 @@
 }
 @media (max-width: 1140px) {
   .login-shell { grid-template-columns: 55% 38%; column-gap: 3%; }
-  .login-hero p { margin-left: 9%; }
 }
 @media (max-width: 920px) {
   .login-shell { display: block; width: min(420px,90%); }

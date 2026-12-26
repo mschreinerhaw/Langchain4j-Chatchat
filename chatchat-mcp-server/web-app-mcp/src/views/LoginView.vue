@@ -14,7 +14,6 @@
 
     <section class="login-shell">
       <section class="login-hero" aria-label="灵动智联平台能力">
-        <p>统一管理数据、知识、工具与智能服务，让企业系统安全、可信地接入 AI Agent。</p>
         <img :src="publicPath + 'nexus-login.webp'" alt="" fetchpriority="high" />
       </section>
 
@@ -28,7 +27,7 @@
           />
           <div>
             <h2>灵动智联</h2>
-            <p>LingDong Nexus · 企业智能能力统一入口</p>
+            <p>统一管理数据、知识、工具与智能服务</p>
           </div>
         </div>
 

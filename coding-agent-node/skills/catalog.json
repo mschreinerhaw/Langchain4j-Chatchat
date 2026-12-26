@@ -685,7 +685,7 @@
     "id": "builtin:frontend-design",
     "name": "frontend-design",
     "description": "Generate offline pages and charts with authorized resources, browser diagnostics and regression checks.",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "origin": "SYSTEM_BUILTIN",
     "category": "Frontend",
     "references": [
@@ -694,7 +694,7 @@
     "displayName": "Frontend design and validation",
     "descriptionZh": "Frontend Resource Hub",
     "source": "Runtime OS",
-    "sourceVersion": "1.1.0",
+    "sourceVersion": "1.1.1",
     "builtin": true,
     "enabled": true
   },

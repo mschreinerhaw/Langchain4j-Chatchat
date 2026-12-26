@@ -374,7 +374,7 @@ public class TemplateQueryMcpToolPublisher implements com.chatchat.mcpserver.too
             "assetType", Map.of(
                 "type", "string",
                 "enum", List.of(TemplateAssetCatalogService.SSH, TemplateAssetCatalogService.SQL,
-                    TemplateAssetCatalogService.HTTP, TemplateAssetCatalogService.DATABASE_QUERY,
+                    TemplateAssetCatalogService.HTTP, TemplateAssetCatalogService.BUSINESS, TemplateAssetCatalogService.DATABASE_QUERY,
                     TemplateAssetCatalogService.API, TemplateAssetCatalogService.PYTHON),
                 "description", "Compatibility hint only; the persisted child-parent binding determines the asset family."
             ),

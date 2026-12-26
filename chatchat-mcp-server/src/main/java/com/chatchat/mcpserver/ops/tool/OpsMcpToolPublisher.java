@@ -68,6 +68,12 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
     @Override public String contributorId() { return "operations"; }
     @Override public McpSyncServer publicationServer() { return mcpSyncServer; }
     @Override public List<com.chatchat.mcpserver.tool.ToolPublication> contribute() {
+        if(browser!=null&&browser.enabled())return List.of(
+            com.chatchat.mcpserver.tool.ToolPublication.from(linuxCommandGatewayTool()),
+            com.chatchat.mcpserver.tool.ToolPublication.from(httpRequestGatewayTool()),
+            com.chatchat.mcpserver.tool.ToolPublication.from(jmxMonitorTool()),
+            com.chatchat.mcpserver.tool.ToolPublication.from(businessTool(true)),
+            com.chatchat.mcpserver.tool.ToolPublication.from(businessTool(false)));
         return List.of(com.chatchat.mcpserver.tool.ToolPublication.from(linuxCommandGatewayTool()),
             com.chatchat.mcpserver.tool.ToolPublication.from(httpRequestGatewayTool()),
             com.chatchat.mcpserver.tool.ToolPublication.from(jmxMonitorTool()));
@@ -196,6 +202,32 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
                 () -> toCallToolResult(linuxCommandService.execute(
                     executionTargetRouter.routeLinuxCommand(request.arguments())))))
             .build();
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.chatchat.mcpserver.business.BusinessBrowser browser;
+    private McpServerFeatures.SyncToolSpecification businessTool(boolean discover){
+        String name=discover?"business_system_template_query":"business_browser_execute";
+        var tool=McpSchema.Tool.builder().name(name).title(discover?"业务系统父模板":"业务系统查询与导出")
+            .description(discover?"List granted business templates.":"Use a granted template and a stable task id. Actions: skill, open, login, snapshot, click, type, press, diagnostics, exports, close. Input takes ref, text or key. Never supply credentials.")
+            .inputSchema(new McpSchema.JsonSchema("object",discover?Map.of():Map.of(
+                "template",Map.of("type","string"),"task",Map.of("type","string","minLength",12),
+                "action",Map.of("type","string"),"input",Map.of("type","object")),
+                discover?List.of():List.of("template","task","action"),false,null,null))
+            .meta(Map.of("assetType","business_system","rawConnectionSpecReturned",false,
+                "authorizationScope",Map.of("assetType","business_system","capability","execute","action","query"),
+                "runtimeAction","readonly","riskLevel","low",
+                ToolWorkflowContract.METADATA_KEY,discover
+                    ?ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_DISCOVERY,"mcp.template-discovery.v1","filters","template")
+                    :ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_EXECUTION,"mcp.business-template.v1","input"),
+                ToolProtocolDriverContract.METADATA_KEY,ToolProtocolDriverContract.of(
+                    discover?"mcp.template-discovery.v1":"mcp.business-template.v1",
+                    List.of("Use only granted template IDs. Browser access is restricted to queries and exports."),
+                    List.of("Refresh the snapshot after navigation. Never provide secrets or request raw network data."))))
+            .build();
+        return McpServerFeatures.SyncToolSpecification.builder().tool(tool)
+            .callHandler((exchange,request)->concurrencyManager.execute(name,"http",request.arguments(),
+                ()->toCallToolResult(discover?browser.discover():browser.execute(request.arguments())))).build();
     }
 
     private McpServerFeatures.SyncToolSpecification httpRequestGatewayTool() {

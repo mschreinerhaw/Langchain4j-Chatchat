@@ -1,0 +1,96 @@
+package com.chatchat.mcpserver.business;
+
+import com.chatchat.mcpserver.authorization.McpAuthorizationService;
+import com.chatchat.mcpserver.templatepublication.catalog.TemplateAssetCatalogService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.net.*;
+import java.nio.channels.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class BusinessBrowser {
+    private final BusinessStore store;
+    private final ObjectMapper json;
+    private final TemplateAssetCatalogService catalog;
+    private final McpAuthorizationService auth;
+    private final String socket;
+    private final Semaphore slots=new Semaphore(6);
+    public BusinessBrowser(BusinessStore store,ObjectMapper json,@Lazy TemplateAssetCatalogService catalog,
+        @Lazy McpAuthorizationService auth,@Value("${browser.socket:}") String socket){
+        this.store=store;this.json=json;this.catalog=catalog;this.auth=auth;this.socket=socket;
+    }
+    public boolean enabled(){return store.configured()&&!socket.isBlank();}
+    public Map<String,Object> discover(){
+        auth.refreshTemplateCaller();
+        return Map.of("templates",catalog.businessTemplates(false).stream()
+            .filter(t->"business_browser_execute".equals(t.executor())).map(t->Map.of(
+                "template",t.binding().get("template"),"templateId",t.binding().get("template"),
+                "name",t.title(),"description",t.description(),"assetType","business_system")).toList());
+    }
+    public ObjectNode execute(Map<String,Object> args){
+        auth.refreshTemplateCaller();
+        var caller=auth.currentCallerContext();
+        String id=String.valueOf(args.get("template"));
+        if(caller.userId()==null||caller.tenantId()==null||!id.matches("[a-f0-9-]{36}")||
+            catalog.assignedTemplates(Set.of("business_system:"+id)).stream().noneMatch(t->
+                "business_browser_execute".equals(t.executor())&&id.equals(t.binding().get("template"))))
+            throw new SecurityException("Template access denied");
+        String asset=store.find(true,id).path("assetId").asText();
+        var ctx=com.chatchat.mcpserver.mcp.McpInvocationContext.current();
+        if(ctx==null||!caller.tenantId().equals(ctx.tenantId())||!caller.userId().equals(ctx.userId())||
+            !auth.authorizeResolvedResource("business_browser_execute","business_system",asset,"read").allowed()){
+            store.audit(caller.userId(),id,"access","denied");
+            throw new SecurityException("Business asset access denied");
+        }
+        return invoke("caller/"+List.of(caller.tenantId(),caller.userId(),String.valueOf(ctx.workspaceId()),
+            String.valueOf(ctx.clientId())),id,json.valueToTree(args),false);
+    }
+    ObjectNode invoke(String actor,String id,ObjectNode args,boolean management){
+        var t=store.find(true,id);
+        var asset=store.find(false,t.path("assetId").asText());
+        String action=args.path("action").asText();
+        String task=args.path("task").asText();
+        if(!enabled()||!t.path("enabled").asBoolean()||!asset.path("enabled").asBoolean()
+          ||!task.matches("[A-Za-z0-9_-]{12,96}")||!action.matches("[a-z_]{2,30}")
+          ||!management&&Set.of("captcha","answer","download").contains(action))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        String principal=actor+"/"+task;
+        store.audit(principal,id,action,"requested");
+        if(action.equals("skill")){
+            store.audit(principal,id,action,"provided");
+            return json.createObjectNode().put("skills",t.path("skills").asText()).put("instructions",t.path("instructions").asText());
+        }
+        var request=json.createObjectNode().put("owner",principal).put("template",id)
+            .put("revision",t.path("revision").asLong()).put("action",action);
+        request.set("asset",asset);
+        request.set("credentials",store.secret(asset.path("id").asText()));
+        request.set("input",args.path("input"));
+        if(management)request.put("nativeTests",args.path("nativeTests").asBoolean());
+        if(!slots.tryAcquire())throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+        try(var channel=SocketChannel.open(StandardProtocolFamily.UNIX)){
+            var result=CompletableFuture.supplyAsync(()->{
+                try{
+                    channel.connect(UnixDomainSocketAddress.of(socket));
+                    var out=Channels.newOutputStream(channel);
+                    out.write(json.writeValueAsBytes(request));out.write(10);out.flush();
+                    var bytes=Channels.newInputStream(channel).readNBytes(6000001);
+                    if(bytes.length>6000000)throw new IOException();
+                    return (ObjectNode)json.readTree(bytes);
+                }catch(Exception e){throw new IllegalStateException("Browser unavailable");}
+            }).get(45,TimeUnit.SECONDS);
+            store.audit(principal,id,action,result.path("status").asText().replaceAll("[^A-Z_]",""));
+            return result;
+        }catch(Exception ex){
+            store.audit(principal,id,action,"unavailable");
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Isolated browser unavailable");
+        }finally{slots.release();}
+    }
+}

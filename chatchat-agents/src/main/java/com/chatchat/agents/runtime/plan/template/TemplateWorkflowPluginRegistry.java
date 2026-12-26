@@ -42,6 +42,7 @@ public final class TemplateWorkflowPluginRegistry {
     public static List<TemplateWorkflowPlugin> builtIns() {
         return List.of(new ApiTemplateWorkflowPlugin(), new SqlTemplateWorkflowPlugin(),
             new PythonTemplateWorkflowPlugin(), new SshTemplateWorkflowPlugin(),
+            new BusinessTemplateWorkflowPlugin(),
             new HttpTemplateWorkflowPlugin(), new LegacyRoleOnlyTemplateWorkflowPlugin());
     }
 

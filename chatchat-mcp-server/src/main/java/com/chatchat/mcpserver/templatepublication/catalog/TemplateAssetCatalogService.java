@@ -41,6 +41,11 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class TemplateAssetCatalogService {
 
+    public static final String BUSINESS = "business_system";
+    @Autowired(required=false) private com.chatchat.mcpserver.business.BusinessStore browserStore;
+    private List<com.fasterxml.jackson.databind.node.ObjectNode> browserTemplates(){
+        return browserStore==null?List.of():browserStore.available();
+    }
     public static final String SSH = "ssh_host";
     public static final String SQL = "sql_datasource";
     public static final String HTTP = "http_endpoint";
@@ -110,6 +115,15 @@ public class TemplateAssetCatalogService {
                 continue;
             }
             switch (asset.assetType()) {
+                case BUSINESS -> {
+                    var t=browserStore.find(true,asset.templateId());
+                    String id=t.get("assetId").asText();
+                    if(!management&&!authorizationService.callerAllows("business_browser_execute",
+                        McpScopeExpression.of(BUSINESS,"execute","query",caller.tenantId(),id,"read")))continue;
+                    var a=browserStore.find(false,id);
+                    result.add(bound(asset,id,a.get("name").asText(),"business_browser_execute",
+                        Map.of("assetId",id,"template",asset.templateId(),"permissionLevel","read"),t,a.get("revision")));
+                }
                 case SSH -> {
                     var template = commandTemplateService.listEnabled().stream()
                         .filter(t -> t.getCode().equals(asset.templateId())).findFirst().orElse(null);
@@ -217,6 +231,11 @@ public class TemplateAssetCatalogService {
     /** Resolves only the confirmed identities against the published template's registry entry. */
     public List<Map<String, Object>> confirmedTemplateTargets(TemplateAsset asset, Set<String> confirmedIds) {
         return switch (asset.assetType()) {
+            case BUSINESS -> browserTemplates().stream()
+                .filter(t->asset.templateId().equals(t.path("id").asText()))
+                .map(t->t.path("assetId").asText()).filter(confirmedIds::contains)
+                .filter(id->authorizationService.callerAllowsOperation("business_browser_execute",BUSINESS,id,"read"))
+                .map(id->targetContext(id,browserStore.find(false,id).path("name").asText(),"")).toList();
             case SSH -> {
                 var template = commandTemplateService.listEnabled().stream()
                     .filter(item -> asset.templateId().equals(item.getCode())).findFirst().orElse(null);
@@ -484,6 +503,13 @@ public class TemplateAssetCatalogService {
             .collect(Collectors.toMap(item -> normalize(item.getCode()), Function.identity(), (left, right) -> left));
         var hosts = sshHostConfigService.listEnabled();
         List<CatalogEntry> result = new ArrayList<>();
+        for(var t:browserTemplates()){
+            String id=t.path("id").asText();
+            result.add(entry(asset(BUSINESS,id,t.path("name").asText(),t.path("description").asText(),
+                "business",new CategoryRef("business","业务系统"),null),
+                List.of(new AuthorizationRef("business_browser_execute",BUSINESS,"execute","query",t.path("assetId").asText())),
+                t.path("tenantId").asText()));
+        }
         commandTemplateService.listEnabled().forEach(item -> result.add(entry(asset(
             SSH, item.getCode(), item.getTitle(), item.getDescription(), item.getCategory(),
             category(categoriesById, categoriesByCode, null, item.getCategory(), item.getCategory()),

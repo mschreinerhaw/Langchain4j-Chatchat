@@ -3,6 +3,7 @@ import {runtimeProvider, skillServer, skillServerConfig, waitForSkillCatalog} fr
 import {turnCompaction} from './opencode-compaction/index.mjs';
 import {waitForShellResults, waitForTurn} from './opencode-long-task.mjs';
 import { createHash } from 'node:crypto';
+import { lstatSync } from 'node:fs';
 import {collaborationGrant, waitForCollaboration} from './opencode-collaboration/index.mjs';
 import { chmod, chown, unlink, lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -236,6 +237,9 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
   const codeMode = agent === 'runtime-analysis' && config.openCodeQuestions === true && resources.length > 0;
   const browser = config.openCodeOciShell===true && agent!=='runtime-planning' && !config.openCodeStudio
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
+  // Only the trusted task launcher can mount the scoped Java relay outside /workspace.
+  const business = browser && agent==='runtime-analysis' && process.env.RUNTIME_BUSINESS_BROWSER==='1'
+    && lstatSync('/io/business.sock',{throwIfNoEntry:false})?.isSocket()===true;
   const progress = ['runtime-analysis','runtime-attachments'].includes(agent) && !config.openCodeStudio &&
     ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
   const fileInspection = progress || (['runtime-coding','runtime-attachments'].includes(agent)
@@ -268,6 +272,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...(dashboard ? [allow('runtime_python_dashboard'),allow('runtime_python_frontend_generate_chart'),
       allow('runtime_python_frontend_generate_report')] : []),
     ...(browser ? [allow('runtime_browser_test')] : []),
+    ...(business ? [allow('business_*')] : []),
     ...(sections ? [allow('runtime_browser_chunk')] : []),
     ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
     deny('edit', 'input/*'), deny('edit', '.agents/*'), deny('edit', '.opencode/*'), deny('edit', 'opencode.json*'),
@@ -298,7 +303,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
       permissions:[deny('*'), ...nativeReadTools],
     };
   }
-  return { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard, fileInspection };
+  return { permissions, profiles, resources, codeMode, browser, business, sections, policy, workflows, collaboration, progress, dashboard, fileInspection };
 }
 
 export async function openCodeWorker(config, session) {
@@ -319,7 +324,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, browser, sections, policy, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, resources, codeMode, browser, business, sections, policy, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   // Project the signed minimum only. File discovery never authorizes or seals delivery.
   const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
   const reportArgs=reportRule?['--report-rule',JSON.stringify({
@@ -371,8 +376,14 @@ export async function openCodeWorker(config, session) {
         type: 'remote', url: 'http://127.0.0.1:18329'+calendarPath, protocol: 'legacy', codemode: false, pool: false,
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       },
+      ...(business ? {business:{
+        type:'local',command:[process.execPath,fileURLToPath(new URL('./business-worker.cjs',import.meta.url)),
+          ...(process.env.RUNTIME_BROWSER_CODEGEN==='1'?['--tests']:[])],
+        cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:55000},
+      }} : {}),
       ...(sections||browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
+          ...(browser && !sdkProfile && process.env.RUNTIME_BROWSER_DESKTOP_ONLY==='1'?['--desktop-only']:[]),
           ...(browser && process.env.RUNTIME_BROWSER_DIAGNOSTICS==='1'?['--diagnostics']:[]),
           ...(browser && process.env.RUNTIME_BROWSER_CODEGEN==='1'?['--codegen']:[]),
           ...(sdkProfile ? ['--desktop-only','--output-tokens',String(maxOutputTokens),

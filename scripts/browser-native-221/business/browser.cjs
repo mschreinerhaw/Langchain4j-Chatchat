@@ -1,0 +1,177 @@
+const {chromium}=require('playwright');
+const {expect}=require('playwright/test');
+const {createConnection}=require('@playwright/mcp');
+const {allow}=require('./policy.cjs');
+const {randomUUID,createHash}=require('node:crypto');
+const fs=require('node:fs/promises');
+
+async function client(context,tests,dir){
+ const server=await createConnection({codegen:tests?'typescript':'none',outputDir:dir,
+  browser:{isolated:false},timeouts:{action:4000,navigation:12000}},async()=>context);
+ let next=0;
+ const pending=new Map();
+ const transport={async start(){},async close(){},async send(m){
+  const cb=pending.get(m.id);
+  if(cb){pending.delete(m.id);cb(m.result);}
+ }};
+ await server.connect(transport);
+ const rpc=(method,params)=>new Promise(resolve=>{
+  pending.set(++next,resolve);
+  transport.onmessage({jsonrpc:'2.0',id:next,method,params});
+ });
+ await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'granted-browser',version:'1'}});
+ transport.onmessage({jsonrpc:'2.0',method:'notifications/initialized'});
+ return {server,async call(name,args={}){
+  const r=await rpc('tools/call',{name,arguments:args});
+  if(!r||r.isError)throw Error('Action unavailable');
+  return r.content.filter(x=>x.type==='text').map(x=>x.text).join('\n');
+ }};
+}
+
+async function start(asset,tests){
+ const entry=new URL(asset.url),policy=JSON.parse(asset.policy);
+ if(entry.origin!==process.env.BROWSER_ORIGIN||entry.protocol!=='https:')throw Error('Origin not assigned');
+ const dir=await fs.mkdtemp('/tmp/biz-');
+ const args=['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-quic','--disable-background-networking','--proxy-server=http://127.0.0.1:8877','--proxy-bypass-list=<-loopback>'];
+ if(process.env.BROWSER_SPKI)args.push('--ignore-certificate-errors-spki-list='+process.env.BROWSER_SPKI);
+ const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args,downloadsPath:dir});
+ try{
+ const context=await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true,serviceWorkers:'block'});
+ const page=await context.newPage();
+ const native=await client(context,tests,dir);
+ let auth=false,logged=asset.loginMode==='NONE',captcha=false,attempts=0;
+ const files=new Map(),counts={blocked:0,errors:0,requests:0,failed:0};
+ const cases=new Map();
+ page.on('console',m=>{if(m.type()==='error')counts.errors++;});
+ page.on('pageerror',()=>counts.errors++);
+ context.on('response',r=>{if(r.status()>=400)counts.failed++;if(r.status()===401)logged=false;});
+ context.on('page',p=>{if(p!==page)p.close().catch(()=>{});});
+ await context.routeWebSocket('**/*',ws=>ws.close());
+ await context.route('**/*',async r=>{
+  const q=r.request();counts.requests++;
+  if(!allow(q,entry,policy,auth)){counts.blocked++;return r.abort().catch(()=>{});}
+  // One approved request per hop. Never follow a redirect outside the policy.
+  try{
+   const res=await require('./fetch.cjs')(q);
+   if(res.status>=300&&res.status<400){counts.blocked++;await r.abort();}
+   else await r.fulfill(res);
+  }catch{counts.failed++;await r.abort().catch(()=>{});}
+ });
+ page.on('download',async d=>{
+  try{
+   if(!logged||files.size>=5)return await d.cancel();
+   const path=await d.path(),size=(await fs.stat(path)).size;
+   if(!size||size>4000000)return;
+   const ext=d.suggestedFilename().split('.').pop().toLowerCase();
+   if(!['csv','xlsx','xls','json','sql','txt','tsv','pdf'].includes(ext))return;
+   const id=randomUUID();
+   files.set(id,{path,id,size,ext});
+  }catch{counts.failed++;}
+ });
+ const onForm=async()=>!!policy.password&&await page.locator(policy.password).first().isVisible();
+ const ready=async()=>logged&&!await onForm()&&new URL(page.url()).origin===entry.origin;
+ async function sign(creds,answer){
+  if(!policy.username||!policy.password||!policy.submit||!await onForm()||attempts>=3)return {status:'LOGIN_UNAVAILABLE'};
+  if(asset.captchaRequired&&!answer){captcha=true;return {status:'HUMAN_REQUIRED'};}
+  if(answer&&!captcha)return {status:'DENIED'};
+  attempts++;logged=false;
+  try{
+   await page.locator(policy.username).fill(creds.username,{timeout:3000});
+   await page.locator(policy.password).fill(creds.password,{timeout:3000});
+   if(answer)await page.locator(policy.code).fill(answer,{timeout:3000});
+   auth=true;
+   await page.locator(policy.submit).click({timeout:4000});
+   await page.locator(policy.password).waitFor({state:'hidden',timeout:14000});
+   logged=true;captcha=false;
+   return {status:'AUTHENTICATED'};
+  }catch{return {status:'LOGIN_FAILED'};}
+  finally{auth=false;}
+ }
+ async function run({action,input,credentials}){
+  input=input||{};
+  if(action==='open'){
+   await page.goto(asset.url,{waitUntil:'domcontentloaded',timeout:25000});
+   if(!logged)await page.locator(policy.password).waitFor({timeout:12000});
+   return {status:logged?'READY':'LOGIN_REQUIRED'};
+  }
+  if(action==='login')return sign(credentials);
+  if(action==='captcha'&&captcha){
+   if(asset.captchaType!=='IMAGE')return {status:'HUMAN_REQUIRED'};
+   const image=await page.locator(policy.image).screenshot({timeout:3000});
+   return {status:'HUMAN_REQUIRED',image:image.toString('base64')};
+  }
+  if(action==='answer'&&captcha&&typeof input.answer==='string')return sign(credentials,input.answer);
+  if(action==='diagnostics')return {status:'OK',counts};
+  if(!await ready())return {status:'LOGIN_REQUIRED'};
+  if(action==='exports')return {status:'OK',files:[...files.values()].map(({id,size,ext,origin})=>({id,size,ext,origin:origin||'download'}))};
+  if(action==='copy_text'){
+   // Clipboard belongs to this session's private Chromium process. Never return
+   // clipboard data as a tool message, or present a selection as a download.
+   if(files.size>=5)return {status:'LIMIT'};
+   const safe=await page.evaluate(()=>!document.querySelector('input[type=password]:focus')&&
+    !!document.activeElement?.closest('textarea,[contenteditable=true],[role=textbox],[role=code]'));
+   if(!safe)return {status:'FOCUS_EDITOR_REQUIRED'};
+   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:entry.origin});
+   let text;
+   try{
+    await page.evaluate(()=>navigator.clipboard.writeText(''));
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+c');
+    text=await page.evaluate(()=>navigator.clipboard.readText());
+   }finally{
+    await page.evaluate(()=>navigator.clipboard.writeText('')).catch(()=>{});
+    await context.clearPermissions();
+   }
+   if(!text||Buffer.byteLength(text)>2000000||!await ready()||
+      Object.values(credentials).some(v=>v&&text.includes(v)))return {status:'NO_SAFE_TEXT'};
+   const id=randomUUID(),path=dir+'/'+id;
+   await fs.writeFile(path,text,{flag:'wx',mode:0o600});
+   files.set(id,{path,id,size:Buffer.byteLength(text),ext:'txt',origin:'selection'});
+   return {status:'TEXT_CAPTURED',id,bytes:Buffer.byteLength(text),origin:'selection'};
+  }
+  if(action==='download'){
+   const f=files.get(input.id);
+   if(!f)return {status:'DENIED'};
+   const data=await fs.readFile(f.path);
+   return {status:'OK',origin:f.origin||'download',data:data.toString('base64'),ext:f.ext,sha256:createHash('sha256').update(data).digest('hex')};
+  }
+  if(action==='snapshot'){
+   const raw=await native.call('browser_snapshot');
+   const match=raw.match(/\x60\x60\x60yaml\r?\n([\s\S]*?)\r?\n\x60\x60\x60/);
+   if(!match||!await ready())return {status:'SNAPSHOT_UNAVAILABLE'};
+   const offset=Number.isSafeInteger(input.offset)?Math.max(0,input.offset):0;
+   let text=match[1].replace(/^\s*- \/url:.*$/gm,'').replace(/https?:\/\/\S+/g,'[url]');
+   for(const v of Object.values(credentials))if(v)text=text.replaceAll(v,'[redacted]');
+   return {status:'OK',total:text.length,snapshot:text.slice(offset,offset+10000)};
+  }
+  if(tests&&['verify','recheck'].includes(action)){
+   const value=action==='recheck'?cases.get(input.id):input.text;
+   if(!value||typeof value!=='string'||value.length>120)return {status:'DENIED'};
+   await expect(page.getByText(value,{exact:true}).first()).toBeVisible({timeout:3000});
+   const id=createHash('sha256').update(value).digest('hex');
+   if(cases.size<16)cases.set(id,value);
+   return {status:'PASSED',id:cases.has(id)?id:undefined};
+  }
+  let result;
+  if(action==='press'&&['Enter','Tab','Escape','ArrowDown','ArrowUp'].includes(input.key))
+   result=await native.call('browser_press_key',{key:input.key});
+  else if(/^e[0-9]+$/.test(input.ref)){
+   if(action==='click')result=await native.call('browser_click',{target:input.ref});
+   if(action==='double_click')result=await native.call('browser_click',{target:input.ref,doubleClick:true});
+   if(action==='context_menu')result=await native.call('browser_click',{target:input.ref,button:'right'});
+   if(action==='hover')result=await native.call('browser_hover',{target:input.ref});
+   if(action==='type'&&typeof input.text==='string'&&input.text.length<=512)
+    result=await native.call('browser_type',{target:input.ref,text:input.text});
+  }
+  if(result===undefined)return {status:'DENIED'};
+  const response={status:await ready()?'OK':'LOGIN_REQUIRED'};
+  if(tests&&action==='click'){
+   const code=result.match(/### Ran Playwright code\s+\x60\x60\x60[^\n]*\n([^\n]{1,500})\n\x60\x60\x60/)?.[1];
+   if(code&&!/https?:|token|secret|password/i.test(code)&&!Object.values(credentials).some(v=>v&&code.includes(v)))response.code=code;
+  }
+  return response;
+ }
+ return {run,async close(){await browser.close();await native.server.close().catch(()=>{});await fs.rm(dir,{recursive:true,force:true});}};
+ }catch(e){await browser.close();await fs.rm(dir,{recursive:true,force:true});throw e;}
+}
+module.exports={start};

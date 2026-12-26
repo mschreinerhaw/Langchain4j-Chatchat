@@ -15,6 +15,7 @@ public class TemplateQueryParentCatalog {
     public static final String SERVICE_NAME = "ChatChat MCP Server";
 
     private final List<ParentTool> parents = List.of(
+        new ParentTool(SERVICE_ID,SERVICE_NAME,"business_system_template_query","业务系统父模板",TemplateAssetCatalogService.BUSINESS),
         new ParentTool(SERVICE_ID, SERVICE_NAME,
             TemplateDiscoveryMcpToolPublisher.SSH_TEMPLATE_TOOL_NAME,
             "SSH 命令模板检索", TemplateAssetCatalogService.SSH),

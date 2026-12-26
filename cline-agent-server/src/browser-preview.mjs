@@ -216,6 +216,8 @@ async function inspect({path,files,steps=[],viewport='desktop',diagnostics=false
   if(viewport!=='desktop'&&cssVisualViewport.clientWidth>width+1)failure('Layout wider than device; check viewport meta');
   if(evidence){
    evidence.loaded=dependencies.size;
+   evidence.geometry={viewport:width,visibleWidth:cssVisualViewport.clientWidth,
+    contentWidth:cssContentSize.width,scrollbarWidth:Math.max(0,width-cssVisualViewport.clientWidth)};
    if(results.length<steps.filter(s=>!s.viewport||s.viewport===viewport).length)
     evidence.failedStep=results.length+1;
    const geometry=await call('Runtime.evaluate',{timeout:350,returnByValue:true,

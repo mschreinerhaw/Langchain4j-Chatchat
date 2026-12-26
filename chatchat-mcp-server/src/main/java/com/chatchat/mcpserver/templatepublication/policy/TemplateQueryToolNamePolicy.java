@@ -16,6 +16,7 @@ public final class TemplateQueryToolNamePolicy {
         "ssh_template_query",
         "sql_datasource_template_query",
         "http_endpoint_template_query",
+        "business_system_template_query",
         "database_query_template_query"
     );
 

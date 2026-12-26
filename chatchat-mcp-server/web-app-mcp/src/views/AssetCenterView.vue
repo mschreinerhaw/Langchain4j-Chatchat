@@ -23,12 +23,16 @@
         <el-tab-pane label="服务器资产" name="ssh" />
         <el-tab-pane label="数据库资产" name="sql" />
         <el-tab-pane v-for="catalog in httpCatalogs" :key="catalog.tab" :label="catalog.title" :name="catalog.tab" />
+        <el-tab-pane v-if="manageBusiness" label="业务系统" name="business" />
         <el-tab-pane label="执行模板" name="templates" />
         <el-tab-pane v-if="canImport" label="元数据导入" name="metadata-import" />
         <el-tab-pane label="辅助索引" name="index-search" />
       </el-tabs>
     </el-card>
 
+    <CrudCatalog v-if="manageBusiness && activeTab==='business'" v-bind="businessCatalog"
+      search-placeholder="搜索系统或地址" :searchable-fields="['name','url','description']"
+      @error="$emit('error',$event)" @notify="$emit('notify',$event)" />
     <MetadataImport v-if="canImport && activeTab==='metadata-import'" @assets="activeTab='sql'"
       @error="$emit('error',$event)" @notify="$emit('notify',$event)" />
     <CrudCatalog

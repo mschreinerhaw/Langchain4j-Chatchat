@@ -1,0 +1,7 @@
+{
+  "name": "business-browser-transport",
+  "private": true,
+  "dependencies": {
+    "graphql": "16.11.0"
+  }
+}

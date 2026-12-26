@@ -188,6 +188,13 @@ export const newsApi = {
 };
 
 export const assetsApi = {
+  businessAccess: () => apiFetch(`${API_BASE}/ops/business/access`),
+  listBusinessAssets: () => apiFetch(`${API_BASE}/ops/business/assets`),
+  saveBusinessAssets: item => saveEntity(`${API_BASE}/ops/business/assets`, item),
+  removeBusinessAssets: id => apiFetch(`${API_BASE}/ops/business/assets/${encodeURIComponent(id)}`, {method:'DELETE'}),
+  listBusinessTemplates: () => apiFetch(`${API_BASE}/ops/business/templates`),
+  saveBusinessTemplates: item => saveEntity(`${API_BASE}/ops/business/templates`, item),
+  removeBusinessTemplates: id => apiFetch(`${API_BASE}/ops/business/templates/${encodeURIComponent(id)}`, {method:'DELETE'}),
   listCategories: () => apiFetch(`${API_BASE}/business-categories`),
   listSsh: () => apiFetch(`${API_BASE}/ops/ssh-hosts`),
   setSshEnabled: (id, enabled) => apiFetch(

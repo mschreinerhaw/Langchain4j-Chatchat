@@ -1,0 +1,122 @@
+package com.chatchat.mcpserver.business;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import java.net.URI;
+import java.nio.file.*;
+import java.security.SecureRandom;
+import java.util.*;
+import javax.crypto.Cipher;
+import javax.crypto.spec.*;
+
+@Service
+public class BusinessStore {
+    private final JdbcTemplate db;
+    private final ObjectMapper json;
+    private final String keyFile;
+    public BusinessStore(JdbcTemplate db,ObjectMapper json,@Value("${browser.key-file:}") String keyFile) {
+        this.db=db; this.json=json; this.keyFile=keyFile;
+    }
+    public boolean configured(){return !keyFile.isBlank();}
+    private static void check(boolean ok){
+        if(!ok)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid business configuration or stale revision");
+    }
+    private String crypt(String input,String id,boolean encrypt){
+        try{
+            byte[] key=Files.readAllBytes(Path.of(keyFile));
+            if(key.length!=32)throw new IllegalStateException();
+            byte[] data=encrypt?input.getBytes(java.nio.charset.StandardCharsets.UTF_8):Base64.getDecoder().decode(input);
+            byte[] nonce=Arrays.copyOf(data,12);
+            if(encrypt)new SecureRandom().nextBytes(nonce);
+            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(encrypt?Cipher.ENCRYPT_MODE:Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,nonce));
+            c.updateAAD(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if(!encrypt)return new String(c.doFinal(data,12,data.length-12),java.nio.charset.StandardCharsets.UTF_8);
+            byte[] block=c.doFinal(data);
+            return Base64.getEncoder().encodeToString(java.nio.ByteBuffer.allocate(12+block.length).put(nonce).put(block).array());
+        }catch(Exception ex){throw new IllegalStateException("Business credential unavailable");}
+    }
+    private ObjectNode parse(String s){
+        try{return (ObjectNode)json.readTree(s);}catch(Exception ex){throw new IllegalStateException("Invalid business record");}
+    }
+    private String table(boolean template){return template?"mcp_browser_template":"mcp_browser_asset";}
+    public List<ObjectNode> list(boolean template){
+        if(!configured())return List.of();
+        return db.query("select id,config,revision from "+table(template)+" order by id",(r,i)->
+            parse(r.getString(2)).put("id",r.getString(1)).put("revision",r.getLong(3)));
+    }
+    public ObjectNode find(boolean template,String id){
+        return list(template).stream().filter(n->id.equals(n.path("id").asText())).findFirst()
+            .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+    ObjectNode secret(String id){
+        return parse(crypt(db.queryForObject("select credentials from mcp_browser_asset where id=?",String.class,id),id,false));
+    }
+    public List<ObjectNode> available(){
+        var enabled=new HashSet<String>();
+        for(var a:list(false))if(a.path("enabled").asBoolean())enabled.add(a.path("id").asText());
+        return list(true).stream().filter(t->t.path("enabled").asBoolean()&&enabled.contains(t.path("assetId").asText())).toList();
+    }
+    public void audit(String actor,String id,String action,String result){
+        db.update("insert into mcp_browser_audit(actor,template_id,action,outcome) values(?,?,?,?)",actor,id,action,result);
+    }
+    @Transactional
+    public ObjectNode save(boolean template,String prior,ObjectNode input,String actor){
+        check(configured()&&input.toString().length()<64000);
+        String id=prior==null?UUID.randomUUID().toString():prior;
+        var v=json.createObjectNode();
+        var keys=template?List.of("name","assetId","description","skills","instructions","tenantId"):
+            List.of("name","url","loginMode","captchaType","description","policy");
+        for(String k:keys)v.put(k,input.path(k).asText("").strip());
+        check(!v.get("name").asText().isBlank());
+        v.put("enabled",input.path("enabled").asBoolean(false));
+        long revision=input.path("revision").asLong(-1);
+        if(template){
+            String asset=v.get("assetId").asText();
+            find(false,asset);
+            check(!v.path("tenantId").asText().isBlank());
+            if(prior==null)db.update("insert into mcp_browser_template(id,asset_id,config) values(?,?,?)",id,asset,v.toString());
+            else{
+                var old=find(true,id);
+                check(asset.equals(old.path("assetId").asText())&&v.get("tenantId").equals(old.get("tenantId")));
+                check(db.update("update mcp_browser_template set config=?,revision=revision+1 where id=? and revision=?",v.toString(),id,revision)==1);
+            }
+        }else{
+            URI u=URI.create(v.get("url").asText());
+            check("https".equals(u.getScheme())&&u.getHost()!=null&&u.getUserInfo()==null&&u.getQuery()==null&&u.getFragment()==null);
+            String mode=v.get("loginMode").asText();
+            check(Set.of("PASSWORD","NONE").contains(mode));
+            check(Set.of("NONE","IMAGE","SMS").contains(v.path("captchaType").asText()));
+            v.put("captchaRequired",!"NONE".equals(v.get("captchaType").asText()));
+            parse(v.get("policy").asText());
+            var creds=json.createObjectNode();
+            for(String k:List.of("username","password"))creds.put(k,input.path(k).asText(""));
+            if(prior!=null){
+                var old=find(false,id);
+                check(v.get("url").equals(old.get("url")));
+                if(v.get("policy").equals(old.get("policy"))&&v.get("loginMode").equals(old.get("loginMode"))){
+                    var stored=secret(id);
+                    for(String k:List.of("username","password"))if(creds.get(k).asText().isEmpty())creds.set(k,stored.get(k));
+                }
+            }
+            if("PASSWORD".equals(mode))check(!creds.get("username").asText().isBlank()&&!creds.get("password").asText().isBlank());
+            else creds.removeAll();
+            String sealed=crypt(creds.toString(),id,true);
+            if(prior==null)db.update("insert into mcp_browser_asset(id,config,credentials) values(?,?,?)",id,v.toString(),sealed);
+            else check(db.update("update mcp_browser_asset set config=?,credentials=?,revision=revision+1 where id=? and revision=?",v.toString(),sealed,id,revision)==1);
+        }
+        audit(actor,id,template?"template":"asset",prior==null?"created":"updated");
+        return find(template,id);
+    }
+    @Transactional
+    public void remove(boolean template,String id,String actor){
+        check(db.update("delete from "+table(template)+" where id=?",id)==1);
+        audit(actor,id,template?"template":"asset","deleted");
+    }
+}

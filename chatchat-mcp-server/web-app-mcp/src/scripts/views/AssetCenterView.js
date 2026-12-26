@@ -28,6 +28,8 @@ export default {
       templateVersions: {},
       busyAction: '',
       businessCategories: [],
+      businessSystems: [],
+      manageBusiness: false,
       enterpriseScenarioOptions: [],
       enterpriseMetadataStatusLoaded: false,
       searchBusy: false,
@@ -202,8 +204,37 @@ export default {
     };
   },
   computed: {
+    businessCatalog() {
+      const choices = items => items.map(([value,label]) => ({ value,label }));
+      return executionCatalog('business','业务系统',[
+        { key:'name', label:'系统名称', required:true },
+        { key:'url', label:'HTTPS 访问地址', required:true, help:'地址不可变，变更地址请新建资产。' },
+        { key:'loginMode', label:'登录方式', type:'select', options:choices([['PASSWORD','账号密码'],['NONE','无需登录']]) },
+        { key:'captchaType', label:'是否需要验证码及类型', type:'select', options:choices([['NONE','无需验证码'],['IMAGE','图片人工输入'],['SMS','短信人工输入']]) },
+        { key:'username', label:'登录账号', type:'password', placeholder:'编辑时留空保留原值' },
+        { key:'password', label:'登录密码', type:'password', placeholder:'修改策略后需重新填写账号密码' },
+        { key:'description', label:'系统描述', type:'textarea', span:'col-12' },
+        { key:'policy', label:'只读访问策略 JSON', type:'textarea', rows:6, span:'col-12', required:true,
+          help:'由管理员审核登录表单、静态资源和查询导出路径。默认全部拒绝，禁止填写凭据。' },
+        { key:'enabled', label:'启用', type:'checkbox' }
+      ],{enabled:false,loginMode:'PASSWORD',captchaType:'NONE',policy:'{}'},
+      api.listBusinessAssets,api.saveBusinessAssets,api.removeBusinessAssets,
+      {columns:[{key:'name',label:'系统名称'},{key:'url',label:'访问地址'},{key:'loginMode',label:'登录方式'},
+        {key:'captchaType',label:'验证码'},{key:'enabled',label:'状态',formatter:v=>v?'启用':'停用'}]});
+    },
     executionCatalogs() {
       return [
+        ...(this.manageBusiness ? [executionCatalog('business-template','业务系统父模板',[
+          { key:'name', label:'模板名称', required:true },
+          { key:'tenantId', label:'所属租户 ID', required:true },
+          { key:'assetId', label:'业务系统', type:'select', required:true, options:this.businessSystems.map(a=>({label:a.name,value:a.id})) },
+          { key:'description', label:'用途', type:'textarea' },
+          { key:'skills', label:'Skills 描述', type:'textarea', span:'col-12' },
+          { key:'instructions', label:'操作说明与已验证经验', type:'textarea', span:'col-12',help:'不得填写账号、密码、会话或令牌。' },
+          { key:'enabled', label:'启用', type:'checkbox' }
+        ],{enabled:false},api.listBusinessTemplates,api.saveBusinessTemplates,api.removeBusinessTemplates,
+        {columns:[{key:'name',label:'模板名称'},{key:'tenantId',label:'租户'},{key:'assetId',label:'业务系统',formatter:id=>this.businessSystems.find(a=>a.id===id)?.name||id},
+          {key:'enabled',label:'状态',formatter:v=>v?'启用':'停用'}],searchableFields:['name','skills','description']})] : []),
         executionCatalog('ssh-template', 'SSH 命令模板', this.commandTemplateFields, this.commandTemplateDefaults,
           api.listCommandTemplates, api.saveCommandTemplate, api.deleteCommandTemplate),
         executionCatalog('sql-template', 'SQL 运维模板', this.sqlTemplateFields, this.sqlTemplateDefaults,
@@ -367,11 +398,13 @@ export default {
   },
   mounted() {
     this.loadBusinessCategories();
+    api.businessAccess().then(allowed => { this.manageBusiness = allowed === true; }).catch(() => { this.manageBusiness = false; });
   },
   watch: {
     activeTab(tab) {
       if (!this.visitedTabs.includes(tab)) this.visitedTabs.push(tab);
       if (tab === 'index-search') this.loadEnterpriseMetadataStatus();
+      if (tab === 'templates' && this.manageBusiness) api.listBusinessAssets().then(rows => { this.businessSystems = rows; }).catch(e => this.$emit('error', e));
     },
   },
   methods: {

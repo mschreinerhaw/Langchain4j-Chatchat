@@ -39,3 +39,15 @@ assert.equal(rejected.durationMs,2000);
 assert.equal(rejected.delivery.confirmed,false);
 assert.equal(audit({end:{...end,...failed,sequence:1}},{},metrics).verifiedRetrySequence,2);
 console.log('PASS: recovery, isolation, audit pairing, incomplete calls and result errors');
+
+// A model receipt is independent of the native tool stream. Repeated history
+// and identical IDs on other sessions must not inflate counts.
+{
+ const call={sessionId:'s',providerDispatched:true,requestId:'first',startedAt:'2026-01-01T00:00:00Z',
+  observedOutput:{toolNames:['execute'],toolCallIds:['a','b']}};
+ const receipt={...call,requestId:'next',startedAt:'2026-01-01T00:00:01Z',observedOutput:{},
+  requestContext:{toolResults:[{callId:'a',sha256:'4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'}]}};
+ const result=diagnose({modelReceipts:[receipt,call,receipt,{...call,sessionId:'other'}]},[]);
+ assert.deepEqual(result.execution,{proposed:4,returned:1,empty:1,missingEvents:4});
+ assert.equal(result.evidence.length,0);
+}

@@ -1691,19 +1691,36 @@ function openCodeDiagnosis(task,rows){
    if(executed.has(file))modified.set(file,row.sequence);
   }
  }
+ // Reconcile model-side calls separately. Missing native events cannot prove success.
+ const proposed=new Set(),returned=new Set(),emptyArrays=new Set();
+ // SHA-256 of the exact UTF-8 bytes of [] (historical receipts omit raw output).
+ const emptyDigest='4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945';
  // Count a result once, even if the same context is sent on later turns.
  for(const model of receiptRows(task.modelReceipts).slice().sort((a,b)=>Date.parse(a.startedAt)-Date.parse(b.startedAt))){
   if(model.providerDispatched!==true||!model.requestId||model.taskId&&model.taskId!==task.taskId)continue;
+  const session=model.nativeSessionId||model.sessionId;
+  if(!session)continue;
   for(const input of receiptRows(model.requestContext?.toolResults)){
-   const call=calls.get(key(model.nativeSessionId||model.sessionId,input.callId));
+   const id=key(session,input.callId);
+   if(proposed.has(id)&&/^[a-f0-9]{64}$/i.test(input.sha256||'')){
+    returned.add(id);
+    if(input.sha256===emptyDigest)emptyArrays.add(id);
+   }
+   const call=calls.get(id);
    if(!call||call.requestId||!/^[a-f0-9]{64}$/i.test(input.sha256||''))continue;
    Object.assign(call,{requestId:model.requestId,receiptSha256:input.sha256,observedAt:model.startedAt||model.timestamp});
   }
+  const output=model.observedOutput;
+  if(output?.toolNames?.length===1&&output.toolNames[0]==='execute'){
+   for(const id of receiptRows(output.toolCallIds))if(typeof id==='string'&&id)proposed.add(key(session,id));
+  }
  }
+ const execution={proposed:proposed.size,returned:returned.size,empty:emptyArrays.size,
+  missingEvents:[...proposed].filter(id=>!calls.has(id)).length};
  const evidence=[...calls.values()];
  const recovery=toolRecovery(evidence);
  for(const call of evidence)delete call.receipt;
- return {...recovery,evidence,reruns,delivered:evidence.filter(call=>call.requestId).length,
+ return {...recovery,evidence,reruns,execution,delivered:evidence.filter(call=>call.requestId).length,
   edits:evidence.filter(call=>call.edit&&call.status==='成功').length,
   failures:evidence.filter(call=>call.edit&&call.status==='失败').length};
 }
@@ -1800,6 +1817,12 @@ function renderDiagnosis(){
   ['任务状态',labels[selected.outcome?.status]||selected.outcome?.status],
   ['技术交付状态',selected.formalArtifactDeliveryStatus],
   ...(metrics?[
+   ...(metrics.execution.proposed?[
+    ['模型发起 execute',number(metrics.execution.proposed)],
+    ['后续请求含回执',number(metrics.execution.returned)],
+    ['其中仅返回 []',number(metrics.execution.empty)],
+    ['未匹配工具事件',number(metrics.execution.missingEvents)]
+   ]:[]),
    ['工具失败记录',number(metrics.evidence.filter(c=>c.status==='失败').length)],
    ['同项重试已恢复',number(metrics.recovered.size)],
    ['同页后续检查通过',number(metrics.rechecked.size)]

@@ -653,6 +653,13 @@ export async function progressStore(directory,draftDir) {
   const insert = db.prepare('INSERT INTO receipts(value) VALUES(?)');
   const last = db.prepare('SELECT value FROM receipts ORDER BY seq DESC LIMIT 32');
   return {
+    priorScript(path,digest) {
+      if(!digest)return;
+      const prior=last.all().map(row=>JSON.parse(row.value)).find(r=>r.script===path);
+      if(prior?.sourceSha256!==digest)return;
+      const {at,status,exitCode,stdoutFile}=prior;
+      return {at,status,exitCode,stdoutFile};
+    },
     async source(path) {
       return (await inspect(path).catch(()=>null))?.sha256;
     },

@@ -393,6 +393,9 @@ async function readDiagnostic(stderr) {
     inspect:'runtime_python_files',reader:'analysis_sdk.read_file(name)'};
 }
 
+// A duplicate create is never an implicit rerun. Keep only a bounded, task-local
+// preview of prior stdout; never assume that inputs or outputs are still current.
+const priorStdout=new Map();
 async function pythonArguments(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid Python arguments');
   if (Object.hasOwn(input,'fullHelp') && (!progress || typeof input.fullHelp!=='boolean'
@@ -471,8 +474,17 @@ async function pythonArguments(input) {
     if (await realpath(file) === file && info.isFile() && info.nlink === 1) return [file];
   } catch (error) {
     if (error.code === 'EEXIST') {
-      if (progress && input.source && await progress.source(path)===createHash('sha256').update(input.source).digest('hex'))
-        throw Error('Identical script already at '+path+'. Not run. Check runtime_python_status or execute by path only.');
+      const digest=createHash('sha256').update(input.source).digest('hex');
+      if (progress && await progress.source(path)===digest) {
+        let prior;
+        try{prior=progress.priorScript(path,digest);}catch{}
+        const saved=priorStdout.get(path);
+        if(prior && saved?.at===prior.at && saved?.digest===digest)prior.stdout=saved.text;
+        const message='Identical script already at '+path+'. Not run. '+
+          (prior?'Previous execution: '+prior.status+'. Historical receipt only.':'No verified prior execution in recent history.');
+        throw Object.assign(Error(message),{duplicate:{code:'SCRIPT_ALREADY_EXISTS',executed:false,
+          scriptPath:path,previousExecution:prior,outputsRevalidated:false}});
+      }
       throw Error('Source already exists at '+path+'. No overwrite or execution performed. Check the file before running by path only.');
     }
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw Error('Python source file was not found in the workspace: '+path+
@@ -1190,7 +1202,7 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
       sdk?.[0]==='--docs-stdin'?['-m','analysis_sdk.docs']:
       sdk ? ['-m','analysis_sdk',...sdk] : render ? ['-m','analysis_sdk.dashboard'] : await pythonArguments(input);
   } catch (error) {
-    return resultContent({ status: 'FAILED', error: error.message, exitCode: null, stdout: '', stderr: '' });
+    return resultContent({ status: 'FAILED', error: error.message, ...error.duplicate, exitCode: null, stdout: '', stderr: '' });
   }
   const help = progress && args[0]==='-m' && ['--help','--report-help'].includes(args[2]) ? args[2] : null;
   if (help && helpCache.has(help) && !input.fullHelp) {
@@ -1298,7 +1310,16 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
           const repeated=progress.checks(receipt.report.sha256,true);
           progress.save({...receipt,resultDependencies,reportKey:replay.key,reportScope:replay.scopeKey});
           if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
-        }else progress.save(receipt);
+        }else {
+          progress.save(receipt);
+          if(relative && sourceSha256){
+            priorStdout.delete(relative);
+            if(!stdout.saved && Buffer.byteLength(stdout.text)<=4096){
+              if(priorStdout.size>=32)priorStdout.delete(priorStdout.keys().next().value);
+              priorStdout.set(relative,{digest:sourceSha256,at:receipt.at,text:stdout.text});
+            }
+          }
+        }
       } catch { receipt.progressSaved=false; }
       if (render) {
         if(failure && render==='report'){

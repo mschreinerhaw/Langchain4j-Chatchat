@@ -58,7 +58,21 @@ try {
   } else {
     const script={path:'work/once.py',source:'print(1)'};
     assert.equal((await call('execute',script)).exitCode,0);
-    assert.match((await call('execute',script)).error,/Identical script/);
+    const duplicate=await call('execute',script);
+    assert.match(duplicate.error,/Identical script/);
+    assert.equal(duplicate.executed,false);
+    assert.equal(duplicate.code,'SCRIPT_ALREADY_EXISTS');
+    assert.equal(duplicate.previousExecution.status,'succeeded');
+    assert.equal(duplicate.previousExecution.stdout.trim(),'1');
+    assert.equal(duplicate.outputsRevalidated,false);
+    const changed=await call('execute',{...script,source:'print(2)'});
+    assert.equal(changed.previousExecution,undefined);
+    assert.match(changed.error,/already exists/);
+    const failed={source:'raise ValueError()'};
+    assert.equal((await call('execute',failed)).status,'FAILED');
+    const retry=await call('execute',failed);
+    assert.equal(retry.previousExecution.status,'failed');
+    assert.equal(retry.executed,false);
   }
   writeFileSync(path,'a,b\n3,4');
   assert.match((await preview(path)).error,/SCHEMA_MISMATCH/);

@@ -373,6 +373,8 @@ export async function openCodeWorker(config, session) {
       },
       ...(sections||browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
+          ...(browser && process.env.RUNTIME_BROWSER_DIAGNOSTICS==='1'?['--diagnostics']:[]),
+          ...(browser && process.env.RUNTIME_BROWSER_CODEGEN==='1'?['--codegen']:[]),
           ...(sdkProfile ? ['--desktop-only','--output-tokens',String(maxOutputTokens),
             ...(config.toolPermissions.includes('python_execute') ? ['--work-scripts'] : []),
             ...(browser ? [] : ['--sections-only']),

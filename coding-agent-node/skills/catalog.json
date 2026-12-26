@@ -684,8 +684,8 @@
   {
     "id": "builtin:frontend-design",
     "name": "frontend-design",
-    "description": "Generate HTML business pages and charts using internal resources, browser validation, Cline repair and Runtime Silo delivery.",
-    "version": "1.0.0",
+    "description": "Generate offline pages and charts with authorized resources, browser diagnostics and regression checks.",
+    "version": "1.1.0",
     "origin": "SYSTEM_BUILTIN",
     "category": "Frontend",
     "references": [
@@ -694,7 +694,7 @@
     "displayName": "Frontend design and validation",
     "descriptionZh": "Frontend Resource Hub",
     "source": "Runtime OS",
-    "sourceVersion": "1.0.0",
+    "sourceVersion": "1.1.0",
     "builtin": true,
     "enabled": true
   },

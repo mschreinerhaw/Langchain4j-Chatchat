@@ -236,8 +236,22 @@ if(desktopOnly){
   delete props.steps.items.properties.viewport;
  }
 }
+const codegen=process.argv.includes('--codegen');
+const diagnostics=codegen||process.argv.includes('--diagnostics');
+const recordings=new Map();
+if(diagnostics)tool.description+=' Includes bounded console locations, unavailable resources and layout hints. Hints are not failures.';
+if(codegen){
+ tool.description+=' Single-file click + text/exact tests also return native Playwright action code and a session replay ID after verification.';
+ tool.inputSchema.properties.replay={type:'string',description:'Re-run a verified case on this same entry and viewport after changes. Omit steps.'};
+}
 async function run(args){
  const started=Date.now();
+ if(args.replay!==undefined){
+  const saved=recordings.get(args.replay);
+  if(!saved||args.steps!==undefined||args.viewports!==undefined||args.dashboardChecks!==undefined||
+     saved.path!==args.path||saved.viewport!==(args.viewport??'desktop'))throw Error('Expected a verified session case for this path and viewport');
+  args={...args,steps:saved.steps,fresh:true};
+ }
  const views=args.viewports??[args.viewport??'desktop'];
  if(!Array.isArray(views)||views.length<1||views.length>3||new Set(views).size!==views.length||
     views.some(v=>!['desktop','tablet','phone'].includes(v))||
@@ -258,7 +272,17 @@ async function run(args){
   applyReportChecks(project,args,progress);
  }
  if(progressIndex>0)verifyBrowser ??= (await import('./analysis-progress.mjs')).dashboardHistory();
- const receipt=verifyBrowser?await verifyBrowser(project,args.fresh,execute):await execute(project);
+ const render=diagnostics?job=>execute({...job,input:JSON.stringify({
+  ...JSON.parse(job.input),diagnostics:true,...(codegen?{codegen:true}:{})
+ })}):execute;
+ const receipt=verifyBrowser?await verifyBrowser(project,args.fresh,render):await render(project);
+ if(codegen&&receipt.nativeReplay?.status==='PASSED'&&receipt.status==='PASSED'&&!receipt.reused&&args.steps?.length){
+  const saved={path:args.path,viewport:args.viewport??'desktop',steps:args.steps};
+  const id=digest(JSON.stringify(saved));
+  if(recordings.size>=16)recordings.delete(recordings.keys().next().value);
+  recordings.set(id,saved);
+  receipt.nativeReplay.replay=id;
+ }
  if(progressIndex>0){
   for(const report of receipt.reports??[receipt]){
    if(report.reused||!report.viewport)continue;

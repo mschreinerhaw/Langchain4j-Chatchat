@@ -7,7 +7,7 @@ const origin='https://preview.invalid';
 const mime={html:'text/html',js:'text/javascript',mjs:'text/javascript',css:'text/css',json:'application/json',svg:'image/svg+xml'};
 const csp="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'";
 const short=value=>String(value).slice(0,240);
-async function inspect({path,files,steps=[],viewport='desktop'}) {
+async function inspect({path,files,steps=[],viewport='desktop',diagnostics=false}) {
  const batch=Array.isArray(viewport);
  const views=batch?viewport:[viewport];
  if(!views.length||views.length>3||new Set(views).size!==views.length||
@@ -20,7 +20,13 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   '--user-data-dir=/tmp/preview','--remote-debugging-pipe','about:blank'],
   {stdio:['ignore','ignore','ignore','pipe','pipe'],env:{HOME:'/tmp',PATH:'/usr/bin:/bin',LANG:'C.UTF-8'}});
  const pending=new Map();
- let errors, logs, results, dependencies;
+ let errors, logs, results, dependencies, evidence;
+ function trace(kind,location){
+  if(!evidence || evidence.events.length>=8)return;
+  const url=String(location?.url??'').split(/[?#]/)[0];
+  evidence.events.push({kind,file:url.startsWith(origin+'/')?short(url.slice(origin.length+1)):'(inline or external)',
+   ...(Number.isInteger(location?.lineNumber)?{line:location.lineNumber+1,column:(location.columnNumber??0)+1}:{})});
+ }
  let sequence=0,sessionId,buffer='',loaded;
  const failure=message=>{if(errors.length<10)errors.push(short(message));};
  function call(method,params={}){
@@ -41,9 +47,11 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   if(method==='Page.loadEventFired')loaded?.();
   if(method==='Runtime.exceptionThrown'){
    const e=p.exceptionDetails;
+   trace('exception',e.stackTrace?.callFrames?.[0]??e);
    failure((e.exception?.description??e.text)+' @'+(e.lineNumber+1));
   }
   if(method==='Runtime.consoleAPICalled'){
+   if(['error','assert','warning'].includes(p.type))trace(p.type,p.stackTrace?.callFrames?.[0]);
    const text=p.args.slice(0,5).map(a=>short(a.value??a.description??a.type)).join(' ');
    if(p.type==='error'||p.type==='assert')failure(text);
    else if(logs.length<5)logs.push(short(text));
@@ -66,7 +74,10 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
      {name:'X-Content-Type-Options',value:'nosniff'},
      {name:'Content-Security-Policy',value:csp}],body:imageType?files[key]:Buffer.from(files[key]).toString('base64')});
    }else{
-    if(url.pathname!=='/favicon.ico')failure('Unavailable resource '+url.pathname);
+    if(url.pathname!=='/favicon.ico'){
+     trace('unavailable',p.request);
+     failure('Unavailable resource '+url.pathname);
+    }
     void send({responseCode:404,body:''});
    }
   }
@@ -86,6 +97,7 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
   const [width,height]=sizes.get(viewport);
   if(!Array.isArray(steps)||steps.length>40||typeof files?.[path]!=='string')throw Error('Invalid preview');
   errors=[];logs=[];results=[];dependencies=new Set([path]);loaded=null;
+  evidence=diagnostics===true?{events:[]}:undefined;
   const started=Date.now();
   const {targetId}=await call('Target.createTarget',{url:'about:blank'});
   ({sessionId}=await call('Target.attachToTarget',{targetId,flatten:true}));
@@ -202,12 +214,21 @@ async function inspect({path,files,steps=[],viewport='desktop'}) {
    failure('Horizontal overflow: '+overflow+'px'+(sources?' at '+sources:''));
   }
   if(viewport!=='desktop'&&cssVisualViewport.clientWidth>width+1)failure('Layout wider than device; check viewport meta');
+  if(evidence){
+   evidence.loaded=dependencies.size;
+   if(results.length<steps.filter(s=>!s.viewport||s.viewport===viewport).length)
+    evidence.failedStep=results.length+1;
+   const geometry=await call('Runtime.evaluate',{timeout:350,returnByValue:true,
+    expression:'('+layoutEvidence.toString()+')()'}).catch(()=>null);
+   const nodes=geometry?.result?.value;
+   if(Array.isArray(nodes))evidence.layout=nodes.slice(0,6).filter(v=>typeof v==='string').map(short);
+  }
   const checkedAt=Date.now();
   const {data}=batch?{}:await call('Page.captureScreenshot',{format:'png'});
   sessionId=undefined;
   if(views.length>1)await call('Target.closeTarget',{targetId});
   return {status:errors.length?'FAILED':'PASSED',viewport,width,height,overflow,results,errors,logs,data,reportQuality,
-    dependencies:[...dependencies],renderMs:Date.now()-started,
+    ...(evidence?{diagnostics:evidence}:{}),dependencies:[...dependencies],renderMs:Date.now()-started,
     timings:{loadMs:loadedAt-started,checksMs:checkedAt-loadedAt,captureMs:Date.now()-checkedAt}};
  }
  try{
@@ -398,6 +419,23 @@ async function probe({action,selector,value}){
  throw Error('Element present but not ready for '+action+' '+selector);
 }
 
+// Hints only: truncation and intentional scroll regions are not acceptance failures.
+function layoutEvidence(){
+ const hints=[];
+ for(const e of Array.from(document.querySelectorAll('table,th,td,section,article,svg,canvas,[role],button,h1,h2,h3,[data-preview-required]')).slice(0,600)){
+  const r=e.getBoundingClientRect();
+  const style=getComputedStyle(e);
+  if(!r.width||!r.height)continue;
+  const clipped=e.scrollWidth>e.clientWidth+2&&['hidden','clip'].includes(style.overflowX);
+  const outside=r.right>innerWidth+2||r.left< -2;
+  if(!clipped&&!outside)continue;
+  const id=e.id?'#'+e.id.slice(0,60):e.localName+':nth-child('+(Array.prototype.indexOf.call(e.parentNode.children,e)+1)+')';
+  hints.push(id+' '+(clipped?'clipped':'outside viewport')+' x='+Math.round(r.x)+' width='+Math.round(r.width)+' content='+e.scrollWidth);
+  if(hints.length===6)break;
+ }
+ return hints;
+}
+
 const deadline=setTimeout(()=>process.exit(124),25000);
 try{
  let input='';
@@ -406,7 +444,14 @@ try{
   input+=chunk;
   if(input.length>3000000)throw Error('Preview too large');
  }
- const receipt=await inspect(JSON.parse(input));
+ const request=JSON.parse(input);
+ const receipt=await inspect(request);
+ if(request.codegen===true&&receipt.status==='PASSED'&&request.steps?.length){
+  try{
+   const {record}=await import('./browser-codegen.mjs');
+   receipt.nativeReplay=await record(request,{origin,csp,mime});
+  }catch{receipt.nativeReplay={status:'UNAVAILABLE'};}
+ }
  await new Promise(resolve=>process.stdout.write(JSON.stringify(receipt),resolve));
 }catch(error){
  process.stdout.write(JSON.stringify({status:'UNAVAILABLE',error:short(error.message)}));

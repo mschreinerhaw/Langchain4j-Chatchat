@@ -921,7 +921,7 @@ public class SkillCatalogService {
      * @return the operation result
      */
     private SkillRoutingSettings defaultRoutingSettings() {
-        return new SkillRoutingSettings(true, true, 3, 3);
+        return new SkillRoutingSettings(true, null, null, null);
     }
 
     /**
@@ -1242,9 +1242,7 @@ public class SkillCatalogService {
         }
         return new SkillRoutingSettings(
             settings.smartSelectionEnabled() == null || settings.smartSelectionEnabled(),
-            settings.limitParallelCalls() != null && settings.limitParallelCalls(),
-            settings.maxParallelCalls() == null ? 3 : Math.max(1, Math.min(10, settings.maxParallelCalls())),
-            settings.maxRelevantMcpTools() == null ? 3 : Math.max(1, Math.min(20, settings.maxRelevantMcpTools()))
+            null, null, null
         );
     }
 
@@ -1271,15 +1269,28 @@ public class SkillCatalogService {
         ));
     }
 
-    /**
-     * Normalizes the workflow config.
-     *
-     * @param config the config value
-     * @return the operation result
-     */
+    /** Strip retired limits only from workflow strategies, never from arbitrary tool inputs. */
     @SuppressWarnings("unchecked")
+    private Map<String, Object> withoutAgentLimits(Map<String, Object> workflow) {
+        var result = new LinkedHashMap<>(workflow);
+        for (String key : List.of("executionStrategy", "execution_strategy")) {
+            if (workflow.get(key) instanceof Map<?, ?> strategy) {
+                var copy = new LinkedHashMap<>(strategy);
+                copy.keySet().removeAll(Set.of("maxSteps", "costBudget", "latencyBudgetMs",
+                    "max_steps", "cost_budget", "latency_budget_ms"));
+                result.put(key, copy);
+            }
+        }
+        for (String key : List.of("mcpWorkflow", "mcp_workflow")) {
+            if (workflow.get(key) instanceof Map<?, ?> nested) {
+                result.put(key, withoutAgentLimits((Map<String, Object>) nested));
+            }
+        }
+        return result;
+    }
+
     private Map<String, Object> normalizeWorkflowConfig(Map<String, Object> config) {
-        Map<String, Object> source = upgradeLegacySqlWorkflow(config == null ? Map.of() : config);
+        Map<String, Object> source = withoutAgentLimits(upgradeLegacySqlWorkflow(config == null ? Map.of() : config));
         Map<String, Object> normalized = new LinkedHashMap<>();
         normalized.putAll(normalizeRuntimePolicy(source, 1500));
         Object enabled = source.get("enabled");
@@ -1311,17 +1322,7 @@ public class SkillCatalogService {
         }
         Object strategy = firstObject(source, "executionStrategy", "execution_strategy");
         if (strategy instanceof Map<?, ?> strategyMap) {
-            Map<String, Object> normalizedStrategy = new LinkedHashMap<>((Map<String, Object>) strategyMap);
-            Object configuredMaxSteps = firstObjectFromMap(strategyMap, "maxSteps", "max_steps");
-            Object configuredCostBudget = firstObjectFromMap(strategyMap, "costBudget", "cost_budget");
-            Object configuredLatencyBudgetMs = firstObjectFromMap(strategyMap, "latencyBudgetMs", "latency_budget_ms");
-            normalizedStrategy.remove("max_steps");
-            normalizedStrategy.remove("cost_budget");
-            normalizedStrategy.remove("latency_budget_ms");
-            normalizedStrategy.put("maxSteps", normalizeWorkflowMaxSteps(configuredMaxSteps));
-            normalizedStrategy.put("costBudget", normalizeWorkflowCostBudget(configuredCostBudget));
-            normalizedStrategy.put("latencyBudgetMs", normalizeWorkflowLatencyBudgetMs(configuredLatencyBudgetMs));
-            normalized.put("executionStrategy", normalizedStrategy);
+            normalized.put("executionStrategy", strategyMap);
         }
         Map<String, Object> configuredDependencies = new LinkedHashMap<>();
         Object dependencies = firstObject(source, "toolDependencies", "tool_dependencies");
@@ -1491,51 +1492,6 @@ public class SkillCatalogService {
             );
         }
         return canonical;
-    }
-
-    private int normalizeWorkflowMaxSteps(Object value) {
-        int maxSteps = 3;
-        if (value instanceof Number number) {
-            maxSteps = number.intValue();
-        } else if (value != null) {
-            try {
-                maxSteps = Integer.parseInt(String.valueOf(value).trim());
-            } catch (NumberFormatException ignored) {
-                maxSteps = 3;
-            }
-        }
-        return Math.max(1, Math.min(50, maxSteps));
-    }
-
-    private double normalizeWorkflowCostBudget(Object value) {
-        double budget = 10.0d;
-        if (value instanceof Number number) {
-            budget = number.doubleValue();
-        } else if (value != null) {
-            try {
-                budget = Double.parseDouble(String.valueOf(value).trim());
-            } catch (NumberFormatException ignored) {
-                budget = 10.0d;
-            }
-        }
-        if (!Double.isFinite(budget)) {
-            budget = 10.0d;
-        }
-        return Math.max(0.0d, Math.min(1_000_000.0d, budget));
-    }
-
-    private int normalizeWorkflowLatencyBudgetMs(Object value) {
-        long budget = 1_800_000L;
-        if (value instanceof Number number) {
-            budget = number.longValue();
-        } else if (value != null) {
-            try {
-                budget = Long.parseLong(String.valueOf(value).trim());
-            } catch (NumberFormatException ignored) {
-                budget = 1_800_000L;
-            }
-        }
-        return (int) Math.max(1L, Math.min(3_600_000L, budget));
     }
 
     /**

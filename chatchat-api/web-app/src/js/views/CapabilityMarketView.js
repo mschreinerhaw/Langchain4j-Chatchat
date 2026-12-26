@@ -29,8 +29,6 @@ function joinList(values) {
 function defaultRoutingSettings() {
   return {
     smartSelectionEnabled: true,
-    limitParallelCalls: true,
-    maxParallelCalls: 3
   };
 }
 
@@ -306,7 +304,6 @@ export default {
       };
     },
     formToPayload() {
-      const maxParallelCalls = Number(this.form.routingSettings.maxParallelCalls) || 3;
       const selectedToolNames = parseList(this.form.boundMcpToolNames);
       return {
         value: this.form.value,
@@ -323,8 +320,6 @@ export default {
         toolConfigs: this.buildToolConfigs(selectedToolNames),
         routingSettings: {
           smartSelectionEnabled: !!this.form.routingSettings.smartSelectionEnabled,
-          limitParallelCalls: !!this.form.routingSettings.limitParallelCalls,
-          maxParallelCalls: Math.max(1, Math.min(10, maxParallelCalls))
         },
         quickQuestions: parseList(this.form.quickQuestions)
       };

@@ -177,7 +177,8 @@ class AgentChatModeHandlerTest {
         var handler = new AgentChatModeHandler(orchestrator, catalog, policies);
         withGovernedRoute(handler);
         org.springframework.test.util.ReflectionTestUtils.setField(handler, "assetGuidance", guidance);
-        var response = handler.handle(request, InteractionContext.builder().requestId("native-planning").build());
+        var response = handler.handle(request, InteractionContext.builder().requestId("native-planning")
+            .taskType(com.chatchat.common.runtime.capability.ProblemAnalysisPlan.TaskType.DATA_ANALYSIS).build());
         assertThat(response.getAnswer()).isEqualTo("专业分析返回");
         verify(orchestrator).executeAgent(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
             anyInt(), any(), anyBoolean(), org.mockito.ArgumentMatchers.argThat(attributes ->
@@ -1218,7 +1219,7 @@ class AgentChatModeHandlerTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void maxRelevantMcpToolsBoundsCandidateRankingWithoutHidingAuthorizedTools() {
+    void legacyToolLimitDoesNotTruncateRelevantCandidates() {
         AgentOrchestrator orchestrator = mock(AgentOrchestrator.class);
         ToolRegistry toolRegistry = mock(ToolRegistry.class);
         SkillCatalogService skillCatalogService = mock(SkillCatalogService.class);
@@ -1300,7 +1301,7 @@ class AgentChatModeHandlerTest {
             .containsExactly("mcp_alpha_1", "mcp_alpha_2", "mcp_alpha_3", "mcp_alpha_4", "mcp_alpha_5",
                 "mcp_alpha_6");
         assertThat((List<String>) response.getMetadata().get("selectedCandidateTools"))
-            .containsExactly("mcp_alpha_1", "mcp_alpha_2", "mcp_alpha_3", "mcp_alpha_4", "mcp_alpha_5");
+            .containsExactly("mcp_alpha_1", "mcp_alpha_2", "mcp_alpha_3", "mcp_alpha_4", "mcp_alpha_5", "mcp_alpha_6");
     }
 
     @Test

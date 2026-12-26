@@ -328,7 +328,7 @@ class SkillCatalogServiceTest {
     }
 
     @Test
-    void normalizesAndPersistsAgentBudgetCeilings() {
+    void discardsRetiredAgentLimitsWhileKeepingWorkflowControls() {
         SkillConfigRepository repository = mock(SkillConfigRepository.class);
         SkillConfigVersionRepository versionRepository = mock(SkillConfigVersionRepository.class);
         when(repository.findById("db_ops_assistant")).thenReturn(Optional.empty());
@@ -340,20 +340,22 @@ class SkillCatalogServiceTest {
 
         SkillDefinition saved = service.upsert(draftWithWorkflow(Map.of(
             "enabled", true,
+            "mcpWorkflow", Map.of("execution_strategy", Map.of("max_steps", 1, "mode", "parallel")),
             "executionStrategy", Map.of(
                 "max_steps", 6,
                 "cost_budget", 12.5,
-                "latency_budget_ms", 180000
+                "latency_budget_ms", 180000, "maxSteps", 1, "costBudget", 10,
+                "latencyBudgetMs", 1000, "toolRetryAttempts", 2
             )
         )));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> strategy = (Map<String, Object>) saved.workflowConfig().get("executionStrategy");
+        assertThat(saved.workflowConfig().get("mcpWorkflow"))
+            .isEqualTo(Map.of("execution_strategy", Map.of("mode", "parallel")));
         assertThat(strategy)
-            .containsEntry("maxSteps", 6)
-            .containsEntry("costBudget", 12.5)
-            .containsEntry("latencyBudgetMs", 180000)
-            .doesNotContainKeys("max_steps", "cost_budget", "latency_budget_ms");
+            .containsEntry("toolRetryAttempts", 2)
+            .doesNotContainKeys("maxSteps", "costBudget", "latencyBudgetMs", "max_steps", "cost_budget", "latency_budget_ms");
     }
 
     @Test

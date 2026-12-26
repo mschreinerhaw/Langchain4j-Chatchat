@@ -247,19 +247,6 @@
               <input v-model="form.routingSettings.smartSelectionEnabled" type="checkbox" />
               <span>启用智能工具选择</span>
             </label>
-            <label class="checkbox-row">
-              <input v-model="form.routingSettings.limitParallelCalls" type="checkbox" />
-              <span>限制并行调用</span>
-            </label>
-            <label>
-              <span>最大并行数</span>
-              <input
-                v-model.number="form.routingSettings.maxParallelCalls"
-                type="number"
-                min="1"
-                max="10"
-              />
-            </label>
           </section>
 
           <section v-if="dialogMode === 'edit'" class="version-panel wide-field">

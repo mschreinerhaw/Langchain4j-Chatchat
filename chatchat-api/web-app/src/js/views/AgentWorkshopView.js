@@ -110,9 +110,6 @@ function normalizeAgentId(value) {
 function defaultRoutingSettings() {
   return {
     smartSelectionEnabled: true,
-    limitParallelCalls: true,
-    maxParallelCalls: 3,
-    maxRelevantMcpTools: 3,
   };
 }
 
@@ -126,9 +123,6 @@ function defaultWorkflowConfig() {
     executionStrategy: {
       mode: "sequential",
       stopOnError: true,
-      maxSteps: 3,
-      costBudget: 10,
-      latencyBudgetMs: 1800000,
       toolRetryAttempts: 3,
       allowParallel: false,
     },
@@ -1223,8 +1217,6 @@ export default {
       const selectedToolNames = (roleChat ? [] : parseList(this.form.boundMcpToolNames)).filter(
         (toolName) => registeredToolNames.has(toolName) || (this.dialogMode === 'edit' && (this.activeAgent?.boundMcpToolNames || []).includes(toolName))
       );
-      const maxParallelCalls = Number(this.form.routingSettings.maxParallelCalls) || 3;
-      const maxRelevantMcpTools = Number(this.form.routingSettings.maxRelevantMcpTools) || 3;
       const workflowConfig = roleChat
         ? defaultWorkflowConfig()
         : this.normalizeWorkflowConfig(this.form.workflowConfig, selectedToolNames);
@@ -1257,9 +1249,6 @@ export default {
         toolConfigs: this.buildToolConfigs(selectedToolNames),
         routingSettings: {
           smartSelectionEnabled: !!this.form.routingSettings.smartSelectionEnabled,
-          limitParallelCalls: !!this.form.routingSettings.limitParallelCalls,
-          maxParallelCalls: Math.max(1, Math.min(10, maxParallelCalls)),
-          maxRelevantMcpTools: Math.max(1, Math.min(20, maxRelevantMcpTools)),
         },
         workflowConfig,
         defaultDataAsset: !roleChat && defaultDataAsset.enabled ? defaultDataAsset : null,
@@ -1895,21 +1884,9 @@ export default {
         ...defaultWorkflowConfig().executionStrategy,
         ...(base.executionStrategy || {}),
       };
-      const configuredMaxSteps = Number(base.executionStrategy.maxSteps);
-      base.executionStrategy.maxSteps =
-        Number.isFinite(configuredMaxSteps) && configuredMaxSteps > 0
-          ? Math.max(1, Math.min(50, Math.trunc(configuredMaxSteps)))
-          : 3;
-      const configuredCostBudget = Number(base.executionStrategy.costBudget);
-      base.executionStrategy.costBudget =
-        Number.isFinite(configuredCostBudget) && configuredCostBudget >= 0
-          ? Math.min(1000000, configuredCostBudget)
-          : 10;
-      const configuredLatencyBudgetMs = Number(base.executionStrategy.latencyBudgetMs);
-      base.executionStrategy.latencyBudgetMs =
-        Number.isFinite(configuredLatencyBudgetMs) && configuredLatencyBudgetMs > 0
-          ? Math.max(1000, Math.min(3600000, Math.floor(configuredLatencyBudgetMs / 1000) * 1000))
-          : 1800000;
+      for (const key of ["maxSteps", "costBudget", "latencyBudgetMs", "max_steps", "cost_budget", "latency_budget_ms"]) {
+        delete base.executionStrategy[key];
+      }
       base.executionStrategy.toolRetryAttempts = Math.max(
         0,
         Math.min(5, Number(base.executionStrategy.toolRetryAttempts ?? 3))

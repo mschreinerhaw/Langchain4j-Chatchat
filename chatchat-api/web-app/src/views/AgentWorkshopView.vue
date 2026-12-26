@@ -696,9 +696,6 @@
                 <span>启用</span>
               </label>
             </div>
-            <div v-if="isPlatformAdmin" class="workflow-budget-hint">
-              智能决策可按任务使用更小预算，但不得超过以下 Agent 配置上限。
-            </div>
             <div v-if="isPlatformAdmin" class="workflow-strategy">
               <label>
                 <span>执行模式</span>
@@ -707,36 +704,6 @@
                   <option value="hybrid">混合执行</option>
                   <option value="parallel">并行优先</option>
                 </select>
-              </label>
-              <label>
-                <span>最大步骤（上限）</span>
-                <input
-                  v-model.number="form.workflowConfig.executionStrategy.maxSteps"
-                  type="number"
-                  min="1"
-                  max="50"
-                  step="1"
-                />
-              </label>
-              <label>
-                <span>成本预算上限（额度）</span>
-                <input
-                  v-model.number="form.workflowConfig.executionStrategy.costBudget"
-                  type="number"
-                  min="0"
-                  max="1000000"
-                  step="0.1"
-                />
-              </label>
-              <label>
-                <span>时延预算上限（毫秒）</span>
-                <input
-                  v-model.number="form.workflowConfig.executionStrategy.latencyBudgetMs"
-                  type="number"
-                  min="1000"
-                  max="3600000"
-                  step="1000"
-                />
               </label>
               <label>
                 <span>工具失败重试次数</span>
@@ -882,28 +849,6 @@
             <label class="checkbox-row">
               <input v-model="form.routingSettings.smartSelectionEnabled" type="checkbox" />
               <span>启用智能工具选择</span>
-            </label>
-            <label class="checkbox-row">
-              <input v-model="form.routingSettings.limitParallelCalls" type="checkbox" />
-              <span>限制并行调用</span>
-            </label>
-            <label>
-              <span>最大并行数</span>
-              <input
-                v-model.number="form.routingSettings.maxParallelCalls"
-                type="number"
-                min="1"
-                max="10"
-              />
-            </label>
-            <label>
-              <span>最大相关 MCP 工具数</span>
-              <input
-                v-model.number="form.routingSettings.maxRelevantMcpTools"
-                type="number"
-                min="1"
-                max="20"
-              />
             </label>
           </section>
         </div>

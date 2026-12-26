@@ -25,6 +25,20 @@ vi.mock("../../services/api.js", () => ({
 import AgentWorkshopView from "./AgentWorkshopView.js";
 
 describe("AgentWorkshopView query service management", () => {
+  it("drops legacy limits without changing the selected execution controls", () => {
+    const legacy = {
+      maxSteps: 1, costBudget: 10, latencyBudgetMs: 1000,
+      max_steps: 1, cost_budget: 10, latency_budget_ms: 1000,
+    };
+    const config = AgentWorkshopView.methods.normalizeWorkflowConfig.call(
+      { form: { id: "existing" } },
+      { executionStrategy: { ...legacy, mode: "parallel", toolRetryAttempts: 2 } },
+      []
+    );
+    expect(config.executionStrategy).toMatchObject({ mode: "parallel", toolRetryAttempts: 2 });
+    for (const key of Object.keys(legacy)) expect(config.executionStrategy).not.toHaveProperty(key);
+  });
+
   it('round-trips independent resource toggles and strategy for role-chat configurations',()=>{
     const context=AgentWorkshopView.data();
     for(const [key,method] of Object.entries(AgentWorkshopView.methods))context[key]=method.bind(context);

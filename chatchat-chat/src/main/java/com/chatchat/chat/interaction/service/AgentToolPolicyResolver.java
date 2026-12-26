@@ -27,8 +27,6 @@ import java.util.Set;
 @Component
 public class AgentToolPolicyResolver {
 
-    private static final int DEFAULT_MAX_RELEVANT_MCP_TOOLS = 3;
-    private static final int MAX_RELEVANT_MCP_TOOLS_LIMIT = 20;
 
     private final ToolRegistry toolRegistry;
     private final SkillCatalogService skillCatalogService;
@@ -585,17 +583,16 @@ public class AgentToolPolicyResolver {
         Set<String> registeredMcpToolNames = new LinkedHashSet<>();
         mcpToolCatalog.registeredTools().forEach(tool -> registeredMcpToolNames.add(tool.localToolName()));
 
-        int maxRelevantMcpTools = resolveMaxRelevantMcpTools(skill);
         if (candidateRetriever != null && request != null) {
             McpToolCandidateRetriever.Selection db = candidateRetriever.retrieve(
-                request, normalizedTools, maxRelevantMcpTools);
+                request, normalizedTools, normalizedTools.size());
             if (normalizedTools.stream().anyMatch(tool -> isMcpToolName(tool, registeredMcpToolNames))) {
                 Map<String, String> skipped = new LinkedHashMap<>();
                 LinkedHashSet<String> selected = new LinkedHashSet<>();
                 required.stream().filter(tool -> !isMcpToolName(tool, registeredMcpToolNames)
                     || db.allowedNames().contains(tool)).forEach(selected::add);
                 db.rankedNames().stream().filter(db.allowedNames()::contains)
-                    .limit(maxRelevantMcpTools).forEach(selected::add);
+                    .forEach(selected::add);
                 normalizedTools.stream()
                     .filter(tool -> !isMcpToolName(tool, registeredMcpToolNames))
                     .forEach(selected::add);
@@ -623,7 +620,6 @@ public class AgentToolPolicyResolver {
             .toList();
 
         Set<String> selectedMcpTools = scoredMcpTools.stream()
-            .limit(maxRelevantMcpTools)
             .map(ScoredTool::toolName)
             .collect(LinkedHashSet::new, LinkedHashSet::add, LinkedHashSet::addAll);
 
@@ -645,19 +641,6 @@ public class AgentToolPolicyResolver {
             .filter(toolName -> !selectedCandidates.contains(toolName))
             .forEach(selectedCandidates::add);
         return new ToolSelection(new ArrayList<>(ordered), selectedCandidates, skipped);
-    }
-
-    /**
-     * Resolves the max relevant mcp tools.
-     *
-     * @param skill the skill value
-     * @return the resolved max relevant mcp tools
-     */
-    private int resolveMaxRelevantMcpTools(SkillDefinition skill) {
-        if (skill == null || skill.routingSettings() == null || skill.routingSettings().maxRelevantMcpTools() == null) {
-            return DEFAULT_MAX_RELEVANT_MCP_TOOLS;
-        }
-        return Math.max(1, Math.min(MAX_RELEVANT_MCP_TOOLS_LIMIT, skill.routingSettings().maxRelevantMcpTools()));
     }
 
     /**

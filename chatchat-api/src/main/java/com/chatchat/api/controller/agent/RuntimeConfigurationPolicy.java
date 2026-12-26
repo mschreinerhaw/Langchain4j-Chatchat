@@ -12,9 +12,8 @@ final class RuntimeConfigurationPolicy {
             result.remove(key);
             if(persisted!=null && persisted.containsKey(key))result.put(key,persisted.get(key));
         }
-        // Existing service configurations retain their exact budgets; new services use stable defaults.
-        result.putIfAbsent("executionStrategy",Map.of("mode","sequential","stopOnError",true,"maxSteps",3,
-            "costBudget",10,"latencyBudgetMs",1800000,"toolRetryAttempts",3,"allowParallel",false));
+        result.putIfAbsent("executionStrategy",Map.of("mode","sequential","stopOnError",true,
+            "toolRetryAttempts",3,"allowParallel",false));
         return result;
     }
 }

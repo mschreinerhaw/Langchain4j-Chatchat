@@ -116,6 +116,17 @@ public class OpenPageService implements com.chatchat.common.retrieval.ResourceAu
         return new Created(find("app_code", code, false), secret);
     }
 
+    @Transactional
+    public void delete(String code, String appId, long revision) {
+        Application application = existing(code, revision);
+        if (!application.appId().equals(appId))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "开放应用已变更，请刷新后重试");
+        jdbc.update("delete from sys_open_page_session where app_code=?", code);
+        if (jdbc.update("delete from sys_open_page_app where app_code=? and app_id=? and revision=?",
+            code, appId, revision) != 1)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "开放应用已更新，请刷新后重试");
+    }
+
     public PublicPage publicPage(String code) {
         Application app = validCode(code) ? find("app_code", code, false) : null;
         if (app == null || !app.settings().enabled()) return null;

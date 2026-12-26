@@ -1,6 +1,8 @@
 import { computed, onMounted, ref } from "vue";
 import { ArrowLeft, ChevronRight, CodeXml, Copy, KeyRound, LayoutPanelTop, PanelTop, Plus, Settings2, ShieldCheck, X } from "@lucide/vue";
 import { apiRequest } from "../../services/api";
+import AppConfirmDialog from "../../components/AppConfirmDialog.vue";
+import { useAppConfirmation } from "../utils/useAppConfirmation";
 import "../../styles/components/open-page-manager.css";
 
 const path = "/enterprise/open-pages";
@@ -24,8 +26,9 @@ const permissionLabels = {
 
 export default {
   name: "OpenPageManager",
-  components: { ArrowLeft, ChevronRight, CodeXml, Copy, KeyRound, LayoutPanelTop, PanelTop, Plus, Settings2, ShieldCheck, X },
+  components: { AppConfirmDialog, ArrowLeft, ChevronRight, CodeXml, Copy, KeyRound, LayoutPanelTop, PanelTop, Plus, Settings2, ShieldCheck, X },
   setup() {
+    const { confirmation, confirmAction, settleConfirmation } = useAppConfirmation();
     const applications = ref([]);
     const tenants = ref([]);
     const users = ref([]);
@@ -180,6 +183,17 @@ export default {
         await reload();
       });
     }
+    async function remove(application) {
+      if (busy.value || !await confirmAction(
+        "确定删除「" + application.settings.name + "」（" + application.code + "）的开放配置吗？原接入密钥和现有会话将失效。此操作不可撤销。",
+        { title: "删除开放应用", confirmLabel: "确认删除", tone: "danger" }
+      )) return;
+      return run(async () => {
+        const query = new URLSearchParams({ appId: application.appId, revision: application.revision });
+        await apiRequest(path + "/" + encodeURIComponent(application.code) + "?" + query, { method: "DELETE" });
+        applications.value = applications.value.filter(item => item.appId !== application.appId);
+      });
+    }
     function action(name) {
       return run(async () => {
         const result = await apiRequest(path + "/" + code.value + "/" + name, {
@@ -200,6 +214,7 @@ export default {
     }));
     return { applications, tenants, users, draft, code, selected, issued, busy, error, roles, permissions,
       panel, tenantLoading, copied, copyNotice, secretInput, appIdInput, tokenInput, portalInput,
+      remove, confirmation, settleConfirmation,
       workspaceName: value => workspaceLabels[value] || value,
       permissionName: value => permissionLabels[value] || value,
       tokenExample, portalExample, edit, save, action, selectTenant, selectUser, closeEditor, copyValue };

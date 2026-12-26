@@ -95,6 +95,14 @@ public class OpenPageController {
         return ApiResponse.success(pages.update(code, input.revision(), input.settings()));
     }
 
+    @DeleteMapping("/api/v1/enterprise/open-pages/{code}")
+    public ApiResponse<?> delete(@PathVariable("code") String code, @RequestParam("appId") String appId,
+                                 @RequestParam("revision") long revision, HttpServletRequest request) {
+        admin(request);
+        pages.delete(code, appId, revision);
+        return ApiResponse.success(true);
+    }
+
     @PostMapping("/api/v1/enterprise/open-pages/{code}/disable")
     public ApiResponse<?> disable(@PathVariable("code") String code, @RequestBody Revision input, HttpServletRequest request) {
         admin(request);

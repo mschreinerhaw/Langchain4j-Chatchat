@@ -6,6 +6,35 @@ import { apiRequest } from "../services/api.js";
 
 vi.mock("../services/api.js", () => ({ apiRequest: vi.fn() }));
 
+it("confirms deletion and keeps the application when the server rejects it", async () => {
+  const entry = { code:"demo", appId:"one", revision:3, settings:{ name:"门户", enabled:true } };
+  apiRequest.mockImplementation(async path => path === "/enterprise/open-pages" ? [entry] : []);
+  const host = document.createElement("div");
+  const app = createApp(OpenPageManager);
+  const manager = app.mount(host);
+  try {
+    await vi.waitFor(() => expect(manager.applications).toHaveLength(1));
+    const cancel = manager.remove(entry);
+    manager.settleConfirmation(false);
+    await cancel;
+    expect(apiRequest).toHaveBeenCalledTimes(3);
+    apiRequest.mockRejectedValueOnce(new Error("已更新"));
+    const failed = manager.remove(entry);
+    manager.settleConfirmation(true);
+    await failed;
+    expect(manager.error).toBe("已更新");
+    expect(manager.applications).toHaveLength(1);
+    const accepted = manager.remove(entry);
+    manager.settleConfirmation(true);
+    await accepted;
+    expect(apiRequest).toHaveBeenLastCalledWith("/enterprise/open-pages/demo?appId=one&revision=3", { method:"DELETE" });
+    expect(manager.applications).toHaveLength(0);
+  } finally {
+    app.unmount();
+    vi.resetAllMocks();
+  }
+});
+
 it("shows all role groups in the selected tenant and allows only the user's assigned active roles", async () => {
   const responses = {
     "/enterprise/open-pages": [],

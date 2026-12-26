@@ -30,7 +30,10 @@
               <td>{{ workspaceName(application.settings.workspace) }}</td>
               <td class="open-page-origin">{{ application.settings.portalOrigin }}</td>
               <td><span class="open-page-status" :data-enabled="application.settings.enabled">{{ application.settings.enabled ? '已启用' : '已停用' }}</span></td>
-              <td><button type="button" class="auth-button auth-button-text" :disabled="busy" @click="edit(application)">配置及接入<ChevronRight :size="15" aria-hidden="true" /></button></td>
+              <td class="open-page-row-actions">
+                <button type="button" class="auth-button auth-button-text" :disabled="busy" @click="edit(application)">配置及接入<ChevronRight :size="15" aria-hidden="true" /></button>
+                <button type="button" class="auth-button auth-button-text open-page-danger" :disabled="busy" @click="remove(application)">删除</button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -205,6 +208,8 @@
       </section>
       <p v-if="copyNotice" class="open-page-copy-notice" role="status">{{ copyNotice }}</p>
     </template>
+    <AppConfirmDialog v-if="confirmation" v-bind="confirmation"
+      @confirm="settleConfirmation(true)" @cancel="settleConfirmation(false)" />
   </section>
 </template>
 

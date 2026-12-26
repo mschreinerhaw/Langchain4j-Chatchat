@@ -88,6 +88,7 @@
 .open-page-table thead th { background: var(--open-soft); color: var(--open-muted); font-size: 12px; white-space: nowrap; }
 .open-page-table tbody tr:hover { background: #fbfcff; }
 .open-page-table tbody th { font-weight: 500; }
+.open-page-table .open-page-row-actions { white-space: nowrap; }
 .open-page-table tbody th > :is(strong, code) { display: block; overflow-wrap: anywhere; }
 .open-page-table tbody th > code, .open-page-editor-title code { color: var(--open-muted); font-size: 12px; }
 .open-page-table tbody tr:last-child > * { border-bottom: 0; }

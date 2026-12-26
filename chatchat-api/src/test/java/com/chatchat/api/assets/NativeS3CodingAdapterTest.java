@@ -265,6 +265,16 @@ class NativeS3CodingAdapterTest {
         assertThat(messageCalls).hasValue(0);
     }
 
+    @Test void directoryRejectionIdentifiesGatewayWithoutRetryingTheSameGrant(){
+        startupFailures=10;
+        startupHttp=401;
+        var result=runManagedStartup("native-startup-discovery");
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+        assertThat(result.summary()).contains("网关模型目录查询失败","HTTP 401");
+        assertThat(allocations).hasValue(1);
+        assertThat(messageCalls).hasValue(0);
+    }
+
     @Test void uncertainStopNeverPermitsAnotherWorker(){
         startupFailures=1;
         unfencedStartup=true;
@@ -1185,7 +1195,7 @@ class NativeS3CodingAdapterTest {
                 if(startupFailures>0&&!identity.path("sessionId").equals(grant.path("sessionId"))){reply(exchange,404,Map.of("code","NOT_FOUND"));return;}
                 if(startupFailures>0&&allocations.get()<=startupFailures){
                     reply(exchange,200,Map.of("workerState","START_FAILED","startFailure",
-                        Map.of("stage",startupHttp==403?"model_binding":"worker_allocation","httpStatus",startupHttp)));return;
+                        Map.of("stage",startupHttp==401?"model_discovery":startupHttp==403?"model_binding":"worker_allocation","httpStatus",startupHttp)));return;
                 }
                 if(blockStatus&&messaged){blockedStatus.countDown();releaseStatus.await(5,java.util.concurrent.TimeUnit.SECONDS);}
                 reply(exchange,200,liveStopLost||failAfterDispatch&&messaged?Map.of("workerState","RECOVERABLE"):state());return;

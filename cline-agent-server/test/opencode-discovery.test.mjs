@@ -24,6 +24,24 @@ test('task directory publishes one model and no upstream credentials or URL', ()
   assert.equal(provider.settings.baseURL,'http://127.0.0.1:18329/model/v1');
 });
 
+test('gateway discovery forwards declared efforts without overriding Java or exposing gateway errors',async()=>{
+  const profile={model:'test',baseUrl:'https://gateway/v1',contextWindow:32768,maxTokens:4096};
+  const origins=new Set(['https://gateway']);
+  const load=async (levels,effort,p=profile)=>{
+    const model_info={mode:'chat',supports_reasoning:true,reasoning_effort_levels:levels,default_reasoning_effort:effort};
+    const result=await discoverTaskModel(p,origins,async()=>Response.json({data:[{model_name:p.model,model_info}]}));
+    return result.data[0].model_info;
+  };
+  const info=await load(['low','high','low','default','private'],'high');
+  assert.deepEqual(info.reasoning_effort_levels,['low','high']);
+  assert.equal(info.default_reasoning_effort,'high');
+  assert.deepEqual((await load([],'medium')).reasoning_effort_levels,[]);
+  assert.equal((await load(['low'],'high')).default_reasoning_effort,undefined);
+  assert.equal((await load(['low'],'low',{...profile,requestedReasoningEffort:'off'})).reasoning_effort_levels,undefined);
+  await assert.rejects(discoverTaskModel(profile,origins,async()=>new Response('private',{status:401})),
+    error=>error.status===401&&!error.message.includes('private'));
+});
+
 test('gateway discovery narrows the directory without changing a signed model',async()=>{
   const profile={model:'chosen',baseUrl:'https://gateway/team/v1/',apiKey:'fixture',contextWindow:8192,maxTokens:2048};
   const origins=new Set(['https://gateway']);

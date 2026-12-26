@@ -919,6 +919,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return OpenCodeModelTurn.CHECKPOINT_UNAVAILABLE;
         String stage=switch(failure.path("stage").asText()){
             case "model_binding" -> "模型绑定";
+            case "model_discovery" -> "网关模型目录查询";
             case "worker_allocation" -> "执行容器分配";
             case "workspace_inputs" -> "工作区准备";
             case "skills_and_assets" -> "技能与资源准备";

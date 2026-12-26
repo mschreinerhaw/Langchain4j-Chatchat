@@ -30,7 +30,8 @@ export async function discoverTaskModel(profile, origins, fetchImpl = fetch) {
     headers:{authorization:'Bearer '+profile.apiKey,accept:'application/json'}});
   if (response.status !== 200) {
     await response.body?.cancel();
-    throw Error('Gateway model directory unavailable');
+    // Preserve status for startup diagnostics and avoid retrying a rejected grant.
+    throw Object.assign(Error('Gateway model directory unavailable'),{status:response.status});
   }
   let bytes=0;
   const chunks=[];
@@ -58,6 +59,16 @@ export async function discoverTaskModel(profile, origins, fetchImpl = fetch) {
     throw Error('Published image support conflicts with gateway');
   selected.supports_function_calling=info.supports_function_calling===true;
   selected.supports_reasoning=info.supports_reasoning===true;
+  // A Java-frozen preference must not acquire a gateway default. An explicit
+  // empty list disables inference of generic efforts by OpenCode 2.6.7.
+  if (selected.supports_reasoning && profile.requestedReasoningEffort===undefined
+      && Array.isArray(info.reasoning_effort_levels)) {
+    const allowed=new Set(['none','minimal','low','medium','high','xhigh','max']);
+    const levels=[...new Set(info.reasoning_effort_levels.filter(level=>allowed.has(level)))];
+    selected.reasoning_effort_levels=levels;
+    if (levels.includes(info.default_reasoning_effort))
+      selected.default_reasoning_effort=info.default_reasoning_effort;
+  }
   return result;
 }
 

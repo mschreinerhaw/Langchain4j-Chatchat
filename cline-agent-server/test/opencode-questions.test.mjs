@@ -63,3 +63,17 @@ test('native direct schemas mirror only granted Code Mode resources', async()=>{
   assert.equal(tagged.runtime_resources.headers['x-runtime-resource-channel'],'trace');
   assert.equal(tagged.runtime_direct.headers['x-runtime-resource-channel'],undefined);
 });
+
+test('image exposure does not widen the grant or depend on questions',async()=>{
+  const {resourceServers}=await import('../src/opencode-worker.mjs');
+  for(const mode of ['direct','code','dual']){
+    const policy=openCodeWorkerPermissions({toolPermissions:[],runtimeTools:['document_search']},'runtime-analysis',[],mode);
+    const {codeMode,directAlias,resources}=policy;
+    assert.deepEqual(resources,['document_search']);
+    assert.equal(codeMode,mode!=='direct');
+    assert.equal(directAlias,mode==='dual');
+    const servers=resourceServers(codeMode,'test',undefined,directAlias);
+    assert.equal(!!servers.runtime_direct,directAlias);
+    assert.equal(servers.runtime_resources.codemode,codeMode);
+  }
+});

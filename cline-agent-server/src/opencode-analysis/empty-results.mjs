@@ -1,3 +1,4 @@
+import {readResourceWindow} from './resource-receipts.mjs';
 // The broker checks the actual outgoing transcript, independently of the SSE
 // observer. Only adjacent, single-call, text-free turns can form a streak.
 const marker = '\n[runtime.empty-execution.v1] ';
@@ -45,7 +46,7 @@ export function emptyExecutionBudget() {
 
 // Report the scoped resource grant, never source, raw arguments or credentials.
 // The original empty array stays visible. No model instructions or tool choices.
-export function emptyExecutionFeedback(binding) {
+export function emptyExecutionFeedback(binding,read=readResourceWindow) {
   const counts = new Map();
   function observe({sessionID, tool, result, status}) {
     if (!sessionID) return;
@@ -66,10 +67,16 @@ export function emptyExecutionFeedback(binding) {
     counts.set(sessionID,{count,seen:true});
     const grant = binding();
     const grantedResources = grant?.id === sessionID ? grant.resources : undefined;
-    const directTools=grantedResources?.map(name=>'runtime_direct_'+name);
-    if (count < 3 && !directTools?.length) return;
-    part.text += marker + JSON.stringify({consecutiveEmptyResults:count,wrapperOutput:'EMPTY_ARRAY',
-      resourceReceipt:'NOT_OBSERVED',namespace:'runtime_resources',grantedResources,directTools});
+    const directTools=grant?.directAlias===false?undefined:grantedResources?.map(name=>'runtime_direct_'+name);
+    if (count < 3 && !grantedResources?.length) return;
+    // Actual MCP inventory, distinct from the configured Java grant.
+    const catalog=grantedResources && read()?.catalog?.filter(t=>grantedResources.includes(t.name));
+    const signatures=catalog && JSON.stringify(catalog).length<2200?catalog:undefined;
+    const summary={consecutiveEmptyResults:count,wrapperOutput:'EMPTY_ARRAY',resourceReceipt:'NOT_OBSERVED',
+      namespace:'runtime_resources',grantedResources,directTools};
+    const detail={...summary,listed:catalog?.map(t=>t.name),signatures:count===1?signatures:undefined};
+    const line=JSON.stringify(detail);
+    part.text+=marker+(line.length<4000?line:JSON.stringify(summary));
   }
   observe.request = ({sessionID,kind}) => {
     const previous = counts.get(sessionID);

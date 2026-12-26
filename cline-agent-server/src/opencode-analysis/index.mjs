@@ -190,16 +190,43 @@ function progressBinding(){
   } catch { return; }
 }
 
+// Reuse only SDK-confirmed identical deliveries within one uncompacted session.
+// Keep the full preview, pagination and table binding usable by callers.
+export function queryHistory(){
+  const seen=new Map();
+  return {
+    reset(){seen.clear();},
+    observe({sessionID,input,result}){
+      let data;
+      try{data=JSON.parse(result.content[0].text);}catch{return;}
+      if(result.isError||data?.status!=='SUCCEEDED'||data.tool!=='analysis.query'||
+          !data.resultTable||!data.resultRef?.sha256||!Array.isArray(data.preview)||
+          !Number.isSafeInteger(data.rows)||data.sampleScope||data.evidenceNote)return;
+      const key=hash([sessionID,input,data.resultTable,data.resultRef.sha256,data.fields,data.rows,
+        data.preview,data.previewComplete,data.pagination]);
+      const prior=seen.get(key)??0;
+      if(!prior&&seen.size>=128)seen.delete(seen.keys().next().value);
+      seen.set(key,prior+1);
+      if(!prior||data.computation!=='reused')return;
+      data.replay={priorIdenticalResults:prior,newRows:0,tableRef:data.resultTable,
+        totalRows:data.rows,previewRows:data.preview.length,complete:data.previewComplete===true};
+      result.content[0].text=JSON.stringify(data);
+    }
+  };
+}
+
 export default {
   id: 'runtime-analysis',
   async setup({tool,session}) {
     let discovery;
     const receipts=receiptProjection();
+    const queries=queryHistory();
     const observeEmpty = emptyExecutionFeedback(progressBinding);
     if(session) await session.hook('model.request',request=>{
       if(request.sessionID===progressBinding()?.id)receipts.begin();
       observeEmpty.request(request);
       if(request.kind!=='compaction') return;
+      queries.reset();
       const binding=progressBinding();
       if(!binding) return;
       discovery ??= resumeDiscovery(binding,dir=>execFileSync('/usr/local/bin/node',
@@ -245,6 +272,7 @@ export default {
       previous.delete(sessionID);
       if (event.status !== 'completed' || result?.content?.length !== 1 ||
           result.content[0].type !== 'text' || typeof result.content[0].text !== 'string') return;
+      if (name === 'runtime_python_analysis_query') queries.observe(event);
       if (name === 'read') {
         if (result.isError) return;
         const index = resultRepeat(sessionID,input,result.content[0].text) ??

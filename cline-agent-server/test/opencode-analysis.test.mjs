@@ -364,3 +364,23 @@ test('wide snapshot pages preserve exact names and keep declarations separate fr
   assert.deepEqual(invalid.sources[0].tables,{s5:'other'});
   assert.equal(snapshotRecovery({},{code:'SQL_EXECUTION_ERROR',detail:'Parser Error'},[row]),undefined);
 });
+
+test('verified replay keeps data and distinguishes coverage across session and compaction',async()=>{
+  const history=(await import('../src/opencode-analysis/index.mjs')).queryHistory();
+  const query=(sessionID,sha256='abc')=>{
+    const data={status:'SUCCEEDED',tool:'analysis.query',resultTable:'r_x',resultRef:{sha256},
+      computation:'reused',rows:3,preview:[{v:2}],previewComplete:false};
+    const result={content:[{text:JSON.stringify(data)}]};
+    history.observe({sessionID,input:{sql:'select v from s1'},result});
+    return JSON.parse(result.content[0].text);
+  };
+  assert.equal(query('a').replay,undefined);
+  assert.equal(query('b').replay,undefined);
+  assert.equal(query('a','changed').replay,undefined);
+  const copy=query('a');
+  assert.deepEqual(copy.preview,[{v:2}]);
+  assert.equal(copy.replay.priorIdenticalResults,1);
+  assert.equal(copy.replay.complete,false);
+  history.reset();
+  assert.equal(query('a').replay,undefined);
+});

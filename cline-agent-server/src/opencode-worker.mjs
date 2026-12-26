@@ -229,14 +229,16 @@ async function businessAgents(config) {
 
 // Both native interfaces share the same task-scoped broker and its Java grants.
 // Direct schemas remain discoverable even when Code Mode search has no matches.
-export function resourceServers(codeMode,credential,channel) {
+// Set by the trusted worker image only. Task input cannot change exposure.
+const resourceExposure='dual';
+export function resourceServers(codeMode,credential,channel,directAlias=true) {
   const server={type:'remote',url:'http://127.0.0.1:18329/mcp',protocol:'legacy',pool:false,
     headers:{Authorization:'Bearer '+credential}};
   return {runtime_resources:{...server,codemode:codeMode,...(channel?{headers:{...server.headers,'x-runtime-resource-channel':channel}}:{})},
-    ...(codeMode?{runtime_direct:{...server,codemode:false}}:{})};
+    ...(codeMode&&directAlias?{runtime_direct:{...server,codemode:false}}:{})};
 }
 
-export function openCodeWorkerPermissions(config, agent, directory = []) {
+export function openCodeWorkerPermissions(config, agent, directory = [], exposure=resourceExposure) {
   const allow = (action, resource = '*') => ({ action, resource, effect: 'allow' });
   const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });
   const resources = (config.runtimeTools ?? []).filter(tool => allowsOpenCodeRuntimeTool(config,tool) && !templateWorkflowTools.includes(tool));
@@ -244,7 +246,9 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
   const delegates = resources.includes('business_agents') && agent !== 'runtime-planning'
     ? directory.filter(a => typeof a?.id === 'string' && /^[a-z0-9_-]{1,100}$/.test(a.id)
       && typeof a.description === 'string' && typeof a.prompt === 'string').slice(0,12) : [];
-  const codeMode = agent === 'runtime-analysis' && !config.openCodeStudio && resources.length > 0;
+  const scoped = agent === 'runtime-analysis' && !config.openCodeStudio && resources.length > 0;
+  const codeMode = scoped && exposure!=='direct';
+  const directAlias = codeMode && exposure==='dual';
   const browser = config.openCodeOciShell===true && agent!=='runtime-planning' && !config.openCodeStudio
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
   // Only the trusted task launcher can mount the scoped Java relay outside /workspace.
@@ -270,7 +274,9 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...nativeReadTools,
     ...(config.openCodeOciShell===true&&agent!=='runtime-planning'?[allow('shell')]:[]),
     ...(config.openCodeQuestions === true ? [allow('question')] : []),
-    ...(codeMode ? [allow('execute'), deny('webfetch'), ...resources.map(name=>allow('runtime_direct_'+name))] : []),
+    ...(scoped ? [deny('webfetch')] : []),
+    ...(codeMode ? [allow('execute')] : []),
+    ...(directAlias ? resources.map(name=>allow('runtime_direct_'+name)) : []),
     ...(canExplore ? [allow('subagent', exploreAgent)] : []),
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
@@ -313,7 +319,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
       permissions:[deny('*'), ...nativeReadTools],
     };
   }
-  return { permissions, profiles, resources, codeMode, browser, business, sections, policy, workflows, collaboration, progress, dashboard, fileInspection };
+  return { permissions, profiles, resources, codeMode, directAlias, browser, business, sections, policy, workflows, collaboration, progress, dashboard, fileInspection };
 }
 
 export async function openCodeWorker(config, session) {
@@ -334,7 +340,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, browser, business, sections, policy, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, resources, codeMode, directAlias, browser, business, sections, policy, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   // Project the signed minimum only. File discovery never authorizes or seals delivery.
   const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
   const reportArgs=reportRule?['--report-rule',JSON.stringify({
@@ -428,7 +434,7 @@ export async function openCodeWorker(config, session) {
         timeout: { execution: 1020000 },
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       } } : {}),
-      ...(resources.length ? resourceServers(codeMode,openCodeLocalCredential,channel?.key) : {}),
+      ...(resources.length ? resourceServers(codeMode,openCodeLocalCredential,channel?.key,directAlias) : {}),
     } },
   }), { flag: 'wx', mode: 0o440 });
   await chown(configFile, 0, coreUid);
@@ -446,7 +452,7 @@ export async function openCodeWorker(config, session) {
     const id = session.resumeNativeTaskId ?? 'ses_' + createHash('sha256').update(session.id).digest('hex').slice(0, 32);
     if (progressDir || channel) {
       const marker=configFile+'.progress';
-      await writeFile(marker,JSON.stringify({id,progressDir,draftDir,resources}),{flag:'wx',mode:0o440});
+      await writeFile(marker,JSON.stringify({id,progressDir,draftDir,resources,directAlias}),{flag:'wx',mode:0o440});
       await chown(marker,0,coreUid);
     }
     const signal = AbortSignal.timeout(15000);

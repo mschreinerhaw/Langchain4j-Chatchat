@@ -96,6 +96,21 @@ test('isolated relay only records matching Code Mode channels and granted tool r
       reply.emit('data',Buffer.from(JSON.stringify({result:{content:[{type:'text',text:'empty'}]}})));
       reply.emit('end');
     };
+    {
+      const req=new EventEmitter(),upstream=new EventEmitter(),reply=new EventEmitter();
+      observeResource(channel.key,req,upstream);
+      req.emit('data',Buffer.from(JSON.stringify({method:'tools/list'})));
+      req.emit('end');
+      reply.statusCode=200;
+      upstream.emit('response',reply);
+      const tools=[{name:'not_granted'},{name:'document_search',inputSchema:{
+        required:['query'],properties:{query:{type:'string',default:'private-input'}}}}];
+      reply.emit('data',Buffer.from(JSON.stringify({result:{tools}})));
+      reply.emit('end');
+      const inventory=JSON.parse(readFileSync(path+'.resource-receipts','utf8'));
+      assert.equal(inventory.sequence,0);
+      assert.deepEqual(inventory.catalog,[{name:'document_search',params:['query:string']}]);
+    }
     send('different','document_search');
     send(channel.key,'not_granted');
     send(channel.key,'document_search');
@@ -109,4 +124,26 @@ test('isolated relay only records matching Code Mode channels and granted tool r
     channel.close();
     rmSync(root,{recursive:true});
   }
+});
+
+test('resource observations retain source semantics, not inferred from []',async()=>{
+  const {resourceReceipt}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  function receipt(status,data){
+    const content=[{type:'text',text:JSON.stringify(data)}];
+    return resourceReceipt('x',status,Buffer.from(JSON.stringify({result:{content}})));
+  }
+  assert.equal(receipt(403,{}).outcome,'ACCESS_DENIED');
+  assert.equal(receipt(400,{}).outcome,'INVALID_ARGUMENT');
+  assert.equal(receipt(200,[]).outcome,'RETURNED');
+  const empty=receipt(200,{dataObservation:{status:'EMPTY_RESULT',returnedRowCount:0}});
+  assert.equal(empty.outcome,'EMPTY_RESULT');
+  assert.equal(empty.rows,0);
+  assert.equal(receipt(200,{dataObservation:{status:'DATE_MISMATCH'}}).outcome,'DATE_MISMATCH');
+});
+test('only observed granted signatures, no phantom direct aliases in Code Mode',()=>{
+  const observe=emptyExecutionFeedback(()=>({id:'main',resources:['x'],directAlias:false}),
+    ()=>({catalog:[{name:'x',params:['arg:string']},{name:'hidden'}]}));
+  const e=event();observe(e);
+  assert.match(e.result.content[0].text,/arg:string/);
+  assert.doesNotMatch(e.result.content[0].text,/hidden|runtime_direct/);
 });

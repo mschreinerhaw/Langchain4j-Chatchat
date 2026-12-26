@@ -167,3 +167,18 @@ test('flat MCP pages preserve pagination, data status and visible counts before 
   assert.equal(view({items:[{}],count:23}).page.reportedCount,23);
   assert.equal(view({items:[],hits:[{}]}).page,undefined);
 });
+
+test('pagination diagnostics compare actual rows within one scope only',async()=>{
+  const {pageHistory}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  const observe=pageHistory();
+  const read=(offset,items,filter='a')=>observe('t',{filter,offset},{offset,next_offset:offset+items.length,items});
+  assert.equal(read(10,[1,2,3]).previousOffset,undefined);
+  const overlap=read(9,[2,2,3]);
+  assert.equal(overlap.matchingPreviousRows,2);
+  assert.equal(overlap.unmatchedRows,1);
+  assert.equal(overlap.previousOffset,10);
+  assert.equal(overlap.nextOffset,12);
+  assert.equal(read(9,[2,2,3],'b').previousOffset,undefined);
+  assert.equal(observe('t',{offset:1},{offset:9,items:[2]}),undefined);
+  assert.equal(observe('t',{}, {items:[2]}),undefined);
+});

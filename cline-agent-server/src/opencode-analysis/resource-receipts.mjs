@@ -9,7 +9,7 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 export function resourceChannel(configFile,uid,names){
   const key=randomUUID(), file=configFile+suffix;
   let sequence=0, active=true, catalog;
-  const receipts=[],history=new Map();
+  const receipts=[],history=new Map(),pages=pageHistory();
   function publish(receipt){
     if(!active)return;
     if(receipt){
@@ -31,7 +31,7 @@ export function resourceChannel(configFile,uid,names){
     }catch{try{unlinkSync(tmp);}catch{}}
   }
   publish();
-  channels.set(key,{names,publish,list(tools){
+  channels.set(key,{names,publish,pages,list(tools){
     if(!Array.isArray(tools))return;
     const signatures=tools.filter(t=>names.includes(t?.name)).map(({name,inputSchema:s})=>({
       name,params:Object.entries(s?.properties??{}).map(([k,v])=>
@@ -53,11 +53,35 @@ export function pageReceipt(data){
   const more=data.window_may_be_truncated===true||data.complete===false||data.hasMore===true||
     data.next_offset!=null;
   return {field,rows,offset,morePossible:more||undefined,
+    ...(Number.isSafeInteger(data.next_offset)&&data.next_offset>=0?{nextOffset:data.next_offset}:{}),
     ...(Number.isSafeInteger(data.count)&&data.count>=0?{reportedCount:data.count}:{}),
     state:rows>0?'NONEMPTY_PAGE':more||offset>0||data.count!==0?'EMPTY_PAGE':'EMPTY_RESULT'};
 }
 
-export function resourceReceipt(tool,status,raw){
+// Count exact row values (including multiplicity) in the previous completed
+// page. No inferred pagination, skipped calls or cross-filter comparisons.
+export function pageHistory(){
+  const last=new Map();
+  return function observe(tool,args,data,page=pageReceipt(data)){
+    if(!page||!page.rows||page.rows>512||!args||typeof args!=='object'||Array.isArray(args))return;
+    const {offset,...scope}=args;
+    if(!Number.isSafeInteger(offset)||offset<0||page.offset!==undefined&&offset!==page.offset)return;
+    const key=digest(JSON.stringify([tool,page.field,scope]));
+    const counts=new Map(),prior=last.get(key);
+    let overlap=0;
+    for(const row of data[page.field]){
+      const id=digest(JSON.stringify(row)),count=(counts.get(id)??0)+1;
+      counts.set(id,count);
+      if(count<=(prior?.counts.get(id)??0))overlap++;
+    }
+    if(!prior&&last.size>=32)last.delete(last.keys().next().value);
+    last.set(key,{offset,counts});
+    return {...page,requestedOffset:offset,...(prior?{previousOffset:prior.offset,
+      matchingPreviousRows:overlap,unmatchedRows:page.rows-overlap}:{})};
+  };
+}
+
+export function resourceReceipt(tool,status,raw,pages,args){
   let body;
   try{body=JSON.parse(raw);}catch{}
   const result=body?.result;
@@ -69,7 +93,8 @@ export function resourceReceipt(tool,status,raw){
   try{data=JSON.parse(payload);}catch{}
   const observation=data?.dataObservation;
   const code=data?.errorCode??error?.code;
-  const page=!failed?pageReceipt(data):undefined;
+  const shape=!failed?pageReceipt(data):undefined;
+  const page=shape&&pages?pages(tool,args,data,shape)??shape:shape;
   const sourceStatus=observation?.status??data?.status;
   const dataStatus=typeof sourceStatus==='string'&&/^[A-Z_]{1,64}$/.test(sourceStatus)?sourceStatus:undefined;
   const outcome=status===401||status===403||code==='ACCESS_DENIED'?'ACCESS_DENIED':
@@ -88,7 +113,7 @@ export function resourceReceipt(tool,status,raw){
 export function observeResource(key,req,upstream){
   const channel=channels.get(key);
   if(!channel)return;
-  let input='',tool,requestKey,listing=false,completed=false;
+  let input='',tool,args,requestKey,listing=false,completed=false;
   req.on('data',chunk=>{if(input.length<=limit)input+=chunk.toString('latin1');});
   req.on('end',()=>{
     try{
@@ -96,7 +121,8 @@ export function observeResource(key,req,upstream){
       listing=call.method==='tools/list';
       if(call.method==='tools/call' && channel.names.includes(call.params?.name)){
         tool=call.params.name;
-        requestKey=digest(JSON.stringify([tool,call.params.arguments]));
+        args=call.params.arguments;
+        requestKey=digest(JSON.stringify([tool,args]));
       }
     }catch{}
   });
@@ -123,7 +149,7 @@ export function observeResource(key,req,upstream){
           const body=JSON.parse(bytes);
           if(body.result)payloadKey=digest(JSON.stringify([reply.statusCode,body.result]));
         }catch{}
-        finish({...resourceReceipt(tool,reply.statusCode,bytes),payloadKey});
+        finish({...resourceReceipt(tool,reply.statusCode,bytes,channel.pages,args),payloadKey});
         return;
       }
       finish({state:reply.statusCode>=400?'FAILED':'UNCONFIRMED',httpStatus:reply.statusCode,bytes:size,sha256:hash.digest('hex'),truncated:true});

@@ -1,4 +1,4 @@
-import {receiptProjection} from './resource-receipts.mjs';
+import {pageHistory,receiptProjection} from './resource-receipts.mjs';
 import {emptyExecutionFeedback} from './empty-results.mjs';
 import {snapshotMeaning,semanticView} from './snapshot-meaning.mjs';
 import {execFileSync} from 'node:child_process';
@@ -221,12 +221,14 @@ export default {
     let discovery;
     const receipts=receiptProjection();
     const queries=queryHistory();
+    let pages=pageHistory();
     const observeEmpty = emptyExecutionFeedback(progressBinding);
     if(session) await session.hook('model.request',request=>{
       if(request.sessionID===progressBinding()?.id)receipts.begin();
       observeEmpty.request(request);
       if(request.kind!=='compaction') return;
       queries.reset();
+      pages=pageHistory();
       const binding=progressBinding();
       if(!binding) return;
       discovery ??= resumeDiscovery(binding,dir=>execFileSync('/usr/local/bin/node',
@@ -273,6 +275,18 @@ export default {
       if (event.status !== 'completed' || result?.content?.length !== 1 ||
           result.content[0].type !== 'text' || typeof result.content[0].text !== 'string') return;
       if (name === 'runtime_python_analysis_query') queries.observe(event);
+      if (!result.isError && (name?.startsWith('runtime_direct_')||name?.startsWith('runtime_resources_'))) {
+        const binding=progressBinding();
+        if(binding?.id===sessionID && binding.resources?.some(t=>name==='runtime_direct_'+t||name==='runtime_resources_'+t)){
+          const part=result.content[0];
+          if(part.text.length<=65536)try{
+            const value=JSON.parse(part.text);
+            const info=pages(name,typeof input==='string'?JSON.parse(input):input,value);
+            if(info?.matchingPreviousRows && !Object.hasOwn(value,'_runtimePage'))
+              part.text=part.text.slice(0,part.text.lastIndexOf('}'))+',"_runtimePage":'+JSON.stringify(info)+'}';
+          }catch{} // Keep non-JSON tool results intact.
+        }
+      }
       if (name === 'read') {
         if (result.isError) return;
         const index = resultRepeat(sessionID,input,result.content[0].text) ??

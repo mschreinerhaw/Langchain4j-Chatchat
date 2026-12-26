@@ -22,6 +22,9 @@ class SiloBucketFilesTest {
         assertThrows(ResponseStatusException.class,()->files.remove(new SiloBucketFiles.Change("",null,null)));
         assertThrows(ResponseStatusException.class,()->files.remove(new SiloBucketFiles.Change("test.txt","",null)));
         assertThrows(ResponseStatusException.class,()->files.rename(new SiloBucketFiles.Change("test.txt","0".repeat(32),"a/b")));
+        for(int invalid:List.of(-1,0,101))
+            assertThrows(ResponseStatusException.class,()->files.list("","",invalid));
+        assertThrows(ResponseStatusException.class,()->files.list("","outside/item",20));
         verifyNoInteractions(client);
     }
     @Test void allowRootAndUnicodeNames(){

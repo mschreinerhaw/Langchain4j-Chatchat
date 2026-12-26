@@ -19,7 +19,7 @@ class SharedSpaceControllerTest {
         when(identity.user(request)).thenReturn("operator");
         when(users.hasPermission("operator",SharedSpaceService.MANAGE)).thenReturn(true);
         var change=new SiloBucketFiles.Change("test.txt","0".repeat(32),"next.txt");
-        assertThatThrownBy(()->controller.objects(request,"","")).hasMessageContaining("403");
+        assertThatThrownBy(()->controller.objects(request,"","",20)).hasMessageContaining("403");
         assertThatThrownBy(()->controller.object(request,change.path(),change.etag())).hasMessageContaining("403");
         assertThatThrownBy(()->controller.uploadObject(request,"test.txt","",null)).hasMessageContaining("403");
         assertThatThrownBy(()->controller.folder(request,change)).hasMessageContaining("403");

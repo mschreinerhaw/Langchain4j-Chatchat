@@ -215,8 +215,9 @@ public class SharedSpaceController {
 
     @GetMapping("/silo/objects")
     ApiResponse<?> objects(HttpServletRequest req,@RequestParam(value="prefix",defaultValue="") String prefix,
-                            @RequestParam(value="after",defaultValue="") String after){
-        return ApiResponse.success(bucket(req,"list",prefix,files->files.list(prefix,after)));
+                            @RequestParam(value="after",defaultValue="") String after,
+                            @RequestParam(value="pageSize",defaultValue="50") int pageSize){
+        return ApiResponse.success(bucket(req,"list",prefix,files->files.list(prefix,after,pageSize)));
     }
 
     @GetMapping("/silo/content")

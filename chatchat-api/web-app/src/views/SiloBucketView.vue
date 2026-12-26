@@ -20,7 +20,7 @@
     <p v-if="page.managed" class="hint">此目录由平台维护，仅可查看对象信息。请通过用户空间或共享空间操作原文件。</p>
     <p v-if="error && !mode" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <div class="table-scroll">
+    <div class="table-scroll" ref="table">
       <table>
         <thead><tr><th>文件名</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
         <tbody><tr v-for="item in page.items" :key="item.name + item.folder">
@@ -47,10 +47,16 @@
         </tbody>
       </table>
     </div>
-    <footer><small>本页 {{ page.items.length }} 项</small>
-      <div class="row" v-if="history.length || page.next">
+    <footer>
+      <div class="row">
+        <select aria-label="每页条数" :value="pageSize" :disabled="busy" @change="resize">
+          <option v-for="n in [10,20,50,100]" :key="n" :value="n">每页 {{ n }} 项</option>
+        </select>
+        <small aria-live="polite">第 {{ history.length+1 }} 页 · 本页 {{ page.items.length }} 项</small>
+      </div>
+      <div class="row">
+        <button :disabled="busy || !history.length" @click="go(page.prefix)">首页</button>
         <button :disabled="busy || !history.length" @click="prev">上一页</button>
-        <span>{{ history.length+1 }}</span>
         <button :disabled="busy || !page.next" @click="next">下一页</button>
       </div>
     </footer>
@@ -97,9 +103,19 @@ async function run(fn){
   busy.value=true;error.value='';notice.value='';
   try{await fn()}catch(e){error.value=e.message||'操作失败，请刷新后再试'}finally{busy.value=false}
 }
-async function list(prefix,cursor,stack){
-  const result=await call('objects?'+new URLSearchParams({prefix,after:cursor}));
-  page.value=result;after.value=cursor;history.value=stack;
+const pageSize=ref(20),table=ref();
+async function list(prefix,cursor,stack,count=pageSize.value){
+  const result=await call('objects?'+new URLSearchParams({prefix,after:cursor,pageSize:count}));
+  if(!result.items.length && !result.next && stack.length){
+    return list(prefix,stack.at(-1),stack.slice(0,-1),count);
+  }
+  page.value=result;after.value=cursor;history.value=stack;pageSize.value=count;
+  table.value?.scrollTo?.(0,0);
+}
+async function resize(event){
+  const select=event.target;
+  await run(()=>list(page.value.prefix,'',[],Number(select.value)));
+  select.value=String(pageSize.value);
 }
 const load=()=>run(()=>list(page.value.prefix,after.value,history.value));
 const go=prefix=>run(()=>list(prefix,'',[]));
@@ -149,7 +165,7 @@ async function put(file,filename,etag=''){
 }
 async function refreshed(message){
   if(mode.value){dialog.value.close();mode.value='';dispose()}
-  await list(page.value.prefix,'',[]);notice.value=message;
+  await list(page.value.prefix,after.value,history.value);notice.value=message;
 }
 function save(){
   return run(async()=>{
@@ -179,7 +195,9 @@ button:hover{background:#edf4ff}button:disabled{opacity:.5;cursor:default}
 .filename{display:inline-flex;gap:8px;text-align:left;align-items:center;max-width:100%}
 svg{width:21px;flex:none}.filename span{overflow-wrap:anywhere;min-width:0}
 .danger,[role=alert]{color:#bf3143}[role=status]{color:#077454}
-.table-scroll{overflow:auto}table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:800px}
+select{font:inherit;font-size:14px;padding:8px;border:1px solid #d6e1f2;border-radius:8px;color:#224476;background:white}
+.table-scroll{overflow:auto;max-height:55vh}th{position:sticky;top:0;background:var(--surface-bg,#fff)}
+table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:800px}
 td,th{border-bottom:1px solid #e8edf5;text-align:left;padding:12px 7px;font-size:14px;overflow-wrap:anywhere}
 th{color:#60738e;font-weight:500}th:nth-child(2){width:100px}th:nth-child(3){width:175px}th:last-child{width:290px}
 .actions{gap:6px}footer{margin-top:16px}.empty{text-align:center;padding:46px;color:#6c7f99}

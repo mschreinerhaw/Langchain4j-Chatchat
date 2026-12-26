@@ -64,6 +64,38 @@ test('administrator enters the Silo login before viewing and assigning shared me
   }));
 });
 
+test('bucket requests one page at a time and resets the cursor on size changes', async () => {
+  const requests=[];
+  apiRequest.mockImplementation(async path => {
+    if(path==='/shared-spaces/access')return {authorized:true};
+    if(!path.startsWith('/shared-spaces/silo/objects'))return [];
+    const params=new URL(path,'https://local').searchParams;
+    const after=params.get('after');
+    requests.push([after,params.get('pageSize')]);
+    return {bucket:'bucket',prefix:'',items:[{name:after?'末项':'目录',folder:true}],next:after?null:'目录/'};
+  });
+  await mount(true);
+  button('文件管理').click();
+  await flush();
+  expect(requests).toEqual([['','20']]);
+  button('下一页').click();
+  await flush();
+  expect(requests.at(-1)).toEqual(['目录/','20']);
+  expect(button('下一页').disabled).toBe(true);
+  expect(host.textContent).toContain('第 2 页');
+  button('上一页').click();
+  await flush();
+  expect(requests.at(-1)).toEqual(['','20']);
+  button('下一页').click();
+  await flush();
+  const select=host.querySelector('select[aria-label="每页条数"]');
+  select.value='50';
+  select.dispatchEvent(new Event('change'));
+  await flush();
+  expect(requests.at(-1)).toEqual(['','50']);
+  expect(button('上一页').disabled).toBe(true);
+});
+
 test('file management is reachable before any shared spaces exist', async () => {
   apiRequest.mockImplementation(async path => path === '/shared-spaces/access' ? { authorized: true }
     : path.startsWith('/shared-spaces/silo/objects') ? {bucket:'test-bucket',prefix:'',items:[]} : []);

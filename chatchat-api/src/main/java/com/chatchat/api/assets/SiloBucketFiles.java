@@ -10,7 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** Relative paths only. Silo credentials, physical bucket and tenant prefix stay server-side. */
 final class SiloBucketFiles {
-    static final int PAGE=50;
+    static final int MAX_PAGE_SIZE=100;
     private final MinioClient client;
     private final String bucket,root;
     private final long limit;
@@ -61,30 +61,49 @@ final class SiloBucketFiles {
         return false;
     }
 
-    Listing list(String prefix,String after) throws Exception {
+    Listing list(String prefix,String after,int pageSize) throws Exception {
         path(prefix,true);
-        var args=ListObjectsArgs.builder().bucket(bucket).prefix(root+prefix).recursive(false).maxKeys(PAGE+1);
+        if(pageSize<1||pageSize>MAX_PAGE_SIZE)
+            throw error(HttpStatus.BAD_REQUEST,"每页条数应为 1 到 100");
         if(!after.isEmpty()){
-            if(after.contains("/")&&!after.endsWith("/")||after.indexOf('/')>=0&&after.indexOf('/')!=after.length()-1)
+            path(after,after.endsWith("/"));
+            if(after.indexOf('/')>=0&&after.indexOf('/')!=after.length()-1)
                 throw error(HttpStatus.BAD_REQUEST,"分页参数无效");
-            args.startAfter(root+prefix+path(after,after.endsWith("/")));
         }
+        String directory=root+prefix;
         List<Item> objects=new ArrayList<>();
-        String next=null,last="";
-        for(var result:client.listObjects(args.build())){
-            var obj=result.get();
-            String full=obj.objectName();
-            if(!full.startsWith(root+prefix))throw error(HttpStatus.BAD_GATEWAY,"存储目录不匹配");
-            String name=full.substring((root+prefix).length());
-            if(name.isEmpty())continue;
-            boolean dir=obj.isDir()||name.endsWith("/");
-            if(dir&&!hasLiveObject(full))continue;
-            if(objects.size()==PAGE){next=last;break;}
-            objects.add(new Item(dir?name.substring(0,name.length()-1):name,dir,dir?0:obj.size(),
-                dir?null:obj.lastModified().toInstant().toString(),dir?"":tag(obj.etag()),managed(prefix+name)));
-            last=name;
+        String cursor=after;
+        // Limit work even when Silo returns many prefixes containing only deleted versions.
+        for(int round=0;round<3;round++){
+            int batchSize=pageSize+1;
+            var args=ListObjectsArgs.builder().bucket(bucket).prefix(directory).recursive(false)
+                .startAfter(directory+cursor).maxKeys(batchSize).build();
+            // The SDK groups Contents before CommonPrefixes. Restore S3 byte order
+            // within the storage batch before selecting the continuation key.
+            var batch=new ArrayList<io.minio.messages.Item>(batchSize);
+            for(var result:client.listObjects(args)){
+                batch.add(result.get());
+                if(batch.size()==batchSize)break;
+            }
+            batch.sort((a,b)->Arrays.compareUnsigned(a.objectName().getBytes(StandardCharsets.UTF_8),
+                b.objectName().getBytes(StandardCharsets.UTF_8)));
+            for(var obj:batch){
+                String full=obj.objectName();
+                if(!full.startsWith(directory)||Arrays.compareUnsigned(full.getBytes(StandardCharsets.UTF_8),
+                        (directory+cursor).getBytes(StandardCharsets.UTF_8))<=0)
+                    throw error(HttpStatus.BAD_GATEWAY,"存储目录或分页位置不匹配");
+                String name=full.substring(directory.length());
+                boolean dir=obj.isDir()||name.endsWith("/");
+                if(dir&&!hasLiveObject(full)){cursor=name;continue;}
+                if(objects.size()==pageSize)
+                    return new Listing(bucket,prefix,limit,managed(prefix),objects,cursor);
+                objects.add(new Item(dir?name.substring(0,name.length()-1):name,dir,dir?0:obj.size(),
+                    dir?null:obj.lastModified().toInstant().toString(),dir?"":tag(obj.etag()),managed(prefix+name)));
+                cursor=name;
+            }
+            if(batch.size()<batchSize)return new Listing(bucket,prefix,limit,managed(prefix),objects,null);
         }
-        return new Listing(bucket,prefix,limit,managed(prefix),objects,next);
+        return new Listing(bucket,prefix,limit,managed(prefix),objects,cursor);
     }
 
     private StatObjectResponse current(String key,String expected) throws Exception {

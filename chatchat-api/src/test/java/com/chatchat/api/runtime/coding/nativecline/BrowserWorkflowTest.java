@@ -22,6 +22,21 @@ class BrowserWorkflowTest {
         assertFalse(NativeCodingTasks.validBrowserScript(unbound));
     }
 
+    @Test void browserHintsAreScopedToTheSelectedSystemAndDoNotRetryDenials() {
+        for(String status:List.of("OPEN_REQUIRED","LOGIN_REQUIRED","BROWSER_ACCESS_DECLINED","HUMAN_REQUIRED","OK")){
+            Map<String,Object> result=new HashMap<>(Map.of("status",status));
+            TemplateWorkflowMcp.browserSessionHints(result,"current");
+            if(!Set.of("OPEN_REQUIRED","LOGIN_REQUIRED").contains(status)){
+                assertFalse(result.containsKey("nextCall"));
+                continue;
+            }
+            var next=json.valueToTree(result.get("nextCall"));
+            assertEquals("current",next.path("templateId").asText());
+            assertEquals(status.equals("OPEN_REQUIRED")?"open":"login",next.at("/parameters/action").asText());
+            TemplateWorkflowMcp.validateBrowser(next.path("parameters"));
+        }
+    }
+
     @Test void sessionIdentityAndSecretsAreNeverModelArguments() {
         for (var field : List.of("task", "template", "asset", "username", "password", "url")) {
             assertThrows(IllegalArgumentException.class, () -> TemplateWorkflowMcp.validateBrowser(

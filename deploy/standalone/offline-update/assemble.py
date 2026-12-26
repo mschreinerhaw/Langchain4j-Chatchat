@@ -199,7 +199,7 @@ def assemble(output, assets, evidence):
                *HERE.glob("*.py"), HERE / "update.sh"]
     manifest = {"revision": REVISION, "buildKind": "local-source", "platform": "linux/amd64",
                 "recipeSha256": {path.relative_to(ROOT).as_posix(): file_hash(path) for path in recipes},
-                "opencodeVersion": "2.6.3",
+                "opencodeVersion": "2.6.7",
                 "upstreamFiles": {path.name: file_hash(path) for path in sorted(assets.iterdir())
                                   if path.is_file() and path.suffix in {".zip", ".gz"}},
                 "images": refs, "archives": list(archives), "files": files}

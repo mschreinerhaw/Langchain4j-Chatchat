@@ -12,7 +12,7 @@ PRODUCTION = ROOT / "deploy/docker/production"
 REVISION = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 SHORT_REVISION = REVISION[:9]
 STAGE = f"ros21-{SHORT_REVISION}"
-OPENCODE_SHA = "26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30"
+OPENCODE_SHA = "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217"
 QUARTO_SHA = "9d037baa3b38ffac7217edca1d2e53760b0fab4d5749220740a32056e03a1530"
 
 

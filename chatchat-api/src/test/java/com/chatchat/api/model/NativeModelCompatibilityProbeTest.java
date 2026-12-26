@@ -49,8 +49,10 @@ class NativeModelCompatibilityProbeTest {
         verifyNoInteractions(catalog, coding, journal, assets);
     }
 
-    @Test
-    void publishesOnlyMeasuredCapabilitiesWithSettledNativeUsage() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true,false})
+    void publishesOnlyMeasuredCapabilitiesWithSettledNativeUsage(boolean openCode) throws Exception {
+        when(coding.usesOpenCode("model")).thenReturn(openCode);
         when(access.tenant(request)).thenReturn("tenant");
         when(access.user(request)).thenReturn("actor");
         when(enterprise.hasPermission("actor", "platform:models:manage")).thenReturn(true);
@@ -75,6 +77,9 @@ class NativeModelCompatibilityProbeTest {
             eq(List.of("RESULT")), eq(Map.of()))).thenAnswer(call -> {
                 KernelDataScope scope = call.getArgument(0);
                 assertThat(scope.userId()).isEqualTo("actor");
+                String objective=call.getArgument(3);
+                if(openCode) assertThat(objective).contains("output/result/compatibility.json").doesNotContain("submit_and_exit");
+                else assertThat(objective).contains("output/compatibility.json","submit_and_exit");
                 return new NativeCodingTasks.Submitted("native-task", scope.runId(), outcome);
             });
         when(coding.get(any(), eq("native-task"))).thenReturn(outcome);
@@ -91,6 +96,7 @@ class NativeModelCompatibilityProbeTest {
 
         var result = probe.run(request, "model");
 
+        assertThat(result.path("source").asText()).isEqualTo(openCode?"OPENCODE_NATIVE":"CLINE_NATIVE");
         assertThat(result.path("publicationVersion").asLong()).isEqualTo(12);
         assertThat(result.at("/capabilities/chat/status").asText()).isEqualTo("PASS");
         assertThat(result.at("/capabilities/chat/providerTokens").asLong()).isEqualTo(445);

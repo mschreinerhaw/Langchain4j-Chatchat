@@ -78,8 +78,11 @@ final class NativeModelCompatibilityProbe {
         String run = "model-compatibility-" + challenge;
         var scope = new KernelDataScope(owner.tenant(), owner.user(), run, null, run, null, Map.of());
         return identity.as(scope, Set.of(Action.READ, Action.SUBMIT, Action.STOP), () -> {
-            String objective = "Write output/" + RESULT + " with one JSON object containing exactly the challenge field. "
-                + "Its value is the string " + challenge + ". Submit the file as the RESULT and finish with submit_and_exit.";
+            boolean openCode = coding.usesOpenCode(model);
+            String objective = "Write output/" + (openCode ? "result/" : "") + RESULT
+                + " with one JSON object containing exactly the challenge field. Its value is the string " + challenge
+                + (openCode ? ". Verify the file, then finish the turn. The runtime collects the RESULT automatically."
+                    : ". Submit the file as the RESULT and finish with submit_and_exit.");
             String progressId = request.getParameter("progressId");
             var window = new NativeActivityProgress.Window();
             var detach = activity.attach(owner, progressId, window);
@@ -87,7 +90,7 @@ final class NativeModelCompatibilityProbe {
             NativeCodingTasks.Submitted submitted;
             try {
                 submitted = coding.submit(scope, "compatibility", List.of(), objective, model, List.of("RESULT"), Map.of());
-                delivery = progressId != null && coding.usesOpenCode(model)
+                delivery = progressId != null && openCode
                     ? coding.await(scope, submitted.taskId(), Thread.currentThread()::isInterrupted, window::observe)
                     : coding.await(scope, submitted.taskId(), Thread.currentThread()::isInterrupted);
             } finally {
@@ -103,7 +106,7 @@ final class NativeModelCompatibilityProbe {
                 && responses.stream().allMatch(receipt -> "COMPLETE".equals(receipt.path("usageStatus").asText())
                     && receipt.path("usage").path("totalTokens").canConvertToLong());
             var value = json.createObjectNode().put("contractVersion", "model_compatibility.v1")
-                .put("source", "CLINE_NATIVE").put("model", model).put("providerModel", connection.providerModelName())
+                .put("source", openCode ? "OPENCODE_NATIVE" : "CLINE_NATIVE").put("model", model).put("providerModel", connection.providerModelName())
                 .put("publicationVersion", publication).put("testedAt", Instant.now().toString())
                 .put("taskId", submitted.taskId()).put("taskStatus", outcome.status().name());
             if (outcome.reasonCode() != null) value.put("reasonCode", outcome.reasonCode().name());
@@ -122,7 +125,7 @@ final class NativeModelCompatibilityProbe {
             String resultStatus = !answered ? "UNVERIFIED"
                 : verifiesChallenge(scope, submitted.taskId(), outcome, delivery, challenge) ? "PASS" : "FAIL";
             capabilities.putObject("json").put("status", resultStatus)
-                .put("detail", "JSON artifact delivered through Native Cline");
+                .put("detail", "JSON artifact verification through " + (openCode ? "OpenCode" : "Native Cline"));
             UNMEASURED.forEach(key -> capabilities.putObject(key).put("status", "UNVERIFIED"));
             catalog.saveCapabilityProfile(model, publication, value.toString());
             return value;

@@ -29,11 +29,29 @@ async function handle(r){
   }
   if(!s||version!==s.version){await close(key);return {status:'OPEN_REQUIRED'};}
   s.time=Date.now();
-  let timer;
+  let timer,timedOut=false;
   try{
-   const result=await Promise.race([s.run(r),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Timeout')),39000);})]);
+   const run=async()=>{
+    let value=await s.run(r);
+    if(r.action==='open'&&value.status==='RESTORE_UNCONFIRMED'&&s.saved){
+     // Discard stale cookies and start clean once. No login submission or credential retry.
+     const saved=s.saved;
+     saved.clear();
+     await close(key);
+     s=await start(r.asset,r.nativeTests===true);
+     if(timedOut){await s.close();throw Error('Timeout');}
+     s.saved=saved;s.version=version;s.time=Date.now();
+     sessions.set(key,s);
+     value=await s.run(r);
+     value.sessionRecovery='FRESH_CONTEXT';
+    }
+    return value;
+   };
+   const result=await Promise.race([run(),new Promise((_,reject)=>{timer=setTimeout(()=>{
+    timedOut=true;reject(Error('Timeout'));
+   },39000);})]);
    if(s.saved){
-    if(r.action==='login'&&result.status==='AUTHENTICATED'){
+    if(r.action==='login'&&result.status==='AUTHENTICATED'||r.action==='open'&&result.loginInfo?.sso==='CONFIRMED'){
      const state=await s.loginState().catch(()=>null);
      if(state)s.saved.put(state);
     }else if(['LOGIN_REQUIRED','LOGIN_FAILED','HUMAN_REQUIRED'].includes(result.status))s.saved.clear();

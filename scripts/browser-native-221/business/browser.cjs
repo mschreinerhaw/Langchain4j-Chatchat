@@ -46,7 +46,8 @@ async function start(asset,tests,storageState){
  const cases=new Map();
  page.on('console',m=>{if(m.type()==='error')counts.errors++;});
  page.on('pageerror',()=>counts.errors++);
- let expired=false,readSucceeded=false;
+ let expired=false,readSucceeded=false,loginInfo,redirected=false;
+ const entryAuth=require('./entry-auth.cjs');
  context.on('response',r=>{
   if(r.status()>=400)counts.failed++;
   if(r.status()===401||r.status()===403){logged=false;expired=true;}
@@ -61,7 +62,10 @@ async function start(asset,tests,storageState){
   // One approved request per hop. Never follow a redirect outside the policy.
   try{
    const res=await require('./fetch.cjs')(q);
-   if(res.status>=300&&res.status<400){counts.blocked++;await r.abort();}
+   if(res.status>=300&&res.status<400){
+    if(q.isNavigationRequest()&&q.frame()===page.mainFrame())redirected=true;
+    counts.blocked++;await r.abort();
+   }
    else await r.fulfill(res);
   }catch{counts.failed++;await r.abort().catch(()=>{});}
  });
@@ -82,10 +86,11 @@ async function start(asset,tests,storageState){
   if(!policy.username||!policy.password||!policy.submit||!await onForm()||attempts>=3)return {status:'LOGIN_UNAVAILABLE'};
   if(asset.captchaRequired&&!answer){
    if(asset.captchaType!=='IMAGE')return {status:'HUMAN_REQUIRED'};
+   // Some sites rotate the image on account edits. Fill first and never re-fill on challenge submission.
+   await page.locator(policy.username).fill(creds.username,{timeout:3000});
+   await page.locator(policy.password).fill(creds.password,{timeout:3000});
    if(!await page.locator(policy.code).isVisible()){
     try{
-     await page.locator(policy.username).fill(creds.username,{timeout:3000});
-     await page.locator(policy.password).fill(creds.password,{timeout:3000});
      auth=true;
      await page.locator(policy.submit).click({timeout:4000});
      await page.locator(policy.code).waitFor({state:'visible',timeout:6000});
@@ -104,8 +109,10 @@ async function start(asset,tests,storageState){
   if(answer&&!captcha)return {status:'DENIED'};
   attempts++;logged=false;
   try{
-   await page.locator(policy.username).fill(creds.username,{timeout:3000});
-   await page.locator(policy.password).fill(creds.password,{timeout:3000});
+   if(!answer){
+    await page.locator(policy.username).fill(creds.username,{timeout:3000});
+    await page.locator(policy.password).fill(creds.password,{timeout:3000});
+   }
    verification=answer;
    auth=true;
    if(answer)await page.locator(policy.code).fill(answer,{timeout:3000});
@@ -113,7 +120,12 @@ async function start(asset,tests,storageState){
    await page.locator(policy.password).waitFor({state:'hidden',timeout:14000});
    logged=true;captcha=false;expired=false;
    return {status:'AUTHENTICATED'};
-  }catch{return {status:'LOGIN_FAILED'};}
+  }catch{
+   const warning=await page.locator('[role=alert]:visible,[aria-live]:visible').allInnerTexts().catch(()=>[]);
+   const reason=redirected?'REDIRECT_REVIEW_REQUIRED':/验证码|captcha|verification code/i.test(warning.join(' '))?
+    'VERIFICATION_NOT_ACCEPTED':/密码|password|credential/i.test(warning.join(' '))?'ACCOUNT_NOT_ACCEPTED':'NOT_CONFIRMED';
+   return {status:'LOGIN_FAILED',reason,guidance:'Do not retry rejected credentials or reuse an old verification code.'};
+  }
   finally{auth=false;verification=undefined;}
  }
  // Keep the native accessibility refs. Surface code regions separately from
@@ -165,7 +177,12 @@ async function start(asset,tests,storageState){
    const home=storageState?.home;
    const resume=home && new URL(home).origin===entry.origin &&
     (home===entry.origin+entry.pathname||policy.read?.includes(new URL(home).pathname));
-   await page.goto(resume?home:asset.url,{waitUntil:'domcontentloaded',timeout:25000});
+   try{await page.goto(resume?home:asset.url,{waitUntil:'domcontentloaded',timeout:18000});}
+   catch(e){
+    if(storageState)return {status:'RESTORE_UNCONFIRMED'};
+    if(redirected)return {status:'DENIED',reason:'REDIRECT_REVIEW_REQUIRED'};
+    throw e;
+   }
    if(storageState&&!logged){
     await page.waitForLoadState('networkidle',{timeout:4000}).catch(()=>{});
     // Restore only a fresh page on the configured origin. Never transfer page history or files.
@@ -177,12 +194,31 @@ async function start(asset,tests,storageState){
      if(view?.pageView&&await ready())return {status:'READY',...view};
      logged=false;
     }
-    if(!await onForm())return {status:'LOGIN_REQUIRED',guidance:'Stored login not confirmed. Open a fresh session.'};
+    return {status:'RESTORE_UNCONFIRMED'};
    }
-   if(!logged)await page.locator(policy.password).waitFor({timeout:12000});
-   return {status:logged?'READY':'LOGIN_REQUIRED'};
+   if(logged)return {status:'READY'};
+   await page.locator(policy.password).first().waitFor({timeout:7500}).catch(()=>{});
+   if(!await onForm())await page.waitForLoadState('networkidle',{timeout:2000}).catch(()=>{});
+   const detected=await entryAuth.inspect(page,entry,policy);
+   loginInfo=detected.info;
+   // Only a unique, reviewed GET plus a deployment-defined success marker may establish a federated session.
+   const marker=process.env.BROWSER_AUTHENTICATED_SELECTOR;
+   if(detected.link&&marker){
+    await page.goto(detected.link,{waitUntil:'domcontentloaded',timeout:7500}).catch(()=>{});
+    await page.locator(marker).first().waitFor({timeout:3000}).catch(()=>{});
+    if(!expired&&!redirected&&new URL(page.url()).origin===entry.origin&&!await onForm()&&await page.locator(marker).first().isVisible()){
+     logged=true;
+     return {status:'READY',loginInfo:{...loginInfo,sso:'CONFIRMED'},...await observe(credentials,0,true)};
+    }
+    return {status:'DENIED',reason:'SSO_NOT_CONFIRMED',loginInfo};
+   }
+   if(!await onForm())return {status:'LOGIN_UNAVAILABLE',loginInfo,reason:redirected?'REDIRECT_REVIEW_REQUIRED':'NO_LOGIN_FORM'};
+   return {status:'LOGIN_REQUIRED',loginInfo};
   }
   if(action==='login'){
+   if(logged&&await ready())return {status:'READY'};
+   if(redirected||loginInfo?.sso==='APPROVED_LINK'&&process.env.BROWSER_AUTHENTICATED_SELECTOR)
+    return {status:'DENIED',reason:'SIGN_IN_REVIEW_REQUIRED'};
    const result=await sign(credentials,input.verification);
    if(result.status==='AUTHENTICATED'){
     await page.waitForLoadState('networkidle',{timeout:2000}).catch(()=>{});

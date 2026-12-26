@@ -1,4 +1,5 @@
 import TemplateGrants from '../../components/TemplateGrants.vue';
+import { businessPolicy } from '../../utils/business-policy';
 import MetadataImport from '../../components/MetadataImport.vue';
 import { getUser } from '../../services/session';
 import { skillFields } from '../../utils/skill-contract';
@@ -214,10 +215,10 @@ export default {
         { key:'username', label:'登录账号', type:'password', placeholder:'编辑时留空保留原值' },
         { key:'password', label:'登录密码', type:'password', placeholder:'修改策略后需重新填写账号密码' },
         { key:'description', label:'系统描述', type:'textarea', span:'col-12' },
-        { key:'policy', label:'只读访问策略 JSON', type:'textarea', rows:6, span:'col-12', required:true,
-          help:'由管理员审核登录表单、静态资源和查询导出路径。默认全部拒绝，禁止填写凭据。' },
+        { key:'policy', label:'只读访问策略 JSON', type:'textarea', rows:7, span:'col-12', required:true,
+          ...businessPolicy },
         { key:'enabled', label:'启用', type:'checkbox' }
-      ],{enabled:false,loginMode:'PASSWORD',captchaType:'NONE',policy:'{}'},
+      ],{enabled:false,loginMode:'PASSWORD',captchaType:'NONE',policy:''},
       api.listBusinessAssets,api.saveBusinessAssets,api.removeBusinessAssets,
       {columns:[{key:'name',label:'系统名称'},{key:'url',label:'访问地址'},{key:'loginMode',label:'登录方式'},
         {key:'captchaType',label:'验证码'},{key:'enabled',label:'状态',formatter:v=>v?'启用':'停用'}]});

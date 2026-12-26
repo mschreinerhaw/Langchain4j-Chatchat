@@ -236,6 +236,15 @@
                     </el-select>
                     <GatewaySessionField v-else-if="field.type === 'gateway-session'" v-model="form[field.key]" :gateway-draft="gatewayDraft" :disabled="isFieldReadonly(field)" />
                     <div v-else-if="field.type === 'textarea'" class="text-template-field">
+                      <details v-if="field.guide" class="mb-2">
+                        <summary class="text-primary">填写说明与字段示例（点击展开）</summary>
+                        <dl class="mt-2 mb-0">
+                          <template v-for="[name, description] in field.guide" :key="name">
+                            <dt>{{ name }}</dt>
+                            <dd>{{ description }}</dd>
+                          </template>
+                        </dl>
+                      </details>
                       <el-input
                         v-model="form[field.key]"
                         type="textarea"
@@ -244,6 +253,9 @@
                         :placeholder="field.placeholder"
                         :required="isFieldRequired(field)"
                       />
+                      <div v-if="field.validateText" class="text-danger" aria-live="polite">
+                        {{ field.validateText(form[field.key]) }}
+                      </div>
                       <div v-if="field.textPresets?.length" class="text-template-presets">
                         <span>快速模板</span>
                         <el-button

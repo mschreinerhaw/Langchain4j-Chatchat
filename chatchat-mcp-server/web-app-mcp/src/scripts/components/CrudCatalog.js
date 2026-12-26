@@ -861,6 +861,12 @@ export default {
           invalidSections.add(field.section || 'basic');
           return;
         }
+        const textError = field.validateText?.(value);
+        if (textError) {
+          errors.push(textError);
+          invalidSections.add(field.section || 'basic');
+          return;
+        }
         if (Array.isArray(field.requiredAnyOf)) {
           const values = (Array.isArray(value) ? value : [])
             .map(item => String(item || '').trim().toLowerCase())

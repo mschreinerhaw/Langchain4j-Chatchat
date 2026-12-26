@@ -425,17 +425,28 @@ function layoutEvidence(){
  // SVG font-size is expressed in user units. The viewBox can shrink it
  // substantially even on pages with no horizontal overflow.
  for(const svg of Array.from(document.querySelectorAll('svg')).slice(0,16)){
-  let smallest=Infinity,labels=0;
-  for(const text of Array.from(svg.querySelectorAll('text')).slice(0,160)){
-   if(!text.checkVisibility({opacityProperty:true,visibilityProperty:true})||!text.getClientRects().length)continue;
+  let smallest=Infinity;
+  const boxes=[],pairs=[];
+  for(const [index,text] of Array.from(svg.querySelectorAll('text')).slice(0,160).entries()){
+   if(!text.checkVisibility({opacityProperty:true,visibilityProperty:true})||!text.textContent.trim())continue;
+   const r=text.getBoundingClientRect();
+   if(!r.width||!r.height)continue;
    const matrix=text.getScreenCTM();
    if(!matrix)continue;
    const size=parseFloat(getComputedStyle(text).fontSize)*Math.hypot(matrix.c,matrix.d);
    if(!Number.isFinite(size)||size<=0)continue;
    smallest=Math.min(smallest,size);
-   labels++;
+   // Report indices in document order, never copy label contents. Rotated
+   // glyphs can have intersecting boxes even if the glyphs do not touch.
+   for(const [other,b] of boxes){
+    if(pairs.length>=3)break;
+    if(Math.min(r.right,b.right)-Math.max(r.left,b.left)>1&&
+       Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top)>1)pairs.push(other+'/'+(index+1));
+   }
+   boxes.push([index+1,r]);
   }
-  if(labels)hints.push((svg.id?'#'+svg.id.slice(0,60):'svg')+' sampled text='+labels+' min rendered font='+smallest.toFixed(2)+'px');
+  if(boxes.length)hints.push((svg.id?'#'+svg.id.slice(0,60):'svg')+' sampled text='+boxes.length+' min rendered font='+smallest.toFixed(2)+'px'+
+   (pairs.length?' overlapping text boxes (1-based)='+pairs.join(','):''));
   if(hints.length>=3)break;
  }
  for(const e of Array.from(document.querySelectorAll('table,th,td,section,article,svg,canvas,[role],button,h1,h2,h3,[data-preview-required]')).slice(0,600)){

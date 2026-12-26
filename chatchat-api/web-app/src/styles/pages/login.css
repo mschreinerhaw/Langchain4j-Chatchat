@@ -137,7 +137,20 @@
   transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
 }
 
-.captcha-code canvas {
+.captcha-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.captcha-time {
+  color: #667085;
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.captcha-code img {
   display: block;
   width: min(100%, 128px);
   height: 42px;

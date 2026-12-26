@@ -1524,8 +1524,14 @@ export function fetchEnterpriseSummary() {
   return apiRequest("/enterprise/summary");
 }
 
+export function fetchLoginCaptcha(previousId) {
+  return apiRequest("/enterprise/auth/web/challenge", {
+    method: "POST", cache: "no-store", body: JSON.stringify({ previousId })
+  });
+}
+
 export async function loginEnterprise(payload) {
-  const session = await apiRequest("/enterprise/auth/login", {
+  const session = await apiRequest("/enterprise/auth/web/login", {
     method: "POST",
     body: JSON.stringify(payload)
   });
@@ -2117,7 +2123,7 @@ function isInfrastructureFailure(message) {
 }
 
 function notifyAuthRequiredIfNeeded(response, payload, path = "", requestToken) {
-  if (!isAuthFailure(response, payload) || ["/enterprise/auth/login", "/enterprise/auth/external", "/enterprise/auth/oidc/start", "/enterprise/auth/oidc/finish", "/enterprise/auth/options", "/open-pages/session", "/open-pages/logout"].includes(path)) {
+  if (!isAuthFailure(response, payload) || ["/enterprise/auth/login", "/enterprise/auth/web/login", "/enterprise/auth/external", "/enterprise/auth/oidc/start", "/enterprise/auth/oidc/finish", "/enterprise/auth/options", "/open-pages/session", "/open-pages/logout"].includes(path)) {
     return;
   }
   // An old in-flight request must never clear a newer login session.

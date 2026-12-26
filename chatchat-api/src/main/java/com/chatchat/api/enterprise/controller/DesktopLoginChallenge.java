@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Locale;
@@ -17,26 +18,40 @@ import javax.imageio.ImageIO;
 /** Short-lived, single-attempt challenges scoped to the selected credential provider and account. */
 final class DesktopLoginChallenge {
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    private final SecureRandom random = new SecureRandom();
+    private final SecureRandom random;
     private final Map<UUID, Entry> pending = new HashMap<>();
 
+    private final Clock clock;
+
+    DesktopLoginChallenge() { this(Clock.systemUTC(), new SecureRandom()); }
+    DesktopLoginChallenge(Clock clock, SecureRandom random) {
+        this.clock = clock;
+        this.random = random;
+    }
+
     Challenge create(String provider, String username) {
-        StringBuilder code = new StringBuilder(6);
-        for (int i = 0; i < 6; i++) code.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
+        return create(provider, username, null, 120, 6);
+    }
+
+    Challenge create(String provider, String username, UUID previous, int ttlSeconds, int length) {
+        StringBuilder code = new StringBuilder(length);
+        for (int i = 0; i < length; i++) code.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
         UUID id = UUID.randomUUID();
+        String png = image(code.toString());
         synchronized (pending) {
-            Instant now = Instant.now();
+            Instant now = clock.instant();
+            pending.remove(previous);
             pending.values().removeIf(entry -> !entry.expires().isAfter(now));
             if (pending.size() >= 4096) throw new IllegalStateException("验证码服务繁忙，请稍后重试");
-            pending.put(id, new Entry(provider, username, code.toString(), now.plusSeconds(120)));
+            pending.put(id, new Entry(provider, username, code.toString(), now.plusSeconds(ttlSeconds)));
+            return new Challenge(id, png, ttlSeconds);
         }
-        return new Challenge(id, image(code.toString()));
     }
 
     boolean accept(UUID id, String provider, String username, String answer) {
         Entry entry;
         synchronized (pending) { entry = pending.remove(id); }
-        return entry != null && entry.expires().isAfter(Instant.now()) && entry.provider().equals(provider)
+        return entry != null && entry.expires().isAfter(clock.instant()) && entry.provider().equals(provider)
             && entry.username().equals(username) && answer != null && answer.length() <= 12
             && entry.code().equals(answer.strip().toUpperCase(Locale.ROOT));
     }
@@ -52,7 +67,7 @@ final class DesktopLoginChallenge {
                 random.nextInt(172), random.nextInt(48));
             canvas.setFont(new Font(Font.MONOSPACED, Font.BOLD, 24));
             canvas.setColor(new Color(25, 58, 89));
-            for (int i = 0; i < code.length(); i++) canvas.drawString(code.substring(i, i + 1), 10 + i * 26, 28 + random.nextInt(10));
+            for (int i = 0; i < code.length(); i++) canvas.drawString(code.substring(i, i + 1), (i * 2 + 1) * 86 / code.length() - 7, 28 + random.nextInt(10));
             var bytes = new ByteArrayOutputStream();
             if (!ImageIO.write(image, "png", bytes)) throw new IOException("PNG unavailable");
             return Base64.getEncoder().encodeToString(bytes.toByteArray());
@@ -63,6 +78,6 @@ final class DesktopLoginChallenge {
         }
     }
 
-    record Challenge(UUID id, String png) {}
+    record Challenge(UUID id, String png, int expiresInSeconds) {}
     private record Entry(String provider, String username, String code, Instant expires) {}
 }

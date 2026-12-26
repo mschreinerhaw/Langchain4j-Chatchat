@@ -65,6 +65,34 @@ public class EnterpriseAdminController {
     private final LoginAuditService loginAuditService;
     private final ExternalAuthStore externalAuthStore;
     private final AgentRuntimeDispatcher agentRuntimeDispatcher;
+    private final DesktopLoginChallenge webChallenges = new DesktopLoginChallenge();
+
+    @org.springframework.beans.factory.annotation.Value("${chatchat.auth.web.captcha-ttl-seconds:120}")
+    private int captchaTtlSeconds = 120;
+
+    @PostMapping("/auth/web/challenge")
+    public ApiResponse<?> webChallenge(@RequestBody WebChallengeRequest input,
+                                       jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return ApiResponse.success(webChallenges.create("web", "", input.previousId(),
+            Math.max(1, Math.min(600, captchaTtlSeconds)), 4));
+    }
+
+    public record WebChallengeRequest(java.util.UUID previousId) {}
+    public record WebLoginRequest(String username, String password, java.util.UUID challengeId, String captcha) {
+        @Override public String toString() { return "WebLoginRequest"; }
+    }
+
+    @PostMapping("/auth/web/login")
+    public ApiResponse<EnterpriseAdminService.AuthResult> webLogin(
+        HttpServletRequest servletRequest, @RequestBody WebLoginRequest input) {
+        if (!webChallenges.accept(input.challengeId(), "web", "", input.captcha())) {
+            String message = "验证码不正确或已过期，请重新输入";
+            loginAuditService.recordFailure("login", input.username(), message, servletRequest);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        }
+        return login(servletRequest, new LoginRequest(input.username(), input.password()));
+    }
 
     /**
      * Performs the login operation.

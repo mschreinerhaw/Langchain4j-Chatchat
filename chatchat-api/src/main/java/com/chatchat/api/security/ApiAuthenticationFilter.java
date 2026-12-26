@@ -59,6 +59,8 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
             || !path.startsWith(API_PREFIX)
             || LOGIN_PATH.equals(path)
             || ("POST".equals(request.getMethod()) && ("/api/v1/enterprise/auth/desktop/challenge".equals(path)
+                || "/api/v1/enterprise/auth/web/challenge".equals(path)
+                || "/api/v1/enterprise/auth/web/login".equals(path)
                 || "/api/v1/enterprise/auth/desktop/login".equals(path)))
             || ("GET".equals(request.getMethod()) && path.matches("/api/v1/open-pages/options/[a-z][a-z0-9-]{0,62}"))
             || ("POST".equals(request.getMethod()) && "/api/v1/open-pages/token".equals(path))

@@ -2,7 +2,7 @@ import { BadgeCheck, LockKeyhole, LogIn, UserRound } from "@lucide/vue";
 import "../../styles/pages/login.css";
 import { beginOidc, finishOidc, takeOidcCallback } from "../../services/oidcBrowser";
 import { receivePortalToken } from "../../services/portalLogin";
-import { fetchLoginOptions, loginEnterprise, loginExternal } from "../../services/api";
+import { fetchLoginCaptcha, fetchLoginOptions, loginEnterprise, loginExternal } from "../../services/api";
 
 const REMEMBER_KEY = "chatchat.login.remember";
 export default {
@@ -23,7 +23,13 @@ export default {
       credential: "",
       portalAbort: null,
       error: "",
-      captchaCode: "",
+      challengeId: null,
+      captchaPng: "",
+      captchaLoading: false,
+      captchaDeadline: 0,
+      captchaSeconds: 0,
+      captchaTimer: null,
+      disposed: false,
       form: {
         username: "",
         password: "",
@@ -40,9 +46,10 @@ export default {
   mounted() {
     this.restoreRememberedLogin();
     this.resumeLogin();
-    this.refreshCaptcha();
   },
   beforeUnmount() {
+    this.disposed = true;
+    clearInterval(this.captchaTimer);
     this.portalAbort?.abort();
   },
   methods: {
@@ -70,7 +77,7 @@ export default {
         this.providerCode = policy.providers.find(source => source.code === policy.defaultProvider)?.code
           || policy.providers[0]?.code || "";
         this.error = "";
-        this.refreshCaptcha();
+        if (policy.localAllowed && this.portalProviderCode === null) this.refreshCaptcha();
       } catch (error) {
         this.error = error.message || "无法读取登录策略";
       }
@@ -137,59 +144,36 @@ export default {
         localStorage.removeItem(REMEMBER_KEY);
       }
     },
-    refreshCaptcha() {
-      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      const randomValues = new Uint32Array(4);
-      window.crypto.getRandomValues(randomValues);
-      this.captchaCode = Array.from(randomValues, value => alphabet[value % alphabet.length]).join("");
-      this.form.captcha = "";
-      this.$nextTick(() => this.drawCaptcha());
+    updateCaptchaTime() {
+      this.captchaSeconds = Math.max(0, Math.ceil((this.captchaDeadline - Date.now()) / 1000));
+      if (!this.captchaSeconds) {
+        clearInterval(this.captchaTimer);
+        this.form.captcha = "";
+        this.captchaPng = "";
+      }
     },
-    drawCaptcha() {
-      const canvas = this.$refs.captchaCanvas;
-      const context = canvas?.getContext?.("2d");
-      if (!canvas || !context) {
-        return;
+    async refreshCaptcha() {
+      if (this.disposed || this.captchaLoading) return;
+      clearInterval(this.captchaTimer);
+      this.captchaLoading = true;
+      this.captchaDeadline = 0;
+      this.captchaPng = "";
+      this.captchaSeconds = 0;
+      this.form.captcha = "";
+      const started = Date.now();
+      try {
+        const challenge = await fetchLoginCaptcha(this.challengeId);
+        if (this.disposed) return;
+        this.challengeId = challenge.id;
+        this.captchaPng = challenge.png;
+        this.captchaDeadline = started + challenge.expiresInSeconds * 1000;
+        this.captchaTimer = setInterval(() => this.updateCaptchaTime(), 1000);
+        this.updateCaptchaTime();
+      } catch {
+        this.error = "验证码加载失败，请点击重试";
+      } finally {
+        this.captchaLoading = false;
       }
-      const width = canvas.width;
-      const height = canvas.height;
-      context.clearRect(0, 0, width, height);
-      const background = context.createLinearGradient(0, 0, width, height);
-      background.addColorStop(0, "#eff6ff");
-      background.addColorStop(1, "#ecfdf5");
-      context.fillStyle = background;
-      context.fillRect(0, 0, width, height);
-
-      const random = () => {
-        const value = new Uint32Array(1);
-        window.crypto.getRandomValues(value);
-        return value[0] / 0xffffffff;
-      };
-      for (let index = 0; index < 5; index += 1) {
-        context.beginPath();
-        context.moveTo(random() * width, random() * height);
-        context.bezierCurveTo(random() * width, random() * height, random() * width, random() * height, random() * width, random() * height);
-        context.strokeStyle = index % 2 === 0 ? "rgba(37, 99, 235, 0.22)" : "rgba(20, 184, 166, 0.24)";
-        context.lineWidth = 2 + random() * 2;
-        context.stroke();
-      }
-      for (let index = 0; index < 26; index += 1) {
-        context.beginPath();
-        context.arc(random() * width, random() * height, 1 + random() * 2.2, 0, Math.PI * 2);
-        context.fillStyle = index % 2 === 0 ? "rgba(29, 78, 216, 0.24)" : "rgba(13, 148, 136, 0.24)";
-        context.fill();
-      }
-      context.textAlign = "center";
-      context.textBaseline = "middle";
-      context.font = "800 39px 'Segoe UI', Arial, sans-serif";
-      Array.from(this.captchaCode).forEach((character, index) => {
-        context.save();
-        context.translate(35 + index * 49, height / 2 + (random() - 0.5) * 8);
-        context.rotate((random() - 0.5) * 0.28);
-        context.fillStyle = index % 2 === 0 ? "#1e3a8a" : "#0f766e";
-        context.fillText(character, 0, 0);
-        context.restore();
-      });
     },
     syncRememberedLogin() {
       if (this.form.rememberAccount) {
@@ -205,9 +189,14 @@ export default {
         this.error = "请输入账号和密码";
         return;
       }
-      if (!this.form.captcha || this.form.captcha.trim().toUpperCase() !== this.captchaCode) {
-        this.error = "验证码不正确";
-        this.refreshCaptcha();
+      if (this.loading || this.captchaLoading) return;
+      this.updateCaptchaTime();
+      if (!this.captchaPng) {
+        this.error = "验证码已过期，请点击刷新";
+        return;
+      }
+      if (!this.form.captcha) {
+        this.error = "请输入验证码";
         return;
       }
       this.loading = true;
@@ -215,6 +204,8 @@ export default {
       try {
         const session = await loginEnterprise({
           username: this.form.username,
+          challengeId: this.challengeId,
+          captcha: this.form.captcha,
           password: this.form.password
         });
         this.syncRememberedLogin();

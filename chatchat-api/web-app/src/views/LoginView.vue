@@ -43,7 +43,9 @@
           </label>
 
           <label class="login-field">
-            <span class="field-label">验证码</span>
+            <span class="field-label captcha-label">验证码
+              <small v-if="captchaSeconds" class="captcha-time">{{ captchaSeconds }} 秒后过期</small>
+            </span>
             <span class="captcha-row">
               <span class="field-control">
                 <BadgeCheck :size="18" />
@@ -52,6 +54,7 @@
                   type="text"
                   autocomplete="off"
                   maxlength="4"
+                  :disabled="!captchaPng || loading"
                   placeholder="输入验证码"
                 />
               </span>
@@ -60,9 +63,11 @@
                 class="captcha-code"
                 title="看不清？点击刷新验证码"
                 aria-label="刷新图片验证码"
-                @click="refreshCaptcha"
+                :disabled="captchaLoading || loading"
+                @click="error = ''; refreshCaptcha()"
               >
-                <canvas ref="captchaCanvas" width="216" height="84" aria-hidden="true"></canvas>
+                <img v-if="captchaPng" :src="'data:image/png;base64,' + captchaPng" alt="图片验证码" />
+                <span v-else class="captcha-time">{{ captchaLoading ? "加载中…" : captchaDeadline ? "已过期，点击刷新" : "点击重试" }}</span>
               </button>
             </span>
           </label>

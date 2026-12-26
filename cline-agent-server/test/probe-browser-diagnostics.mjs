@@ -11,7 +11,8 @@ function run(html,options={}){
  delete result.data;
  return result;
 }
-const broken='<button id="n" style="width:40px;white-space:nowrap;overflow:hidden">Very long label</button>'+
+const broken='<svg width="100" viewBox="0 0 200 80"><text y="30" font-size="12">sample</text></svg>'+
+ '<button id="n" style="width:40px;white-space:nowrap;overflow:hidden">Very long label</button>'+
  '<img src="gone.png?private=hide"><script>console.warn("warn");console.error("broken")</script>';
 const legacy=run(broken);
 assert.equal(legacy.status,'FAILED');
@@ -21,6 +22,7 @@ assert.equal(detail.status,'FAILED');
 assert.ok(detail.diagnostics.events.some(e=>e.kind==='unavailable'&&e.file==='output/gone.png'));
 assert.ok(detail.diagnostics.events.some(e=>e.kind==='error'&&e.line===1));
 assert.ok(detail.diagnostics.layout.some(e=>e.startsWith('#n clipped')));
+assert.ok(detail.diagnostics.layout.some(e=>e.includes('min rendered font=6.00px')));
 assert.ok(!JSON.stringify(detail.diagnostics).includes('private'));
 const html='<meta name="viewport" content="width=device-width"><button id="flip" onclick="this.textContent=42">start</button>';
 const steps=[{action:'click',selector:'#flip'},{action:'exact',selector:'#flip',value:'42'}];

@@ -241,7 +241,7 @@ const diagnostics=codegen||process.argv.includes('--diagnostics');
 const recordings=new Map();
 if(diagnostics)tool.description+=' Includes bounded console locations, unavailable resources and layout hints. Hints are not failures.';
 if(codegen){
- tool.description+=' Single-file click + text/exact tests also return native Playwright action code and a session replay ID after verification.';
+ tool.description+=' Single viewport, single file, 1-4 clicks with text/exact assertions ending with nonempty expected text: native Playwright action code and a session replay ID after verification. Check nativeReplay.status separately. Do not run returned code.';
  tool.inputSchema.properties.replay={type:'string',description:'Re-run a verified case on this same entry and viewport after changes. Omit steps.'};
 }
 async function run(args){

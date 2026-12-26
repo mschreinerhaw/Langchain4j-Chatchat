@@ -422,6 +422,22 @@ async function probe({action,selector,value}){
 // Hints only: truncation and intentional scroll regions are not acceptance failures.
 function layoutEvidence(){
  const hints=[];
+ // SVG font-size is expressed in user units. The viewBox can shrink it
+ // substantially even on pages with no horizontal overflow.
+ for(const svg of Array.from(document.querySelectorAll('svg')).slice(0,16)){
+  let smallest=Infinity,labels=0;
+  for(const text of Array.from(svg.querySelectorAll('text')).slice(0,160)){
+   if(!text.checkVisibility({opacityProperty:true,visibilityProperty:true})||!text.getClientRects().length)continue;
+   const matrix=text.getScreenCTM();
+   if(!matrix)continue;
+   const size=parseFloat(getComputedStyle(text).fontSize)*Math.hypot(matrix.c,matrix.d);
+   if(!Number.isFinite(size)||size<=0)continue;
+   smallest=Math.min(smallest,size);
+   labels++;
+  }
+  if(labels)hints.push((svg.id?'#'+svg.id.slice(0,60):'svg')+' sampled text='+labels+' min rendered font='+smallest.toFixed(2)+'px');
+  if(hints.length>=3)break;
+ }
  for(const e of Array.from(document.querySelectorAll('table,th,td,section,article,svg,canvas,[role],button,h1,h2,h3,[data-preview-required]')).slice(0,600)){
   const r=e.getBoundingClientRect();
   const style=getComputedStyle(e);
@@ -445,9 +461,11 @@ try{
   if(input.length>3000000)throw Error('Preview too large');
  }
  const request=JSON.parse(input);
+ const started=Date.now();
  const receipt=await inspect(request);
  if(request.codegen===true&&receipt.status==='PASSED'&&request.steps?.length){
-  try{
+  if(Date.now()-started>11000)receipt.nativeReplay={status:'SKIPPED_BUDGET'};
+  else try{
    const {record}=await import('./browser-codegen.mjs');
    receipt.nativeReplay=await record(request,{origin,csp,mime});
   }catch{receipt.nativeReplay={status:'UNAVAILABLE'};}

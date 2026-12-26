@@ -37,14 +37,17 @@ async function connect(server){
 
 export async function record({path,files,steps,viewport='desktop'},{origin,csp,mime}){
  const size={desktop:[1200,800],tablet:[768,1024],phone:[390,844]}[viewport];
- if(Array.isArray(viewport)||!size||Object.keys(files).length!==1||steps.length>8||
-    !steps.some(s=>s.action==='click')||!['text','exact'].includes(steps.at(-1)?.action)||
+ const clicks=steps.filter(s=>s.action==='click').length;
+ if(Array.isArray(viewport)||!size||Object.keys(files).length!==1||steps.length>40||
+    !clicks||clicks>4||!['text','exact'].includes(steps.at(-1)?.action)||!steps.at(-1).value||
     steps.some(s=>!['click','text','exact'].includes(s.action)||typeof s.selector!=='string'||
-      s.selector.includes('>>')||s.viewport||s.action!=='click'&&!s.value))return {status:'UNSUPPORTED'};
+      s.selector.includes('>>')||s.viewport))return {status:'UNSUPPORTED'};
  const {chromium}=require('playwright');
+ const {expect}=require('playwright/test');
  const {createConnection}=require('@playwright/mcp');
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',timeout:3000,
-  args:['--no-sandbox','--disable-gpu','--disable-dev-shm-usage']});
+  args:['--no-sandbox','--disable-gpu','--disable-dev-shm-usage',
+   '--disable-software-rasterizer','--no-zygote','--single-process']});
  let server,step=0,timer;
  async function replay(){
   const context=await browser.newContext({viewport:{width:size[0],height:size[1]},serviceWorkers:'block',acceptDownloads:false});
@@ -63,9 +66,11 @@ export async function record({path,files,steps,viewport='desktop'},{origin,csp,m
     actions.push(await call('browser_click',{target:s.selector}));
    }else{
     const loc=page.locator('css='+s.selector);
-    await loc.waitFor({state:'visible',timeout:1200});
-    const text=(await loc.innerText({timeout:800})).trim();
-    if(s.action==='exact'?text!==s.value:!text.includes(s.value))return {status:'FAILED',step};
+    try{
+     await expect(loc).toBeVisible({timeout:1000});
+     if(s.action==='exact')await expect(loc).toHaveText(s.value??'',{timeout:1000,useInnerText:true});
+     else if(s.value)await expect(loc).toContainText(s.value,{timeout:1000,useInnerText:true});
+    }catch{return {status:'FAILED',step};}
    }
   }
   return {status:'PASSED',language:'typescript',actions,assertions:steps.length-actions.length+1};

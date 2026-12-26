@@ -1,3 +1,4 @@
+import {receiptProjection} from './resource-receipts.mjs';
 import {emptyExecutionFeedback} from './empty-results.mjs';
 import {snapshotMeaning,semanticView} from './snapshot-meaning.mjs';
 import {execFileSync} from 'node:child_process';
@@ -193,8 +194,10 @@ export default {
   id: 'runtime-analysis',
   async setup({tool,session}) {
     let discovery;
+    const receipts=receiptProjection();
     const observeEmpty = emptyExecutionFeedback(progressBinding);
     if(session) await session.hook('model.request',request=>{
+      if(request.sessionID===progressBinding()?.id)receipts.begin();
       observeEmpty.request(request);
       if(request.kind!=='compaction') return;
       const binding=progressBinding();
@@ -242,37 +245,6 @@ export default {
       previous.delete(sessionID);
       if (event.status !== 'completed' || result?.content?.length !== 1 ||
           result.content[0].type !== 'text' || typeof result.content[0].text !== 'string') return;
-      // In Code Mode a projection can discard the MCP receipt before the model sees it.
-      // Preserve the scalar and make the data-bearing fields discoverable without rerunning SQL.
-      if (name === 'execute' && !result.isError && typeof input?.code === 'string'
-          && /^(?:\d+$|\[|null$)/.test(result.content[0].text)) {
-        const direct = /^\s*(?:const|let|var)\s+([\w$]+)\s*=\s*await\s+tools\.runtime_python_analysis_(?:query|explore)\s*\(/.exec(input.code);
-        const returned = /\breturn\s+JSON\.stringify\(\s*([\w$]+)\.(rows|preview)\s*\)\s*;?\s*$/.exec(input.code);
-        if (!direct || !returned || direct[1] !== returned[1]) return;
-        if (returned[2]==='preview' && /^(?:\[|null$)/.test(result.content[0].text)) {
-          const binding=progressBinding();
-          if(binding?.id===sessionID){
-            try{
-              const raw=result.content[0].text;
-              const literal=/\bsql\s*:\s*("(?:[^"\\]|\\.)*"|'[^'\\]*'|`[^`\\]*`)/.exec(input.code)?.[1];
-              const sql=literal?.startsWith('"')?JSON.parse(literal):literal?.slice(1,-1);
-              const digest=v=>createHash('sha256').update(v).digest('hex');
-              const meta=execFileSync('/usr/local/bin/node',[
-                fileURLToPath(new URL('./resume.mjs',import.meta.url)),binding.progressDir,binding.draftDir??'',
-                'preview',digest(raw),sql?digest(sql):''],
-                {env:{},timeout:2000,maxBuffer:4096,encoding:'utf8',stdio:['ignore','pipe','ignore']});
-              if(meta){
-                result.content[0].text+='\n[Runtime query] '+meta;
-                return;
-              }
-            }catch{} // No verified match: keep the generic discovery hint.
-          }
-          result.content[0].text += '\n[Runtime: preview only. This projection omits rows, previewComplete and resultTable. Use runtime_python_status pastQueryReceipts for registered results. Repeating SQL does not advance the preview.]';
-        } else if (returned[2]==='rows' && /^\d+$/.test(result.content[0].text)) {
-          result.content[0].text += '\n[Runtime: rows is a count only. Use runtime_python_status for pastQueryReceipts and resultTable. For new queries return the receipt including preview, previewComplete, fields and resultTable. Repeating this code only returns the count.]';
-        }
-        return;
-      }
       if (name === 'read') {
         if (result.isError) return;
         const index = resultRepeat(sessionID,input,result.content[0].text) ??
@@ -298,6 +270,7 @@ export default {
     }
     await tool.hook('execute.after', event=>{
       projectResult(event);
+      if(event.tool==='execute' && event.sessionID===progressBinding()?.id)receipts.project(event);
       observeEmpty(event);
       discovery?.after(event);
     });

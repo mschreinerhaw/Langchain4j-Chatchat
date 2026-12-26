@@ -312,23 +312,23 @@ test('dictionary preserves opaque codes and resolves only unique observed relati
   assert.equal(labelPage(row,'missing',0),undefined);
 });
 
-test('Code Mode flags count-only query projection without changing other returns',async()=>{
-  let after;
-  await plugin.setup({tool:{hook(name,fn){if(name==='execute.after')after=fn;}}});
-  const run=(what,value='16',isError=false)=>{
-    const code='const r = await tools.runtime_python_analysis_query({sql:"select * from t"});\nreturn JSON.stringify('+what+');';
-    const result={isError,content:[{type:'text',text:value}]};
-    after({tool:'execute',sessionID:'s',status:'completed',input:{code},result});
-    return result.content[0].text;
-  };
-  assert.match(run('r.rows'),/^16\n.*count only.*pastQueryReceipts/);
-  assert.equal(run('r.preview'),'16');
-  assert.match(run('r.preview','[{"n":2}]'),/^\[\{"n":2\}\]\n.*preview only.*pastQueryReceipts/);
-  assert.equal(run('other.preview','[]'),'[]');
-  assert.equal(run('r.preview','[]',true),'[]');
-  assert.equal(run('other.rows'),'16');
-  assert.equal(run('r.rows','16',true),'16');
-  assert.equal(run('r.rows','[]'),'[]');
+test('Code Mode uses actual resource replies independently of projection source or parallel completion order',async()=>{
+  const {receiptProjection,resourceReceipt}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  const window={sequence:0,receipts:[]};
+  const projection=receiptProjection(()=>window);
+  projection.begin();
+  const raw=Buffer.from(JSON.stringify({result:{content:[{type:'text',text:'[]'}]}}));
+  const event={tool:'execute',input:{code:'arbitrary'},result:{content:[{type:'text',text:'16'}]}};
+  assert.equal(projection.project(event),false);
+  window.receipts.push({...resourceReceipt('one',200,raw),sequence:++window.sequence});
+  window.receipts.push({...resourceReceipt('two',403,Buffer.from('{}')),sequence:++window.sequence});
+  assert.equal(projection.project(event),true);
+  const feedback=event.result.content[0].text;
+  assert.match(feedback,/^16.*\n.*RETURNED.*FAILED/s);
+  assert.doesNotMatch(feedback,/arbitrary/);
+  assert.equal(projection.project(event),false);
+  projection.begin();
+  assert.equal(projection.project(event),false);
 });
 
 test('wide snapshot pages preserve exact names and keep declarations separate from columns',async()=>{

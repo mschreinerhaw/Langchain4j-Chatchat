@@ -46,7 +46,9 @@ test('Code Mode is available only with an authorized interactive resource catalo
   assert(permissions.some(rule=>rule.action==='execute'&&rule.effect==='allow'));
   assert(permissions.some(rule=>rule.action==='webfetch'&&rule.effect==='deny'));
   assert(!permissions.some(rule=>rule.action==='shell'&&rule.effect==='allow'));
-  assert.equal(openCodeWorkerPermissions({...eligible,openCodeQuestions:false},'runtime-analysis').codeMode,false);
+  const silent=openCodeWorkerPermissions({...eligible,openCodeQuestions:false},'runtime-analysis');
+  assert.equal(silent.codeMode,true);
+  assert(!silent.permissions.some(rule=>rule.action==='question'));
   assert.equal(openCodeWorkerPermissions(eligible,'runtime-planning').codeMode,false);
 });
 
@@ -57,4 +59,7 @@ test('native direct schemas mirror only granted Code Mode resources', async()=>{
   const servers=resourceServers(true,'test');
   assert.deepEqual(servers.runtime_direct,{...servers.runtime_resources,codemode:false});
   assert.equal(resourceServers(false,'test').runtime_direct,undefined);
+  const tagged=resourceServers(true,'test','trace');
+  assert.equal(tagged.runtime_resources.headers['x-runtime-resource-channel'],'trace');
+  assert.equal(tagged.runtime_direct.headers['x-runtime-resource-channel'],undefined);
 });

@@ -1,6 +1,7 @@
 // The Agent has no network interface except loopback. Only its own broker socket
 // is mounted. This proxy transports bytes; all native model/tool decisions remain in Cline.
 import http from 'node:http';
+import {observeResource} from './opencode-analysis/resource-receipts.mjs';
 import {readFileSync} from 'node:fs';
 import {permitsNativeBrokerRequest} from './task-contract.mjs';
 import {acceptsOpenCodeLocalAuthorization} from './opencode-local-auth.mjs';
@@ -11,10 +12,14 @@ const proxy=http.createServer((req,res)=>{
   res.writeHead(401);res.end();return;
  }
  const headers={...req.headers,host:'broker.local'};
+ const channel=headers['x-runtime-resource-channel'];
+ delete headers['x-runtime-resource-channel'];
  if(config.engineType==='OPENCODE')headers.authorization='Bearer '+config.apiKey;
  const upstream=http.request({socketPath:'/run/runtime-os/coding-node/bridge/broker.sock',path:req.url,method:req.method,headers},reply=>{
   res.writeHead(reply.statusCode,reply.headers);reply.pipe(res);reply.on('error',()=>res.destroy());
- });upstream.on('error',()=>{if(!res.headersSent)res.writeHead(503);res.end();});req.pipe(upstream);res.on('close',()=>upstream.destroy());
+ });upstream.on('error',()=>{if(!res.headersSent)res.writeHead(503);res.end();});
+ if(channel&&req.url==='/mcp')observeResource(channel,req,upstream);
+ req.pipe(upstream);res.on('close',()=>upstream.destroy());
 });
 await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(18329,'127.0.0.1',resolve);});
 await import('./server.mjs');

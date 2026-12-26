@@ -1,3 +1,4 @@
+import {resourceChannel} from './opencode-analysis/resource-receipts.mjs';
 import {analysisTools} from './analysis-tools.mjs';
 import {runtimeProvider, skillServer, skillServerConfig, waitForSkillCatalog} from './opencode-discovery.mjs';
 import {turnCompaction} from './opencode-compaction/index.mjs';
@@ -228,10 +229,10 @@ async function businessAgents(config) {
 
 // Both native interfaces share the same task-scoped broker and its Java grants.
 // Direct schemas remain discoverable even when Code Mode search has no matches.
-export function resourceServers(codeMode,credential) {
+export function resourceServers(codeMode,credential,channel) {
   const server={type:'remote',url:'http://127.0.0.1:18329/mcp',protocol:'legacy',pool:false,
     headers:{Authorization:'Bearer '+credential}};
-  return {runtime_resources:{...server,codemode:codeMode},
+  return {runtime_resources:{...server,codemode:codeMode,...(channel?{headers:{...server.headers,'x-runtime-resource-channel':channel}}:{})},
     ...(codeMode?{runtime_direct:{...server,codemode:false}}:{})};
 }
 
@@ -243,7 +244,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
   const delegates = resources.includes('business_agents') && agent !== 'runtime-planning'
     ? directory.filter(a => typeof a?.id === 'string' && /^[a-z0-9_-]{1,100}$/.test(a.id)
       && typeof a.description === 'string' && typeof a.prompt === 'string').slice(0,12) : [];
-  const codeMode = agent === 'runtime-analysis' && config.openCodeQuestions === true && resources.length > 0;
+  const codeMode = agent === 'runtime-analysis' && !config.openCodeStudio && resources.length > 0;
   const browser = config.openCodeOciShell===true && agent!=='runtime-planning' && !config.openCodeStudio
     && ['editor','read_files','python_execute'].every(p=>config.toolPermissions.includes(p));
   // Only the trusted task launcher can mount the scoped Java relay outside /workspace.
@@ -356,13 +357,14 @@ export async function openCodeWorker(config, session) {
   }
   const reportSections = await acceptsReportSections(config, session.workspace);
   if (reportSections) permissions.push({action:'runtime_report_section',resource:'*',effect:'allow'});
+  const channel=codeMode?resourceChannel(configFile,coreUid,resources):undefined;
   await writeFile(configFile, JSON.stringify({
     providers: { [modelProvider]: runtimeProvider(model, modelOptions) },
     plugins: [
       new URL('./opencode-compaction/', import.meta.url).href,
       ...(collaboration ? [new URL('./opencode-collaboration/',import.meta.url).href] : []),
       ...(policy?.disableNativeWrite ? [new URL('./opencode-analysis/write-policy/',import.meta.url).href] : []),
-      ...(agent === 'runtime-analysis' && config.analysisMetadataPath && !config.openCodeStudio
+      ...(agent === 'runtime-analysis' && (config.analysisMetadataPath || codeMode) && !config.openCodeStudio
         ? [new URL('./opencode-analysis/', import.meta.url).href] : []),
       ...(config.toolPermissions.includes('editor') && !config.openCodeStudio && agent !== 'runtime-planning'
         ? [new URL('./opencode-workspace/', import.meta.url).href] : []),
@@ -426,7 +428,7 @@ export async function openCodeWorker(config, session) {
         timeout: { execution: 1020000 },
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       } } : {}),
-      ...(resources.length ? resourceServers(codeMode,openCodeLocalCredential) : {}),
+      ...(resources.length ? resourceServers(codeMode,openCodeLocalCredential,channel?.key) : {}),
     } },
   }), { flag: 'wx', mode: 0o440 });
   await chown(configFile, 0, coreUid);
@@ -436,12 +438,13 @@ export async function openCodeWorker(config, session) {
     uid: coreUid, signal: lifecycle.signal });
   const api = new OpenCodeSessionApi(native.request);
   const close = async () => {
+    channel?.close();
     lifecycle.abort();
     await native.close();
   };
   try {
     const id = session.resumeNativeTaskId ?? 'ses_' + createHash('sha256').update(session.id).digest('hex').slice(0, 32);
-    if (progressDir) {
+    if (progressDir || channel) {
       const marker=configFile+'.progress';
       await writeFile(marker,JSON.stringify({id,progressDir,draftDir,resources}),{flag:'wx',mode:0o440});
       await chown(marker,0,coreUid);

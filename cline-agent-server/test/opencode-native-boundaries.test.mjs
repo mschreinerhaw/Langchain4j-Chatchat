@@ -50,11 +50,11 @@ test('native child profiles do not inherit delegation, editing or unrestricted s
   }
 });
 
-test('Code Mode requires an analysis task, questions and an authorized resource', () => {
+test('Code Mode requires an analysis task and an authorized resource independently of questions', () => {
   const enabled = (changes, agent = 'runtime-analysis') =>
     openCodeWorkerPermissions({...contract, ...changes}, agent).codeMode;
   assert.equal(enabled({}), true);
-  assert.equal(enabled({openCodeQuestions:false}), false);
+  assert.equal(enabled({openCodeQuestions:false}), true);
   assert.equal(enabled({runtimeTools:['unknown']}), false);
   assert.equal(enabled({}, 'runtime-planning'), false);
 });

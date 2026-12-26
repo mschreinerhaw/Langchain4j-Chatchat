@@ -8,6 +8,11 @@ const empty = value => typeof value === 'string' && value.length <= 4096 &&
 export function emptyExecutionBudget() {
   const boundaries = new WeakMap();
   return {
+    diagnostics(messages) {
+      const ids=messages.slice(-2*maxEmptyTurns).filter(m=>m.role==='tool').map(m=>m.tool_call_id);
+      return {wrapper:'execute',output:'EMPTY_ARRAY',resourceDispatch:'NOT_OBSERVED',
+        consecutiveTurns:ids.length,firstCallId:ids[0],lastCallId:ids.at(-1)};
+    },
     dispatched(worker) {
       // Skip the next completed round, even if its wrapper projects away data.
       boundaries.set(worker, null);
@@ -63,8 +68,8 @@ export function emptyExecutionFeedback(binding) {
     const grantedResources = grant?.id === sessionID ? grant.resources : undefined;
     const directTools=grantedResources?.map(name=>'runtime_direct_'+name);
     if (count < 3 && !directTools?.length) return;
-    part.text += marker + JSON.stringify({consecutiveEmptyResults:count, grantedResources,
-      ...(directTools?.length?{directTools,meaning:'Empty execute output does not establish missing data. Direct tools expose parameter schemas outside execute. Code Mode namespace: runtime_resources. Use available evidence and disclose any unresolved gaps.'}:{})});
+    part.text += marker + JSON.stringify({consecutiveEmptyResults:count,wrapperOutput:'EMPTY_ARRAY',
+      resourceReceipt:'NOT_OBSERVED',namespace:'runtime_resources',grantedResources,directTools});
   }
   observe.request = ({sessionID,kind}) => {
     const previous = counts.get(sessionID);

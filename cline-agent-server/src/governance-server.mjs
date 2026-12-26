@@ -633,9 +633,10 @@ async function broker(r,path){
        && !profile.routeOnly && req.headers['x-runtime-opencode-compaction']!=='1' && r.nativeSessionId){
      if(emptyExecutions.exhausted(r,requestBody.messages)){
       const code='OPENCODE_EMPTY_EXECUTION_LIMIT';
-      event(r,'model.request.rejected',{model:profile.model,code,providerDispatched:false});
+      const diagnostics=emptyExecutions.diagnostics(requestBody.messages);
+      event(r,'model.request.rejected',{model:profile.model,code,providerDispatched:false,diagnostics});
       // HTTP 400 follows the native non-replayable request path.
-      return send(res,400,{error:{code,message:'Repeated empty Code Mode results without resource dispatch.'}});
+      return send(res,400,{error:{code,diagnostics,message:'Repeated empty Code Mode results without resource dispatch.'}});
      }
      applyReportFallback(r,observationJournal(r),requestBody,
       detail=>{

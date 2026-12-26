@@ -48,6 +48,8 @@ test('analysis plugin reports empty progress and broker recognizes the same outp
 test('separate empty wrappers count, resource dispatch and other activity break the streak',()=>{
   const g=emptyExecutionBudget(), w={},rows=history(12);
   assert.equal(g.exhausted(w,rows),true);
+  assert.deepEqual(g.diagnostics(rows),{wrapper:'execute',output:'EMPTY_ARRAY',resourceDispatch:'NOT_OBSERVED',
+    consecutiveTurns:12,firstCallId:'call_0',lastCallId:'call_11'});
   g.dispatched(w);
   assert.equal(g.exhausted(w,rows),false);
   assert.equal(g.exhausted(w,rows),false);

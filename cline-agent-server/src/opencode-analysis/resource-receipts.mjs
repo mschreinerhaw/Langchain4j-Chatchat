@@ -9,11 +9,18 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 export function resourceChannel(configFile,uid,names){
   const key=randomUUID(), file=configFile+suffix;
   let sequence=0, active=true, catalog;
-  const receipts=[];
+  const receipts=[],history=new Map();
   function publish(receipt){
     if(!active)return;
     if(receipt){
-      receipts.push({...receipt,sequence:++sequence});
+      const {requestKey,payloadKey,...visible}=receipt;
+      if(requestKey&&payloadKey){
+        const prior=history.get(requestKey);
+        if(prior)visible.replay={previousSequence:prior.sequence,identicalPayload:prior.payloadKey===payloadKey};
+        if(!prior&&history.size>=128)history.delete(history.keys().next().value);
+        history.set(requestKey,{sequence:sequence+1,payloadKey});
+      }
+      receipts.push({...visible,sequence:++sequence});
       if(receipts.length>12)receipts.shift();
     }
     const tmp=file+'.'+randomUUID();
@@ -35,6 +42,21 @@ export function resourceChannel(configFile,uid,names){
   return {key,close(){active=false;channels.delete(key);try{unlinkSync(file);}catch{}}};
 }
 
+// Report the actual response page, never infer source-wide emptiness from a
+// wrapper's projection. Some MCP adapters omit the Java observation envelope.
+export function pageReceipt(data){
+  if(!data||typeof data!=='object'||Array.isArray(data))return;
+  const arrays=['items','chunks','hits'].filter(key=>Array.isArray(data[key]));
+  if(arrays.length!==1)return;
+  const field=arrays[0],rows=data[field].length;
+  const offset=Number.isSafeInteger(data.offset)&&data.offset>=0?data.offset:undefined;
+  const more=data.window_may_be_truncated===true||data.complete===false||data.hasMore===true||
+    data.next_offset!=null;
+  return {field,rows,offset,morePossible:more||undefined,
+    ...(Number.isSafeInteger(data.count)&&data.count>=0?{reportedCount:data.count}:{}),
+    state:rows>0?'NONEMPTY_PAGE':more||offset>0||data.count!==0?'EMPTY_PAGE':'EMPTY_RESULT'};
+}
+
 export function resourceReceipt(tool,status,raw){
   let body;
   try{body=JSON.parse(raw);}catch{}
@@ -47,12 +69,14 @@ export function resourceReceipt(tool,status,raw){
   try{data=JSON.parse(payload);}catch{}
   const observation=data?.dataObservation;
   const code=data?.errorCode??error?.code;
-  const dataStatus=typeof observation?.status==='string'&&/^[A-Z_]{1,64}$/.test(observation.status)?observation.status:undefined;
+  const page=!failed?pageReceipt(data):undefined;
+  const sourceStatus=observation?.status??data?.status;
+  const dataStatus=typeof sourceStatus==='string'&&/^[A-Z_]{1,64}$/.test(sourceStatus)?sourceStatus:undefined;
   const outcome=status===401||status===403||code==='ACCESS_DENIED'?'ACCESS_DENIED':
     status===400||status===422||code===-32602||code==='INVALID_REQUEST'?'INVALID_ARGUMENT':
-    failed?'FAILED':dataStatus??(Array.isArray(content)?'RETURNED':'UNCONFIRMED');
+    failed?'FAILED':dataStatus??page?.state??(Array.isArray(content)?'RETURNED':'UNCONFIRMED');
   const text=typeof payload==='string'&&payload.length?payload:JSON.stringify(content??error??null);
-  return {tool,httpStatus:status,outcome,
+  return {tool,httpStatus:status,outcome,...(page?{page}:{}),
     ...(Number.isSafeInteger(observation?.returnedRowCount)?{rows:observation.returnedRowCount}:{}),
     state:failed?'FAILED':Array.isArray(content)?'RETURNED':'UNCONFIRMED',
     bytes:Buffer.byteLength(raw),sha256:digest(raw),
@@ -64,19 +88,22 @@ export function resourceReceipt(tool,status,raw){
 export function observeResource(key,req,upstream){
   const channel=channels.get(key);
   if(!channel)return;
-  let input='',tool,listing=false,completed=false;
+  let input='',tool,requestKey,listing=false,completed=false;
   req.on('data',chunk=>{if(input.length<=limit)input+=chunk.toString('latin1');});
   req.on('end',()=>{
     try{
       const call=JSON.parse(input);
       listing=call.method==='tools/list';
-      if(call.method==='tools/call' && channel.names.includes(call.params?.name))tool=call.params.name;
+      if(call.method==='tools/call' && channel.names.includes(call.params?.name)){
+        tool=call.params.name;
+        requestKey=digest(JSON.stringify([tool,call.params.arguments]));
+      }
     }catch{}
   });
   function finish(receipt){
     if(completed||!tool)return;
     completed=true;
-    channel.publish({tool,...receipt});
+    channel.publish({tool,requestKey,...receipt});
   }
   upstream.once('error',()=>finish({state:'TRANSPORT_ERROR'}));
   upstream.prependOnceListener('response',reply=>{
@@ -89,8 +116,17 @@ export function observeResource(key,req,upstream){
         try{channel.list(JSON.parse(Buffer.concat(chunks)).result.tools);}catch{}
         return;
       }
-      finish(size<=limit?resourceReceipt(tool,reply.statusCode,Buffer.concat(chunks)):
-      {state:reply.statusCode>=400?'FAILED':'UNCONFIRMED',httpStatus:reply.statusCode,bytes:size,sha256:hash.digest('hex'),truncated:true});
+      if(size<=limit){
+        const bytes=Buffer.concat(chunks);
+        let payloadKey;
+        try{
+          const body=JSON.parse(bytes);
+          if(body.result)payloadKey=digest(JSON.stringify([reply.statusCode,body.result]));
+        }catch{}
+        finish({...resourceReceipt(tool,reply.statusCode,bytes),payloadKey});
+        return;
+      }
+      finish({state:reply.statusCode>=400?'FAILED':'UNCONFIRMED',httpStatus:reply.statusCode,bytes:size,sha256:hash.digest('hex'),truncated:true});
     });
   });
 }
@@ -117,9 +153,13 @@ export function receiptProjection(read=readResourceWindow){
       const count=window.sequence-cursor;
       if(count<=0)return false;
       cursor=window.sequence;
-      const receipts=pending.map(({content,...item})=>content&&!item.truncated&&part.text.includes(content)?{...item,visible:true}:{...item,content});
+      const emptyWrapper=part.text.trim()==='[]';
+      const receipts=pending.map(({content,...item})=>{
+        if(content&&part.text.includes(content))return {...item,previewVisible:true};
+        return {...item,content};
+      });
       while(receipts.length>1&&Buffer.byteLength(JSON.stringify(receipts))>8192)receipts.shift();
-      part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',count,omitted:count-receipts.length,receipts});
+      part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',emptyWrapper,count,omitted:count-receipts.length,receipts});
       return true;
     }
   };

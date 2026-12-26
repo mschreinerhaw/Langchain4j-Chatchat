@@ -120,6 +120,11 @@ test('isolated relay only records matching Code Mode channels and granted tool r
     assert.equal(sequence,1);
     assert.equal(receipts[0].state,'RETURNED');
     assert.equal(receipts[0].tool,'document_search');
+    send(channel.key,'document_search');
+    const second=JSON.parse(readFileSync(path+'.resource-receipts','utf8')).receipts[1];
+    assert.deepEqual(second.replay,{previousSequence:1,identicalPayload:true});
+    assert.equal(second.requestKey,undefined);
+    assert.equal(second.payloadKey,undefined);
   }finally{
     channel.close();
     rmSync(root,{recursive:true});
@@ -146,4 +151,19 @@ test('only observed granted signatures, no phantom direct aliases in Code Mode',
   const e=event();observe(e);
   assert.match(e.result.content[0].text,/arg:string/);
   assert.doesNotMatch(e.result.content[0].text,/hidden|runtime_direct/);
+});
+
+test('flat MCP pages preserve pagination, data status and visible counts before clipping',async()=>{
+  const {resourceReceipt}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  const view=data=>resourceReceipt('x',200,Buffer.from(JSON.stringify({result:{content:[{type:'text',text:JSON.stringify(data)}]}})));
+  const empty=view({items:[],count:0,offset:0,metadata:'x'.repeat(4000)});
+  assert.equal(empty.truncated,true);
+  assert.equal(empty.outcome,'EMPTY_RESULT');
+  assert.equal(empty.page.rows,0);
+  assert.equal(view({items:[],offset:10,count:0}).outcome,'EMPTY_PAGE');
+  assert.equal(view({items:[],count:0,complete:false}).outcome,'EMPTY_PAGE');
+  assert.equal(view({items:[],count:0,status:'NO_DIRECTORY_MATCH'}).outcome,'NO_DIRECTORY_MATCH');
+  assert.equal(view({items:[{}],count:23}).page.rows,1);
+  assert.equal(view({items:[{}],count:23}).page.reportedCount,23);
+  assert.equal(view({items:[],hits:[{}]}).page,undefined);
 });

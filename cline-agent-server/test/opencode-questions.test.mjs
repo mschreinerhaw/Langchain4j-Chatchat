@@ -49,3 +49,12 @@ test('Code Mode is available only with an authorized interactive resource catalo
   assert.equal(openCodeWorkerPermissions({...eligible,openCodeQuestions:false},'runtime-analysis').codeMode,false);
   assert.equal(openCodeWorkerPermissions(eligible,'runtime-planning').codeMode,false);
 });
+
+test('native direct schemas mirror only granted Code Mode resources', async()=>{
+  const {resourceServers}=await import('../src/opencode-worker.mjs');
+  const {permissions}=openCodeWorkerPermissions({toolPermissions:[],runtimeTools:['document_search'],openCodeQuestions:true},'runtime-analysis');
+  assert.deepEqual(permissions.filter(p=>p.action.startsWith('runtime_direct_')).map(p=>p.action),['runtime_direct_document_search']);
+  const servers=resourceServers(true,'test');
+  assert.deepEqual(servers.runtime_direct,{...servers.runtime_resources,codemode:false});
+  assert.equal(resourceServers(false,'test').runtime_direct,undefined);
+});

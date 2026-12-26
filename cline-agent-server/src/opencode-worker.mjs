@@ -226,6 +226,15 @@ async function businessAgents(config) {
   } catch { return []; }
 }
 
+// Both native interfaces share the same task-scoped broker and its Java grants.
+// Direct schemas remain discoverable even when Code Mode search has no matches.
+export function resourceServers(codeMode,credential) {
+  const server={type:'remote',url:'http://127.0.0.1:18329/mcp',protocol:'legacy',pool:false,
+    headers:{Authorization:'Bearer '+credential}};
+  return {runtime_resources:{...server,codemode:codeMode},
+    ...(codeMode?{runtime_direct:{...server,codemode:false}}:{})};
+}
+
 export function openCodeWorkerPermissions(config, agent, directory = []) {
   const allow = (action, resource = '*') => ({ action, resource, effect: 'allow' });
   const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });
@@ -260,7 +269,7 @@ export function openCodeWorkerPermissions(config, agent, directory = []) {
     ...nativeReadTools,
     ...(config.openCodeOciShell===true&&agent!=='runtime-planning'?[allow('shell')]:[]),
     ...(config.openCodeQuestions === true ? [allow('question')] : []),
-    ...(codeMode ? [allow('execute'), deny('webfetch')] : []),
+    ...(codeMode ? [allow('execute'), deny('webfetch'), ...resources.map(name=>allow('runtime_direct_'+name))] : []),
     ...(canExplore ? [allow('subagent', exploreAgent)] : []),
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),
     ...delegates.map(a => allow('subagent', 'business-' + a.id)),
@@ -417,10 +426,7 @@ export async function openCodeWorker(config, session) {
         timeout: { execution: 1020000 },
         headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
       } } : {}),
-      ...(resources.length ? { runtime_resources: {
-        type: 'remote', url: 'http://127.0.0.1:18329/mcp', protocol: 'legacy', codemode: codeMode, pool: false,
-        headers: { Authorization: 'Bearer ' + openCodeLocalCredential },
-      } } : {}),
+      ...(resources.length ? resourceServers(codeMode,openCodeLocalCredential) : {}),
     } },
   }), { flag: 'wx', mode: 0o440 });
   await chown(configFile, 0, coreUid);

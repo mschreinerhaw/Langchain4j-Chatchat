@@ -20,16 +20,17 @@ test('empty tool result feedback is session scoped, factual and free of source o
       const e=event(id);
       observe(e);
       const text=e.result.content[0].text;
-      if(n<3)assert.equal(text,'[]');
+      if(n<3 && id==='child')assert.equal(text,'[]');
       else{
         assert.match(text,/consecutiveEmptyResults/);
+        if(id==='main')assert.match(text,/runtime_direct_document_search/);
         assert.equal(text.includes('document_search'),id==='main');
         assert.doesNotMatch(text,/private|return/);
       }
     }
   }
   observe(event('main','[1]'));
-  const next=event();observe(next);assert.equal(next.result.content[0].text,'[]');
+  const next=event();observe(next);assert.match(next.result.content[0].text,/consecutiveEmptyResults":1/);
 });
 test('analysis plugin reports empty progress and broker recognizes the same outputs',async()=>{
   const hooks={};

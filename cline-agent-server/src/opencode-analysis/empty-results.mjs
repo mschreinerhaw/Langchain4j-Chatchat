@@ -59,10 +59,12 @@ export function emptyExecutionFeedback(binding) {
     const count = (previous?.count ?? 0) + 1;
     if (counts.size >= 256 && !counts.has(sessionID)) counts.delete(counts.keys().next().value);
     counts.set(sessionID,{count,seen:true});
-    if (count < 3) return;
     const grant = binding();
     const grantedResources = grant?.id === sessionID ? grant.resources : undefined;
-    part.text += marker + JSON.stringify({consecutiveEmptyResults:count, grantedResources});
+    const directTools=grantedResources?.map(name=>'runtime_direct_'+name);
+    if (count < 3 && !directTools?.length) return;
+    part.text += marker + JSON.stringify({consecutiveEmptyResults:count, grantedResources,
+      ...(directTools?.length?{directTools,meaning:'Empty execute output does not establish missing data. Direct tools expose parameter schemas outside execute. Code Mode namespace: runtime_resources. Use available evidence and disclose any unresolved gaps.'}:{})});
   }
   observe.request = ({sessionID,kind}) => {
     const previous = counts.get(sessionID);

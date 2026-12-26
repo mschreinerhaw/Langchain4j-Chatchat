@@ -190,7 +190,12 @@ small,.hint,.path{font-size:13px;color:#667895;overflow-wrap:anywhere}
 nav{margin:18px 0 12px;padding:9px 12px;border-radius:8px;background:#f4f7fc}
 button{font:inherit;font-size:14px;cursor:pointer;padding:8px 13px;border:1px solid #d6e1f2;border-radius:8px;background:white;color:#224476}
 button:hover{background:#edf4ff}button:disabled{opacity:.5;cursor:default}
-.primary,.red{background:#2663ed;color:white;border-color:transparent}.primary:hover{background:#184dba}.red,.red:hover{background:#c83444}
+.primary,.red{background:#2663ed;color:white;border-color:transparent}
+.bucket button.primary:enabled:hover{background:#184dba;border-color:transparent}
+.bucket button.primary:enabled:active{background:#143e96}
+.red{background:#c83444}
+.bucket button.red:enabled:hover{background:#ac2535;border-color:transparent}
+.bucket button.red:enabled:active{background:#901c2b}
 .link,nav button{border:0;background:transparent;color:#215bc4;padding:4px;overflow-wrap:anywhere}
 .filename{display:inline-flex;gap:8px;text-align:left;align-items:center;max-width:100%}
 svg{width:21px;flex:none}.filename span{overflow-wrap:anywhere;min-width:0}

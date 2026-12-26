@@ -194,6 +194,9 @@
 .auth-advanced .auth-form-grid { padding-top: 4px; }
 
 .auth-table-scroll { overflow-x: auto; }
+.auth-source-actions { white-space: nowrap; }
+.auth-management .auth-source-actions .auth-source-delete { color: #a3273b; }
+.auth-management .auth-source-actions .auth-source-delete:hover:enabled { color: #901c2b; background: #fff2f4; }
 .auth-table { width: 100%; border-collapse: collapse; text-align: left; }
 .auth-table th, .auth-table td { padding: 11px 14px; border-bottom: 1px solid var(--auth-border); vertical-align: middle; }
 .auth-table :is(th, td):first-child { padding-left: 20px; }

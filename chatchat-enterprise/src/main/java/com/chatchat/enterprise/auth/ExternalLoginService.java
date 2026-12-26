@@ -210,6 +210,19 @@ public class ExternalLoginService {
             code + "/" + target);
     }
 
+    @Transactional
+    public void deleteProvider(String code, String tenantId, long revision, boolean enabled, UserView actor) {
+        Provider provider = requireDraft(code, revision);
+        if (!provider.tenantId().equals(tenantId) || provider.enabled() != enabled) {
+            throw new IllegalArgumentException("认证源已变更，请刷新后重试");
+        }
+        if (code.equals(store.policy().defaultProvider())) {
+            throw new IllegalArgumentException("请先在登录策略中更换或取消默认认证源");
+        }
+        store.deleteProvider(code);
+        audit(actor, "auth-provider-delete", code);
+    }
+
     public List<Identity> bindings(String userId) {
         users.getUserView(userId);
         return store.identities(userId);

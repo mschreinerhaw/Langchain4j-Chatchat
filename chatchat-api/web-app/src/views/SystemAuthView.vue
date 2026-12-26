@@ -54,7 +54,10 @@
                   <span>{{ item.testPassed == null ? '未验证' : item.testPassed ? '通过' : '失败' }}</span>
                   <span v-if="item.testedAt" class="auth-table-secondary">{{ new Date(item.testedAt * 1000).toLocaleString() }}</span>
                 </td>
-                <td><button type="button" class="auth-button auth-button-text" :disabled="busy" @click="editSource(item.code)">管理</button></td>
+                <td class="auth-source-actions">
+                  <button type="button" class="auth-button auth-button-text" :disabled="busy" @click="editSource(item.code)">修改</button>
+                  <button type="button" class="auth-button auth-button-text auth-source-delete" :disabled="busy" @click="deleteSource(item)">删除</button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -335,6 +338,8 @@
         </section>
       </template>
     </div>
+    <AppConfirmDialog v-if="confirmation" v-bind="confirmation"
+      @confirm="settleConfirmation(true)" @cancel="settleConfirmation(false)" />
   </section>
 </template>
 

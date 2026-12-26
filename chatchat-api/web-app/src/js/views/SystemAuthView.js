@@ -1,5 +1,7 @@
 import { ArrowLeft, ClipboardList, KeyRound, Plus, RotateCw, ShieldCheck, SlidersHorizontal, UsersRound } from "@lucide/vue";
 import "../../styles/pages/system-auth.css";
+import AppConfirmDialog from "../../components/AppConfirmDialog.vue";
+import { useAppConfirmation } from "../utils/useAppConfirmation";
 import { computed, onMounted, ref } from "vue";
 import ExternalAccountMapping from "../../components/ExternalAccountMapping.vue";
 import OpenPageManager from "../../components/OpenPageManager.vue";
@@ -8,8 +10,9 @@ import { beginOidc, finishOidc, takeOidcCallback } from "../../services/oidcBrow
 
 export default {
   name: "SystemAuthView",
-  components: { ArrowLeft, ClipboardList, ExternalAccountMapping, KeyRound, OpenPageManager, Plus, RotateCw, ShieldCheck, SlidersHorizontal, UsersRound },
+  components: { AppConfirmDialog, ArrowLeft, ClipboardList, ExternalAccountMapping, KeyRound, OpenPageManager, Plus, RotateCw, ShieldCheck, SlidersHorizontal, UsersRound },
   setup() {
+    const { confirmation, confirmAction, settleConfirmation } = useAppConfirmation();
     const base = "/enterprise/auth-management";
     const ticketDefaults = { endpoint: "", method: "POST", parameter: "ticket", clientId: "", secretRef: "",
       requestFormat: "FORM", successPath: "success", issuerPath: "iss", audiencePath: "aud", expiresAtPath: "exp", timeoutMillis: 3000 };
@@ -38,6 +41,7 @@ export default {
     };
     const policyLabels = { LOCAL: "仅本地登录", EXTERNAL: "仅第三方登录", MIXED: "混合登录" };
     const auditLabels = {
+      "auth-provider-delete": "删除认证源",
       "auth-policy": "更新登录策略", "auth-provider-create": "新建认证源", "auth-draft-update": "保存草稿",
       "auth-test-success": "验证凭证", "auth-test-failure": "验证凭证", "auth-publish": "发布认证源",
       "auth-provider-enable": "启用认证源", "auth-provider-disable-and-revoke": "停用认证源", "auth-rollback": "回滚版本",
@@ -96,6 +100,26 @@ export default {
         editor.value = true;
         editorSection.value = "configuration";
       });
+    }
+
+    async function deleteSource(item) {
+      if (busy.value) return;
+      if (settings.value.policy?.defaultProvider === item.code) {
+        notice.value = "";
+        error.value = "请先在登录策略中更换或取消默认认证源并保存，再删除此认证源。";
+        return;
+      }
+      if (!await confirmAction(
+        "确定删除认证源「" + item.draft.name + "」（" + item.code + "）吗？将删除草稿、历史版本和外部账号映射，并撤销该认证源的登录会话。本地账号保留。此操作不可撤销。",
+        { title: "删除认证源", confirmLabel: "确认删除", tone: "danger" }
+      )) return;
+      return run(async () => {
+        const query = new URLSearchParams({ revision: item.revision, tenantId: item.tenantId, enabled: item.enabled });
+        await apiRequest(base + "/providers/" + encodeURIComponent(item.code) + "?" + query, { method: "DELETE" });
+        settings.value.providers = settings.value.providers.filter(source => source.code !== item.code);
+        if (policy.value?.defaultProvider === item.code) policy.value.defaultProvider = null;
+        health.value = null;
+      }, "认证源已删除");
     }
 
     function closeEditor() {
@@ -249,6 +273,7 @@ export default {
     }));
     return {
       settings, section, selectSection, health, tenants, policy, savePolicy, policyLabels, protocolLabels, protocolDescriptions, auditLabels,
+      confirmation, settleConfirmation, deleteSource,
       editor, editorSection, editSource, closeEditor, sourceCode, provider, draft, newCode, tenantId, credential,
       platformOrigin: window.location.origin,
       ticketParams, ticketHeaders, testResult, connection, testConnection, versions, historyRevision, selectedVersion,

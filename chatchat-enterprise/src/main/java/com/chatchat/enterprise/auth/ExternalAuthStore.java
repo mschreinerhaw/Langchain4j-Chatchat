@@ -75,6 +75,17 @@ public class ExternalAuthStore {
             rs.getBoolean("enabled"));
     }
 
+    void deleteProvider(String code) {
+        jdbc.update("delete from sys_auth_oidc_flow where provider_code=?", code);
+        jdbc.update("delete from sys_auth_session where provider_code=?", code);
+        jdbc.update("delete from sys_auth_oidc_logout where provider_code=?", code);
+        jdbc.update("delete from sys_user_identity where provider_code=?", code);
+        jdbc.update("delete from sys_auth_config_history where provider_code=?", code);
+        if (jdbc.update("delete from sys_auth_provider where code=?", code) != 1) {
+            throw new IllegalStateException("认证源已变更，请刷新后重试");
+        }
+    }
+
     void saveDraft(String code, String tenantId, Config draft, Provider previous) {
         if (previous == null) {
             jdbc.update("insert into sys_auth_provider (code, tenant_id, draft, revision, enabled) values (?, ?, ?, 1, false)",

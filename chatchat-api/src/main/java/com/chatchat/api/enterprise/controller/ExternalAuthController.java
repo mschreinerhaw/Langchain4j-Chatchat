@@ -331,6 +331,15 @@ public class ExternalAuthController {
         return ApiResponse.success(null);
     }
 
+    @DeleteMapping("/auth-management/providers/{code}")
+    public ApiResponse<?> deleteProvider(@PathVariable("code") String code, @RequestParam("revision") long revision,
+            @RequestParam("tenantId") String tenantId, @RequestParam("enabled") boolean enabled, HttpServletRequest request) {
+        UserView actor = providerManager(request, code);
+        requireTenant(actor, tenantId);
+        login.deleteProvider(code, tenantId, revision, enabled, actor);
+        return ApiResponse.success(null);
+    }
+
     @PostMapping("/auth-management/providers/{code}/connection")
     public ApiResponse<?> connection(@PathVariable("code") String code, @RequestBody Revision input,
                                      HttpServletRequest request) {

@@ -18,6 +18,28 @@ class ExternalAuthSharedStateTest {
     @TempDir Path database;
 
     @Test
+    void removalClearsOnlyTheSelectedProviderAndItsDependentRecords() {
+        var source = new DriverManagerDataSource("jdbc:h2:mem:deleteAuth;DB_CLOSE_DELAY=-1", "sa", "");
+        var auth = store(source);
+        var jdbc = new JdbcTemplate(source);
+        for (String code : java.util.List.of("first", "other")) {
+            jdbc.update("insert into sys_auth_provider(code,tenant_id,draft,revision,enabled) values (?,'tenant','{}',1,true)", code);
+            jdbc.update("insert into sys_user_identity(id,provider_code,external_id_hash,external_user_id,local_user_id,enabled) values (?,?,'h','ext','user',true)", code, code);
+            jdbc.update("insert into sys_auth_session values (?,?,'user',?,10)", code, code, code);
+            jdbc.update("insert into sys_auth_oidc_session values (?,?,'subject',null)", code, code);
+            jdbc.update("insert into sys_auth_oidc_flow values (?,?,1,'challenge','verifier','nonce',null,10)", code, code);
+            jdbc.update("insert into sys_auth_config_history values (?,1,'{}',1,'admin')", code);
+            jdbc.update("insert into sys_auth_oidc_logout values (?,'target',1)", code);
+        }
+        auth.deleteProvider("first");
+        assertThat(jdbc.queryForObject("select code from sys_auth_provider", String.class)).isEqualTo("other");
+        for (String table : java.util.List.of("sys_auth_session", "sys_user_identity", "sys_auth_oidc_session",
+                "sys_auth_oidc_flow", "sys_auth_config_history", "sys_auth_oidc_logout")) {
+            assertThat(jdbc.queryForObject("select provider_code from " + table, String.class)).isEqualTo("other");
+        }
+    }
+
+    @Test
     void separateConnectionsObservePolicyAndOneTimeStateAndPersistAcrossStoreRestart() {
         String url = "jdbc:h2:file:" + database.resolve("identity");
         var first = new DriverManagerDataSource(url, "sa", "");

@@ -1700,6 +1700,83 @@ function openCodeDiagnosis(task,rows){
   edits:evidence.filter(call=>call.edit&&call.status==='成功').length,
   failures:evidence.filter(call=>call.edit&&call.status==='失败').length};
 }
+function auditRecord(call,events,metrics){
+ const {start,end}=call;
+ const part=row=>!row?{archive:'EVENT_MISSING'}:events[row.sequence]||{archive:row.detailAssetId?'UNAVAILABLE':'NOT_ARCHIVED'};
+ const input=part(start),output=part(end);
+ const startedAt=start?.nativeOccurredAt||start?.occurredAt,endedAt=end?.nativeOccurredAt||end?.occurredAt;
+ const elapsed=Date.parse(endedAt)-Date.parse(startedAt);
+ const state=!end?'NO_RESULT':end.nativeEventType==='tool.failed'?'FAILED':
+  output.diagnostics?.resultError?'RESULT_ERROR':'RETURNED';
+ return {tool:call.tool,sessionId:call.sessionId,nativeSessionId:end?.workbench?.nativeSessionId||start?.workbench?.nativeSessionId,
+  toolCallId:call.toolCallId,state,startSequence:start?.sequence,endSequence:end?.sequence,startedAt,endedAt,
+  durationMs:end?.durationMs??output.durationMs??(elapsed>=0?elapsed:null),input,output,
+  delivery:{confirmed:!!call.observedAt,requestId:call.requestId,observedAt:call.observedAt,sha256:call.receiptSha256},
+  verifiedRetrySequence:metrics.recovered.get(end?.sequence),laterCheckSequence:metrics.rechecked.get(end?.sequence)};
+}
+async function readAuditBatch(calls,metrics,path){
+ const ids=[...new Set(calls.flatMap(c=>[c.start,c.end]).filter(r=>r?.detailAssetId&&Number.isSafeInteger(r.sequence)).map(r=>r.sequence))];
+ const events=ids.length?await request(path+'?audit=true&sequences='+ids.join(',')):{};
+ return calls.map(call=>auditRecord(call,events,metrics));
+}
+function auditActions(host,calls,metrics,single=false){
+ const generation=detailGeneration,task=selected,path=route('/tool-feedback');
+ const active=()=>generation===detailGeneration&&task.taskId===selected?.taskId&&task.runId===selected?.runId;
+ const bar=document.createElement('div'),info=text('small','','muted');
+ const pane=document.createElement('div');
+ const button=(label,action)=>{
+  const btn=text('button',label);btn.type='button';bar.append(btn,' ');
+  btn.onclick=async()=>{
+   btn.disabled=true;info.textContent='正在读取脱敏记录…';
+   try{await action();}
+   catch(e){if(active())info.textContent='读取或保存失败，请重试。'+e.message;}
+   finally{btn.disabled=false;}
+  };
+ };
+ async function save(errorsOnly){
+  const parts=[];let count=0,missing=0;
+  const header={schema:'tool-audit.v1',taskId:task.taskId,runId:task.runId,exportedAt:new Date().toISOString(),
+   scope:single?'single':errorsOnly?'errors':'all',sourceCalls:calls.length,
+   notice:'任务事件脱敏诊断。RETURNED 仅表示工具已返回。未归档、隐藏或截断的内容无法还原。'};
+  for(let i=0;i<calls.length;i+=8){
+   if(!active())return;
+   const batch=await readAuditBatch(calls.slice(i,i+8),metrics,path);
+   for(const record of batch){
+    if(record.input.archive!=='AVAILABLE'||record.output.archive!=='AVAILABLE')missing++;
+    if(errorsOnly&&!['FAILED','RESULT_ERROR'].includes(record.state))continue;
+    parts.push(new Blob([count++?',\n':'',JSON.stringify(record)]));
+   }
+   info.textContent='已核对 '+Math.min(i+8,calls.length)+' / '+calls.length;
+  }
+  if(!active())return;
+  const note=missing?'，其中 '+missing+' 次调用的起止事件或归档不完整':'';
+  if(!count){info.textContent='未发现已确认的异常'+note;return;}
+  const meta={...header,missingArchivesOrEvents:missing,exportedCalls:count};
+  const blob=new Blob([JSON.stringify(meta).slice(0,-1),',"calls":[\n',...parts,'\n]}'],{type:'application/json'});
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);
+  link.download='tool-audit-'+task.taskId.replace(/[^a-z0-9_-]/gi,'_')+'-'+(single?(calls[0].end||calls[0].start).sequence:header.scope)+'.json';
+  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  info.textContent='已导出 '+count+' 次调用，已核对 '+calls.length+' 次'+note;
+ }
+ if(single)button('查看输入输出与堆栈',async()=>{
+  const [record]=await readAuditBatch(calls,metrics,path);
+  if(!active())return;
+  pane.replaceChildren();
+  const {input,output,...trace}=record;
+  for(const [label,value] of [['输入',input],['输出与错误',output],['调用与恢复关联',trace]]){
+   const body=JSON.stringify(value,null,2);
+   const pre=text('pre',body);pre.style.maxHeight='22rem';pre.style.overflow='auto';
+   const copy=text('button','复制'+label);copy.type='button';
+   copy.onclick=async()=>{try{await navigator.clipboard.writeText(body);copy.textContent='已复制';}catch{copy.textContent='请手动复制';}};
+   pane.append(text('strong',label),' ',copy,pre);
+  }
+  info.textContent='已脱敏。PossiblyTruncated 表示原始归档可能已截断。';
+ });
+ button(single?'导出本次调用':'导出全部调用（JSON）',()=>save(false));
+ if(!single)button('仅导出异常调用',()=>save(true));
+ bar.append(info);host.append(bar,pane);
+}
 function renderDiagnosis(){
  if(!selected||!$('judgment'))return;
  const rows=diagnosticEvents();
@@ -1738,6 +1815,10 @@ function renderDiagnosis(){
   ]));
  }
  const receipts=native&&!incomplete?metrics.evidence:[];
+ if(receipts.length&&!selected.readOnly){
+  host.append(text('p','导出当前任务的脱敏诊断。仅异常包含执行失败和已识别的业务异常。原始正文、凭据及数据行不导出。','muted'));
+  auditActions(host,receipts,metrics);
+ }
  let wrapperBudget=96; // Batch the initial summaries. Later entries load when expanded.
  const changes=rows.filter(event=>event.type==='FILE_CHANGED');
  for(const row of [...evidence,...receipts]){
@@ -1762,6 +1843,7 @@ function renderDiagnosis(){
    if(row.tool!=='read')receiptTitle=op;
    box.append(text('small','调用 ID · '+row.toolCallId,'muted'));
   }
+  if((row.start||row.end)&&metrics&&!selected.readOnly)auditActions(box,[row],metrics,true);
   if(row.start||row.end)toolFeedback(box,row.start,row.end,{receiptTitle,prefetch:!!receiptTitle && wrapperBudget-- > 0});
   if(row.paths?.length)box.append(text('p',row.paths.join('、'),'muted'));
   for(const candidate of row.candidates||[])

@@ -13,6 +13,32 @@ class ToolFeedbackViewTest {
             .setAll(json.<com.fasterxml.jackson.databind.node.ObjectNode>valueToTree(payload));
         return ToolFeedbackView.project(event,Map.of("tool",tool,"nativeEventType",type,"nativeEventId","5","toolCallId","call"));
     }
+    private Map<String,Object> audit(String type,Map<String,Object> payload,String call){
+        var event=json.createObjectNode().put("eventId",5).put("eventType",type);
+        event.putObject("payload").put("toolCallId","call").put("toolName","plugin.custom")
+            .setAll(json.<com.fasterxml.jackson.databind.node.ObjectNode>valueToTree(payload));
+        return ToolFeedbackView.audit(event,Map.of("tool","plugin.custom","nativeEventType",type,"nativeEventId","5","toolCallId",call));
+    }
+
+    @Test void exportChecksIdentityHidesPrivateFieldsAndPreservesLocations(){
+        var input=Map.<String,Object>of("input",Map.of("parameters",Map.of("action","open","token","PRIVATE"),
+            "headers",Map.of("name","PRIVATE"),"code","PRIVATE","text","PRIVATE"));
+        assertThat(audit("tool.started",input,"different")).containsOnlyKeys("archive");
+        assertThat(audit("tool.started",input,"call").toString()).contains("open").doesNotContain("PRIVATE");
+        var failed=audit("tool.failed",Map.of("error","INVALID_REQUEST: bad path Cookie: PRIVATE",
+            "stderr","  File \"/home/PRIVATE/test.py\", line 9, in main\n    PRIVATE\n    at Foo.run(Foo.java:42)\n"),"call");
+        assertThat(failed.toString()).contains("INVALID_REQUEST","test.py:9","Foo.java:42").doesNotContain("PRIVATE");
+    }
+
+    @Test void exportPreservesStructuredStatusWithoutRawDataAndMarksLimits(){
+        var out=audit("tool.completed",Map.of("output","{\"status\":\"FAILED\",\"result\":{\"count\":4,\"rows\":[{\"name\":\"PRIVATE\"}]}}"),"call");
+        assertThat(out.toString()).contains("resultError","count=4").doesNotContain("PRIVATE");
+        assertThat(audit("tool.completed",Map.of("output","x".repeat(16384)),"call"))
+            .containsEntry("outputPossiblyTruncated",true);
+        assertThat(audit("tool.completed",Map.of("output",Map.of("results",java.util.Collections.nCopies(500,1))),"call"))
+            .containsEntry("previewTruncated",true);
+    }
+
     @Test void unwrapsLiteralQueryWithoutExposingCodeOrPayload() {
         String code="const r = await tools.runtime_python_analysis_query({sql: `SELECT x FROM t`, tables:{t:'private'}});\nreturn JSON.stringify(r.rows);";
         var args=project("tool.started","execute",Map.of("input",Map.of("code",code)));

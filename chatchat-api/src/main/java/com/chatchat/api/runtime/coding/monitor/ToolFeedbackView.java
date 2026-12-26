@@ -3,6 +3,8 @@ package com.chatchat.api.runtime.coding.monitor;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -47,15 +49,116 @@ public final class ToolFeedbackView {
                       "runtime_python_dashboard","runtime_python_execute","runtime_browser_test").contains(tool);
     }
 
+    private static boolean matches(JsonNode event, Map<String,Object> row) {
+        String tool = event.path("payload").path("toolName").asText();
+        String type = event.path("eventType").asText();
+        var p = event.path("payload");
+        return supports(tool) && tool.equals(row.get("tool")) && type.equals(row.get("nativeEventType"))
+            && Set.of("tool.started","tool.completed","tool.failed").contains(type)
+            && event.path("eventId").asText().equals(String.valueOf(row.get("nativeEventId")))
+            && !p.path("toolCallId").asText().isBlank() && p.path("toolCallId").asText().equals(row.get("toolCallId"));
+    }
+
+    // Diagnostic downloads use the same owner-scoped archive and event identity checks as previews.
+    public static Map<String,Object> audit(JsonNode event,Map<String,Object> row) {
+        if (!matches(event,row)) return Map.of("archive","IDENTITY_MISMATCH");
+        var payload=event.path("payload");
+        var result=new LinkedHashMap<String,Object>();
+        result.put("archive","AVAILABLE");
+        var preview=project(event,row);
+        var diagnostics=new LinkedHashMap<String,Object>();
+        for (String key:List.of("code","fallbackCode","resultError","status","detail","error","exitCode","parameterCount"))
+            if (preview.containsKey(key)) diagnostics.put(key,preview.get(key));
+        if (!diagnostics.isEmpty()) result.put("diagnostics",diagnostics);
+        var frames=new LinkedHashSet<String>();
+        for (String key:List.of("input","output","error","stderr","stack","stackTrace","exitCode","signal","durationMs")) {
+            JsonNode raw=payload.path(key);
+            if (raw.isMissingNode() || raw.isNull()) continue;
+            boolean trace=Set.of("stderr","stack","stackTrace").contains(key);
+            if (trace || key.equals("error")) stackFrames(raw.asText(),frames);
+            if (raw.isTextual()) {
+                int size=raw.textValue().length();
+                result.put(key+"Chars",size);
+                int limit=switch(key) {case "output" -> 16384; case "error" -> 2048; case "stderr" -> 4096; default -> Integer.MAX_VALUE;};
+                if (size>=limit) result.put(key+"PossiblyTruncated",true);
+            }
+            if (trace) continue;
+            JsonNode node=decode(raw);
+            if (key.equals("error") && node.isTextual()) continue;
+            if (node.isTextual() && key.equals("output") && node.asText().matches("-?[0-9]{1,9}|true|false"))
+                result.put(key,node.asText());
+            else if (key.equals("input") && payload.path("toolName").asText().startsWith(PREFIX) && node.isObject()) {
+                var input=((com.fasterxml.jackson.databind.node.ObjectNode)node).deepCopy();
+                input.remove("parameters");
+                result.put(key,inspect(input,key,0,new int[]{160},result));
+            } else result.put(key,inspect(node,key,0,new int[]{160},result));
+        }
+        if (payload.path("truncated").asBoolean()) result.put("sourceTruncated",true);
+        if (!frames.isEmpty()) result.put("stackFrames",frames);
+        if (preview.get("sql") instanceof String sql) result.put("sql",AgentWorkbenchView.redactText(SENSITIVE.matcher(sql).replaceAll("[REDACTED]")));
+        return result;
+    }
+
+    // Stack locations only. Never export source lines, locals, absolute host paths or bare stderr.
+    private static final Pattern FRAME=Pattern.compile(
+        "(?m)^\\s*File \"(?:[^\"\\r\\n]*[/\\\\])?([\\w.-]+)\", line (\\d+)(?:, in ([\\w.<>]+))?|^\\s*at ([\\w.$<>]+)\\(([\\w.-]+:\\d+)\\)");
+    private static void stackFrames(String trace,Set<String> frames) {
+        var matcher=FRAME.matcher(trace);
+        while (frames.size()<32 && matcher.find())
+            frames.add(matcher.group(1)==null ? matcher.group(4)+" ("+matcher.group(5)+")"
+                : matcher.group(1)+":"+matcher.group(2)+(matcher.group(3)==null?"":" "+matcher.group(3)));
+    }
+
+    private static final Set<String> CONTAINERS=Set.of("parameters","params","input","arguments","options","output",
+        "result","metadata","pagination","error","errors","validation","steps","results","report","resultRef","tables");
+    private static final Set<String> METRICS=Set.of("exitCode","durationMs","rows","rowCount","total","count","size",
+        "success","ok","isError","previewComplete","truncated","hasNext","hasMore","bytes","status","code","errorCode");
+    private static Object inspect(JsonNode node,String key,int depth,int[] budget,Map<String,Object> audit) {
+        if (node.isContainerNode()) {
+            if (depth>=6) { audit.put("previewTruncated",true); return "[层级已截断]"; }
+            if (!CONTAINERS.contains(key) || (node.isArray() && Set.of("parameters","output","result","input").contains(key)))
+                return "[已隐藏 "+node.size()+" 项]";
+            if (node.isArray()) {
+                var values=new java.util.ArrayList<>();
+                for (var item:node) {
+                    if (--budget[0]<0) { audit.put("previewTruncated",true); break; }
+                    values.add(inspect(item,key,depth+1,budget,audit));
+                }
+                return values;
+            }
+            var fields=new LinkedHashMap<String,Object>();
+            var entries=node.fields();
+            while (entries.hasNext()) {
+                if (--budget[0]<0) { audit.put("previewTruncated",true); break; }
+                var entry=entries.next();
+                String field=entry.getKey();
+                if (!IDENTIFIER.matcher(field).matches()) { audit.put("hiddenKeys",true); continue; }
+                if (Set.of("stack","stackTrace","stderr").contains(field)) {
+                    var nested=new LinkedHashSet<String>();
+                    stackFrames(entry.getValue().asText(),nested);
+                    fields.put(field,nested);
+                } else if ("code".equals(field) && !"error".equals(key) && !"output".equals(key)) fields.put(field,"[已隐藏]");
+                else fields.put(field,inspect(entry.getValue(),field,depth+1,budget,audit));
+            }
+            return fields;
+        }
+        if (node.isNull()) return node;
+        if (SAFE_FIELDS.contains(key)||METRICS.contains(key)||key.equals("signal")) {
+            if (node.isBoolean()||node.isNumber()) return node;
+            String value=node.asText();
+            if (value.length()>256) audit.put("previewTruncated",true);
+            if (!METRICS.contains(key)||CODE.matcher(value).matches())
+                return clean(value.split("[?#]",2)[0].replaceAll("(?i)\\bBasic\\s+\\S+","[REDACTED]"))
+                    .replaceFirst("(?s)^(.{256}).+$","$1…");
+        }
+        return "[已隐藏]";
+    }
+
     public static Map<String,Object> project(JsonNode event, Map<String,Object> row) {
         String tool = event.path("payload").path("toolName").asText();
         String type = event.path("eventType").asText();
         var p = event.path("payload");
-        if (!supports(tool) || !tool.equals(row.get("tool")) || !type.equals(row.get("nativeEventType"))
-            || !Set.of("tool.started","tool.completed","tool.failed").contains(type)
-            || !event.path("eventId").asText().equals(String.valueOf(row.get("nativeEventId")))
-            || p.path("toolCallId").asText().isBlank() || !p.path("toolCallId").asText().equals(row.get("toolCallId")))
-            return Map.of();
+        if (!matches(event,row)) return Map.of();
         var view = new LinkedHashMap<String,Object>();
         if (specialized(tool)) view.putAll(specific(tool,type,event));
         if ("tool.started".equals(type)) {
@@ -89,7 +192,8 @@ public final class ToolFeedbackView {
         "(?i)(?:password|passwd|pwd|secret|token|cookie|authorization|api[_-]?key|captcha|sessionId|验证码|密码|口令)[\\w.-]*[\"']?\\s*[:=]\\s*[^\\r\\n]*");
 
     private static String clean(String value) {
-        String safe=AgentWorkbenchView.visibleText(SENSITIVE.matcher(value).replaceAll("[REDACTED]"));
+        String safe=AgentWorkbenchView.visibleText(SENSITIVE.matcher(value).replaceAll("[REDACTED]"))
+            .replaceAll("(?i)\\bBasic\\s+\\S+|\\bsk-[A-Za-z0-9_-]{8,}","[REDACTED]");
         return safe.length()>1024 ? safe.substring(0,1024)+"…[截断]" : safe;
     }
 

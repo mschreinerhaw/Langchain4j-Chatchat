@@ -25,4 +25,17 @@ for(const next of [receipt({viewport:'desktop'}),receipt({reused:true}),receipt(
 const py={tool:'runtime_python_execute',workbench:{paths:['work/test.py'],result:'{"exitCode":0}'}};
 assert.equal(check([{...py,...failed},py]).recovered.get(1),2);
 assert.equal(check([{...py,...failed},{...py,workbench:{paths:['work/other.py'],result:'{"exitCode":0}'}}]).recovered.size,0);
-console.log('PASS: same check, changed steps, viewport, session, task, cache, delivery and Python script isolation');
+const audit=new Function(app.slice(app.indexOf('function auditRecord('),app.indexOf('async function readAuditBatch('))+';return auditRecord;')();
+const start={sequence:10,nativeOccurredAt:'2026-12-12T00:00:00Z',detailAssetId:'one'};
+const end={sequence:12,nativeOccurredAt:'2026-12-12T00:00:02Z',nativeEventType:'tool.completed'};
+const metrics=check([{...py,...failed},py]);
+const pending=audit({start},{},metrics);
+assert.equal(pending.state,'NO_RESULT');
+assert.equal(pending.output.archive,'EVENT_MISSING');
+assert.equal(pending.input.archive,'UNAVAILABLE');
+const rejected=audit({start,end},{12:{diagnostics:{resultError:true}}},metrics);
+assert.equal(rejected.state,'RESULT_ERROR');
+assert.equal(rejected.durationMs,2000);
+assert.equal(rejected.delivery.confirmed,false);
+assert.equal(audit({end:{...end,...failed,sequence:1}},{},metrics).verifiedRetrySequence,2);
+console.log('PASS: recovery, isolation, audit pairing, incomplete calls and result errors');

@@ -299,7 +299,8 @@ public final class LightCodingMonitorController {
     }
     @GetMapping("/tasks/{runId}/{taskId}/tool-feedback")
     public ResponseEntity<?> toolFeedback(HttpServletRequest request,@PathVariable("runId") String runId,
-            @PathVariable("taskId") String taskId,@RequestParam("sequences") List<Long> sequences) {
+            @PathVariable("taskId") String taskId,@RequestParam("sequences") List<Long> sequences,
+            @RequestParam(name="audit",defaultValue="false") boolean audit) {
         if(sequences.isEmpty() || sequences.size()>16 || sequences.stream().anyMatch(n->n==null||n<1))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var scope=scope(request,runId);
@@ -316,9 +317,13 @@ public final class LightCodingMonitorController {
                         || !(row.get("detailAssetId") instanceof String assetId))continue;
                 try{
                     var file=service.get(UserAssetService.Owner.of(scope),assetId);
-                    if(!"LOG".equals(file.kind())||file.size()>256*1024)continue;
+                    if(!"LOG".equals(file.kind()))continue;
+                    if(file.size()>256*1024){
+                        if(audit)feedback.put(Long.toString(sequence),Map.of("archive","SIZE_LIMIT"));
+                        continue;
+                    }
                     var document=ERROR_JSON.readTree(service.readTask(scope,taskId,assetId));
-                    var view=ToolFeedbackView.project(document,row);
+                    var view=audit?ToolFeedbackView.audit(document,row):ToolFeedbackView.project(document,row);
                     if(!view.isEmpty())feedback.put(Long.toString(sequence),view);
                 }catch(java.io.IOException|RuntimeException unavailable){ /* Missing archives do not hide other events. */ }
             }

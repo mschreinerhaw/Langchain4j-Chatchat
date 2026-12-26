@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {emptyExecutionBudget,emptyExecutionFeedback} from '../src/opencode-analysis/empty-results.mjs';
+import plugin from '../src/opencode-analysis/index.mjs';
+
+function turn(n, content='[]') {
+  const id='call_'+n;
+  return [{role:'assistant',content:null,tool_calls:[{id,type:'function',function:{name:'execute',arguments:JSON.stringify({code:String(n)})}}]},
+    {role:'tool',tool_call_id:id,content}];
+}
+const history=n=>Array.from({length:n},(_,i)=>turn(i)).flat();
+function event(sessionID='main',text='[]'){
+  return {tool:'execute',sessionID,status:'completed',input:{code:'return []'},result:{content:[{type:'text',text}]}};
+}
+test('empty tool result feedback is session scoped, factual and free of source or credentials',()=>{
+  const observe=emptyExecutionFeedback(()=>({id:'main',resources:['document_search'],secret:'private'}));
+  for (const id of ['main','child']) {
+    for(let n=1;n<=3;n++){
+      observe.request({sessionID:id});
+      const e=event(id);
+      observe(e);
+      const text=e.result.content[0].text;
+      if(n<3)assert.equal(text,'[]');
+      else{
+        assert.match(text,/consecutiveEmptyResults/);
+        assert.equal(text.includes('document_search'),id==='main');
+        assert.doesNotMatch(text,/private|return/);
+      }
+    }
+  }
+  observe(event('main','[1]'));
+  const next=event();observe(next);assert.equal(next.result.content[0].text,'[]');
+});
+test('analysis plugin reports empty progress and broker recognizes the same outputs',async()=>{
+  const hooks={};
+  const api={hook:(k,f)=>hooks[k]=f};
+  await plugin.setup({tool:api,session:api});
+  const messages=[],worker={},guard=emptyExecutionBudget();
+  for(let i=1;i<=12;i++){
+    await hooks['model.request']({sessionID:'main'});
+    const e=event();
+    await hooks['execute.after'](e);
+    messages.push(...turn(i,e.result.content[0].text));
+    assert.equal(guard.exhausted(worker,messages),i===12);
+  }
+});
+test('separate empty wrappers count, resource dispatch and other activity break the streak',()=>{
+  const g=emptyExecutionBudget(), w={},rows=history(12);
+  assert.equal(g.exhausted(w,rows),true);
+  g.dispatched(w);
+  assert.equal(g.exhausted(w,rows),false);
+  assert.equal(g.exhausted(w,rows),false);
+  assert.equal(g.exhausted({},rows),true);
+  const tail=history(24).slice(24);
+  assert.equal(g.exhausted(w,[...rows,...tail.slice(0,-2)]),false);
+  assert.equal(g.exhausted(w,[...rows,...tail]),true);
+  for(const change of [
+    a=>a[11].content='[1]',a=>a[11].content='error',a=>a[11].tool_call_id='other',
+    a=>a[10].tool_calls[0].function.name='read',a=>a[10].content='progress',
+    a=>a[10].tool_calls.push(a[10].tool_calls[0]),a=>a.splice(10,0,{role:'user',content:'continue'}),
+    a=>a.splice(10,2,...turn(0))]){
+    const list=history(12);change(list);
+    assert.equal(g.exhausted({},list),false);
+  }
+});
+
+test('one parallel batch does not generate a streak or carry over into later turns',()=>{
+  const observe=emptyExecutionFeedback(()=>undefined);
+  for (const width of [14,1,1]) {
+    observe.request({sessionID:'main'});
+    for(let n=0;n<width;n++){
+      const e=event();observe(e);
+      assert.equal(e.result.content[0].text,'[]');
+    }
+  }
+});

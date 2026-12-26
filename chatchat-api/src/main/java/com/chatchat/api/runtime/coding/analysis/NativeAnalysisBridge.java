@@ -442,10 +442,14 @@ public final class NativeAnalysisBridge {
                     workflowSnapshots.add(Map.of("template",template,"executor",executor,"target",target,
                         "parameterHash",com.chatchat.api.runtime.coding.nativecline.TemplateWorkflowMcp.parameterHash(json,effective),"file",file.id(),"sha256",file.sha256(),"rows",offset));
                 }
-                boolean verifiedEmpty = offset == 0 && Boolean.TRUE.equals(contextFields.get("sourceVerifiedEmpty"));
+                // Only a complete, materialized snapshot establishes absence of records.
+                boolean verifiedEmpty = complete && offset == 0;
+                if (complete) contextFields.put("sourceVerifiedEmpty", verifiedEmpty);
                 String status = Boolean.FALSE.equals(contextFields.get("sourceComplete")) ? "SOURCE_INCOMPLETE"
                     : verifiedEmpty ? "VERIFIED_EMPTY_SNAPSHOT" : complete ? "DELIVERED_SNAPSHOT" : "SOURCE_UNKNOWN";
                 description.put("inputStatus",status);
+                description.put("deliveredRowCount", offset);
+                description.put("skipDataRead", offset == 0);
                 description.put("format","JSON_LINES");
                 description.put("fileName",name+".jsonl");
                 description.put("sha256",file.sha256());
@@ -482,6 +486,11 @@ public final class NativeAnalysisBridge {
                         Map.entry("contextPath", "input/data/" + (fileIndex + 1) + "/" + meta.fileName())));
                     if ("NATIVE_ATTACHMENT".equals(source.analysisContext().get("representation")))
                         entry.put("representation", "NATIVE_ATTACHMENT");
+                    if (contextFields.get("executionReceipt") instanceof Map<?, ?> receipt
+                            && receipt.get("acquisitionStatus") instanceof String acquisition)
+                        entry.put("acquisitionStatus", acquisition);
+                    entry.put("deliveredRowCount", offset);
+                    entry.put("skipDataRead", offset == 0);
                     entry.put("semantics", semantics);
                     if (!provenance.isEmpty()) entry.put("sourceDescription", provenance);
                     String citationContent = "";
@@ -509,6 +518,7 @@ public final class NativeAnalysisBridge {
                         source.reference(), observedFields.stream().toList(), complete && !fieldInventoryLimited));
                     var fact=new LinkedHashMap<>(entry);
                     fact.put("basicFacts", Map.of("fields", statisticsByField,
+                        "deliveredRowCount", offset, "inputStatus", status, "skipDataRead", offset == 0,
                         "recordType",Objects.toString(contextFields.get("recordType"),""),
                         "template",Objects.toString(contextFields.get("sourceTemplateId"),""),
                         "snapshotPersistedAt",description.get("snapshotPersistedAt")));
@@ -556,6 +566,15 @@ public final class NativeAnalysisBridge {
                 inventoryDocument.put("schemaVersionKind", "SCHEMA");
                 if (!frozenSchema.isEmpty()) inventoryDocument.set("resultSchema",json.valueToTree(frozenSchema));
                 inventoryDocument.put("deliveredRows",rows);
+                // Place the compact index before potentially large dictionaries and receipts.
+                var counts = inventoryDocument.putArray("datasetCounts");
+                for (var item : inventory) {
+                    var count = counts.addObject();
+                    if (item.containsKey("acquisitionStatus"))
+                        count.put("acquisitionStatus", item.get("acquisitionStatus").toString());
+                    for (String key : List.of("datasetReference", "path", "deliveredRowCount", "inputStatus", "skipDataRead"))
+                        count.set(key, json.valueToTree(item.get(key)));
+                }
                 inventoryDocument.put("deliveredSnapshotBytes",bytes);
                 if(context.metadata().get("dataSupply") instanceof Map<?,?> supply){
                     var facts=inventoryDocument.putObject("supplyFacts");
@@ -576,7 +595,9 @@ public final class NativeAnalysisBridge {
                     for (var item : inventory) {
                         var reference = (com.fasterxml.jackson.databind.node.ObjectNode) json.valueToTree(item);
                         if ("SOURCE_INCOMPLETE".equals(item.get("inputStatus"))) {
-                            reference.put("inputStatus", "FAILED");
+                            // Keep partial delivery distinct from a failed acquisition.
+                            if ("FAILED".equals(item.get("acquisitionStatus")))
+                                reference.put("inputStatus", "FAILED");
                             reference.remove("rowCount");
                         }
                         references.add(reference);
@@ -667,6 +688,11 @@ public final class NativeAnalysisBridge {
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
             if (openCode) {
                 instruction += contextLocation(scope.runId(), inventory);
+                if (inventory.stream().anyMatch(item -> Boolean.TRUE.equals(item.get("skipDataRead")))) {
+                    instruction += "\nCatalog datasetCounts lists delivered rows. Skip data scans for skipDataRead=true. "
+                        + "Only VERIFIED_EMPTY_SNAPSHOT confirms zero matching records. Other zero deliveries have unknown totals. "
+                        + "Field definitions are metadata, not observations.";
+                }
                 if (!documentAnswer && programBinding == null && flatAttachment) {
                     instruction += "\nCSV/TSV: runtime_python_analysis_catalog({}) gives original file paths, tableName and sampleFields. "
                         + "Query the matching tableName directly. NATIVE_ATTACHMENT rows describe files only.";
@@ -852,6 +878,8 @@ public final class NativeAnalysisBridge {
             if(payload.get(key)!=null)item.put(key,payload.get(key));
         if(payload.get("rowCount") instanceof Number count && count.longValue()>=0) {
             item.put("rowCount",count);
+            item.put("deliveredRowCount",count);
+            item.put("skipDataRead",count.longValue()==0);
             item.put("inputStatus",Boolean.TRUE.equals(payload.get("complete"))
                 ? count.longValue()==0?"VERIFIED_EMPTY_SNAPSHOT":"DELIVERED_SNAPSHOT":"SOURCE_INCOMPLETE");
         } else item.put("inputStatus","UNKNOWN");

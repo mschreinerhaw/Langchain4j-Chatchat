@@ -1,6 +1,7 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
+import {emptyExecutionBudget} from './opencode-analysis/empty-results.mjs';
 import {applyReportFallback} from './report-fallback.mjs';
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
 import {observationModelRoute} from './analysis-observation.mjs';
@@ -227,6 +228,7 @@ async function recoverAcceptedExecutionRound(r){
 function rejectPlanPreview(res,message){
  return send(res,422,{code:'DELIVERY_CONTENT_INVALID',message});
 }
+const emptyExecutions=emptyExecutionBudget();
 function event(r,type,detail={}){
  const recorded=audit.append({type,sessionId:r?.contract.sessionId,tenantId:r?.contract.tenantId,workerId:r?.workerId,...detail});
  if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type==='template.workflow.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded','runtime.phase','worker.stopping','worker.stopped'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
@@ -567,6 +569,7 @@ async function broker(r,path){
      const openCodeResource=r.contract.engineType==='OPENCODE'&&tenant.mcp.authMode==='native-runtime'
       &&openCodeResourceTools.includes(name);
      if((!studioTool&&!templateTool&&!openCodeResource&&!tenant.mcp.tools.includes(name))||(tenant.mcp.authMode==='native-runtime'?!r.contract.runtimeTools?.includes(name):!r.contract.dataPermissions.includes(requestBody.params?.arguments?.datasetId)))throw error('Dataset or tool not granted',403);
+     emptyExecutions.dispatched(r);
      event(r,'mcp.authorized',{tool:name,datasetId:requestBody.params?.arguments?.datasetId});
      if(studioTool){
       releaseStudio=await acquireStudio();
@@ -628,6 +631,12 @@ async function broker(r,path){
     restrictAnalysisModelTools(r.contract,requestBody);
     if(r.contract.engineType==='OPENCODE' && isNativeAnalysis(r.contract) && !r.contract.openCodeStudio
        && !profile.routeOnly && req.headers['x-runtime-opencode-compaction']!=='1' && r.nativeSessionId){
+     if(emptyExecutions.exhausted(r,requestBody.messages)){
+      const code='OPENCODE_EMPTY_EXECUTION_LIMIT';
+      event(r,'model.request.rejected',{model:profile.model,code,providerDispatched:false});
+      // HTTP 400 follows the native non-replayable request path.
+      return send(res,400,{error:{code,message:'Repeated empty Code Mode results without resource dispatch.'}});
+     }
      applyReportFallback(r,observationJournal(r),requestBody,
       detail=>{
        // The session directory is owned by the host. The generated-code

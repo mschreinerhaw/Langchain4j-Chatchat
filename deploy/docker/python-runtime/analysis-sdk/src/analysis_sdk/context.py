@@ -34,6 +34,13 @@ class Dataset(BaseModel):
     semantics: dict[str, object] = Field(default_factory=dict)
 
 
+    @property
+    def skip_data_read(self):
+        # A zero-byte JSONL snapshot cannot contain records. Other formats
+        # may still have a physical schema or workbook structure to inspect.
+        return self.format in ("JSON_LINES", "JSONL") and self.row_count == self.size == 0
+
+
 class DeliveredFile(BaseModel):
     model_config = ConfigDict(strict=True)
     path: str
@@ -283,6 +290,11 @@ class AnalysisContext:
             raise AnalysisError("SCHEMA_MISMATCH", "Cannot scan verified Parquet") from exc
 
     def dataset_profile(self, dataset_id):
+        entry = self.dataset(dataset_id)
+        if entry.skip_data_read and entry.status == "VERIFIED_EMPTY_SNAPSHOT":
+            _verify(_safe_path(self.workspace, entry.path), entry.size, entry.sha256)
+            return {"rows": 0, "fields": [{"name": name, "type": "Null", "nulls": 0}
+                                         for name in entry.fields], "state": "EMPTY"}
         if (not Path("/opt/runtime-os/experiments/lazy").is_file()
                 or self.dataset(dataset_id).format != "PARQUET"):
             return self.profile(self.load_dataset(dataset_id))

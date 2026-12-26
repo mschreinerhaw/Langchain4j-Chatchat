@@ -57,6 +57,7 @@ def list_files(*, workspace: str | Path = ".", documents=False) -> list[dict]:
     """List mounted tabular inputs without opening their contents."""
     _, files = _catalog(workspace, documents=documents)
     return [{"path": path, **_version(path), "format": fmt, "bytes": bound.size, "sha256Prefix": bound.sha256[:16],
+             **({"rowCount": entry.row_count, "skipDataRead": entry.skip_data_read} if entry else {}),
              "status": entry.status if entry else "MOUNTED"}
             for path, (bound, fmt, entry) in files.items()]
 

@@ -354,7 +354,7 @@ class NativeS3CodingAdapterTest {
         }finally{worker.shutdownNow();}
     }
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"STOPPED_DIRECT","STOPPED","404","UNFENCED","MODEL_REJECTED"})
+    @org.junit.jupiter.params.provider.ValueSource(strings={"STOPPED_DIRECT","STOPPED","404","UNFENCED","MODEL_REJECTED","EMPTY_LIMIT"})
     void dispatchedTaskWithoutReplayClosesAfterVerifiedStop(String failure){
         dispatchedAnalysisFailure=failure;
         var attempt=new AtomicInteger(1);
@@ -383,7 +383,7 @@ class NativeS3CodingAdapterTest {
             }else{
                 var result=adapter.runManaged(fixture.scope,task,control);
                 assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
-                assertThat(result.summary()).contains("MODEL_REJECTED".equals(failure)
+                assertThat(result.summary()).contains("EMPTY_LIMIT".equals(failure) ? "连续多轮执行仅返回空数组" : "MODEL_REJECTED".equals(failure)
                     ?"模型请求超过网关大小限制":"模型上游连接或响应超时");
                 assertThat(result.usage().consumed().modelCalls()).isEqualTo(2);
                 assertThat(tasks.unresolvedOperations(fixture.scope,task)).isEmpty();
@@ -1278,8 +1278,8 @@ class NativeS3CodingAdapterTest {
                         "model","published-model","status","FAILED","startedAt",at,"finishedAt",at,"errorCode","UPSTREAM_TIMEOUT");
                     var lateStart=Map.of("eventId",2,"eventType","model.request.started","requestId","late-start",
                         "model","published-model","startedAt",at);
-                    if("MODEL_REJECTED".equals(dispatchedAnalysisFailure)){
-                        var rejection=Map.of("eventId",3,"eventType","model.request.rejected","code","BROKER_MODEL_PAYLOAD_TOO_LARGE",
+                    if("MODEL_REJECTED".equals(dispatchedAnalysisFailure)||"EMPTY_LIMIT".equals(dispatchedAnalysisFailure)){
+                        var rejection=Map.of("eventId",3,"eventType","model.request.rejected","code","EMPTY_LIMIT".equals(dispatchedAnalysisFailure)?"OPENCODE_EMPTY_EXECUTION_LIMIT":"BROKER_MODEL_PAYLOAD_TOO_LARGE",
                             "timestamp","2026-11-25T09:12:16Z","receivedBytes",1000,"limitBytes",999,"providerDispatched",false);
                         reply(exchange,200,Map.of("events",List.of(row,lateStart,rejection),"nextEventId",3,"hasMore",false));return;
                     }

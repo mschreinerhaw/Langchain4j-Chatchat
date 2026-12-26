@@ -48,6 +48,8 @@ def search_catalog(context, query, offset=0):
             hit = {"datasetReference": entry.id, "format": entry.format, "inputStatus": entry.status,
                    "statisticKind": bounded(declared.get("statisticKind")) or "UNKNOWN",
                    "versionKind": bounded(declared.get("versionKind")) or "UNKNOWN"}
+            if getattr(entry, "row_count", None) is not None:
+                hit.update(rowCount=entry.row_count, skipDataRead=entry.skip_data_read)
             path = bounded(entry.path)
             if path is not None:
                 hit["workspacePath"] = path

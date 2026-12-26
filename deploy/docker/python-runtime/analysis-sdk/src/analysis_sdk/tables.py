@@ -387,6 +387,13 @@ def catalog(*, workspace=".", offset=0, sheet_offset=0):
     for item in items:
         if "tableName" not in item:
             continue
+        entry = files[item["path"]][2]
+        if entry is not None and "sheet" not in item:
+            item.update(rowCount=entry.row_count, inputStatus=entry.status, skipDataRead=entry.skip_data_read)
+            if entry.skip_data_read:
+                ctx.verify_snapshot(entry.id)
+                item["state"] = "EMPTY" if entry.status == "VERIFIED_EMPTY_SNAPSHOT" else "NO_ROWS_DELIVERED"
+                continue
         if "sheet" not in item:
             try:
                 sample = preview_file(item["path"], workspace=workspace, rows=0)

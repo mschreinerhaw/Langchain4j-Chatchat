@@ -1,0 +1,74 @@
+// The broker checks the actual outgoing transcript, independently of the SSE
+// observer. Only adjacent, single-call, text-free turns can form a streak.
+const marker = '\n[runtime.empty-execution.v1] ';
+const maxEmptyTurns = 12;
+const empty = value => typeof value === 'string' && value.length <= 4096 &&
+  (/^\s*\[\s*\]\s*$/.test(value) || value.startsWith('[]'+marker));
+
+export function emptyExecutionBudget() {
+  const boundaries = new WeakMap();
+  return {
+    dispatched(worker) {
+      // Skip the next completed round, even if its wrapper projects away data.
+      boundaries.set(worker, null);
+    },
+    exhausted(worker, messages) {
+      if (!Array.isArray(messages)) return false;
+      const latest = messages.at(-1);
+      const lastId = latest?.role === 'tool' ? latest.tool_call_id : undefined;
+      if (boundaries.get(worker) === null) {
+        if (lastId) boundaries.set(worker, lastId);
+        return false;
+      }
+      const ids = new Set();
+      for (let i = messages.length - 1; i > 0; i -= 2) {
+        const result = messages[i], assistant = messages[i-1];
+        const id = result?.tool_call_id;
+        if (result?.role !== 'tool' || !empty(result.content) || typeof id !== 'string' ||
+            !id || ids.has(id) || id === boundaries.get(worker) ||
+            assistant?.role !== 'assistant' || assistant.content?.length ||
+            assistant.tool_calls?.length !== 1) break;
+        const call = assistant.tool_calls[0];
+        if (call?.id !== id || call.function?.name !== 'execute') break;
+        ids.add(id);
+        if (ids.size >= maxEmptyTurns) return true;
+      }
+      return false;
+    }
+  };
+}
+
+// Report the scoped resource grant, never source, raw arguments or credentials.
+// The original empty array stays visible. No model instructions or tool choices.
+export function emptyExecutionFeedback(binding) {
+  const counts = new Map();
+  function observe({sessionID, tool, result, status}) {
+    if (!sessionID) return;
+    const part = result?.content?.[0];
+    if (tool !== 'execute' || status !== 'completed' || result?.isError ||
+        result?.content?.length !== 1 || part?.type !== 'text' || part.text !== '[]') {
+      counts.delete(sessionID);
+      return;
+    }
+    const previous = counts.get(sessionID);
+    // Parallel calls share a model turn. Never accumulate a batch as a loop.
+    if (previous?.seen) {
+      previous.count = 0;
+      return;
+    }
+    const count = (previous?.count ?? 0) + 1;
+    if (counts.size >= 256 && !counts.has(sessionID)) counts.delete(counts.keys().next().value);
+    counts.set(sessionID,{count,seen:true});
+    if (count < 3) return;
+    const grant = binding();
+    const grantedResources = grant?.id === sessionID ? grant.resources : undefined;
+    part.text += marker + JSON.stringify({consecutiveEmptyResults:count, grantedResources});
+  }
+  observe.request = ({sessionID,kind}) => {
+    const previous = counts.get(sessionID);
+    if (!previous) return;
+    if (kind === 'compaction' || !previous.seen) counts.delete(sessionID);
+    else previous.seen = false;
+  };
+  return observe;
+}

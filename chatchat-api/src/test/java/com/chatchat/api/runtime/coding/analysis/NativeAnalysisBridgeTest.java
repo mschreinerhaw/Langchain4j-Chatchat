@@ -237,6 +237,15 @@ class NativeAnalysisBridgeTest {
         assertThat(json.readTree(transferred.get("source-1.jsonl")).path("stdout").asText()).isEqualTo(output);
         assertThat(catalog.path("execution_receipts").get(0).path("rowCount").asInt()).isEqualTo(1);
         assertThat(catalog.path("execution_receipts").get(1).path("rowCount").asInt()).isEqualTo(1);
+        assertThat(manifest.path("datasetCounts").size()).isEqualTo(manifest.path("datasets").size());
+        assertThat(manifest.at("/datasetCounts/0/deliveredRowCount").asInt(-1)).isEqualTo(1);
+        assertThat(manifest.at("/datasetCounts/2/inputStatus").asText()).isEqualTo("VERIFIED_EMPTY_SNAPSHOT");
+        assertThat(manifest.at("/datasetCounts/2/skipDataRead").asBoolean()).isTrue();
+        assertThat(catalog.at("/dataset_refs/2/deliveredRowCount").asLong(-1)).isZero();
+        assertThat(catalog.at("/dataset_refs/3/deliveredRowCount").asLong(-1)).isEqualTo(1);
+        assertThat(catalog.at("/dataset_refs/3/inputStatus").asText()).isEqualTo("SOURCE_INCOMPLETE");
+        assertThat(catalog.at("/dataset_refs/4/deliveredRowCount").asLong(-1)).isZero();
+        assertThat(catalog.at("/dataset_refs/4/inputStatus").asText()).isEqualTo("FAILED");
         var empty = catalog.path("execution_receipts").get(2);
         assertThat(empty.path("acquisitionStatus").asText()).isEqualTo("SUCCESS");
         assertThat(empty.path("rowCount").asInt(-1)).isZero();

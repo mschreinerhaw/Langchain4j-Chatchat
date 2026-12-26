@@ -238,6 +238,19 @@ class TemplateWorkflowMcpTest {
         assertEquals(entries.keySet(),ids);
     }
 
+    @Test void noRowsDeliveredDoesNotImplyACompleteSource() throws Exception {
+        for (boolean complete : List.of(true, false)) {
+            var response = json.createObjectNode().put("success", true);
+            response.putObject("dataCompleteness").put("complete", complete);
+            response.putObject("data").putArray("rows");
+            var receipt = new HashMap<String,Object>();
+            TemplateWorkflowMcp.businessPayload(response, receipt);
+            assertEquals(0, receipt.get("deliveredRowCount"));
+            assertEquals(true, receipt.get("skipDataRead"));
+            assertEquals(complete, receipt.get("complete"));
+        }
+    }
+
     @Test void transportAndTruncationAreNotBusinessFacts() throws Exception {
         var response=json.readTree("""
             {"success":true,"dataCompleteness":{"complete":true,"gatewayTruncated":true},

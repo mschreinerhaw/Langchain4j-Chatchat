@@ -1,3 +1,4 @@
+import {emptyExecutionFeedback} from './empty-results.mjs';
 import {snapshotMeaning,semanticView} from './snapshot-meaning.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -192,7 +193,9 @@ export default {
   id: 'runtime-analysis',
   async setup({tool,session}) {
     let discovery;
+    const observeEmpty = emptyExecutionFeedback(progressBinding);
     if(session) await session.hook('model.request',request=>{
+      observeEmpty.request(request);
       if(request.kind!=='compaction') return;
       const binding=progressBinding();
       if(!binding) return;
@@ -295,6 +298,7 @@ export default {
     }
     await tool.hook('execute.after', event=>{
       projectResult(event);
+      observeEmpty(event);
       discovery?.after(event);
     });
   },

@@ -2682,7 +2682,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     latest.map(value->value.path("finishedAt").asText()).orElse(""))>=0)
                 .max(Comparator.comparing(receipt->receipt.path("timestamp").asText()));
             failureSummary=rejection.map(NativeS3CodingAdapter::modelAdmissionFailureSummary).orElse(failureSummary);
-            if(invalidProviderRequest(stopObservation)) {
+            if(invalidProviderRequest(stopObservation) && rejection.isEmpty()) {
                 failureSummary="模型服务拒绝了当前请求，已停止自动重算。"+stopDiagnostic;
             } else if(outputLimitReached(stopObservation) && rejection.isEmpty()) {
                 failureSummary="OpenCode 原生续写后仍达到单次模型输出上限，未能完整提交成果。请分段生成长报告或拆分大型工具调用。";
@@ -2896,6 +2896,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
     }
     private static String modelAdmissionFailureSummary(JsonNode receipt) {
         return switch(receipt.path("code").asText()){
+            case "OPENCODE_EMPTY_EXECUTION_LIMIT" -> "连续多轮执行仅返回空数组，未观察到新的资源调用，已停止本轮模型请求。请检查当前任务的资源授权和查询条件";
             case "BROKER_MODEL_PAYLOAD_TOO_LARGE" -> "模型请求超过网关大小限制（已接收 "+receipt.path("receivedBytes").asLong()
                 +" 字节，上限 "+receipt.path("limitBytes").asLong()+" 字节），请求未发送给模型";
             case "RUNTIME_TOKEN_QUOTA_EXHAUSTED" -> "个人或角色 Token 额度不足（含待核对预留），模型请求未发出";

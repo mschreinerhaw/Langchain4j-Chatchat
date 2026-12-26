@@ -677,6 +677,8 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         var rows=data.isArray()?data:data.has("records")?data.get("records"):data.path("rows");
         if(rows.isArray()) {
             receipt.put("rowCount",rows.size());
+            receipt.put("deliveredRowCount",rows.size());
+            receipt.put("skipDataRead",rows.isEmpty());
             if(data.path("rowCount").asLong(rows.size())!=rows.size() || data.path("possiblyTruncated").asBoolean()
                     || !data.path("complete").asBoolean(true)) complete=false;
             if(!rows.isEmpty() && rows.get(0).isObject()) {

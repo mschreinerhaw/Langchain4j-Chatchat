@@ -270,3 +270,38 @@ def test_excel_inventory_named_sheet_profile_and_frame(tmp_path):
         read_file("report.xlsx", sheet="明细", header_row=2, workspace=tmp_path)
     with pytest.raises(AnalysisError):
         workbook("report.xlsx", workspace=tmp_path)
+
+
+def test_empty_catalog_keeps_identity_without_preview_or_join_candidates(tmp_path, monkeypatch):
+    from analysis_sdk import tables, files
+    from analysis_sdk.catalog_discovery import search_catalog
+    values = [("VERIFIED_EMPTY_SNAPSHOT", b""), ("SOURCE_UNKNOWN", b""),
+              ("DELIVERED_SNAPSHOT", b'{"id":1}\n'), ("SOURCE_INCOMPLETE", b"")]
+    datasets = [dict(datasetReference=f"src{i}", path=f"input/data/{i}.jsonl", format="JSON_LINES",
+                     bytes=len(data), sha256=sha256(data).hexdigest(), rowCount=int(bool(data)),
+                     observedFields=["id"], inputStatus=status) for i, (status, data) in enumerate(values)]
+    supply = dict(schemaVersion="native-data-supply-inventory.v1", datasets=datasets)
+    mount(tmp_path, {**{d["path"]: values[i][1] for i, d in enumerate(datasets)},
+                     "input/data-supply-manifest.json": json.dumps(supply).encode()})
+    original = files.preview_file
+    visited = []
+
+    def preview(name, **kwargs):
+        visited.append(name)
+        return original(name, **kwargs)
+
+    monkeypatch.setattr(files, "preview_file", preview)
+    page = tables.catalog(workspace=tmp_path)
+    assert visited == ["input/data/2.jsonl"]
+    assert [t["state"] for t in page["tables"]] == ["EMPTY", "NO_ROWS_DELIVERED", "READY"]
+    assert [t["rowCount"] for t in page["tables"]] == [0, 0, 1]
+    assert not page["sharedColumns"]
+    ctx = AnalysisContext.from_task(tmp_path)
+    assert ctx.dataset_profile("src0")["state"] == "EMPTY"
+    assert search_catalog(ctx, "src0")["candidates"][0]["skipDataRead"]
+    assert all("rowCount" in item for item in list_files(workspace=tmp_path))
+    with pytest.raises(AnalysisError, match="DATASET_INCOMPLETE"):
+        ctx.dataset_profile("src3")
+    (tmp_path / datasets[0]["path"]).write_bytes(b"x")
+    with pytest.raises(AnalysisError, match="integrity"):
+        tables.catalog(workspace=tmp_path)

@@ -1,5 +1,5 @@
 <template>
-  <span v-if="!node.entries" class="json-value">{{ node.text }}</span>
+  <span v-if="!node.entries" class="json-value"><ReportValue :value="node.text" /></span>
   <component v-else :is="expanded ? 'div' : 'details'" :open="expanded ? undefined : open"
     @toggle="open = $event.currentTarget.open">
     <summary v-if="!expanded">展开内容</summary>

@@ -65,3 +65,7 @@ p {
     overflow: auto;
   }
 }
+
+/* Report direction follows the displayed sign, independent of success/error colors. */
+span.report-plus { color: #c62828; }
+span.report-minus { color: #087443; }

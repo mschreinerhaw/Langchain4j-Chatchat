@@ -1,7 +1,9 @@
+import { ReportValue } from './ReportValue.js';
 import { ref } from 'vue';
 
 export default {
   name: 'JsonResultNode',
+  components: { ReportValue },
   props: {
     node: { type: Object, required: true },
     expanded: Boolean

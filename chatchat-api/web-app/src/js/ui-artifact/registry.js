@@ -1,3 +1,4 @@
+import { reportNumbers } from '../utils/reportNumbers.js';
 import MarkdownIt from "markdown-it";
 import { defineComponent, h, inject, onMounted, ref, watch } from "vue";
 import { defineRegistry } from "@json-render/vue";
@@ -29,6 +30,7 @@ const markdown = new MarkdownIt({
   breaks: true
 });
 
+markdown.use(reportNumbers);
 const defaultLinkOpen = markdown.renderer.rules.link_open
   || ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
 markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {

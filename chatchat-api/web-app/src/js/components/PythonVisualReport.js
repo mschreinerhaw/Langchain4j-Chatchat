@@ -1,3 +1,4 @@
+import { ReportValue } from './ReportValue.js';
 import { computed, defineComponent, h, ref, watch, onBeforeUnmount, useId } from "vue";
 import { reviewArchivedVisualReport } from "../utils/pythonVisualReport.js";
 import PythonReportChart from "../../components/PythonReportChart.vue";
@@ -26,7 +27,7 @@ const ReportTable = defineComponent({
             h(
               "tr",
               {},
-              row.map((cell) => h("td", {}, cell == null ? "—" : String(cell)))
+              row.map((cell) => h("td", {}, [h(ReportValue, { value: cell })]))
             )
           )
         ),
@@ -37,7 +38,7 @@ const ReportTable = defineComponent({
 
 export default defineComponent({
   name: "ReportRenderer",
-  components: { PythonReportChart, ReportTable },
+  components: { PythonReportChart, ReportTable, ReportValue },
   props: {
     report: { type: Object, default: null },
     fallbackMarkdown: { type: String, default: "" },

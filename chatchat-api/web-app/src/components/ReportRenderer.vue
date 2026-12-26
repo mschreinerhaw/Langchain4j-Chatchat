@@ -47,7 +47,7 @@
             ><div
               ><dt>{{ block.value.label }}</dt
               ><dd
-                >{{ block.value.value }} <small>{{ block.value.unit }}</small></dd
+                ><ReportValue :value="block.value.value" /> <small>{{ block.value.unit }}</small></dd
               ></div
             ></dl
           >

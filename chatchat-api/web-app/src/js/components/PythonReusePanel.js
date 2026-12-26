@@ -1,3 +1,4 @@
+import { reportNumbers } from '../utils/reportNumbers.js';
 import OpenCodeActivityLog from '../../components/OpenCodeActivityLog.vue';
 import LiveAnalysisPreview from '../../components/LiveAnalysisPreview.vue';
 import {latestOpenCodeAnalysisOutput,openCodeActivity} from '../utils/runtimeObservationPresentation';
@@ -10,6 +11,7 @@ import ReportMarkdown from '../../components/ReportMarkdown.vue';
 const base='/data-science/python/code-reuse';
 const terminal=new Set(['COMPLETED','FAILED','CANCELLED','BUDGET_EXCEEDED','PARTIAL']);
 const markdown=new MarkdownIt({html:false,linkify:false});
+markdown.use(reportNumbers);
 export async function sourceHash(content) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content)))].map(b=>b.toString(16).padStart(2,'0')).join(''); }
 export function projectScriptPath(script,folders) {
   const result=[script.fileName],seen=new Set();let parent=script.folderId;

@@ -53,3 +53,16 @@ it("never executes model HTML, layout scripts or remote Markdown images", async 
   expect(host.textContent).not.toContain("排版描述未通过校验");
   expect(host.textContent).toContain('数据范围');
 });
+
+it("colors signed metrics and cells without changing the report", () => {
+  const report = structuredClone(reportLayoutCases[0].report);
+  report.metrics[0].value = "+2.30";
+  report.tables[0].rows[0][1] = "-1.50";
+  const before = JSON.stringify(report);
+  host = document.createElement("div");
+  app = createApp({ render: () => h(ReportRenderer, { report }) });
+  app.mount(host);
+  expect(host.querySelector("dd .report-plus")?.textContent).toBe("+2.30");
+  expect(host.querySelector("td .report-minus")?.textContent).toBe("-1.50");
+  expect(JSON.stringify(report)).toBe(before);
+});

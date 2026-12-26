@@ -1,3 +1,4 @@
+import { reportNumbers } from '../utils/reportNumbers.js';
 import { withoutStopNotice } from "../utils/agentTaskTerminalEvents";
 import StageReviewCard from "../../components/StageReviewCard.vue";
 import NativeQuestionForm from '../../components/NativeQuestionForm.vue';
@@ -44,10 +45,12 @@ const markdown = new MarkdownIt({
   typographer: true,
   breaks: true
 });
+markdown.use(reportNumbers);
 const defaultMarkdownImage = markdown.renderer.rules.image;
 markdown.renderer.rules.image = (tokens, index, options, env, renderer) => env.nativeReportImages
   ? reportImagePlaceholder(tokens, index) : defaultMarkdownImage(tokens, index, options, env, renderer);
 const liveReportMarkdown = new MarkdownIt({html: false, linkify: false}).disable(['link', 'autolink']);
+liveReportMarkdown.use(reportNumbers);
 liveReportMarkdown.renderer.rules.image = reportImagePlaceholder;
 const PythonVisualReport=defineAsyncComponent(()=>import("../../components/PythonVisualReport.vue"));
 const KnowledgeCitationDialog=defineAsyncComponent(()=>import("../../components/KnowledgeCitationDialog.vue"));

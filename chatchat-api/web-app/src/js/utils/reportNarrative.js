@@ -1,9 +1,11 @@
+import { reportNumbers } from './reportNumbers.js';
 import MarkdownIt from "markdown-it";
 import katex from "katex";
 
 // Narrative text is Markdown, never an executable HTML document. Preserve reported
 // values verbatim; headings, emphasis, lists and tables only change presentation.
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false });
+markdown.use(reportNumbers);
 // Report images use the authorized artifact path, never a model-supplied URL.
 markdown.renderer.rules.image = (tokens, index, options, env) => {
   const token = tokens[index];

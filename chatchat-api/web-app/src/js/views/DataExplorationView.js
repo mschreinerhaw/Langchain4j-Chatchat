@@ -1,3 +1,5 @@
+import { ReportValue } from '../components/ReportValue.js';
+import { reportNumbers } from '../utils/reportNumbers.js';
 import NativeMarkdownReport from '../../components/NativeMarkdownReport.vue';
 import HtmlReportFrame from '../../components/HtmlReportFrame.vue';
 import {reportExcerpt} from '../utils/reportExcerpt';
@@ -23,11 +25,12 @@ import {reportPresentation} from '../utils/reportLayout';
 import {chartDisplayTitle} from '../utils/chartDisplayTitle';
 
 export default {
-  name:'DataExplorationView',components:{NativeMarkdownReport,HtmlReportFrame,PythonReportChart,ReportMarkdown,PromptComposer,ExplorationChain,ExplorationDataTable,ExplorationActivityPanel,LiveAnalysisPreview,AppConfirmDialog,
+  name:'DataExplorationView',components:{ReportValue,NativeMarkdownReport,HtmlReportFrame,PythonReportChart,ReportMarkdown,PromptComposer,ExplorationChain,ExplorationDataTable,ExplorationActivityPanel,LiveAnalysisPreview,AppConfirmDialog,
     ChevronDown,RefreshCw,Save,PanelLeftOpen,Maximize2,Table2,Info,X,Plus,LoaderCircle,Check,ChevronRight,Ellipsis,Pencil,Trash2,Square},
   props:{workspaceContext:{type:Object,default:null}},
   setup(props){
     const markdown=new MarkdownIt({html:false,linkify:false,breaks:true});
+    markdown.use(reportNumbers);
     const spaces=ref([]),space=ref(null),selected=ref([]),activeId=ref(''),title=ref('客户资产分析'),question=ref('');
     const agents=ref([]),agentsLoading=ref(false),selectedAgentId=ref('');
     const projectMenu=ref(''),projectAction=ref(null),projectName=ref(''),projectActionBusy=ref(false),projectActionError=ref('');

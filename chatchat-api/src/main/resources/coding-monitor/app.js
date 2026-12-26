@@ -1466,6 +1466,23 @@ function failedModelReceipts(value){
 }
 const reasoningUnknown='\u672a\u8bb0\u5f55';
 
+// Time in flight is the union of observed intervals. Parallel requests may
+// overlap, and gaps can include tool work, queueing and delivery.
+function modelTiming(sent){
+ const spans=[];
+ for(const row of sent){
+  const start=Date.parse(row.startedAt),end=Date.parse(row.finishedAt);
+  if(Number.isFinite(start)&&Number.isFinite(end)&&end>=start)spans.push([start,end]);
+ }
+ spans.sort((a,b)=>a[0]-b[0]);
+ let total=0,last=-Infinity,peak=0;
+ for(const [start,end] of spans){
+  total+=Math.max(0,end-Math.max(start,last));
+  peak=Math.max(peak,end-start);
+  last=Math.max(last,end);
+ }
+ return {count:spans.length,total,peak};
+}
 function renderModels(value,taskReasoning){
  const body=$('model-rows'),openErrors=expandedErrors(body);
  const openContexts=new Set([...body.querySelectorAll('details[data-context-key][open]')].map(element=>element.dataset.contextKey));
@@ -1474,6 +1491,7 @@ function renderModels(value,taskReasoning){
  const previousInput=new Map();
  body.replaceChildren();
  const sent=rows.filter(row=>row.providerDispatched!==false);
+ const timing=modelTiming(sent);
  const values=fn=>sent.map(fn).filter(value=>typeof value==='number'&&Number.isFinite(value));
  function usage(field){const known=values(row=>row.usage?.[field]);return known.length?number(known.reduce((a,b)=>a+b,0))+' · '+known.length+' / '+sent.length+' 次':'—';}
  function average(fn){const known=values(fn);return known.length?latency(known.reduce((a,b)=>a+b,0)/known.length)+' · '+known.length+' / '+sent.length+' 次':'—';}
@@ -1488,6 +1506,8 @@ function renderModels(value,taskReasoning){
   ['输入 Token',usage('inputTokens')],['输出 Token',usage('outputTokens')],['总 Token',usage('totalTokens')],
   ['缓存读 Token',usage('cacheReadTokens')],['缓存写 Token',usage('cacheWriteTokens')],
   ['结算 Token',number(selected?.settlement?.settledTokens)],['平均首 Token 延迟',average(row=>row.responseTiming?.firstModelDeltaMs)],
+  ['模型请求耗时（并发去重）',timing.count?latency(timing.total)+' · '+timing.count+' / '+sent.length+' 次':'—'],
+  ['最长模型请求',timing.count?latency(timing.peak):'—'],['推理 Token',usage('reasoningTokens')],
   ['平均请求耗时',average(row=>row.durationMs??row.durationMillis)],['工具调用成功率',rateText(selected?.observed?.toolRate)],
   ['工具调用次数',number(selected?.observed?.toolCalls)],['Python 执行次数',number(selected?.observed?.pythonExecutions)],
   ['Python 首次执行',pythonFirst],['任务推理档位',reasoningLabels[taskReasoning]||reasoningUnknown]

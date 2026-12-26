@@ -403,6 +403,7 @@ export async function openCodeWorker(config, session) {
           ...(fileInspection ? ['--mounted-files'] : []),
           ...(progressDir ? ['--progress-dir',progressDir] : []),
           ...(progressDir && config.nativeAnalysisText === true ? ['--text-analysis'] : []),
+          ...(progressDir && reportSections && !dashboard ? ['--section-report'] : []),
           ...(progressDir && draftDir ? ['--draft-dir',draftDir] : []),
           ...(dashboard ? ['--dashboard',...reportArgs] : []),
           ...(sdkProfile && !config.openCodeStudio && config.toolPermissions.includes('editor')

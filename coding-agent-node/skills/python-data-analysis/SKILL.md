@@ -2,7 +2,7 @@
 name: python-data-analysis
 description: Prefer DuckDB SQL for structured data. Use SDK tools for schema, verified results and charts. If parsing needs code, register the resulting frame in DuckDB and resume SQL.
 metadata:
-  version: 1.6.0
+  version: 1.7.0
 ---
 
 # Structured analysis and custom computation
@@ -14,7 +14,9 @@ Maintain derived captions with section.labels or one task-local work/catalog.jso
 For registered snapshots, use runtime_python_analysis_catalog({}) to match tableName to source semantics. Use runtime_python_analysis_catalog({"semantics":"s1"}) with the actual supply alias for field declarations, units and the exact tables binding. Treat labels as metadata only. Cross-check observed fields, grain and scope. A field description is not a code dictionary. Compare codes in one grouped query, reuse the result, preserve unmapped values and disclose unknown meanings instead of trying alternate WHERE literals. Derived results carry source context, not inferred meanings for expressions.
 For valueLabelCount or useFieldLookup call runtime_python_analysis_catalog({"semantics":"s1","field":"code"}) with exact names, following nextOffset via offset. Match codes exactly including leading zeros. Preserve unmapped codes. Check statisticDefinition, time scope, currency and units before summing or comparing. Resolve relationships only within the current snapshot. Verify all join keys, nulls, uniqueness and unmatched rows before aggregation. A declared relationship does not prove cardinality.
 
-Plan from the requested outputs before exploring. Match each measure to a source, grain, key, filter and unit. Reuse complete observations and verified resultTable names. Derive ratios, changes and rankings from those tables with SQL rather than copying observations into VALUES. Combine independent checks with scalar subqueries or UNION ALL using aligned columns. Query again only to resolve a specific gap, discrepancy or changed scope.
+Match the requested measures to source, grain, filter and unit. When analysis_catalog exposes configuredAnalysis, check the guide's scope and formulas before using analysis_run_guide. Reuse its verified steps or branch from a resultTable for a different question. Without a matching guide, ordinary SQL and Python remain available. Group related checks at the same grain. Recompute only for an unresolved discrepancy or a changed scope. A complete preview can answer the question directly.
+
+A dataset marked skipDataRead has no delivered rows to scan. Only VERIFIED_EMPTY_SNAPSHOT establishes zero matches. If a current observation needs an unavailable external source, identify the gap and preserve conclusions supported by authorized evidence. Shell has no independent network grant.
 
 For structured data, prefer DuckDB SQL whenever the requested operation is supported. Choose by the operations and available tools, independent of file size, extension, table count and output format.
 

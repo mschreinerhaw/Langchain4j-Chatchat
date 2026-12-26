@@ -7,9 +7,9 @@ import sys
 TOOL = {
     "name": "section",
     "description": (
-        "Write output/result/result.json one Markdown section at a time. Use for reportMarkdown "
-        "reports instead of sending the entire report in one write. Call sequentially, starting "
-        "at 1. Each call contains one section only, up to 1600 characters. Set final=true only "
+        "Publish output/result/result.json for reportMarkdown. Each call requires "
+        "index (1-based sequence number), markdown and final. Start with index=1. "
+        "Pack related sections into up to 1600 characters per call. Use next as the following index. Set final=true only "
         "on the last section to publish all sections as a single JSON object. No other file is needed."
     ),
     "inputSchema": {"type": "object", "additionalProperties": False,

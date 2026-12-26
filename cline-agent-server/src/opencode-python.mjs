@@ -105,11 +105,16 @@ Object.assign(specSchema.sections.items.properties,{
 });
 reportTool.description='ReportSpec v2: version:2, scene, layout. Sections accept component, fields, units by field. Use kpi for a one-row summary, table for detail, compare:[actual,reference] for reconciliation. '+(specTier==='quality'?'Read analysis_get_api({query:"ReportSpec"}) for options, examples and quality repair. ':'')+reportTool.description;
 const tableRefs=Boolean(progress && analysisTools.length);
-const textAnalysis=tableRefs && process.argv.includes('--text-analysis');
+// A single reportMarkdown RESULT owns output/result. Reuse the SDK's
+// registered scratch tables for calculations, preserving explicit output paths.
+const sectionReport=tableRefs && !dashboard && process.argv.includes('--section-report');
+const textAnalysis=tableRefs && (sectionReport || process.argv.includes('--text-analysis'));
 const sdkTools=dashboard ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,
   description:'For interactive HTML, combine reportBinding sections via runtime_python_frontend_generate_report. It embeds charts and data offline without copying rows or writing HTML. '+t.description
 } : t) : textAnalysis ? analysisTools.map(t=>t.name==='analysis_query' ? {...t,
-  description:'Text answer: omit resultPath/reportPath for scratch results. Only set paths for requested files. Use complete previews directly. '+t.description
+  description:sectionReport
+    ? 'Single reportMarkdown result: omit resultPath/reportPath for reusable scratch tables. Use resultTable in FROM for further calculations. Publish only the report via runtime_report_section. '+t.description
+    : 'Text answer: omit resultPath/reportPath for scratch results. Only set paths for requested files. Use complete previews directly. '+t.description
 } : t) : analysisTools;
 const tool = {
   name: 'execute',
@@ -837,7 +842,7 @@ async function sdkCall(name,input={},bindingRepair){
         }
       }else delete receipt.resultTable;
       if(receipt.scratch && receipt.resultTable && !receipt.sampleScope)
-        receipt.reportBinding={tableRef:receipt.resultTable,usage:'Temporary result. Reuse in FROM while registered. Use analysis_query for durable report inputs.'};
+        receipt.reportBinding={tableRef:receipt.resultTable,usage:sectionReport?'Reusable in FROM while registered. Only the final report belongs in output/result/.':'Temporary result. Reuse in FROM while registered. Use analysis_query for durable report inputs.'};
       if(dashboard && receipt.resultTable && !receipt.scratch && !receipt.outerSelect?.constantRows && rows>0 && rows<=2000){
         receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
         if(section){

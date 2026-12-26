@@ -60,3 +60,11 @@ console.log('PASS: recovery, isolation, audit pairing, incomplete calls and resu
  assert.ok(!JSON.stringify(row).includes('PRIVATE'));
  assert.deepEqual(audit(shell,{},metrics).shell,{});
 }
+
+{
+ const timing=new Function(app.slice(app.indexOf('function modelTiming('),app.indexOf('function renderModels('))+';return modelTiming;')();
+ const span=(a,b)=>({startedAt:new Date(a).toISOString(),finishedAt:new Date(b).toISOString()});
+ assert.deepEqual(timing([span(100,150),span(0,120),span(5,20),span(180,200),span(8,0),{}]),
+  {count:4,total:170,peak:120});
+ assert.equal(timing([{}]).count,0);
+}

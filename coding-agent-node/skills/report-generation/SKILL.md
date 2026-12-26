@@ -2,10 +2,12 @@
 name: report-generation
 description: "Assemble SQL results into interactive single-file HTML chapters with frontend_generate_report, build linked ECharts dashboards or custom Python reports, or compose Markdown and PNG."
 metadata:
-  version: 1.11.0
+  version: 1.12.0
 ---
 
 # Report generation
+For a single reportMarkdown result with runtime_report_section, keep intermediate analysis_query results in scratch by omitting output paths. Refer to existing resultTable names in further SQL. Each section call requires index, markdown and final. Start at index 1 and use the receipt’s next value for subsequent chunks. A published receipt confirms the file was created. Avoid creating a second result for the same report.
+
 Check time coverage per source. Separate event time from snapshot or settlement time. One day describes that day only. Verify event keys, state transitions and denominator before translating rows into unique events or rates. If unclear, report matching rows and disclose the gap. Use runtime_python_analysis_catalog({"semantics":"s1"}) for the relevant alias when declarations are unclear.
 
 Maintain derived captions with section.labels or one task-local work/catalog.json before rendering. Example {"version":1,"tables":{"r_<id>":{"fields":{"group_key":"分组","row_count":"记录行数"}}}}. Replace r_<id> with the SQL resultTable. Name derived dimensions and measures using their actual definitions. Use original column keys in bindings. Missing captions keep the raw field name. Catalog labels are presentation metadata only.

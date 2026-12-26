@@ -6,6 +6,7 @@ import {createInterface} from 'node:readline';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
 import {analysisTools} from '../src/analysis-tools.mjs';
 
+const sectionProbe=process.argv.includes('--section-report');
 const chartProbe=process.argv.includes('--chart-only');
 const largeExcel=process.argv.includes('--large-excel');
 const logical=largeExcel||process.argv.includes('--logical-only');
@@ -107,10 +108,10 @@ for(const name of names.map(n=>'runtime_python_'+n)){
   assert.ok(!grants('runtime-analysis',full,true).includes(name));
   assert.ok(!grants('runtime-planning',full).includes(name));
 }
-for(const authorized of logical?[false,true]:[false,"text",true]){
+for(const authorized of sectionProbe?['text']:logical?[false,true]:[false,"text",true]){
   const proc=spawn(process.execPath,['/opt/runtime-os/coding-node/service/src/opencode-python.mjs',
     ...(chartProbe && authorized===true?['--dashboard']:[]),
-    ...(authorized==='text'?['--text-analysis']:[]),
+    ...(authorized==='text'?[sectionProbe?'--section-report':'--text-analysis']:[]),
     ...(authorized?['--engine-limits','1,1,96,24','--create-source','--dataset-profile','--progress-dir','/tmp/state']:['--mounted-files'])],
     {stdio:['pipe','pipe','inherit']});
   const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
@@ -772,7 +773,8 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
     }
     if(authorized==='text'){
       const fresh=await rpc('analysis_catalog');
-      assert.equal(fresh.queryExample.tool,'runtime_python_analysis_query');
+      if(sectionProbe)assert.ok(fresh.tables.length>0);
+      else assert.equal(fresh.queryExample.tool,'runtime_python_analysis_query');
       const q={tables:{t:'sample'},sql:'SELECT count(*) AS n FROM t'};
       assert.match(tools.find(t=>t.name==='analysis_query').description,/scratch/);
       const receipt=await rpc('analysis_query',q);
@@ -780,6 +782,22 @@ print(tables.scan("${first.resultTable}").select("total").collect().item())`});
       assert.match(receipt.resultRef.path,/^work[/]analysis[/]exploration[/]/);
       assert.equal(receipt.preview[0].n,2);
       assert.match(receipt.outerSelect.aggregates.n,/^count/);
+      if(sectionProbe){
+        assert.match(tools.find(t=>t.name==='analysis_query').description,/reportMarkdown/);
+        assert.ok(receipt.resultTable,JSON.stringify(receipt));
+        const next=await rpc('analysis_query',{sql:'SELECT n FROM '+receipt.resultTable});
+        assert.equal(next.scratch,true,JSON.stringify(next));
+        assert.equal(next.preview[0].n,2);
+        assert.equal(existsSync('output/result/'+receipt.resultRef.path.split('/').at(-1)),false);
+        mkdirSync('output',{recursive:true});
+        const message=JSON.stringify({id:1,method:'tools/call',params:{name:'section',arguments:{index:1,markdown:'Count '+next.preview[0].n,final:true}}});
+        const response=execFileSync('python3',['-I','-B','/opt/runtime-os/coding-node/service/src/opencode-report.py'],{input:message+'\n'});
+        assert.equal(JSON.parse(JSON.parse(response).result.content[0].text).published,true);
+        assert.deepEqual((await import('node:fs')).readdirSync('output/result'),['result.json']);
+        assert.deepEqual(JSON.parse(readFileSync('output/result/result.json')),{reportMarkdown:'Count 2'});
+        console.log('PASS scratch query, derived SQL and single report publication');
+        continue;
+      }
       const explicit=await rpc('analysis_query',{...q,resultPath:'output/result/selected.json'});
       assert.equal(explicit.dashboardInputs.rowsFile,'output/result/selected.json');
       continue;

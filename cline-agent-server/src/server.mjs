@@ -572,7 +572,7 @@ const server=http.createServer(async(req,res)=>{
     let preview;
     const singleReport=htmlReportOnly(config);
     const deliveryHint = s.openCode.reportSections
-      ? '\nFor reportMarkdown delivery use runtime_report_section sequentially (one Markdown section per call, up to 1600 characters; final=true publishes result.json).'
+      ? '\nFor reportMarkdown delivery use runtime_report_section({index:1,markdown:...,final:true}) for up to 1600 characters. For longer reports send sequential chunks with final=false and index from the previous next value. Set final=true on the last chunk.'
       : singleReport
       ? '\nDeliver one self-contained HTML under output/ unless the user requests other files. The listed formats are alternatives. No separate Markdown, result row, JSON summary or manifest is required. Include sources, scope and limitations inside the report before preview (sourceNote). After a successful desktop check, if complete, finish with a brief answer.'
       : config.analysisMetadataPath && !config.nativeAnalysisText

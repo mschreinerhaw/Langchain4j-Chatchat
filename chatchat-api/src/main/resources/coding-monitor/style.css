@@ -22,7 +22,15 @@
 #list .task-list-table th:nth-child(10) { width: 96px; }
 #list .task-list-table th:nth-child(11) { width: 100px; }
 #list td { overflow-wrap: anywhere; }
-#list td .badge { white-space: nowrap; }
+#list td .badge {
+  max-width: 100%;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  border-radius: 12px;
+}
+#list td .badge::before { flex-shrink: 0; }
 #list td button.link { max-width: 100%; overflow-wrap: anywhere; }
 
 #nodes-panel {

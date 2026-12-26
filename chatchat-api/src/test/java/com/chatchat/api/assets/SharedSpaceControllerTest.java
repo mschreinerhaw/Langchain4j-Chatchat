@@ -9,6 +9,24 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SharedSpaceControllerTest {
+    @Test void bucketEndpointsRejectAnUnverifiedManagerBeforeStorage() {
+        var identity=mock(ObjectAccessService.class);
+        var users=mock(EnterpriseAdminService.class);
+        var silo=mock(SiloAssetBlobStore.class);
+        var controller=new SharedSpaceController(mock(SharedSpaceService.class),identity,users,silo,new AssetStorageProperties());
+        var request=new MockHttpServletRequest();
+        when(identity.tenant(request)).thenReturn("company");
+        when(identity.user(request)).thenReturn("operator");
+        when(users.hasPermission("operator",SharedSpaceService.MANAGE)).thenReturn(true);
+        var change=new SiloBucketFiles.Change("test.txt","0".repeat(32),"next.txt");
+        assertThatThrownBy(()->controller.objects(request,"","")).hasMessageContaining("403");
+        assertThatThrownBy(()->controller.object(request,change.path(),change.etag())).hasMessageContaining("403");
+        assertThatThrownBy(()->controller.uploadObject(request,"test.txt","",null)).hasMessageContaining("403");
+        assertThatThrownBy(()->controller.folder(request,change)).hasMessageContaining("403");
+        assertThatThrownBy(()->controller.rename(request,change)).hasMessageContaining("403");
+        assertThatThrownBy(()->controller.remove(request,change)).hasMessageContaining("403");
+        verifyNoInteractions(silo);
+    }
     @Test
     void delegatedQuotaManagementRequiresAnActivePlatformAdminInTheSameTenant() {
         var identity = mock(ObjectAccessService.class);

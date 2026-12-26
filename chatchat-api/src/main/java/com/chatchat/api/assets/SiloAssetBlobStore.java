@@ -31,6 +31,7 @@ public final class SiloAssetBlobStore implements AssetBlobStore, AutoCloseable {
         http.dispatcher().executorService().shutdown();
         http.connectionPool().evictAll();
     }
+    SiloBucketFiles files(AssetStorageProperties cfg,String tenant){return new SiloBucketFiles(client,cfg,tenant);}
     private static String secret(String file, String value) {
         try {
             String result = file == null || file.isBlank() ? value : Files.readString(Path.of(file)).strip();

@@ -1,9 +1,11 @@
 import { computed, defineComponent, onMounted, reactive, ref } from 'vue';
 import { apiRequest } from '../../services/api';
+import SiloBucketView from '../../views/SiloBucketView.vue';
 import '../../styles/pages/permission-workspace.css';
 
 export default defineComponent({
   name: 'SharedSpaceView',
+  components: { SiloBucketView },
   props: { admin: { type: Boolean, default: true } },
   emits: ['back'],
   setup(props) {
@@ -25,6 +27,7 @@ export default defineComponent({
     const page = ref(1);
     const area = ref(props.admin ? 'spaces' : 'files');
     const tab = ref('files');
+    const fileSource = ref('bucket');
     const fileInput = ref(null);
     const quotaUser = ref('');
     const personal = ref(null);
@@ -162,12 +165,14 @@ export default defineComponent({
     const requestFiles = (view, pageNumber) =>
       request(itemPath() + '/files' + mode.value + '&trash=' + (view === 'trash') + '&page=' + pageNumber);
 
-    function switchArea(nextArea) {
-      if (nextArea === area.value) return;
+    function switchArea(nextArea, source = 'bucket') {
+      if (nextArea === area.value && (nextArea !== 'files' || fileSource.value === source)) return;
       return run(async () => {
         area.value = nextArea;
         editing.value = null;
         if (nextArea === 'files') {
+          fileSource.value = source;
+          if (source === 'bucket') return;
           await pickSpace(selected.value || spaces.value.find(space => !space.archived) || spaces.value[0]);
         } else {
           await refreshDetails();
@@ -291,7 +296,7 @@ export default defineComponent({
 
     return {
       platformAdmin, unit, proposed, quotaError, changeUnit, authorized, loading, busy, error, notice, credentials, area, users, quotaUser, personal,
-      spaces, selected, editing, tab, canEdit, memberUser, memberAccess, members, fileInput, files, page,
+      spaces, selected, editing, tab, fileSource, canEdit, memberUser, memberAccess, members, fileInput, files, page,
       size, login, logout, readPersonal, savePersonal, startCreate, startEdit, selectSpace, saveSpace,
       switchArea, switchTab, refreshFiles, assign, revoke, upload, download, changeFile, changePage,
     };

@@ -24,7 +24,14 @@
         <button :class="{ active: area === 'files' }" :aria-pressed="area === 'files'" :disabled="busy" type="button" @click="switchArea('files')">文件管理</button>
         <button :class="{ active: area === 'quotas' }" :aria-pressed="area === 'quotas'" :disabled="busy" type="button" @click="switchArea('quotas')">用户配额</button>
       </nav>
-      <form v-if="area === 'quotas'" class="shared-space-detail personal-quota" @submit.prevent="savePersonal">
+      <div v-if="admin && area === 'files'" class="shared-space-row-actions" aria-label="文件来源">
+        <button class="ghost-button" :class="{ 'permission-primary': fileSource === 'bucket' }" :aria-pressed="fileSource==='bucket'"
+          :disabled="busy" @click="switchArea('files','bucket')">Silo 存储桶</button>
+        <button class="ghost-button" :class="{ 'permission-primary': fileSource === 'shared' }" :aria-pressed="fileSource==='shared'"
+          :disabled="busy" @click="switchArea('files','shared')">共享空间文件</button>
+      </div>
+      <SiloBucketView v-if="admin && area === 'files' && fileSource === 'bucket'" />
+      <form v-else-if="area === 'quotas'" class="shared-space-detail personal-quota" @submit.prevent="savePersonal">
         <div class="shared-space-title">
           <h3>用户资产配额</h3>
           <button class="ghost-button" type="button" :disabled="busy || !quotaUser" @click="readPersonal">刷新用量</button>
@@ -80,7 +87,7 @@
               <h3 v-else>{{ selected.name }}</h3>
               <div v-if="area === 'spaces' && !editing" class="shared-space-row-actions">
                 <button class="ghost-button" type="button" :disabled="busy" @click="startEdit">编辑空间</button>
-                <button class="ghost-button" type="button" :disabled="busy" @click="switchArea('files')">管理文件</button>
+                <button class="ghost-button" type="button" :disabled="busy" @click="switchArea('files','shared')">管理文件</button>
               </div>
             </div>
             <template v-if="area === 'spaces'">

@@ -65,11 +65,16 @@ test('administrator enters the Silo login before viewing and assigning shared me
 });
 
 test('file management is reachable before any shared spaces exist', async () => {
-  apiRequest.mockImplementation(async path => path === '/shared-spaces/access' ? { authorized: true } : []);
+  apiRequest.mockImplementation(async path => path === '/shared-spaces/access' ? { authorized: true }
+    : path.startsWith('/shared-spaces/silo/objects') ? {bucket:'test-bucket',prefix:'',items:[]} : []);
   await mount(true);
   button('文件管理').click();
   await flush();
   expect(button('文件管理').getAttribute('aria-pressed')).toBe('true');
+  expect(host.textContent).toContain('test-bucket');
+  expect(button('上传文件')).toBeDefined();
+  button('共享空间文件').click();
+  await flush();
   expect(host.textContent).toContain('创建共享空间后，即可上传和管理文件。');
   button('新建共享空间').click();
   await nextTick();
@@ -84,6 +89,7 @@ test('administrators can upload a file and move and restore it from the dedicate
   apiRequest.mockImplementation(async (path, options) => {
     if (path === '/shared-spaces/access') return { authorized: true };
     if (path === '/shared-spaces?admin=true') return [space];
+    if (path.startsWith('/shared-spaces/silo/objects')) return {bucket:'test-bucket',prefix:'',items:[]};
     if (path === '/shared-spaces/users') return [];
     if (path === filesPath + '?admin=true' && options.method === 'POST') {
       expect(options.body.get('file').name).toBe(file.name);
@@ -98,6 +104,8 @@ test('administrators can upload a file and move and restore it from the dedicate
   });
   await mount(true);
   button('文件管理').click();
+  await flush();
+  button('共享空间文件').click();
   await flush();
   expect(host.textContent).toContain('暂无文件');
   const input = host.querySelector('input[type=file]');

@@ -187,6 +187,74 @@ public class SharedSpaceController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"请通过 HTTPS 登录 Silo 管理员账户");
     }
 
+    private static final org.slf4j.Logger BUCKET_LOG=org.slf4j.LoggerFactory.getLogger(SharedSpaceController.class);
+
+    @FunctionalInterface private interface BucketCall<T>{T run(SiloBucketFiles files)throws Exception;}
+    private <T> T bucket(HttpServletRequest req,String action,String path,BucketCall<T> operation) {
+        requireAdmin(req);
+        String tenant=tenant(req);
+        boolean success=false;
+        try {
+            T result=operation.run(silo.files(settings,tenant));
+            success=true;
+            return result;
+        } catch(ResponseStatusException failure){throw failure;}
+        catch(io.minio.errors.ErrorResponseException failure){
+            String code=failure.errorResponse().code();
+            if("AccessDenied".equals(code))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Silo 未授权此操作");
+            if("PreconditionFailed".equals(code))throw new ResponseStatusException(HttpStatus.CONFLICT,"文件已变化，请刷新后再试");
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Silo 未能完成操作");
+        }catch(Exception unavailable){
+            BUCKET_LOG.warn("Silo operation {} failed: {}",action,unavailable.getClass().getSimpleName());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Silo 暂不可用，请稍后重试");
+        }finally{
+            BUCKET_LOG.info("Silo admin tenant={} actor={} action={} pathHash={} success={}",tenant,identity.user(req),
+                action,UserAssetService.hash(String.valueOf(path).getBytes(StandardCharsets.UTF_8)),success);
+        }
+    }
+
+    @GetMapping("/silo/objects")
+    ApiResponse<?> objects(HttpServletRequest req,@RequestParam(value="prefix",defaultValue="") String prefix,
+                            @RequestParam(value="after",defaultValue="") String after){
+        return ApiResponse.success(bucket(req,"list",prefix,files->files.list(prefix,after)));
+    }
+
+    @GetMapping("/silo/content")
+    ResponseEntity<byte[]> object(HttpServletRequest req,@RequestParam("path") String path,@RequestParam("etag") String tag){
+        byte[] body=bucket(req,"download",path,files->files.read(path,tag));
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).cacheControl(CacheControl.noStore())
+            .header("X-Content-Type-Options","nosniff")
+            .header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.attachment()
+                .filename(path.substring(path.lastIndexOf('/')+1),StandardCharsets.UTF_8).build().toString()).body(body);
+    }
+
+    @PostMapping("/silo/content")
+    ApiResponse<?> uploadObject(HttpServletRequest req,@RequestParam("path") String path,
+            @RequestParam(value="etag",defaultValue="") String tag,@RequestParam("file") MultipartFile file){
+        return bucket(req,tag.isEmpty()?"upload":"replace",path,files->{
+            try(var stream=file.getInputStream()){files.put(path,tag,stream,file.getSize(),false);}
+            return ApiResponse.success(true);
+        });
+    }
+
+    @PostMapping("/silo/folder")
+    ApiResponse<?> folder(HttpServletRequest req,@RequestBody SiloBucketFiles.Change change){
+        return bucket(req,"mkdir",change.path(),files->{
+            files.put(change.path(),"",java.io.InputStream.nullInputStream(),0,true);
+            return ApiResponse.success(true);
+        });
+    }
+
+    @PostMapping("/silo/rename")
+    ApiResponse<?> rename(HttpServletRequest req,@RequestBody SiloBucketFiles.Change change){
+        return bucket(req,"rename",change.path(),files->{files.rename(change);return ApiResponse.success(true);});
+    }
+
+    @PostMapping("/silo/remove")
+    ApiResponse<?> remove(HttpServletRequest req,@RequestBody SiloBucketFiles.Change change){
+        return bucket(req,"remove",change.path(),files->{files.remove(change);return ApiResponse.success(true);});
+    }
+
     private void authorizeMode(HttpServletRequest request, boolean admin) {
         tenant(request);
         if (admin) requireAdmin(request);

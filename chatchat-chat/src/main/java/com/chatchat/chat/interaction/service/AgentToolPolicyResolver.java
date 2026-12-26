@@ -871,6 +871,26 @@ public class AgentToolPolicyResolver {
                 && !config.toolName().isBlank());
     }
 
+    public boolean isInteractiveBrowser(ToolPolicy policy, SkillDefinition skill) {
+        if (policy.availableTools().isEmpty() || !policy.hasMcpBinding()
+                || skill.boundMcpToolNames() == null || skill.boundMcpToolNames().size() != 1
+                || !policy.availableTools().containsAll(skill.boundMcpToolNames())) return false;
+        var workflow = skill.workflowConfig();
+        if (workflow != null) {
+            if (workflow.containsKey("mcpWorkflow")) return false;
+            if (workflow.get("steps") instanceof List<?> steps) {
+                for (var item : steps) {
+                    if (!(item instanceof Map<?,?> step) || !Set.of("auto","auto_execute","none")
+                            .contains(String.valueOf(step.get("confirmation")).toLowerCase(Locale.ROOT))
+                            || step.get("condition") != null && !step.get("condition").toString().isBlank()) return false;
+                }
+            }
+        }
+        return policy.availableTools().stream().anyMatch(name ->
+            ToolWorkflowContract.declaredProtocolFamily(toolRegistry.getToolMetadata(name))
+                .filter("mcp.business-template.v1"::equals).isPresent());
+    }
+
     public record ToolPolicy(
         List<String> availableTools,
         List<String> requiredTools,

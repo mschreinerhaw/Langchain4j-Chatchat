@@ -186,6 +186,12 @@ public class AgentChatModeHandler implements InteractionModeHandler {
                     "requiredCapabilityGaps", toolPolicy.requiredCapabilityGaps(),
                     com.chatchat.common.runtime.capability.WorkflowOutcome.METADATA_KEY, outcome)).build();
         }
+        // A stateful browser needs the native tool loop, not a precomputed query DAG.
+        if (roleChatModeHandler != null && !com.chatchat.chat.interaction.service.TaskRouter.hasAttachments(request)
+                && toolPolicyResolver.isInteractiveBrowser(toolPolicy, skill)) {
+            log.info("Native browser exploration agent={}", resolvedSkillId);
+            return roleChatModeHandler.exploreResources(request, context);
+        }
         Map<String, Object> executionContext = mcpExecutionContext(request, skill);
         Map<String, Object> agentRoleContext = agentRoleContext(skill);
         KnowledgeContext domainKnowledge = retrieveDomainKnowledge(request, skill, effectiveScope);

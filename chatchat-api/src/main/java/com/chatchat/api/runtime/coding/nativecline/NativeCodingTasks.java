@@ -52,6 +52,38 @@ public final class NativeCodingTasks {
     private final UserAssetService assets;
     private final CodingEvidenceCollector collector;
     private final DurableCodingTaskService tasks;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<TemplateWorkflowDirectory> workflowDirectories;
+
+    static boolean validBrowserScript(UserAssetService.File file) {
+        return "ARTIFACT".equals(file.kind()) && "AVAILABLE".equals(file.state())
+            && ("browser-export:selection".equals(file.sourceRef()) || "browser-export:download".equals(file.sourceRef()))
+            && file.fileName()!=null && file.fileName().matches("[\\p{L}0-9_-]{1,110}\\.(sql|txt)")
+            && file.size()>0 && file.size()<=100000 && file.taskId()!=null && file.runId()!=null;
+    }
+
+    /** Owner comes from the authenticated request. The file, task and binding are server records. */
+    public byte[] readBrowserScript(UserAssetService.Owner owner, UserAssetService.File file) {
+        if (!validBrowserScript(file)) throw new SecurityException();
+        var scope=new KernelDataScope(owner.tenant(),owner.user(),null,null,file.runId(),null,Map.of());
+        return identity.as(scope,Set.of(com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ),()->{
+            var contract=tasks.contract(scope,file.taskId());
+            if (!file.equals(assets.get(owner,file.id()))
+                    || !file.taskId().equals(contract.taskId())
+                    || !file.runId().equals(contract.scope().runId())
+                    || !owner.equals(UserAssetService.Owner.of(contract.scope()))
+                    || tasks.get(scope,file.taskId()).status()!=CodingTaskOutcome.Status.COMPLETED
+                    || !contract.authorization().allowedTools().contains("execute_template")) throw new SecurityException();
+            var entries=workflowDirectories.getObject().live(contract);
+            if (entries.values().stream().noneMatch(e->"business-template-workflow.v1".equals(e.plugin())
+                    && e.row().path("templateKey").asText().startsWith("business_system:")
+                    && "read".equals(e.row().path("operationLevel").asText()))) throw new SecurityException();
+            var bytes=assets.readTask(scope,file.taskId(),file.id());
+            if(bytes.length!=file.size() || !UserAssetService.hash(bytes).equals(file.sha256()))throw new SecurityException();
+            return bytes;
+        });
+    }
+
     public NativeCodingTasks(NativeSiloTaskService capture,NativeS3CodingAdapter adapter,NativeS3Settings settings,CodingInvocationContext identity,UserAssetService assets,CodingEvidenceCollector collector,DurableCodingTaskService tasks){
         this.capture=capture;this.adapter=adapter;this.settings=settings;this.identity=identity;this.assets=assets;this.collector=collector;this.tasks=tasks;
     }
@@ -403,6 +435,11 @@ public final class NativeCodingTasks {
                 "terminal", latest.status().terminal());
         var result = new LinkedHashMap<String,Object>(Map.of("stdout", stdout, "files", files,
             "archivedFiles", archived, "filesAvailable", filesAvailable, "terminal", latest.status().terminal()));
+        if (latest.status().terminal() && contract.runtimeContext().containsKey("businessResources")) {
+            result.put("browserExports", assets.list(UserAssetService.Owner.of(scope),UserAssetService.Kind.ARTIFACT,task,100)
+                .stream().filter(f -> scope.runId().equals(f.runId()) && "AVAILABLE".equals(f.state())
+                    && f.sourceRef()!=null && f.sourceRef().startsWith("browser-export:")).toList());
+        }
         boolean textDelivery = NativeSiloTaskService.textDelivery(contract);
         if (latest.status() == CodingTaskOutcome.Status.COMPLETED && latest.resultDatasetRef() != null
                 && (textDelivery || completedConsoleDelivery(scope, task, latest))) {

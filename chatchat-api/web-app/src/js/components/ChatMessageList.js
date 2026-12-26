@@ -622,6 +622,33 @@ export default {
       if (this.hasDeliveryContent(message)) return '';
       return this.parsedArchivedResult(message)?.markdown || '';
     },
+    browserExports(message) {
+      const target = this.liveResultsTarget(message, true);
+      const result = this.liveResults.get(message.id);
+      if (!target || !result?.terminal || target.runId !== result.runId || target.taskId !== result.taskId) return [];
+      return (result.browserExports || []).filter(file => file.taskId === target.taskId && file.runId === target.runId
+        && /^[a-f0-9]{64}$/.test(file.id) && /^[a-f0-9]{64}$/.test(file.sha256)
+        && ['browser-export:selection', 'browser-export:download'].includes(file.sourceRef)
+        && /^[\p{L}0-9_-]{1,110}\.(sql|txt)$/u.test(file.fileName));
+    },
+    async downloadScript(message, file) {
+      if (!this.browserExports(message).some(item => item.id === file.id)) return;
+      this.archivedResultError = null;
+      try {
+        const blob = await apiRequest('/interactions/user-assets/' + file.id + '/content',
+          { responseType: 'blob', cache: 'no-store', workspaceContext: this.workspaceContext });
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+        if (blob.size !== file.size || Array.from(digest, x => x.toString(16).padStart(2, '0')).join('') !== file.sha256)
+          throw new Error('Script integrity check failed');
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = file.fileName;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      } catch {
+        this.archivedResultError = message.id;
+      }
+    },
     async openArchivedResult(message, artifact, preview = false) {
       if (preview ? !this.isArchivedJson(artifact) : !this.pdfExportAllowed) return;
       if (!this.archivedResultItems(message).some(file => file.id === artifact.id)) return;

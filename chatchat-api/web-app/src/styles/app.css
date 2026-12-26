@@ -24,6 +24,13 @@
   transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
+/* Keep the default position clear of the chat composer. Dragged positions stay user-owned. */
+@media (min-width: 821px) {
+  body:has(.composer-box) .floating-new-conversation:not(.business-floating-new-chat) {
+    bottom: clamp(190px, 30vh, 320px);
+  }
+}
+
 .floating-new-conversation:hover {
   border-color: #9ebcf4;
   background: #eaf1ff;

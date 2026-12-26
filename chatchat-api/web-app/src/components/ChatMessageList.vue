@@ -350,6 +350,14 @@
         </figure>
         </div>
         </div>
+        <button v-for="file in browserExports(message)" :key="file.id" type="button"
+          class="script-download" :title="'SHA-256 ' + file.sha256" @click="downloadScript(message, file)">
+          <span class="script-format">{{ file.fileName.split('.').pop().toUpperCase() }}</span>
+          <span class="script-detail"><strong>{{ file.fileName }}</strong>
+            <small>{{ file.sourceRef === 'browser-export:selection' ? '编辑器正文导出' : '原站下载' }} · {{ file.size }} 字节</small>
+          </span>
+          <span class="script-action">↓ 下载</span>
+        </button>
         <section
           v-if="
             message.role === 'assistant' &&
@@ -873,3 +881,26 @@
 </template>
 
 <script src="../js/components/ChatMessageList.js"></script>
+
+<style scoped>
+.script-download {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 440px);
+  padding: 12px 14px;
+  margin: 12px 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.script-download:hover { border-color: #2563eb; }
+.script-format { padding: 12px 7px; background: #eaf2ff; color: #245bb8; border-radius: 8px; font-weight: 700; }
+.script-detail { display: grid; gap: 4px; min-width: 0; }
+.script-detail strong { overflow-wrap: anywhere; }
+.script-detail small { color: #64748b; }
+.script-action { margin-left: auto; color: #2563eb; white-space: nowrap; }
+</style>

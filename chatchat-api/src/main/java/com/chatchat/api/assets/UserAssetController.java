@@ -19,6 +19,8 @@ public class UserAssetController {
     private final ObjectAccessService access;
     private final AssetStorageProperties limits;
     @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.runtime.coding.nativecline.NativeCodingTasks> nativeTasks;
+    @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.context.annotation.Lazy
     private com.chatchat.api.enterprise.controller.ReportExportController reportExports;
     @org.springframework.beans.factory.annotation.Autowired
@@ -50,6 +52,18 @@ public class UserAssetController {
     @GetMapping("/{id}/content") public ResponseEntity<byte[]> download(HttpServletRequest request,@PathVariable("id") String id){
         var owner=owner(request);var file=assets.get(owner,id);
         requirePublicContent(file);
+        byte[] script=null;
+        if (file.sourceRef()!=null && file.sourceRef().startsWith("browser-export:")) {
+            var log=org.slf4j.LoggerFactory.getLogger(UserAssetController.class);
+            try {
+                script=nativeTasks.getObject().readBrowserScript(owner,file);
+                log.info("Browser script download user={} task={} file={} authorized",owner.user(),file.taskId(),id);
+            } catch (RuntimeException denied) {
+                log.warn("Browser script download user={} task={} file={} denied type={}",
+                    owner.user(),file.taskId(),id,denied.getClass().getSimpleName());
+                throw new org.springframework.web.server.ResponseStatusException(HttpStatus.FORBIDDEN,"Script access unavailable");
+            }
+        }
         if (file.archivedNativeOriginal()) {
             if ("true".equals(request.getParameter("preview")) && "ARTIFACT".equals(file.kind())
                     && file.size() <= 8388608 && file.fileName().matches("(?i).+\\.(html|png|json)")) {
@@ -64,7 +78,7 @@ public class UserAssetController {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).cacheControl(CacheControl.noStore())
             .header("X-Content-Type-Options","nosniff").header(HttpHeaders.CONTENT_DISPOSITION,
                 ContentDisposition.attachment().filename(file.fileName(),java.nio.charset.StandardCharsets.UTF_8).build().toString())
-            .body(assets.read(owner,id));
+            .body(script!=null?script:assets.read(owner,id));
     }
     private static void requirePublicContent(UserAssetService.File file){
         if(file.commandLog()||file.privateNativeJournal())

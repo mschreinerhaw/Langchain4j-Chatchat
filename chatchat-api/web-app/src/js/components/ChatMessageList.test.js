@@ -27,6 +27,20 @@ it('groups current conversation files newest message first and preserves the mat
   expect(messages[0].id).toBe('old');
 });
 
+it('shows only verified script metadata from the same finished run and task', () => {
+  const file = { id:'a'.repeat(64), sha256:'b'.repeat(64), sourceRef:'browser-export:selection',
+    fileName:'数据.sql', taskId:'task', runId:'run' };
+  const result = { taskId:'task', runId:'run', terminal:true, browserExports:[
+    file, {...file, taskId:'other'}, {...file, runId:'other'}, {...file, fileName:'../unsafe.sql'},
+    {...file, fileName:'unsafe.exe'}, {...file, sourceRef:'other'}, {...file, sha256:''}
+  ] };
+  const state = { liveResultsTarget: () => result, liveResults:new Map([['msg', result]]) };
+  const list = () => ChatMessageList.methods.browserExports.call(state, { id:'msg' });
+  expect(list()).toEqual([file]);
+  result.terminal = false;
+  expect(list()).toEqual([]);
+});
+
 it('reopens inline Markdown charts through the authorized delivery API and ignores foreign references', async () => {
   const taskId = 'native-' + 'a'.repeat(64);
   const runId = 'chart-run';

@@ -87,6 +87,35 @@ async function start(asset,tests){
   }catch{return {status:'LOGIN_FAILED'};}
   finally{auth=false;}
  }
+ // Keep the native accessibility refs. Surface code regions separately from
+ // editor accessibility textboxes, which may be hidden behind the rendered text.
+ async function observe(credentials,offset=0,summary=false){
+  const raw=await native.call('browser_snapshot');
+  const match=raw.match(/\x60\x60\x60yaml\r?\n([\s\S]*?)\r?\n\x60\x60\x60/);
+  if(!match||!await ready())return {status:'SNAPSHOT_UNAVAILABLE'};
+  let text=match[1].replace(/^\s*- \/url:.*$/gm,'').replace(/https?:\/\/\S+/g,'[url]');
+  for(const v of Object.values(credentials))if(v)text=text.replaceAll(v,'[redacted]');
+  const regions=Array.from(text.matchAll(/^\s*- code\b[^\n]*?\[ref=(e\d+)\]/gm),m=>m[1]).slice(0,20);
+  const view={};
+  if(regions.length){
+   view.codeRegions=regions;
+   view.editorHelp='Code regions above are click targets. Accessibility textboxes may be hidden. To focus a code region, click with input.ref from codeRegions. copy_text takes no input and captures the focused editor; export_text takes input.id and input.fileName.';
+  }
+  // Do not renumber refs or change pagination between reads.
+  text=text.replace(/^[ \t]*- generic \[ref=e\d+\]:?[ \t]*\r?\n/gm,'')
+    .replace(/^[ \t]+- /gm,'- ').replace(/ \[cursor=pointer\]/g,'');
+  if(summary){
+   // Keep large trees and editor contents available via paged snapshots.
+   const interactive=text.split('\n').filter(line=>/^- (?:button|textbox|searchbox|combobox|tab|link|treeitem|menuitem|code|option|listbox)\b/.test(line));
+   view.controls=interactive.map(line=>line.slice(0,128)).join('\n').slice(0,2000);
+   view.guidance='Partial controls only. snapshot reads the current page. Use input.ref for click/double_click, ref and text for type, key for press. open resets the session.';
+   return view;
+  }
+  view.total=text.length;
+  view.snapshot=text.slice(offset,offset+10000);
+  if(offset+10000<text.length)view.nextOffset=offset+10000;
+  return view;
+ }
  async function run({action,input,credentials}){
   input=input||{};
   if(action==='open'){
@@ -94,7 +123,15 @@ async function start(asset,tests){
    if(!logged)await page.locator(policy.password).waitFor({timeout:12000});
    return {status:logged?'READY':'LOGIN_REQUIRED'};
   }
-  if(action==='login')return sign(credentials);
+  if(action==='login'){
+   const result=await sign(credentials);
+   if(result.status==='AUTHENTICATED'){
+    await page.waitForLoadState('networkidle',{timeout:2000}).catch(()=>{});
+    const view=await observe(credentials,0,true).catch(()=>null);
+    if(view?.controls)Object.assign(result,view);
+   }
+   return result;
+  }
   if(action==='captcha'&&captcha){
    if(asset.captchaType!=='IMAGE')return {status:'HUMAN_REQUIRED'};
    const image=await page.locator(policy.image).screenshot({timeout:3000});
@@ -136,13 +173,8 @@ async function start(asset,tests){
    return {status:'OK',origin:f.origin||'download',data:data.toString('base64'),ext:f.ext,sha256:createHash('sha256').update(data).digest('hex')};
   }
   if(action==='snapshot'){
-   const raw=await native.call('browser_snapshot');
-   const match=raw.match(/\x60\x60\x60yaml\r?\n([\s\S]*?)\r?\n\x60\x60\x60/);
-   if(!match||!await ready())return {status:'SNAPSHOT_UNAVAILABLE'};
    const offset=Number.isSafeInteger(input.offset)?Math.max(0,input.offset):0;
-   let text=match[1].replace(/^\s*- \/url:.*$/gm,'').replace(/https?:\/\/\S+/g,'[url]');
-   for(const v of Object.values(credentials))if(v)text=text.replaceAll(v,'[redacted]');
-   return {status:'OK',total:text.length,snapshot:text.slice(offset,offset+10000)};
+   return {status:'OK',...await observe(credentials,offset)};
   }
   if(tests&&['verify','recheck'].includes(action)){
    const value=action==='recheck'?cases.get(input.id):input.text;
@@ -165,6 +197,10 @@ async function start(asset,tests){
   }
   if(result===undefined)return {status:'DENIED'};
   const response={status:await ready()?'OK':'LOGIN_REQUIRED'};
+  if(!tests&&response.status==='OK'&&['click','double_click','press'].includes(action)){
+   const view=await observe(credentials,0,true).catch(()=>null);
+   if(view?.controls)Object.assign(response,view);
+  }
   if(tests&&action==='click'){
    const code=result.match(/### Ran Playwright code\s+\x60\x60\x60[^\n]*\n([^\n]{1,500})\n\x60\x60\x60/)?.[1];
    if(code&&!/https?:|token|secret|password/i.test(code)&&!Object.values(credentials).some(v=>v&&code.includes(v)))response.code=code;

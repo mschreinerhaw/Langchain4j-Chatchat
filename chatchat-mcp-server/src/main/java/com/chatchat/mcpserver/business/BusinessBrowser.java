@@ -70,6 +70,9 @@ public class BusinessBrowser {
         }
         var request=json.createObjectNode().put("owner",principal).put("template",id)
             .put("revision",t.path("revision").asLong()).put("action",action);
+        // Only scoped UTF-8 script exports may leave the session. Raw downloads remain management-only.
+        boolean script = !management && action.equals("export_text");
+        if (script) request.put("action","download");
         request.set("asset",asset);
         request.set("credentials",store.secret(asset.path("id").asText()));
         request.set("input",args.path("input"));
@@ -86,6 +89,18 @@ public class BusinessBrowser {
                     return (ObjectNode)json.readTree(bytes);
                 }catch(Exception e){throw new IllegalStateException("Browser unavailable");}
             }).get(45,TimeUnit.SECONDS);
+            if (script && "OK".equals(result.path("status").asText())) {
+                byte[] bytes=java.util.Base64.getDecoder().decode(result.path("data").asText());
+                var text=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+                boolean safe=Set.of("sql","txt").contains(result.path("ext").asText())
+                    && bytes.length>0 && bytes.length<=100000 && text.indexOf(0)<0
+                    && java.util.Arrays.equals(bytes,text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                for(var value:request.path("credentials"))
+                    if(!value.asText().isBlank() && text.contains(value.asText())) safe=false;
+                result.remove("data");
+                if (safe) result.put("text",text);
+                else result.removeAll().put("status","UNSAFE_OR_TOO_LARGE");
+            }
             store.audit(principal,id,action,result.path("status").asText().replaceAll("[^A-Z_]",""));
             return result;
         }catch(Exception ex){

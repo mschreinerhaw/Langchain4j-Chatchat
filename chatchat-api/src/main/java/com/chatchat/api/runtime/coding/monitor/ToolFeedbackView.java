@@ -37,6 +37,10 @@ public final class ToolFeedbackView {
     }
 
     public static boolean supports(String tool) {
+        return tool!=null && !tool.isBlank() && tool.length()<=512;
+    }
+
+    private static boolean specialized(String tool) {
         return "execute".equals(tool) || "read".equals(tool) || tool.startsWith(PREFIX) && ANALYSIS.contains(tool.substring(PREFIX.length()))
             || AgentWorkbenchView.FILE_TOOLS.contains(tool)
             || Set.of("runtime_python_frontend_generate_report","runtime_python_frontend_generate_chart",
@@ -53,6 +57,111 @@ public final class ToolFeedbackView {
             || p.path("toolCallId").asText().isBlank() || !p.path("toolCallId").asText().equals(row.get("toolCallId")))
             return Map.of();
         var view = new LinkedHashMap<String,Object>();
+        if (specialized(tool)) view.putAll(specific(tool,type,event));
+        if ("tool.started".equals(type)) {
+            JsonNode input = decode(p.path("input"));
+            if (input.isObject() && !tool.startsWith(PREFIX) && !"execute".equals(tool)) {
+                var args = parameters(input,0,new int[]{40});
+                args.forEach(view::putIfAbsent);
+            } else if (!input.isMissingNode() && !input.isObject()) {
+                view.put("input","[非结构化输入已隐藏]");
+            }
+        } else {
+            diagnostics(view,p,"tool.failed".equals(type));
+        }
+        return view;
+    }
+
+    private static JsonNode decode(JsonNode node) {
+        if (node.isTextual() && node.asText().stripLeading().startsWith("{")) {
+            try { return JSON.readTree(node.asText()); }
+            catch (java.io.IOException ignored) { /* Incomplete archive. */ }
+        }
+        return node;
+    }
+
+    // Unknown tools default to parameter names only. Never expose form values or request bodies.
+    private static final Set<String> SAFE_FIELDS = Set.of("action","operation","name","path","fileName",
+        "templateId","executionId","assetId","ref","page","pageSize","offset","limit","scriptName",
+        "method","format","timeoutMs","startRow","endRow","sheet","mode","type","version","line");
+    private static final Pattern IDENTIFIER = Pattern.compile("[\\p{L}_][\\p{L}\\d_.-]{0,63}");
+    private static final Pattern SENSITIVE = Pattern.compile(
+        "(?i)(?:password|passwd|pwd|secret|token|cookie|authorization|api[_-]?key|captcha|sessionId|验证码|密码|口令)[\\w.-]*[\"']?\\s*[:=]\\s*[^\\r\\n]*");
+
+    private static String clean(String value) {
+        String safe=AgentWorkbenchView.visibleText(SENSITIVE.matcher(value).replaceAll("[REDACTED]"));
+        return safe.length()>1024 ? safe.substring(0,1024)+"…[截断]" : safe;
+    }
+
+    private static Map<String,Object> parameters(JsonNode input,int depth,int[] budget) {
+        var result=new LinkedHashMap<String,Object>();
+        var fields=input.fields();
+        while (fields.hasNext()) {
+            if (--budget[0]<0) { result.put("…","[截断]"); break; }
+            var entry=fields.next();
+            String key=entry.getKey();
+            if (!IDENTIFIER.matcher(key).matches()) continue;
+            JsonNode value=entry.getValue();
+            if (value.isObject() && depth<3 && Set.of("input","parameters","params","arguments","options").contains(key))
+                result.put(key,parameters(value,depth+1,budget));
+            else if (SAFE_FIELDS.contains(key) && value.isValueNode())
+                result.put(key,value.isTextual()?clean(value.asText().split("[?#]",2)[0]):value);
+            else result.put(key,value.isArray()?"[数组 "+value.size()+" 项]":"[已隐藏]");
+        }
+        return result;
+    }
+
+    private static final Pattern CODE=Pattern.compile("[A-Za-z0-9_.-]{1,96}");
+    private static final Pattern PREFIX_CODE=Pattern.compile("^([A-Z][A-Z0-9_]{2,95})(?:\\s*[:：·-]\\s*|$)");
+    private static String first(JsonNode node,String... keys) {
+        for (String key:keys) {
+            String value=node.path(key).asText("");
+            if (!value.isBlank()) return value;
+        }
+        return "";
+    }
+
+    private static void diagnostics(Map<String,Object> view,JsonNode payload,boolean failed) {
+        JsonNode data=decode(payload.path(failed?"error":"output"));
+        JsonNode error=decode(data.path("error"));
+        String status=first(data,"status");
+        if (CODE.matcher(status).matches()) view.put("status",status);
+        int exit=data.path("exitCode").asInt(payload.path("exitCode").asInt(0));
+        boolean rejected=failed || error.isObject() || (error.isTextual() && !error.asText().isBlank())
+            || data.path("isError").asBoolean() || !data.path("success").asBoolean(true) || exit!=0
+            || !Set.of("","0","200","SUCCESS").contains(first(data,"errorCode")) || status.matches("(?i)(?:.*_)?(?:failed|error|denied|unavailable|expired|timeout)");
+        if (!rejected) return;
+        if (!failed) view.put("resultError",true);
+        if (exit!=0) view.put("exitCode",exit);
+        String code=first(error,"errorCode","code");
+        if (code.isEmpty()) code=first(data,"errorCode","code");
+        if (code.isEmpty()) code=first(payload,"errorCode","code");
+        String message=first(error,"detail","message","reason","errorMessage");
+        if (message.isEmpty()) message=first(data,"detail","message","reason","errorMessage");
+        if (message.isEmpty()) message=first(payload,"errorMessage","message","reason");
+        String raw=error.isTextual()?error.asText():failed?data.asText(""):"";
+        var prefix=PREFIX_CODE.matcher(raw);
+        if (prefix.find()) {
+            if (code.isEmpty()) code=prefix.group(1);
+            raw=raw.substring(prefix.end());
+        }
+        if (message.isEmpty()) message=raw;
+        if (message.equals(code)) message="";
+        if (code.isEmpty() && status.matches("[A-Z][A-Z_0-9]+") && !Set.of("FAILED","ERROR","SUCCESS","SUCCEEDED").contains(status)) code=status;
+        view.remove("code");
+        view.remove("error");
+        view.remove("message");
+        if (view.get("detail") instanceof String detail) view.put("detail",clean(detail));
+        if (CODE.matcher(code).matches()) view.put("code",code);
+        else view.put("fallbackCode","TOOL_FAILED");
+        if (!message.isBlank() && !message.stripLeading().startsWith("{") && !message.stripLeading().startsWith("[")) {
+            view.put("error",clean(message.split("(?i)\\bArguments provided:|\\n(?:Traceback|\\s*at )",2)[0].strip()));
+        }
+    }
+
+    private static Map<String,Object> specific(String tool,String type,JsonNode event) {
+        var p=event.path("payload");
+        var view = new LinkedHashMap<String,Object>();
         var input = p.path("input");
         if ("read".equals(tool)) {
             if ("tool.started".equals(type)) pick(view,input,"path","offset","limit");
@@ -62,7 +171,7 @@ public final class ToolFeedbackView {
             if ("tool.started".equals(type)) {
                 String code = input.path("code").asText("");
                 var call = CALL.matcher(code);
-                if (!call.find() || !supports(call.group(2))) return Map.of();
+                if (!call.find() || !specialized(call.group(2))) return Map.of();
                 view.put("requestedTool",call.group(2));
                 var sql = SQL.matcher(code).region(call.end(),code.length());
                 if (sql.lookingAt() && !sql.group(2).contains("${")) {
@@ -136,11 +245,7 @@ public final class ToolFeedbackView {
                     view.put("tables",AgentWorkbenchView.visibleText(tables.toString()));
                 }
             } else if ("tool.failed".equals(type) && raw.isTextual()) {
-                String reason = raw.asText();
-                if (reason.startsWith("Invalid arguments for tool ")) {
-                    reason = reason.split("\\R\\s*Arguments provided:",2)[0].strip();
-                }
-                view.put("error",AgentWorkbenchView.visibleText(reason));
+                // Shared diagnostics handle the error text for all tools.
                 if ("runtime_python_execute".equals(tool)) {
                     // Never project stderr, source lines or customer values into the summary.
                     String trace = p.path("stderr").asText("");

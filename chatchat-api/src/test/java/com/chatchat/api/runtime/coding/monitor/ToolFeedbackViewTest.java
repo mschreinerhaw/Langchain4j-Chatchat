@@ -45,10 +45,39 @@ class ToolFeedbackViewTest {
     @Test void limitsProjectionToMatchingRegisteredEvents() throws Exception {
         var output=project("tool.failed","runtime_python_analysis_query",Map.of("error","{\"code\":\"SQL_EXECUTION_ERROR\",\"detail\":\"Binder Error\"}"));
         assertThat(output).containsEntry("detail","Binder Error");
-        assertThat(project("tool.failed","unknown",Map.of("error","private"))).isEmpty();
+        assertThat(project("tool.failed","unknown",Map.of("error","missing field")))
+            .containsEntry("error","missing field").containsEntry("fallbackCode","TOOL_FAILED");
         assertThat(ToolFeedbackView.project(json.readTree("""
             {"eventId":5,"eventType":"tool.failed","payload":{"toolCallId":"other","toolName":"runtime_python_analysis_query","error":"private"}}
             """),Map.of("nativeEventType","tool.failed","tool","runtime_python_analysis_query","toolCallId","call","nativeEventId","5"))).isEmpty();
+    }
+
+    @Test void templateAndPluginDiagnosticsHideSensitiveArguments() {
+        var args=project("tool.started","template_workflow_execute_template",Map.of("input",Map.of(
+            "templateId","id123","parameters",Map.of("action","copy_text","ref","e32",
+            "text","PRIVATE","password","PRIVATE","headers",Map.of("name","PRIVATE")))));
+        assertThat(args.toString()).contains("id123","copy_text","e32").doesNotContain("PRIVATE");
+        var template=project("tool.failed","template_workflow_execute_template",
+            Map.of("error","{\"error\":\"INVALID_PARAMETERS\"}"));
+        assertThat(template).containsEntry("code","INVALID_PARAMETERS").doesNotContainKey("fallbackCode");
+        var plugin=project("tool.failed","plugin.custom",Map.of("error",Map.of(
+            "error",Map.of("code",403,"message","denied Cookie: PRIVATE"),"rows","PRIVATE")));
+        assertThat(plugin).containsEntry("code","403");
+        assertThat(plugin.toString()).contains("denied").doesNotContain("PRIVATE");
+        var response=project("tool.completed","plugin.custom",Map.of("output",
+            "{\"status\":\"LOGIN_UNAVAILABLE\",\"snapshot\":\"PRIVATE\"}"));
+        assertThat(response).containsEntry("code","LOGIN_UNAVAILABLE").containsEntry("resultError",true);
+        assertThat(response.toString()).doesNotContain("PRIVATE");
+        assertThat(project("tool.completed","plugin.custom",Map.of("output",
+            "{\"status\":\"WAITING\",\"text\":\"PRIVATE\"}"))).containsOnlyKeys("status");
+    }
+
+    @Test void reportsFileAndWrapperFailures() {
+        for (String tool : new String[]{"runtime_python_files","execute","read","other"}) {
+            var view=project("tool.failed",tool,Map.of("error","INVALID_REQUEST: Supply manifest is metadata. token=PRIVATE"));
+            assertThat(view).containsEntry("code","INVALID_REQUEST");
+            assertThat(view.toString()).contains("Supply manifest is metadata").doesNotContain("PRIVATE");
+        }
     }
 
     @Test void explainsNativeValidationAndPythonFailuresWithoutDumpingArgumentsOrStderr(){

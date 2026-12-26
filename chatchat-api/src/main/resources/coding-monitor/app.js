@@ -999,13 +999,11 @@ function queryCaption(args,receipt){
 let feedbackState;
 function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}={}){
  const last=end||start;
- if(candidate||!selected||selected.readOnly||!last?.toolCallId||
-    !/^(runtime_python_(analysis_|excel|files|frontend_|dashboard|execute)|runtime_browser_test|execute$|read$)/.test(last.tool||''))return;
+ if(candidate||!selected||selected.readOnly||!last?.toolCallId||!last.tool)return;
  const generation=detailGeneration;
  if(feedbackState?.generation!==generation)feedbackState={generation,cache:new Map(),pending:new Map()};
  const state=feedbackState;
  const rows=[start,end].filter((row,i,a)=>row&&a.indexOf(row)===i&&row.detailAssetId&&Number.isSafeInteger(row.sequence));
- if(!rows.length)return;
  const requestPath=route('/tool-feedback');
  async function flush(){
   state.queued=false;
@@ -1047,6 +1045,14 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
   }
   const args=data[rows.indexOf(start)]||{},receipt=data[rows.indexOf(end)]||{};
   const reason=receipt.detail||receipt.error||receipt.message;
+  const failed=end?.nativeEventType==='tool.failed'||receipt.resultError||failure;
+  const diagnosticCode=receipt.code||(receipt.fallbackCode?receipt.fallbackCode+'（平台兜底，上游未提供错误码）':'');
+  if(receipt.resultError)panel.append(text('strong','工具调用已返回，业务结果异常','error'));
+  if(failed&&host.dataset.call){
+   const title=host.querySelector('summary');
+   if(title&&!title.querySelector('.tool-error-code'))title.append(text('strong',
+    ' · '+(receipt.resultError?'业务异常 · ':'')+(diagnosticCode||'错误详情不可用'),'error tool-error-code'));
+  }
   if(last.tool==='execute'){
    const inner=args.requestedTool;
    const count=args.returnsRowCount&&receipt.scalar!=null;
@@ -1083,9 +1089,9 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
     syntax?'“'+syntax[1]+'”附近有 SQL 语法错误':
     /must appear in the GROUP BY/i.test(brief||'')?'非聚合字段未出现在 GROUP BY 中':
     /use a registered resultTable/i.test(brief||'')?'请使用已登记的结果表引用':brief;
-  const summary=[explanation,receipt.code].filter(Boolean).join(' · ');
-  if(summary)panel.append(text('p',summary.slice(0,320),'error tool-reason'));
-  else if(failure&&!data.includes(null))panel.append(text('small','归档未提供可展示的错误信息。','muted'));
+  const summary=[diagnosticCode,explanation].filter(Boolean).join(' · ');
+  if(summary)panel.append(text('p',summary.slice(0,320),failed?'error tool-reason':'tool-status'));
+  else if(failed&&!data.includes(null))panel.append(text('small','失败事件无可读取的错误详情或错误码。','muted'));
   const detail=failure?document.createElement('details'):panel;
   if(failure){
    detail.dataset.errorKey='tool-'+last.sequence;
@@ -1116,11 +1122,12 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
   }
   if(Object.keys(parameters).length){
    const formatted=Object.entries(parameters).map(([key,value])=>key+'  '+format(value)).join('\n');
-   block('调用参数',formatted);
-  }else if(!sql&&end)detail.append(text('small',start?'未记录可展示的参数':'对应的开始事件未加载','muted'));
-  if(last.tool==='read')return;
-  if(reason)block('错误详情',reason);
-  const {detail:message,error,message:msg,code,recovery,reference,docs,...other}=receipt;
+   block('调用参数（已脱敏）',formatted);
+  }else if(!sql)detail.append(text('small',!start?'未加载对应的开始事件':!start.detailAssetId?'开始事件没有参数归档':'无可展示的参数，可能为空、已隐藏或归档不可用','muted'));
+  if(!end)detail.append(text('small','未收到执行结果，无法判断成败。','muted'));
+  if(reason)block(failed?'错误详情':'返回说明',[...new Set([reason,receipt.error,receipt.message].filter(Boolean))].join('\n'));
+  else if(failed&&diagnosticCode)detail.append(text('small','归档中只有错误码，未提供具体原因。','muted'));
+  const {detail:message,error,message:msg,code,fallbackCode,resultError,recovery,reference,docs,...other}=receipt;
   if(last.tool==='execute'&&'scalar' in other){
    if(returnsRowCount)other.rows=other.scalar;
    delete other.scalar;
@@ -1139,7 +1146,9 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
   if(Object.keys(other).length)block('回执摘要',Object.entries(other).map(([key,value])=>(labels[key]||key)+'  '+format(value)).join('\n'));
   else if(last.tool==='execute'&&end&&!Object.keys(receipt).length&&!data.includes(null))detail.append(text('small','此处不展示原始输出，回执大小 '+(end.resultBytes??'未知')+' B。','muted'));
   else if(end&&!Object.keys(receipt).length&&!data.includes(null))detail.append(text('small','未找到可展示的归档回执。','muted'));
-  if(failure)detail.append(text('small','调用 ID · '+last.toolCallId,'muted'));
+  const session=last.nativeSessionId||last.workbench?.nativeSessionId||last.sessionId;
+  detail.append(text('small',['调用 ID · '+last.toolCallId,session&&'会话 '+session,
+    start&&'开始 #'+start.sequence,end&&'结束 #'+end.sequence].filter(Boolean).join(' · '),'muted'));
  }
  if(failure)void show();
  else{
@@ -1651,7 +1660,7 @@ function openCodeDiagnosis(task,rows){
   }
   if(!row.toolCallId||!['tool.started','tool.completed','tool.failed'].includes(row.nativeEventType))continue;
   const id=key(session,row.toolCallId);
-  const call=calls.get(id)||{sessionId:session,toolCallId:row.toolCallId,status:'已调用'};
+  const call=calls.get(id)||{sessionId:session,toolCallId:row.toolCallId,status:'未收到执行结果'};
   calls.set(id,call);
   call.tool=row.tool||call.tool;
   call.occurredAt=row.nativeOccurredAt||row.occurredAt;
@@ -1738,8 +1747,9 @@ function renderDiagnosis(){
   const box=document.createElement('details');
   box.dataset.call=JSON.stringify([row.sessionId,row.toolCallId,row.tool]);
   box.open=expanded.has(box.dataset.call);
+  const executionStatus=row.status==='成功'?'已返回':row.status;
   box.append(text('summary',
-   [...(row.tool?[row.tool]:[]),row.status,row.observedAt?'已在实际请求中核对':'送达未确认',row.toolCallId].join(' · ')),
+   [...(row.tool?[row.tool]:[]),executionStatus,row.observedAt?'已在实际请求中核对':'送达未确认',row.toolCallId].join(' · ')),
    facts([['核对时间',date(row.occurredAt)],['送达时间',date(row.observedAt)],['Session ID',row.sessionId],
     ['模型请求 ID',row.requestId],['回执 SHA-256',row.receiptSha256],
     ['同会话后续文件修改',later?.length?later.map(event=>'#'+event.sequence).join('、'):'—']]));
@@ -1747,7 +1757,7 @@ function renderDiagnosis(){
   let receiptTitle;
   if(['execute','read','runtime_python_analysis_query'].includes(row.tool)){
    const op=text('strong',row.tool==='read'?'读取 '+(row.paths?.[0]||'文件'):row.tool==='execute'?'执行代码':'SQL 查询');
-   title.replaceChildren(op,document.createTextNode(' · '+row.status+' · '+(row.observedAt?'已在实际请求中核对':'送达未确认')));
+   title.replaceChildren(op,document.createTextNode(' · '+executionStatus+' · '+(row.observedAt?'已在实际请求中核对':'送达未确认')));
    title.title=row.toolCallId;
    if(row.tool!=='read')receiptTitle=op;
    box.append(text('small','调用 ID · '+row.toolCallId,'muted'));

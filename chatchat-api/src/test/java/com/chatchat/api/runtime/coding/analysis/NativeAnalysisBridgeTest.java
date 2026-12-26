@@ -32,6 +32,25 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
+    @org.junit.jupiter.api.Test
+    void numericCoverageAndDefinitionsIncludeLateColumns() {
+        var stats = new NativeSnapshotStatistics();
+        var definitions = new LinkedHashMap<String,Object>();
+        for (int i=0;i<400;i++) {
+            stats.observe("col"+i,"text");
+            definitions.put("col"+i, Map.of("unit","kg"));
+        }
+        stats.observe("net",12);
+        stats.observe("net",-3);
+        definitions.put("net",Map.of("unit","kg"));
+        var fields = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(stats.snapshot(3));
+        assertThat(fields.at("/net/numeric/sum").asText()).isEqualTo("9");
+        assertThat(fields.at("/net/numeric/min").asText()).isEqualTo("-3");
+        assertThat(fields.at("/net/numeric/max").asText()).isEqualTo("12");
+        assertThat(fields.at("/net/nullOrMissing").asInt()).isEqualTo(1);
+        assertThat(com.chatchat.api.runtime.coding.data.CodingFieldDefinitions.sanitize(definitions)).containsKey("net");
+    }
+
     @Test void snapshotBindingsOnlyOfferNonemptyDeliveredTablesWithinToolLimits() {
         var inventory = new ArrayList<Map<String,Object>>();
         for (String ref : List.of("runtime-context:abc", "x".repeat(241), "first", "first", "second"))
@@ -383,8 +402,9 @@ class NativeAnalysisBridgeTest {
         assertThat(manifest.path("datasets").get(0).path("fieldInventoryComplete").asBoolean()).isTrue();
         assertThat(manifest.path("datasets").get(1).path("fieldInventoryComplete").asBoolean()).isTrue();
         assertThat(manifest.path("datasets").get(1).path("observedFields").size()).isEqualTo(21);
-        assertThat(manifest.path("datasets").get(2).path("fieldInventoryComplete").asBoolean()).isFalse();
-        assertThat(manifest.path("datasets").get(2).path("observedFields").size()).isEqualTo(256);
+        assertThat(manifest.path("datasets").get(2).path("fieldInventoryComplete").asBoolean()).isTrue();
+        assertThat(manifest.path("datasets").get(2).path("observedFields").size()).isEqualTo(261);
+        assertThat(manifest.path("datasets").get(2).at("/semantics/fields/field259/valueCoverage/nonNull").asInt()).isEqualTo(1);
         assertThat(manifest.toString()).doesNotContain("row value stays in snapshot");
         assertThat(new String(transferred.get("source-1.jsonl"), java.nio.charset.StandardCharsets.UTF_8).lines().count())
             .isEqualTo(10_000);

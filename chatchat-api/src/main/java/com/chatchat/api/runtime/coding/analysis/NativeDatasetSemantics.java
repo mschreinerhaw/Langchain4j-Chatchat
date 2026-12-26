@@ -87,13 +87,13 @@ final class NativeDatasetSemantics {
                 "semanticStatus", hasMeaning ? "DECLARED" : "UNKNOWN", "declaration", declaration)));
         });
         if (context.get("columns") instanceof List<?> columns) {
-            columns.stream().limit(256).filter(String.class::isInstance).map(String.class::cast)
+            columns.stream().filter(String.class::isInstance).map(String.class::cast)
                 .filter(name -> !name.isBlank() && name.length() <= 256)
                 .forEach(name -> fields.computeIfAbsent(name,
                     ignored -> new LinkedHashMap<>(Map.of("semanticStatus", "UNKNOWN"))));
         }
         if (context.get("columnMetadata") instanceof List<?> columns) {
-            for (Object item : columns.stream().limit(256).toList()) {
+            for (Object item : columns) {
                 if (!(item instanceof Map<?, ?> column) || !(column.get("label") instanceof String field)
                     || field.isBlank() || field.length() > 256 || Boolean.TRUE.equals(column.get("masked"))) continue;
                 var physical = new LinkedHashMap<String, Object>();

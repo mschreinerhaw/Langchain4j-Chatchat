@@ -41,7 +41,7 @@ public record CodingInputManifest(String schemaVersion, String sourceDatasetRef,
                          long missingCount, long nullCount) {
         public Column {
             if(name==null || name.isEmpty() || name.length()>1024 || name.chars().anyMatch(Character::isISOControl)
-                    || storageName==null || !storageName.matches("c[0-9]{1,4}") || type==null
+                    || storageName==null || !storageName.matches("c[0-9]{1,10}") || type==null
                     || missingCount<0 || nullCount<0 || precision<0 || precision>38 || scale<0 || scale>precision
                     || type==Type.DECIMAL && precision==0)
                 throw new IllegalArgumentException("Invalid input column");
@@ -61,8 +61,8 @@ public record CodingInputManifest(String schemaVersion, String sourceDatasetRef,
         columns=List.copyOf(columns);parts=List.copyOf(parts);
         nativeFiles=nativeFiles==null?List.of():List.copyOf(nativeFiles);
         if(nativeFiles.size()>8)throw new IllegalArgumentException("Too many native input files");
-        if(columns.size()>256 || parts.isEmpty() || parts.size()>64)
-            throw new IllegalArgumentException("Input manifest exceeds existing column/part bounds");
+        if(parts.isEmpty() || parts.size()>64)
+            throw new IllegalArgumentException("Input manifest exceeds part bounds");
         var names=new HashSet<String>(); var storage=new HashSet<String>(); var ids=new HashSet<String>();
         ids.add(schemaFileId);
         for(var c:columns) {

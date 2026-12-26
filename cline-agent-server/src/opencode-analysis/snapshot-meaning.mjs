@@ -8,6 +8,11 @@ function declaredFields(semantic,names){
     const details={};
     const sourceType=label(field?.physicalType?.typeName);
     if(sourceType)details.sourceType=sourceType;
+    if(Array.isArray(field?.observedTypes) && field.observedTypes.length<=8 && field.observedTypes.every(label))
+      details.observedTypes=field.observedTypes;
+    const coverage=field?.valueCoverage;
+    if(coverage && [coverage.nonNull,coverage.nullOrMissing].every(n=>Number.isSafeInteger(n)&&n>=0))
+      details.valueCoverage={nonNull:coverage.nonNull,nullOrMissing:coverage.nullOrMissing};
     for(const k of ['description','title','unit','currency','type','statisticKind','statisticDefinition','timeScope','timeGrain','missingValueMeaning']){
       if(label(d?.[k]) && d[k]!=='UNKNOWN')details[k]=label(d[k]);
     }
@@ -97,7 +102,7 @@ export function semanticView(row,detail=false,offset=0){
       view.observedFields.push(name);
       if(Object.hasOwn(fields,name))target[name]=definition;
     }
-    if(bytes(view)>(detail?5200:800) || (detail && view.observedFields.length>96)){
+    if(bytes(view)>(detail?5200:800)){
       delete target[name];
       if(detail && i===offset){
         target[name]={useFieldLookup:true};

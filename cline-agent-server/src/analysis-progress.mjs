@@ -203,7 +203,8 @@ async function inventory() {
 
 // Only registered metadata. Never forward sourceContext, SQL, parameters or sample values.
 async function verifiedMetadata(file){
-  if(!file || file.size>1048576 || !/^[a-f0-9]{64}$/.test(file.sha256))return;
+  // Match inventoryPreview's byte budget. Wide schemas are paged after verification.
+  if(!file || file.size>16*1024*1024 || !/^[a-f0-9]{64}$/.test(file.sha256))return;
   const before=await identity(file.path);
   const fd=await open('/workspace/'+file.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{

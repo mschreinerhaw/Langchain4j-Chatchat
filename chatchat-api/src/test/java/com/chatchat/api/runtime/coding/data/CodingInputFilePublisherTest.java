@@ -114,6 +114,16 @@ class CodingInputFilePublisherTest {
         Files.write(cache.directory("tenant","owner",original.fileId()).resolve(original.fileName()),new byte[]{1});
         assertThatThrownBy(()->CodingInputRows.scan(snapshot,fetch,json,ignored->{})).isInstanceOf(SecurityException.class);
     }
+    @Test void wideManifestKeepsLastColumn() throws Exception {
+        var row=new java.util.LinkedHashMap<String,Object>();
+        for(int i=0;i<600;i++)row.put("col"+i,i);
+        var snapshot=capture("wide",new Dataset("source",Map.of(),List.of(row)),()->{});
+        var cache=new CodingSharedFiles(root);
+        var manifest=json.readValue(Files.readAllBytes(cache.verify("tenant","owner",snapshot.fileId(),
+            snapshot.fileName(),snapshot.sha256(),snapshot.size())),com.chatchat.common.runtime.coding.CodingInputManifest.class);
+        assertThat(manifest.columns()).hasSize(600);
+        assertThat(manifest.columns()).extracting("name").contains("col599");
+    }
     @Test void legacyManifestWithoutNativeFilesRemainsReadable() throws Exception {
         var snapshot=capture("legacy",new Dataset("source",Map.of(),List.of(Map.of("value",1))),()->{});
         var cache=new CodingSharedFiles(root);

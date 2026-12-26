@@ -36,7 +36,7 @@ public final class CodingTableCodec {
                 try(var reader=ParquetFileReader.open(new LocalInputFile(file),
                         org.apache.parquet.ParquetReadOptions.builder(new PlainParquetConfiguration()).build())) {
                     var schema=reader.getFooter().getFileMetaData().getSchema();String text=schema.toString();
-                    if(text.length()>16000 || schema.getFieldCount()>256)throw new IOException("Native schema exceeds observation bounds");
+                    if(text.length()>16000)throw new IOException("Native schema exceeds observation bounds");
                     long rows=0;for(var block:reader.getFooter().getBlocks())rows=Math.addExact(rows,block.getRowCount());
                     return Map.of("format","PARQUET","status","AVAILABLE","schema",text,"rowCount",rows,
                         "columnNames",schema.getFields().stream().map(org.apache.parquet.schema.Type::getName).toList(),
@@ -47,7 +47,7 @@ public final class CodingTableCodec {
                 try(var values=new CsvMapper().readerFor(Map.class).with(CsvSchema.emptySchema().withHeader()).readValues(file.toFile())) {
                     if(!values.hasNextValue())return Map.of("format","CSV","status","EMPTY_OR_HEADER_ONLY");
                     var row=(Map<?,?>)values.nextValue();var names=row.keySet().stream().map(String::valueOf).toList();
-                    if(names.size()>256 || names.toString().length()>16000)throw new IOException("Native schema exceeds observation bounds");
+                    if(names.toString().length()>16000)throw new IOException("Native schema exceeds observation bounds");
                     return Map.of("format","CSV","status","AVAILABLE","columns",names,"types","UNSPECIFIED_IN_CSV",
                         "authority","UNTRUSTED_FILE_STRUCTURE_ONLY");
                 }

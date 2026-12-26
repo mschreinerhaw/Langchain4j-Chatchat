@@ -79,6 +79,17 @@ def native_catalog(root, snapshots, *, semantics=None):
     return AnalysisContext.from_task(root)
 
 
+def test_wide_snapshot_last_column_remains_queryable(tmp_path):
+    from analysis_sdk.__main__ import execute_query
+    rows = [{f"col{i}": i * factor for i in range(600)} for factor in (1, 2)]
+    payload = "".join(json.dumps(row) + "\n" for row in rows).encode()
+    ctx = native_catalog(tmp_path, [("wide", "jsonl", "JSON_LINES", payload, 2, "DELIVERED_SNAPSHOT")])
+    assert ctx.dataset_profile("wide")["fields"][-1]["name"] == "col599"
+    result = execute_query(ctx, {"tables": {"w": "wide"},
+                                 "sql": "SELECT CAST(sum(col599) AS BIGINT) AS total FROM w"}, direct=True)
+    assert result["preview"] == [{"total": 1797}]
+
+
 def test_evidence_binds_snapshot_and_checks_declared_constraints(tmp_path):
     semantics = {"sample": {"declarations": {"sourceTemplateId": "billing",
         "timeStart": "2026-01-01T00:00:00Z", "timeEnd": "2026-02-01T00:00:00Z"},

@@ -142,7 +142,6 @@ public final class CodingInputFilePublisher {
             try(var output=Files.newBufferedWriter(spool,StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW)) {
                 dataset.handle().scan(1000,page->{guard.run();for(var row:page.rows()) {
                     if(++count[0]>maxRows)throw new IllegalArgumentException("Snapshot row ceiling exceeded");
-                    if(row.size()>256)throw new IllegalArgumentException("Snapshot column ceiling exceeded");
                     String rowSource=batched?Objects.toString(row.get("datasetReference"),""):source;
                     Object rowValue=batched?row.get("record"):row;
                     if(rowValue instanceof Map<?,?> record) {
@@ -166,7 +165,6 @@ public final class CodingInputFilePublisher {
                         } else if(originals.containsKey(rowSource))throw new SecurityException("Mixed original file representations");
                     }
                     row.forEach((name,value)->fields.computeIfAbsent(name,k->new Field()).observe(value));
-                    if(fields.size()>256)throw new IllegalArgumentException("Snapshot column ceiling exceeded");
                     try {
                         String encoded=json.writeValueAsString(row);long bytes=encoded.getBytes(StandardCharsets.UTF_8).length+1L;
                         if(bytes>4*1024*1024 || (logicalBytes[0]+=bytes)>maxBytes)throw new IllegalArgumentException("Snapshot logical byte ceiling exceeded");

@@ -83,7 +83,6 @@ public final class CodingFieldDefinitions {
         if (!(value instanceof Map<?,?> fields)) return Map.of();
         var result=new LinkedHashMap<String,Object>();
         for (var entry:fields.entrySet()) {
-            if (result.size()>=256) break;
             if (!(entry.getKey() instanceof String name) || name.isBlank() || name.length()>256
                 || !(entry.getValue() instanceof Map<?,?> declaration)) continue;
             var attributes=new LinkedHashMap<String,Object>();

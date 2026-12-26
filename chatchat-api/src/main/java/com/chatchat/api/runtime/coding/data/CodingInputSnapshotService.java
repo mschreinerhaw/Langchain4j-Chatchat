@@ -117,7 +117,7 @@ public final class CodingInputSnapshotService {
                     if(fields.get(key) instanceof String || fields.get(key) instanceof Number)item.put(key,fields.get(key));
                 if(fields.get("fieldSchema") instanceof Map<?,?> schema) {
                     var safe=new TreeMap<String,List<String>>();
-                    for(var field:schema.entrySet())if(safe.size()<256 && field.getKey() instanceof String name
+                    for(var field:schema.entrySet())if(field.getKey() instanceof String name
                             && field.getValue() instanceof java.util.Collection<?> types) {
                         var allowed=types.stream().map(String::valueOf).filter(type->java.util.Set.of(
                             "STRING","NUMBER","BOOLEAN","NULL","OBJECT","ARRAY","BINARY","POJO").contains(type)).sorted().toList();

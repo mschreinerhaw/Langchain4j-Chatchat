@@ -1050,7 +1050,24 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
    retry.onclick=()=>{requested=false;show();};
    panel.append(retry);
   }
-  const args=data[rows.indexOf(start)]||{},receipt=data[rows.indexOf(end)]||{};
+  const args={...data[rows.indexOf(start)]},receipt={...data[rows.indexOf(end)]};
+  if(last.tool==='shell'){
+   const facts=shellEvidence(data[rows.indexOf(start)]?start:null,data[rows.indexOf(end)]?end:null);
+   if(facts.program)args.command=facts.program+' …（仅显示程序名）';
+   if(facts.maxTimeSeconds!=null)args['curl 请求超时（秒）']=facts.maxTimeSeconds;
+   if(args.timeout==='[已隐藏]')args.timeout='旧版接口未提供工具超时值';
+   if(facts.detail){
+    receipt.detail??=facts.detail+(facts.line?' · 第 '+facts.line+' 行':'');
+    if(facts.curlCode!=null){
+     receipt.code??='curl 退出码 '+facts.curlCode;
+     receipt.curlCode=facts.curlCode;
+     // Only a standalone DNS hostname from the scoped workbench, never URL parameters.
+     const hostName=String(end.workbench?.stderr||'').match(/^curl: \(6\) Could not resolve host: ([a-z0-9.-]{1,253})\r?$/im);
+     if(facts.curlCode===6&&hostName)receipt['解析失败的主机']=hostName[1];
+    }
+   }
+   if(facts.exitCode!=null)receipt.exitCode??=facts.exitCode;
+  }
   const reason=receipt.detail||receipt.error||receipt.message;
   const failed=end?.nativeEventType==='tool.failed'||receipt.resultError||failure;
   const diagnosticCode=receipt.code||(receipt.fallbackCode?receipt.fallbackCode+'（平台兜底，上游未提供错误码）':'');
@@ -1150,6 +1167,7 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
   if(reference||docs)block('排错参考',[reference,docs].filter(Boolean).map(format).join('\n'));
   const labels={resultFormat:'结果格式',previewComplete:'预览完整',path:'文件路径',sha256:'SHA-256',source:'来源',
    chartTypes:'图表类型',charts:'图表数',sections:'章节数',validation:'验收状态',next:'下一步建议',reuseSource:'复用来源'};
+  if(last.tool==='shell')Object.assign(labels,{exitCode:'Shell 退出码',curlCode:'curl 退出码'});
   if(Object.keys(other).length)block('回执摘要',Object.entries(other).map(([key,value])=>(labels[key]||key)+'  '+format(value)).join('\n'));
   else if(last.tool==='execute'&&end&&!Object.keys(receipt).length&&!data.includes(null))detail.append(text('small','此处不展示原始输出，回执大小 '+(end.resultBytes??'未知')+' B。','muted'));
   else if(end&&!Object.keys(receipt).length&&!data.includes(null))detail.append(text('small','未找到可展示的归档回执。','muted'));
@@ -1724,6 +1742,40 @@ function openCodeDiagnosis(task,rows){
   edits:evidence.filter(call=>call.edit&&call.status==='成功').length,
   failures:evidence.filter(call=>call.edit&&call.status==='失败').length};
 }
+// The workbench already has an owner-scoped preview. Only project protocol
+// facts into diagnostics and downloads, never raw command bodies or stderr.
+function shellEvidence(start,end){
+ const facts={};
+ const cmd=start?.workbench?.command;
+ if(typeof cmd==='string'){
+  const program=cmd.match(/^\s*(?:\/(?:usr\/)?bin\/)?(curl|wget|python3?|node|bash|sh|ls|cat|head|tail|grep|find|wc|sed|awk|jq|git|pip3?)\b(?=\s|$)/)?.[1];
+  if(program){
+   facts.program=program;
+   if(program==='curl'){
+    const limit=cmd.match(/^\s*(?:\/(?:usr\/)?bin\/)?curl\s+(?:-[sSLf]+\s+)*(?:-m\s+|--max-time[= ])(\d{1,6})(?=\s|$)/);
+    if(limit)facts.maxTimeSeconds=Number(limit[1]);
+   }
+  }
+ }
+ if(end?.nativeEventType!=='tool.failed')return facts;
+ const trace=String(end.workbench?.stderr||'');
+ const curl=trace.match(/^curl: \((\d{1,3})\) /m);
+ const kind=trace.match(/^(?:[\w.]+\.)?(TypeError|KeyError|ValueError|ImportError|ModuleNotFoundError|FileNotFoundError|PermissionError|SyntaxError|NameError|IndexError|RuntimeError|TimeoutError|AttributeError|OSError):/m);
+ if(curl){
+  facts.curlCode=Number(curl[1]);
+  facts.detail=({5:'无法解析代理主机名',6:'无法解析目标主机名（DNS）',7:'无法连接目标主机',22:'HTTP 请求失败',28:'请求超时',35:'TLS 握手失败',60:'证书校验失败'})[facts.curlCode]||'请求失败';
+ }else if(kind){
+  facts.detail=kind[1];
+  const lines=[...trace.matchAll(/^\s*File "[^"\r\n]+", line (\d{1,8})/gm)];
+  if(lines.length)facts.line=Number(lines.at(-1)[1]);
+ }else{
+  for(const message of ['Permission denied','No such file or directory','command not found','Connection refused','Temporary failure in name resolution','No space left on device']){
+   if(trace.includes(message)){facts.detail=message;break;}
+  }
+ }
+ if(Number.isInteger(end.workbench?.exitCode))facts.exitCode=end.workbench.exitCode;
+ return facts;
+}
 function auditRecord(call,events,metrics){
  const {start,end}=call;
  const part=row=>!row?{archive:'EVENT_MISSING'}:events[row.sequence]||{archive:row.detailAssetId?'UNAVAILABLE':'NOT_ARCHIVED'};
@@ -1735,6 +1787,7 @@ function auditRecord(call,events,metrics){
  return {tool:call.tool,sessionId:call.sessionId,nativeSessionId:end?.workbench?.nativeSessionId||start?.workbench?.nativeSessionId,
   toolCallId:call.toolCallId,state,startSequence:start?.sequence,endSequence:end?.sequence,startedAt,endedAt,
   durationMs:end?.durationMs??output.durationMs??(elapsed>=0?elapsed:null),input,output,
+  ...(call.tool==='shell'?{shell:shellEvidence(input.archive==='AVAILABLE'?start:null,output.archive==='AVAILABLE'?end:null)}:{}),
   delivery:{confirmed:!!call.observedAt,requestId:call.requestId,observedAt:call.observedAt,sha256:call.receiptSha256},
   verifiedRetrySequence:metrics.recovered.get(end?.sequence),laterCheckSequence:metrics.rechecked.get(end?.sequence)};
 }

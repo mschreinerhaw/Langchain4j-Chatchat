@@ -25,7 +25,7 @@ for(const next of [receipt({viewport:'desktop'}),receipt({reused:true}),receipt(
 const py={tool:'runtime_python_execute',workbench:{paths:['work/test.py'],result:'{"exitCode":0}'}};
 assert.equal(check([{...py,...failed},py]).recovered.get(1),2);
 assert.equal(check([{...py,...failed},{...py,workbench:{paths:['work/other.py'],result:'{"exitCode":0}'}}]).recovered.size,0);
-const audit=new Function(app.slice(app.indexOf('function auditRecord('),app.indexOf('async function readAuditBatch('))+';return auditRecord;')();
+const audit=new Function(app.slice(app.indexOf('function shellEvidence('),app.indexOf('async function readAuditBatch('))+';return auditRecord;')();
 const start={sequence:10,nativeOccurredAt:'2026-12-12T00:00:00Z',detailAssetId:'one'};
 const end={sequence:12,nativeOccurredAt:'2026-12-12T00:00:02Z',nativeEventType:'tool.completed'};
 const metrics=check([{...py,...failed},py]);
@@ -50,4 +50,13 @@ console.log('PASS: recovery, isolation, audit pairing, incomplete calls and resu
  const result=diagnose({modelReceipts:[receipt,call,receipt,{...call,sessionId:'other'}]},[]);
  assert.deepEqual(result.execution,{proposed:4,returned:1,empty:1,missingEvents:4});
  assert.equal(result.evidence.length,0);
+}
+
+{
+ const shell={tool:'shell',start:{...start,workbench:{command:'curl -sS -m 20 -H "Authorization: PRIVATE"'}},
+  end:{...end,nativeEventType:'tool.failed',workbench:{stderr:'curl: (6) Could not resolve host: PRIVATE\nRC:6',exitCode:1}}};
+ const row=audit(shell,{10:{archive:'AVAILABLE'},12:{archive:'AVAILABLE'}},metrics);
+ assert.deepEqual(row.shell,{program:'curl',maxTimeSeconds:20,curlCode:6,detail:'无法解析目标主机名（DNS）',exitCode:1});
+ assert.ok(!JSON.stringify(row).includes('PRIVATE'));
+ assert.deepEqual(audit(shell,{},metrics).shell,{});
 }

@@ -143,6 +143,8 @@ public final class ToolFeedbackView {
             return fields;
         }
         if (node.isNull()) return node;
+        if ("timeout".equals(key) && node.isIntegralNumber() && node.canConvertToLong()
+                && node.longValue() >= 0) return node;
         if (SAFE_FIELDS.contains(key)||METRICS.contains(key)||key.equals("signal")) {
             if (node.isBoolean()||node.isNumber()) return node;
             String value=node.asText();
@@ -208,6 +210,8 @@ public final class ToolFeedbackView {
             JsonNode value=entry.getValue();
             if (value.isObject() && depth<3 && Set.of("input","parameters","params","arguments","options").contains(key))
                 result.put(key,parameters(value,depth+1,budget));
+            else if ("timeout".equals(key) && value.isIntegralNumber() && value.canConvertToLong()
+                    && value.longValue() >= 0) result.put(key,value);
             else if (SAFE_FIELDS.contains(key) && value.isValueNode())
                 result.put(key,value.isTextual()?clean(value.asText().split("[?#]",2)[0]):value);
             else result.put(key,value.isArray()?"[数组 "+value.size()+" 项]":"[已隐藏]");

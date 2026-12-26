@@ -20,6 +20,15 @@ class ToolFeedbackViewTest {
         return ToolFeedbackView.audit(event,Map.of("tool","plugin.custom","nativeEventType",type,"nativeEventId","5","toolCallId",call));
     }
 
+    @Test void shellTimeoutIsNumericOnlyInPreviewAndAudit() {
+        var input = Map.<String,Object>of("input", Map.of("command","curl -H PRIVATE", "timeout",30000));
+        assertThat(project("tool.started","shell",input).toString()).contains("timeout=30000").doesNotContain("PRIVATE");
+        assertThat(audit("tool.started",input,"call").toString()).contains("timeout=30000").doesNotContain("PRIVATE");
+        var unsafe = Map.<String,Object>of("input", Map.of("timeout","PRIVATE"));
+        assertThat(project("tool.started","shell",unsafe).toString()).doesNotContain("PRIVATE");
+        assertThat(audit("tool.started",unsafe,"call").toString()).doesNotContain("PRIVATE");
+    }
+
     @Test void exportChecksIdentityHidesPrivateFieldsAndPreservesLocations(){
         var input=Map.<String,Object>of("input",Map.of("parameters",Map.of("action","open","token","PRIVATE"),
             "headers",Map.of("name","PRIVATE"),"code","PRIVATE","text","PRIVATE"));

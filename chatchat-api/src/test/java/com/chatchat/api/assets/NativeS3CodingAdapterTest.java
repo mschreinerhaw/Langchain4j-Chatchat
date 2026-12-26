@@ -672,12 +672,45 @@ class NativeS3CodingAdapterTest {
         assertThat(manifest).isNull();
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"html","md","json"})
+    void openCodeFileFormatDoesNotDefineExecutionStatus(String extension) throws Exception {
+        enableOpenCode();
+        var context=new LinkedHashMap<>(analysisReportRules());
+        context.put("model",Map.of("codingEngine","OPENCODE"));
+        context.put(CodingRuntimeContext.DELIVERY_RULES,List.of(Map.of("directory","output","type","REPORT",
+            "formats",List.of("md","html"),"minCount",1,"maxCount",1000,"htmlCompanions",Map.of(
+                "CHART",List.of("png"),"AUXILIARY",List.of("json")))));
+        outputPath="output/report/answer."+extension;
+        outputType="json".equals(extension)?"AUXILIARY":"REPORT";
+        output=(switch(extension){
+            case "html" -> "<h1>Answer</h1>";
+            case "md" -> "# Answer";
+            default -> "{\"total\":42}";
+        }).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var result=runDelivery("answer-"+extension,Map.of(),List.of("REPORT"),context);
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(messageCalls).hasValue(1);
+        assertThat(manifest.at("/artifacts/0/path").asText()).isEqualTo(outputPath);
+    }
+
+    @Test void reportSelectionErrorUsesBoundOpenCodeAnswerWithoutRetry() throws Exception {
+        enableOpenCode();
+        previewRejections=1;
+        nativeCompletionText="Verified answer from this turn";
+        var result=runDelivery("selection-console",Map.of(),List.of("REPORT"),Map.of("model",Map.of("codingEngine","OPENCODE")));
+        assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
+        assertThat(consoleResultRow(result).path("reportMarkdown").asText()).isEqualTo(nativeCompletionText);
+        assertThat(messageCalls).hasValue(1);
+    }
+
     @Test void emptyReportTurnCannotPublishASuccessPlaceholder() throws Exception {
         enableOpenCode();
         nativeCompletionText="";
         noDeliveryFiles=true;
         var result=runDelivery("empty-console",Map.of(),List.of("REPORT"),Map.of("model",Map.of("codingEngine","OPENCODE")));
-        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+        assertThat(result.status()).isEqualTo(CodingTaskOutcome.Status.PARTIAL);
+        assertThat(result.reasonCode()).isEqualTo(CodingErrorCode.OUTPUT_CONTRACT_VIOLATION);
         assertThat(result.resultDatasetRef()).isNull();
         assertThat(messageCalls).hasValue(1);
     }
@@ -705,7 +738,7 @@ class NativeS3CodingAdapterTest {
             assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.COMPLETED);
             assertThat(consoleResultRow(result).path("reportMarkdown").asText()).isEqualTo("Recovered answer");
         }else{
-            assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.FAILED);
+            assertThat(result.status()).as(result.summary()).isEqualTo(CodingTaskOutcome.Status.PARTIAL);
             assertThat(result.resultDatasetRef()).isNull();
         }
     }

@@ -73,3 +73,16 @@ const eventType=new Function(app.slice(app.indexOf('function timelineEventType('
 assert.equal(eventType({type:'TASK_FAILED',status:'PARTIAL'}),'TASK_PARTIAL');
 assert.equal(eventType({type:'TASK_FAILED',status:'FAILED'}),'TASK_FAILED');
 assert.equal(eventType({type:'TOOL_FAILED',status:'PARTIAL'}),'TOOL_FAILED');
+
+const {nativeVerdict,monitorState}=new Function(app.slice(app.indexOf('function timelineEventType('),app.indexOf('function renderTimeline('))+';return {nativeVerdict,monitorState};')();
+const openCodeTask={engineType:'OPENCODE'};
+const verdictRows=['task.accepted','turn.completed','tool.failed','delivery.selection.invalid','TASK_FINISHED']
+ .map((nativeEventType,sequence)=>({nativeEventType,sequence}));
+assert.equal(nativeVerdict(openCodeTask,verdictRows.reverse()),'COMPLETED');
+assert.equal(monitorState(openCodeTask,'FAILED','COMPLETED'),'DELIVERY_INCOMPLETE');
+assert.equal(monitorState(openCodeTask,'FAILED','UNCONFIRMED'),'PLATFORM_STOPPED');
+assert.equal(monitorState(openCodeTask,'PARTIAL','FAILED'),'NATIVE_FAILED');
+assert.equal(monitorState(openCodeTask,'CANCELLED','COMPLETED'),'CANCELLED');
+assert.equal(monitorState(openCodeTask,'BUDGET_EXCEEDED','COMPLETED'),'TASK_LIMIT');
+assert.equal(monitorState({engineType:'CLINE'},'FAILED','COMPLETED'),'FAILED');
+assert.equal(nativeVerdict(openCodeTask,[...verdictRows,{sequence:10,nativeEventType:'task.failed'}]),'FAILED');

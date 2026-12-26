@@ -79,7 +79,7 @@ else {
  running.value='ACTIVE';
  running.after(new Option('\u505c\u6b62\u5f85\u786e\u8ba4','STOPPING'));
 }
-const labels={SEALED_PENDING_VALIDATION:"Native sealed; awaiting acceptance",CREATED:'已创建',RUNNING:'执行中',COMPLETED:'已完成',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',BUDGET_EXCEEDED:'失败（超时或资源限制）',TASK_STARTED:'任务开始',MODEL_REQUEST_STARTED:'模型请求',MODEL_REQUEST_COMPLETED:'模型回执',TOOL_STARTED:'工具开始',TOOL_COMPLETED:'工具完成',FILE_CHANGED:'文件修改',COMMAND_STARTED:'命令执行',COMMAND_COMPLETED:'执行回执',ERROR_OCCURRED:'执行失败',REPAIR_ATTEMPTED:'修复证据',ARTIFACT_UPLOADED:'成果上传',DELIVERY_VALIDATED:'技术交付',TASK_COMPLETED:'任务完成',TASK_PARTIAL:'任务部分完成',TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',OBSERVATION:'执行记录'};
+const labels={SEALED_PENDING_VALIDATION:"Native sealed; awaiting acceptance",CREATED:'已创建',RUNNING:'执行中',COMPLETED:'已完成',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',BUDGET_EXCEEDED:'失败（超时或资源限制）',TASK_STARTED:'任务开始',MODEL_REQUEST_STARTED:'模型请求',MODEL_REQUEST_COMPLETED:'模型回执',TOOL_STARTED:'工具开始',TOOL_COMPLETED:'工具完成',FILE_CHANGED:'文件修改',COMMAND_STARTED:'命令执行',COMMAND_COMPLETED:'执行回执',ERROR_OCCURRED:'执行失败',REPAIR_ATTEMPTED:'修复证据',ARTIFACT_UPLOADED:'成果上传',DELIVERY_VALIDATED:'技术交付',TASK_COMPLETED:'任务完成',TASK_PARTIAL:'任务部分完成',NATIVE_FAILED:'OpenCode 执行失败',DELIVERY_INCOMPLETE:'OpenCode 已完成 · 交付未完成',PLATFORM_STOPPED:'平台任务中断',TASK_LIMIT:'已达执行限制',TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',OBSERVATION:'执行记录'};
 function compressionLabel(row){
  if(row.executionStage!=='COMPACTION')return '';
  if(row.type==='MODEL_REQUEST_STARTED')return '正在压缩上下文';
@@ -853,7 +853,7 @@ function renderListRows(){
   if(!row.engineType&&!row.readOnly&&!candidate)unreadEngines.push({row,engine});
   tr.append(submitter,engine);
   const times=document.createElement('td');times.append(text('span',date(row.createdAt)),text('small','开始 '+date(row.startedAt)));tr.append(times);
-  const state=document.createElement('td');state.append(badge(row.modelRecoveryState||row.status,stopPending(row),reconciliationPending(row),row.lastError));
+  const state=document.createElement('td');state.append(badge(row.modelRecoveryState||monitorState(row,row.status,row.nativeExecutionStatus),stopPending(row),reconciliationPending(row),row.lastError));
   if(!row.failureSummary&&taskAction(row)){
    const action=text('small',taskAction(row),'action-preview');action.title=action.textContent;state.append(action);
   }
@@ -1261,16 +1261,16 @@ async function loadDetail(){
  const heading=text('div','','task-heading');
  const label=(studioSource(selected.runId)?studioLabel(selected.runId)+' · ':'')+codingTitle(selected.runId,result.name||result.userTask);
  const inputText=result.userTask?.startsWith(result.name)?result.userTask:[result.name,result.userTask].filter(Boolean).join('\n');
- heading.append(badge(status,stopPending(out),reconciliationPending(out),out.reasonCode),inputHeading($('overview'),selected.taskId,label,inputText));
+ const verdict=nativeVerdict(selected,events.values());
+ heading.append(badge(monitorState(selected,status,verdict),stopPending(out),reconciliationPending(out),out.reasonCode),inputHeading($('overview'),selected.taskId,label,inputText));
  $('overview').replaceChildren(heading);
  if(!candidate&&$('pane-run'))renderRunMetrics($('pane-run'),selected);
 
  renderProgress();
  $('overview').append(facts([['执行引擎',engineName(result.engineType)],['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['本回合请求',number(out.usage?.consumed?.modelCalls)]]));
  if(out.status==='FAILED'&&out.summary)$('overview').append(text('p',out.summary,'error'));
- const delivery={ARCHIVED:'已归档',PARTIALLY_ARCHIVED:'已归档部分产物',PARTIAL_ARCHIVE_FAILED:'部分产物归档失败',PENDING:'等待交付',NOT_ARCHIVED:'未归档',NOT_APPLICABLE:'不适用'};
- const completed=result.nativeTurnCompleted||[...events.values()].some(row=>row.nativeEventType==='turn.completed');
- $('overview').append(facts([['原生回合',completed?'已完成':'尚无完成回执'],
+ const delivery={ARCHIVED:'已归档',PARTIAL_ARCHIVE:'部分归档',PARTIALLY_ARCHIVED:'已归档部分产物',PARTIAL_ARCHIVE_FAILED:'部分产物归档失败',PENDING:'等待交付',NOT_ARCHIVED:'未归档',NOT_APPLICABLE:'不适用'};
+ $('overview').append(facts([['原生回合',verdict==='COMPLETED'?'已完成':verdict==='FAILED'?'执行失败':'尚无完成回执'],
   ['技术交付',delivery[result.formalArtifactDeliveryStatus]||'未记录']]));
  const technicalOpen=$('overview').dataset.technicalOpen==='true',technical=document.createElement('details');
  technical.open=technicalOpen;
@@ -1373,12 +1373,33 @@ async function loadEvents(after=0,before=null){
 function mergeEvents(rows){for(const row of rows||[]){if(!Number.isSafeInteger(row.sequence))continue;events.set(row.sequence,row);cursor=Math.max(cursor,row.sequence);}renderTimeline();renderRepairs();renderDiagnosis();refreshWorkbenchEvents();}
 function detailButton(assetId,label='查看原始回执'){const button=text('button',label);button.onclick=()=>preview(assetId,label).catch(error=>notice(error.message));return button;}
 // Historical projections classified every non-completed, non-cancelled outcome as failed.
-function timelineEventType(row) {
- return row.type==='TASK_FAILED' && row.status==='PARTIAL' ? 'TASK_PARTIAL' : row.type;
+function timelineEventType(row,engine,nativeStatus) {
+ if(row.type!=='TASK_FAILED' && row.type!=='TASK_PARTIAL')return row.type;
+ if(engine==='OPENCODE'){
+  if(row.status==='BUDGET_EXCEEDED')return 'TASK_LIMIT';
+  if(nativeStatus==='FAILED')return 'NATIVE_FAILED';
+  if(nativeStatus==='COMPLETED')return 'DELIVERY_INCOMPLETE';
+  if(row.status==='FAILED')return 'PLATFORM_STOPPED';
+ }
+ return row.status==='PARTIAL' ? 'TASK_PARTIAL' : row.type;
+}
+function nativeVerdict(task,rows){
+ let latest=-1,verdict=task?.nativeExecution?.status||task?.nativeExecutionStatus;
+ for(const row of rows){
+  if(row.sequence<=latest)continue;
+  const state=({'turn.completed':'COMPLETED','task.failed':'FAILED','task.accepted':'UNCONFIRMED'})[row.nativeEventType];
+  if(state){latest=row.sequence;verdict=state;}
+ }
+ return latest<0 && task?.nativeTurnCompleted && verdict!=='FAILED'?'COMPLETED':verdict;
+}
+function monitorState(task,status,nativeStatus){
+ if(task?.engineType!=='OPENCODE'||!['PARTIAL','FAILED','BUDGET_EXCEEDED'].includes(status))return status;
+ return timelineEventType({type:'TASK_FAILED',status},task.engineType,nativeStatus);
 }
 function renderTimeline(){
  const fragment=document.createDocumentFragment(),rows=[...events.values()].sort((a,b)=>a.sequence-b.sequence);
- const stage={'delivery.selection.invalid':'交付文件未通过选择校验','WORKER_STOP_CONFIRMED':'执行进程已停止',
+ const verdict=nativeVerdict(selected,rows);
+ const stage={'turn.completed':'Agent · 原生回合完成','task.failed':'原生执行失败','delivery.selection.invalid':'交付文件未通过选择校验','WORKER_STOP_CONFIRMED':'执行进程已停止',
   'worker.ready':'Worker 就绪','analysis.starter.initialized':'分析环境与 Catalog','template.query.delivered':'授权数据交付',
   'evidence.checked':'证据核对','model.request.evidence_observed':'证据回执送达模型','delivery.evidence_binding.checked':'结果证据校验',
   'native.node.validation':'交付结构校验','delivery.sealed':'产物封存','s3.delivery.uploaded':'交付产物上传',
@@ -1386,17 +1407,18 @@ function renderTimeline(){
  const expanded=new Set([...$('timeline').querySelectorAll('details[open]')].map(item=>item.dataset.sequence));
  for(const row of rows){
   const item=text('article','','event');item.append(text('time',date(row.occurredAt)));const body=document.createElement('div');
-  const phaseStatus=row.observedStatus||{'tool.completed':'SUCCEEDED','tool.failed':'FAILED'}[row.nativeEventType]||row.status;
-  body.append(text('strong',compressionLabel(row)||stage[row.nativeEventType]||labels[timelineEventType(row)]||row.type));
+  const phaseStatus=({'turn.completed':'COMPLETED','task.failed':'FAILED'})[row.nativeEventType]||row.observedStatus||{'tool.completed':'SUCCEEDED','tool.failed':'FAILED'}[row.nativeEventType]||row.status;
+  const displayStatus=row.nativeEventType==='TASK_FINISHED'?monitorState(selected,phaseStatus,verdict):phaseStatus;
+  body.append(text('strong',compressionLabel(row)||stage[row.nativeEventType]||labels[timelineEventType(row,selected?.engineType,verdict)]||row.type));
   body.append(text('small',[
-   labels[phaseStatus]||phaseStatus,typeof row.durationMs==='number'?latency(row.durationMs):null,
+   labels[displayStatus]||displayStatus,typeof row.durationMs==='number'?latency(row.durationMs):null,
    row.toolCallId?'Tool '+row.toolCallId:null,row.requestId?'请求 '+row.requestId:null
   ].filter(Boolean).join(' · '),'event-meta muted'));
   const details=document.createElement('details');details.dataset.sequence=String(row.sequence);details.open=expanded.has(details.dataset.sequence);
   details.append(text('summary','事件 #'+row.sequence+' · '+(row.nativeEventType||'Runtime')));
   details.append(facts([['事件 ID',row.eventId],['Task ID',row.taskId],['Run ID',row.runId],
    ['Trace ID',row.traceId],['Session ID',row.sessionId],['Worker ID',row.workerId],['Tool Call ID',row.toolCallId],
-   ['请求 ID',row.requestId],['状态',labels[phaseStatus]||phaseStatus],['进程退出码',row.exitCode]]));
+   ['请求 ID',row.requestId],['状态',labels[displayStatus]||displayStatus],['进程退出码',row.exitCode]]));
   if(candidate&&row.detailAssetId)details.append(detailButton(row.detailAssetId));
   body.append(details);item.append(body);fragment.append(item);
  }
@@ -1892,7 +1914,7 @@ function renderDiagnosis(){
  const verified=verifiedRepairs(selected);
  const metric=(value,fallback)=>number(native?(incomplete?null:value):fallback);
  $('judgment').replaceChildren(facts([
-  ['任务状态',labels[selected.outcome?.status]||selected.outcome?.status],
+  ['任务状态',labels[monitorState(selected,selected.outcome?.status,nativeVerdict(selected,rows))]||selected.outcome?.status],
   ['技术交付状态',selected.formalArtifactDeliveryStatus],
   ...(metrics?[
    ...(metrics.execution.proposed?[

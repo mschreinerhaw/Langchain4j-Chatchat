@@ -95,10 +95,14 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             if(known!=null){
                 if(!encoded.equals(known)){
                     var before=decode(known); var after=decode(encoded);
+                    // Upgrade only the obsolete terminal label, never the source status or identity.
+                    if("TASK_FAILED".equals(before.get("type")) && "PARTIAL".equals(before.get("status"))
+                            && "TASK_FINISHED".equals(before.get("nativeEventType")) && "TASK_PARTIAL".equals(after.get("type")))
+                        before.put("type","TASK_PARTIAL");
                     if(!after.entrySet().containsAll(before.entrySet()))
                         throw new IllegalStateException("Monitor event source identity conflict");
-                    jdbc.update("update runtime_coding_event_view set event_json=? where view_id=? and sequence=? and event_json=?",
-                        encoded,id,event.sequence(),known);
+                    jdbc.update("update runtime_coding_event_view set event_json=?,normalized_type=? where view_id=? and sequence=? and event_json=?",
+                        encoded,view.get("type"),id,event.sequence(),known);
                     existing.put(event.sequence(),encoded);
                 }
                 continue;
@@ -132,7 +136,10 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         summary.put("validationStatus",outcome.validationStatus());summary.put("lastSequence",outcome.lastEventSequence());summary.put("sourceRevision",outcome.revision());
         if(com.chatchat.api.runtime.coding.nativecline.NativeSiloTaskService.textDelivery(contract))summary.put("deliveryMode","TEXT");
         summary.put("inputSnapshotRef",outcome.inputSnapshotRef());summary.put("resultDatasetRef",outcome.resultDatasetRef());
-        summary.put("observed",CodingMonitorMetrics.observed(existing.values().stream().map(this::decode).toList()));
+        var observedEvents=existing.values().stream().map(this::decode).toList();
+        summary.put("observed",CodingMonitorMetrics.observed(observedEvents));
+        if(CodingEngineType.fromContext(contract.runtimeContext())==CodingEngineType.OPENCODE)
+            summary.put("nativeExecutionStatus",nativeExecutionStatus(observedEvents));
         if(outcome.startedAt()!=null&&outcome.endedAt()!=null&&!outcome.endedAt().isBefore(outcome.startedAt()))
             summary.put("durationMs",outcome.endedAt().toEpochMilli()-outcome.startedAt().toEpochMilli());
         summary.put("source","DURABLE_CODING_JOURNAL");summary.put("lastError",outcome.reasonCode());
@@ -232,7 +239,7 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     private static Map<String,Object> observerSummary(Map<String,Object> row,String owner){
         var item=new LinkedHashMap<>(row);
         item.keySet().retainAll(Set.of("name","runId","taskId","status","modelRequests","tokens","confirmedTokenLowerBound",
-            "createdAt","startedAt","endedAt","updatedAt","durationMs","engineType","stopPending","deliveryMode","lastSequence"));
+            "createdAt","startedAt","endedAt","updatedAt","durationMs","engineType","nativeExecutionStatus","stopPending","deliveryMode","lastSequence"));
         var observed=CodingMonitorMetrics.map(row.get("observed"));
         var counts=new LinkedHashMap<String,Object>();
         for(String key:List.of("models","toolCalls","pythonExecutions"))
@@ -527,6 +534,23 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
             id(scope.tenantId(),scope.userId(),scope.runId(),task));
         return rows.isEmpty()?Map.of():CodingMonitorMetrics.map(decode(rows.get(0).get("summary_json")).get("observed"));
     }
+    // Task lifecycle, delivery checks and individual tool errors are not engine verdicts.
+    static String nativeExecutionStatus(List<Map<String,Object>> events){
+        long last=-1;
+        String status="UNCONFIRMED";
+        for(var row:events){
+            if(!(row.get("sequence") instanceof Number sequence)||sequence.longValue()<=last)continue;
+            String value=switch(String.valueOf(row.get("nativeEventType"))){
+                case "turn.completed" -> "COMPLETED";
+                case "task.failed" -> "FAILED";
+                case "task.accepted" -> "UNCONFIRMED";
+                default -> null;
+            };
+            if(value!=null){last=sequence.longValue();status=value;}
+        }
+        return status;
+    }
+
     public static Map<String,Object> event(CodingExecutionEvent event){
         var payload=event.payload();var result=new LinkedHashMap<String,Object>();
         if (payload.get("requestContext") instanceof Map<?,?> context) {

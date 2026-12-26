@@ -454,13 +454,15 @@ const PHASE_EVENT_TITLES = {
 
 const OPEN_CODE_ACTIVITY_LABELS = {
   NATIVE_TURN_COMPLETED: 'Agent · 原生回合完成',
+  NATIVE_TASK_FAILED: 'OpenCode · 执行失败',
+  DELIVERY_SELECTION_INVALID: '交付文件未通过选择校验',
   MODEL_REQUEST_STARTED: '正在请求模型',
   MODEL_REQUEST_COMPLETED: '模型响应已返回',
   TOOL_STARTED: '正在执行工具',
   TOOL_COMPLETED: '工具已返回',
   COMMAND_STARTED: '正在运行命令',
   COMMAND_COMPLETED: '命令已结束',
-  ERROR_OCCURRED: '执行失败',
+  ERROR_OCCURRED: '调用异常',
   FILE_CHANGED: '文件已更新',
   NODE_STRUCTURE_CHECK: '正在校验交付内容',
   ARTIFACT_SEALED: '产物已封存',
@@ -471,7 +473,8 @@ export function openCodeReceipt(event) {
   const metadata = eventMetadata(event);
   if (metadata.openCode !== true && metadata.openCodeAnalysis !== true) return null;
   const receipt = workerReceipt(metadata);
-  const type = receipt.nativeEventType === 'turn.completed' ? 'NATIVE_TURN_COMPLETED' : receipt.normalizedType;
+  const type = ({'turn.completed':'NATIVE_TURN_COMPLETED','task.failed':'NATIVE_TASK_FAILED',
+    'delivery.selection.invalid':'DELIVERY_SELECTION_INVALID'})[receipt.nativeEventType] || receipt.normalizedType;
   const eventId = metadata.eventId || event.eventId || metadata.sequence || event.sequence || event.order;
   const stage = metadata.reviewStage === 'UNDERSTAND' ? 'UNDERSTAND' : ({
     INTERPRETATION: 'PLAN', CATALOG_SELECTION: 'PLAN', PARAMETER_BINDING: 'PLAN',

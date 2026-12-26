@@ -522,3 +522,12 @@ it('shows native compaction separately from ordinary analysis and retains its la
   activity.executionStage='PRIMARY_ANALYSIS';
   expect(receipt().label).toBe('模型响应已返回');
 });
+
+it('distinguishes OpenCode failure from a delivery check or invocation error', () => {
+  const label = nativeEventType => openCodeReceipt({eventId:'e',payload:{metadata:{
+    openCode:true,workerActivity:{nativeEventType,normalizedType:'ERROR_OCCURRED'}
+  }}}).label;
+  expect(label('task.failed')).toBe('OpenCode · 执行失败');
+  expect(label('delivery.selection.invalid')).toBe('交付文件未通过选择校验');
+  expect(label('tool.failed')).toBe('调用异常');
+});

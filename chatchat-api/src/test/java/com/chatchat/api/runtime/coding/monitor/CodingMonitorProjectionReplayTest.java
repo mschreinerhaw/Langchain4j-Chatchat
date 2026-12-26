@@ -16,6 +16,19 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class CodingMonitorProjectionReplayTest {
+    @Test void onlyNativeEventsDetermineOpenCodeExecution(){
+        var rows=new java.util.ArrayList<Map<String,Object>>();
+        for(String type:List.of("tool.failed","delivery.selection.invalid","TASK_FINISHED"))
+            rows.add(Map.of("sequence",rows.size()+3,"nativeEventType",type,"status","FAILED"));
+        assertThat(CodingMonitorProjection.nativeExecutionStatus(rows)).isEqualTo("UNCONFIRMED");
+        rows.add(Map.of("sequence",2,"nativeEventType","turn.completed"));
+        assertThat(CodingMonitorProjection.nativeExecutionStatus(rows)).isEqualTo("COMPLETED");
+        rows.add(Map.of("sequence",6,"nativeEventType","task.accepted"));
+        assertThat(CodingMonitorProjection.nativeExecutionStatus(rows)).isEqualTo("UNCONFIRMED");
+        rows.add(Map.of("sequence",7,"nativeEventType","task.failed"));
+        assertThat(CodingMonitorProjection.nativeExecutionStatus(rows)).isEqualTo("FAILED");
+    }
+
     @Test void partialDeliveryIsNotExecutionFailure() {
         Map.of(CodingTaskOutcome.Status.PARTIAL,"TASK_PARTIAL",
                CodingTaskOutcome.Status.FAILED,"TASK_FAILED",
@@ -28,6 +41,19 @@ class CodingMonitorProjectionReplayTest {
             f.publish(event);
             assertThat(f.projection.events("tenant","owner","run","task",0,10).get(0)).containsEntry("type",type);
         });
+    }
+
+    @Test void replayUpgradesHistoricalFailureLabelWithoutChangingOutcome(){
+        Fixture f=new Fixture();
+        var event=f.event("partial");
+        when(event.type()).thenReturn(CodingExecutionEvent.Type.TASK_FINISHED);
+        when(event.status()).thenReturn(CodingTaskOutcome.Status.PARTIAL);
+        f.publish(event);
+        f.jdbc.update("update runtime_coding_event_view set normalized_type='TASK_FAILED', event_json=replace(event_json,'TASK_PARTIAL','TASK_FAILED')");
+        f.publish(event);
+        assertThat(f.jdbc.queryForObject("select normalized_type from runtime_coding_event_view",String.class)).isEqualTo("TASK_PARTIAL");
+        assertThat(f.projection.events("tenant","owner","run","task",0,10).get(0))
+            .containsEntry("type","TASK_PARTIAL").containsEntry("status","PARTIAL");
     }
 
     @Test void repeatedJournalReplayDoesNotAttemptDuplicateInserts() {

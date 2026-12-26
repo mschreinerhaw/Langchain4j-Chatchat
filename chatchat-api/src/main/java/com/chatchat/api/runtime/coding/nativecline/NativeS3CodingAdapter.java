@@ -1902,13 +1902,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                     catch(NativeS3NodeClient.TransportException unavailable){return false;}
                     catch(NativeS3NodeClient.NodeException invalid){
                         if(invalid.status()>=500)return false;
-                        if(("ARTIFACT_REQUIRED".equals(invalid.protocolCode())
+                        boolean selectionRejected="DELIVERY_SELECTION_INVALID".equals(invalid.protocolCode());
+                        if((selectionRejected||"ARTIFACT_REQUIRED".equals(invalid.protocolCode())
                                 ||"CODING_ARTIFACT_REQUIRED".equals(invalid.protocolCode()))
                                 &&consoleDeliveryAllowed(r)){
                             if(!poll(r,"core",true))return stopDeliveryIfRequested(r);
                             var turn=boundCompletedTurn(r);
-                            if(turn.isPresent()){
-                                if(!NativeDeliveryPolicy.outputByExtension(r.c.runtimeContext())
+                            if(turn.isPresent() && (!selectionRejected || !turn.get().path("payload").path("text").asText("").isBlank())){
+                                if(!selectionRejected&&!NativeDeliveryPolicy.outputByExtension(r.c.runtimeContext())
                                         &&prepareCloseout(r,remote,turn.get(),invalid.protocolCode()))return false;
                                 stop(r,WORKER_STOPPED_WITHOUT_DELIVERY,null);
                                 return true;
@@ -2516,8 +2517,11 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         boolean analysisText=NativeSiloTaskService.textDelivery(r.c)
             &&(Boolean.TRUE.equals(context.get(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT))
                 ||Boolean.TRUE.equals(context.get(CodingRuntimeContext.NATIVE_USER_ATTACHMENTS)));
+        boolean narrative=CodingRuntimeContext.isNativeAnalysis(context)
+            &&r.c.objective().deliverables().equals(List.of("RESULT"))
+            &&!context.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE);
         return CodingEngineType.fromContext(context)==CodingEngineType.OPENCODE
-            &&(r.c.objective().deliverables().equals(List.of("REPORT"))||analysisText)
+            &&(r.c.objective().deliverables().equals(List.of("REPORT"))||analysisText||narrative)
             &&!NativeSiloTaskService.studio(r.c)
             &&!CodingRuntimeContext.isInterpretationPlanning(context)
             &&!NativeExecutionCatalog.isDirect(r.c)
@@ -2527,7 +2531,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             &&state(r,"native-s3:repair-intent")==null
             &&state(r,"native-s3:delivery-version")==null
             &&inputs.requireAuthorized(r.c).getOrDefault("resultSchema",Map.of()) instanceof Map<?,?> schema
-            &&schema.isEmpty();
+            &&(narrative ? com.chatchat.common.runtime.coding.ReportPresentation.NARRATIVE_SCHEMA.equals(schema) : schema.isEmpty());
     }
 
     private Optional<JsonNode> boundCompletedTurn(Run r){
@@ -2693,11 +2697,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         var archive=state(r,PARTIAL_DELIVERY);
         boolean preserved=prior.startedAt()!=null&&DurableCodingTaskService.hasArchivedOutput(archive);
-        var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var proposal=new CodingTaskOutcome(prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),preserved?Status.PARTIAL:Status.FAILED,prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,
-            reason.startsWith("OUTPUT_CONTRACT_VIOLATION")||reason.startsWith("STRUCTURE_REPAIR_")||"NODE_VALIDATION_RECEIPT_MISMATCH".equals(reason)?CodingErrorCode.OUTPUT_CONTRACT_VIOLATION:
+        // A verified native completion and formal delivery are independent. Never
+        // manufacture a successful result or consume a turn from a different run.
+        boolean completed=prior.startedAt()!=null && CodingEngineType.fromContext(r.c.runtimeContext())==CodingEngineType.OPENCODE
+            &&state(r,NATIVE_TURN_COMPLETION)!=null && boundCompletedTurn(r).isPresent();
+        if(completed)failureSummary="OpenCode 回合已完成，平台交付未完成。"+failureSummary;
+        var at=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);var proposal=new CodingTaskOutcome(prior.schemaVersion(),prior.taskId(),prior.scope(),prior.contractSha256(),(preserved||completed)?Status.PARTIAL:Status.FAILED,prior.revision()+1,prior.lastEventSequence()+1,prior.createdAt(),at,prior.startedAt(),at,false,
+            completed&&!reason.startsWith("EVIDENCE_COMMIT_FAILED:")||reason.startsWith("OUTPUT_CONTRACT_VIOLATION")||reason.startsWith("STRUCTURE_REPAIR_")||"NODE_VALIDATION_RECEIPT_MISMATCH".equals(reason)?CodingErrorCode.OUTPUT_CONTRACT_VIOLATION:
                 "NODE_VALIDATOR_FAILED".equals(reason)?CodingErrorCode.ADAPTER_UNAVAILABLE:
                 reason.startsWith("EVIDENCE_COMMIT_FAILED:")?CodingErrorCode.EVIDENCE_COMMIT_FAILED:CodingErrorCode.EXECUTION_FAILED,
-            failureSummary.substring(0,Math.min(2048,failureSummary.length())),List.of(preserved?"Original artifacts archived; formal delivery incomplete":"Native run did not reach formal delivery"),prior.inputSnapshotRef(),null,proof,null,null,null,ValidationStatus.NOT_RUN,prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),null,null,Map.of());
+            failureSummary.substring(0,Math.min(2048,failureSummary.length())),List.of(preserved?"Original artifacts archived; formal delivery incomplete":completed?"Native turn completed; formal delivery incomplete":"Native run did not reach formal delivery"),prior.inputSnapshotRef(),null,proof,null,null,null,ValidationStatus.NOT_RUN,prior.reproducibility(),prior.usage(),new ExecutionControl(null,null,true,false),null,null,Map.of());
         tasks.commitOutcome(r.c.scope(),r.c.taskId(),r.lease,prior.revision(),proposal);
         archiveRecoveryCheckpoint(r,proof);
     }

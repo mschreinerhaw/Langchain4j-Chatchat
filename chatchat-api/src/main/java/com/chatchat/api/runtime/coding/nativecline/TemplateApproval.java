@@ -17,14 +17,17 @@ public final class TemplateApproval {
     private static final String IMAGE="browser-image:";
     // Keep the human reply out of the journal and the model. A restart invalidates pending images.
     private final java.util.concurrent.ConcurrentHashMap<String,Verification> images=new java.util.concurrent.ConcurrentHashMap<>();
-    private record Verification(String image,String answer) {}
-    boolean challenge(CodingTaskContract c,String execution,String binding,String name,String png) {
+    static final String REFRESH_IMAGE=":refresh:";
+    private record Verification(String image,String answer,boolean refreshable) {}
+    boolean challenge(CodingTaskContract c,String execution,String binding,String name,String png,boolean refreshable) {
         if(!png.startsWith("iVBOR") || png.length()>64000 || images.size()>=64)return false;
         String key=IMAGE+UUID.randomUUID();
-        images.put(key,new Verification(png,null));
+        images.put(key,new Verification(png,null,refreshable));
         java.util.concurrent.CompletableFuture.delayedExecutor(165,java.util.concurrent.TimeUnit.SECONDS)
             .execute(()->images.remove(key));
-        return open(c,execution,binding,name,key);
+        boolean opened=open(c,execution,binding,name,key);
+        if(!opened) images.remove(key);
+        return opened;
     }
     String consume(Decision decision) {
         if(decision.token()==null || !decision.token().startsWith(IMAGE))return null;
@@ -85,7 +88,12 @@ public final class TemplateApproval {
         ObjectNode claimed=state.deepCopy();
         claimed.put("state","CLAIMED").put("decision",status).remove("token");
         save(c.scope(),c.taskId(),state,claimed);
-        return new Decision(status,"APPROVED".equals(status)?state.required("token").asText():null);
+        String token=state.required("token").asText();
+        if("APPROVAL_EXPIRED".equals(status) && token.startsWith(IMAGE)){
+            var stale=images.remove(token);
+            if(stale!=null && stale.refreshable())return new Decision("IMAGE_EXPIRED",null);
+        }
+        return new Decision(status,"APPROVED".equals(status)?token:null);
     }
 
     private JsonNode waiting(KernelDataScope scope,String task) {
@@ -106,8 +114,9 @@ public final class TemplateApproval {
             var challenge=images.get(token);
             if(challenge==null)return Map.of();
             return Map.of("id",pending.get("id").asText(),"fields",List.of(Map.of("key","q0","type","string",
-                "title","请完成登录验证","description",pending.path("description").asText()+" · 请在 150 秒内填写，超时需重新验证",
-                "challenge",challenge.image(),"options",List.of())));
+                "title","请完成登录验证","description",pending.path("description").asText(),
+                "remaining",Math.max(0,(pending.path("expires").asLong()-clock.millis()+999)/1000),
+                "refreshable",challenge.refreshable(),"challenge",challenge.image(),"options",List.of())));
         }
         boolean browser=BROWSER.equals(token);
         var choices = List.of(Map.of("label",browser?"允许本次任务":"仅允许本次","value","approve","description",
@@ -123,12 +132,16 @@ public final class TemplateApproval {
             throw new IllegalStateException("Approval is no longer pending");
         String token=pending.path("token").asText();
         if(token.startsWith(IMAGE) && answer!=null && !answer.equals(Map.of("q0","reject"))) {
-            if(answer.size()!=1 || !(answer.get("q0") instanceof String code) || !code.matches("[A-Za-z0-9]{1,12}"))
-                throw new IllegalArgumentException("Invalid verification");
             var old=images.get(token);
-            if(old==null || old.answer()!=null || !images.replace(token,old,new Verification(old.image(),code)))
-                throw new IllegalStateException("Verification expired");
-            tasks.answerTemplateApproval(scope,task,form,true);
+            if(old==null || old.answer()!=null)throw new IllegalStateException("Verification expired");
+            String code;
+            if(answer.equals(Map.of("refresh",true)) && old.refreshable())code=REFRESH_IMAGE;
+            else if(answer.size()==1 && answer.get("q0") instanceof String value && value.matches("[A-Za-z0-9]{1,12}"))code=value;
+            else throw new IllegalArgumentException("Invalid verification");
+            var submitted=new Verification(old.image(),code,old.refreshable());
+            if(!images.replace(token,old,submitted))throw new IllegalStateException("Verification expired");
+            try { tasks.answerTemplateApproval(scope,task,form,true); }
+            catch(RuntimeException failure) { images.replace(token,submitted,old);throw failure; }
             return;
         }
         if (answer == null || !(answer.equals(Map.of("q0","approve")) || answer.equals(Map.of("q0","reject"))))

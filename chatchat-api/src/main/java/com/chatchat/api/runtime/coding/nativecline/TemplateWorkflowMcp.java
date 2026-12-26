@@ -354,10 +354,10 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             var reply=approvals.claim(c,challenge,e.id());
             if(reply==null)throw new SecurityException();
             if("WAITING".equals(reply.status()))return waiting(challenge);
-            String code=approvals.consume(reply);
+            String code="IMAGE_EXPIRED".equals(reply.status()) ? TemplateApproval.REFRESH_IMAGE : approvals.consume(reply);
             if(code==null)return Map.of("error","VERIFICATION_INCOMPLETE","guidance",
                 "Stop. Explain that the login challenge expired or was dismissed. A new request requires fresh verification.");
-            args.put("input",Map.of("verification",code));
+            args.put("input",TemplateApproval.REFRESH_IMAGE.equals(code)?Map.of("refreshImage",true):Map.of("verification",code));
         }
         args.put("template",e.template());
         args.put("task",evidence.hash(List.of(c.taskId(),e.id())));
@@ -387,8 +387,15 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         if(!data.isObject()) return Map.of("error","BROWSER_RESULT_UNAVAILABLE");
         var result=json.convertValue(data,MAP);
         result.remove("challenge");
+        String message=switch(data.path("reason").asText()) {
+            case "VERIFICATION_NOT_ACCEPTED" -> "验证码未通过，请填写新图片中的字符。";
+            case "NOT_CONFIRMED" -> "登录未完成，请检查新验证码后再提交。";
+            case "REFRESHED" -> "验证码已更新，请填写新图片中的字符。";
+            default -> "系统需要图片验证码。";
+        };
         if("login".equals(action)&&"HUMAN_REQUIRED".equals(data.path("status").asText())
-                && data.hasNonNull("challenge") && approvals.challenge(c,challenge,e.id(),e.label(),data.path("challenge").asText()))
+                && data.hasNonNull("challenge") && approvals.challenge(c,challenge,e.id(),e.label()+" · "+message,
+                    data.path("challenge").asText(),data.path("refreshable").asBoolean(false)))
             return waiting(challenge);
         LOG.info("Browser action task={} action={} status={}",c.taskId(),args.get("action"),data.path("status").asText());
         if (data.has("snapshot")) {

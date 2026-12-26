@@ -42,6 +42,8 @@ async function start(asset,tests,storageState){
  const page=await context.newPage();
  const native=await client(context,tests,dir);
  let auth=false,logged=asset.loginMode==='NONE',captcha=false,attempts=0,verification;
+ let imageCount=0,previousImage='',accountDenied=false;
+ const maxImages=3;
  const files=new Map(),counts={blocked:0,errors:0,requests:0,failed:0};
  const cases=new Map();
  page.on('console',m=>{if(m.type()==='error')counts.errors++;});
@@ -83,9 +85,11 @@ async function start(asset,tests,storageState){
  const onForm=async()=>!!policy.password&&await page.locator(policy.password).first().isVisible();
  const ready=async()=>logged&&!await onForm()&&new URL(page.url()).origin===entry.origin;
  async function sign(creds,answer){
-  if(!policy.username||!policy.password||!policy.submit||!await onForm()||attempts>=3)return {status:'LOGIN_UNAVAILABLE'};
-  if(asset.captchaRequired&&!answer){
-   if(asset.captchaType!=='IMAGE')return {status:'HUMAN_REQUIRED'};
+  if(accountDenied||!policy.username||!policy.password||!policy.submit||!await onForm()||attempts>=3)return {status:'LOGIN_UNAVAILABLE'};
+  const hasImage=policy.code&&policy.image&&await page.locator(policy.code).first().isVisible();
+  if((asset.captchaRequired||hasImage)&&!answer){
+   if(!policy.code||!policy.image||asset.captchaType==='SMS')return {status:'HUMAN_REQUIRED'};
+   if(imageCount>=maxImages)return {status:'LOGIN_UNAVAILABLE',reason:'VERIFICATION_LIMIT'};
    // Some sites rotate the image on account edits. Fill first and never re-fill on challenge submission.
    await page.locator(policy.username).fill(creds.username,{timeout:3000});
    await page.locator(policy.password).fill(creds.password,{timeout:3000});
@@ -96,17 +100,28 @@ async function start(asset,tests,storageState){
      await page.locator(policy.code).waitFor({state:'visible',timeout:6000});
     }finally{auth=false;}
    }
+   await page.waitForLoadState('networkidle',{timeout:2500}).catch(()=>{});
    const image=page.locator(policy.image);
    await image.waitFor({state:'visible',timeout:4000});
    await image.evaluate(img=>img.decode?.());
    const box=await image.boundingBox();
    if(!box||box.width>360||box.height>160||box.width<30)return {status:'LOGIN_UNAVAILABLE'};
-   const png=await image.screenshot({timeout:3000});
+   let png;
+   for(let retry=0;retry<5;retry++){
+    png=await image.screenshot({timeout:3000});
+    if(createHash('sha256').update(png).digest('hex')!==previousImage)break;
+    await page.waitForTimeout(250);
+   }
    if(png.length>48000)return {status:'LOGIN_UNAVAILABLE'};
+   const fingerprint=createHash('sha256').update(png).digest('hex');
+   if(fingerprint===previousImage)return {status:'LOGIN_UNAVAILABLE',reason:'IMAGE_UNCHANGED'};
+   previousImage=fingerprint;
    captcha=true;
-   return {status:'HUMAN_REQUIRED',challenge:png.toString('base64')};
+   imageCount++;
+   return {status:'HUMAN_REQUIRED',challenge:png.toString('base64'),refreshable:imageCount<maxImages};
   }
   if(answer&&!captcha)return {status:'DENIED'};
+  captcha=false;
   attempts++;logged=false;
   try{
    if(!answer){
@@ -124,6 +139,7 @@ async function start(asset,tests,storageState){
    const warning=await page.locator('[role=alert]:visible,[aria-live]:visible').allInnerTexts().catch(()=>[]);
    const reason=redirected?'REDIRECT_REVIEW_REQUIRED':/验证码|captcha|verification code/i.test(warning.join(' '))?
     'VERIFICATION_NOT_ACCEPTED':/密码|password|credential/i.test(warning.join(' '))?'ACCOUNT_NOT_ACCEPTED':'NOT_CONFIRMED';
+   if(reason==='ACCOUNT_NOT_ACCEPTED')accountDenied=true;
    return {status:'LOGIN_FAILED',reason,guidance:'Do not retry rejected credentials or reuse an old verification code.'};
   }
   finally{auth=false;verification=undefined;}
@@ -170,6 +186,25 @@ async function start(asset,tests,storageState){
   view.snapshot=text.slice(offset,offset+10000);
   if(offset+10000<text.length)view.nextOffset=offset+10000;
   return view;
+ }
+ async function renew(credentials,reason){
+  if(accountDenied||!imageCount||imageCount>=maxImages||attempts>=3)return {status:'LOGIN_FAILED',reason:'VERIFICATION_LIMIT'};
+  captcha=false;
+  // Only use a non-submit button wrapping the configured image. Login POSTs stay disabled.
+  const refresh=page.locator(policy.image).locator('xpath=ancestor::button[@type="button"][1]');
+  if(await refresh.count()===1&&await refresh.isVisible()){
+   await refresh.click({timeout:2500});
+   await page.waitForLoadState('networkidle',{timeout:2500}).catch(()=>{});
+  }else{
+   await page.goto(asset.url,{waitUntil:'domcontentloaded',timeout:8000});
+   await page.locator(policy.password).first().waitFor({timeout:4000});
+  }
+  await page.locator(policy.code).first().waitFor({timeout:2500}).catch(()=>{});
+  if(!await page.locator(policy.code).first().isVisible())
+   return {status:'LOGIN_FAILED',reason:'VERIFICATION_NOT_VISIBLE'};
+  const fresh=await sign(credentials);
+  if(fresh.challenge)fresh.reason=reason;
+  return fresh;
  }
  async function run({action,input,credentials}){
   input=input||{};
@@ -219,7 +254,12 @@ async function start(asset,tests,storageState){
    if(logged&&await ready())return {status:'READY'};
    if(redirected||loginInfo?.sso==='APPROVED_LINK'&&process.env.BROWSER_AUTHENTICATED_SELECTOR)
     return {status:'DENIED',reason:'SIGN_IN_REVIEW_REQUIRED'};
+   if(input.refreshImage===true&&captcha)return renew(credentials,'REFRESHED');
    const result=await sign(credentials,input.verification);
+   if(input.verification&&result.status==='LOGIN_FAILED'&&
+     ['VERIFICATION_NOT_ACCEPTED','NOT_CONFIRMED'].includes(result.reason)&&imageCount<maxImages&&
+     await onForm()&&await page.locator(policy.code).first().isVisible())
+    return renew(credentials,result.reason);
    if(result.status==='AUTHENTICATED'){
     await page.waitForLoadState('networkidle',{timeout:2000}).catch(()=>{});
     const view=await observe(credentials,0,true).catch(()=>null);

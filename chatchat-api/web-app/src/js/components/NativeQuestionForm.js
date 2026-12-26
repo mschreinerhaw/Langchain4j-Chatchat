@@ -20,12 +20,14 @@ export default {
     })));
     const complete = computed(() => Object.values(answer.value).every(value => value.length > 0));
 
-    async function submit(dismiss) {
-      if (busy.value || settled.value || (!dismiss && !complete.value)) return;
+    async function submit(dismiss, refresh = false) {
+      if (busy.value || settled.value || (!dismiss && !refresh && !complete.value)) return;
       busy.value = true;
       error.value = '';
       try {
-        await props.respond({ id: props.question.id, dismiss, ...(dismiss ? {} : {answer:answer.value}) });
+        await props.respond({ id: props.question.id, dismiss,
+          ...(dismiss ? {} : {answer:refresh ? {refresh:true} : answer.value}) });
+        for (const key of Object.keys(extra)) delete extra[key];
         settled.value = true;
       } catch (failure) {
         error.value = [404,409].includes(failure?.status)

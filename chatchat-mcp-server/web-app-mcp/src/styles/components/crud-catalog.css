@@ -126,6 +126,21 @@
   width: 100%;
 }
 
+.text-template-field details dl {
+  color: #737780;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.text-template-field details dt {
+  margin: 0;
+  font-weight: 500;
+}
+
+.text-template-field details dd {
+  margin: 0 0 6px;
+}
+
 .text-template-presets {
   display: flex;
   align-items: center;

@@ -262,6 +262,16 @@
             </div>
           </div>
         </template>
+        <section v-for="view in browserViews(message)" :key="'browser-' + message.id" class="chat-browser-view" aria-live="polite">
+          <header><strong>{{ view.system }}</strong><small>{{ view.terminal ? '本轮已结束' : '只读浏览' }}</small></header>
+          <p v-if="view.page?.title">最近查看 · {{ view.page.title }}</p>
+          <div v-if="view.page?.labels?.length">页面可见项<span v-for="item in view.page.labels" :key="item">{{ item }}</span></div>
+          <details>
+            <summary>{{ view.history[0].time }}　{{ view.history[0].action }} · {{ view.history[0].status }}</summary>
+            <p v-for="(step,i) in view.history.slice(1)" :key="i">{{ step.time }}　{{ step.action }} · {{ step.status }}</p>
+            <small>仅显示最近 6 次操作。{{ view.terminal ? '可继续提问，新任务将重新请求授权。' : '可随时停止本轮任务。' }}</small>
+          </details>
+        </section>
         <NativeQuestionForm v-for="question in nativeQuestions(message)" :key="question.id"
           :question="question" :respond="reply => answerNativeQuestion(message, reply)" />
         <p v-if="isStoppedMessage(message)" class="chat-stop-notice" role="status">已停止。停止前生成的内容可能不完整。</p>
@@ -883,6 +893,12 @@
 <script src="../js/components/ChatMessageList.js"></script>
 
 <style scoped>
+.chat-browser-view { margin:12px 0; border:1px solid #cbdcf2; border-radius:12px; padding:12px 16px; font-size:14px; overflow-wrap:anywhere; }
+.chat-browser-view header { display:flex; justify-content:space-between; gap:8px; }
+.chat-browser-view small,.chat-browser-view div { color:#65748a; font-size:12px; }
+.chat-browser-view span { display:inline-block; margin:4px; padding:2px 7px; border-radius:6px; background:#edf4ff; color:#284d88; }
+.chat-browser-view details { margin-top:8px; font-size:13px; }
+.chat-browser-view summary { cursor:pointer; color:#306ac2; }
 .script-download {
   display: flex;
   align-items: center;

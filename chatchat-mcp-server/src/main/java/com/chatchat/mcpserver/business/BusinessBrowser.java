@@ -22,6 +22,28 @@ public class BusinessBrowser {
     private final TemplateAssetCatalogService catalog;
     private final McpAuthorizationService auth;
     private final String socket;
+    @Value("${browser.routes:}")
+    private String routes="";
+
+    // Deployment-owned exact HTTPS origins. A configured table never falls back to another worker.
+    static String route(String socket,String routes,String url) {
+        if(routes.isBlank()) return socket;
+        var uri=URI.create(url);
+        if(!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost()==null || uri.getUserInfo()!=null)
+            throw new IllegalArgumentException("Invalid browser origin");
+        String origin="https://"+uri.getHost().toLowerCase(Locale.ROOT)
+            +(uri.getPort()==-1 || uri.getPort()==443?"":":"+uri.getPort());
+        var targets=new HashMap<String,String>();
+        for(String pair:routes.split(",",-1)) {
+            String[] parts=pair.trim().split("=",-1);
+            if(parts.length!=2 || !parts[1].matches("[a-z0-9][a-z0-9_-]{0,40}")
+                || targets.containsValue(parts[1]) || targets.putIfAbsent(parts[0],parts[1])!=null)
+                throw new IllegalArgumentException("Invalid browser routes");
+        }
+        String worker=targets.get(origin);
+        if(worker==null) throw new IllegalArgumentException("No browser assigned");
+        return java.nio.file.Path.of(socket).resolveSibling(worker).resolve("browser.sock").toString();
+    }
     private final Semaphore slots=new Semaphore(6);
     public BusinessBrowser(BusinessStore store,ObjectMapper json,@Lazy TemplateAssetCatalogService catalog,
         @Lazy McpAuthorizationService auth,@Value("${browser.socket:}") String socket){
@@ -73,6 +95,12 @@ public class BusinessBrowser {
         // Only scoped UTF-8 script exports may leave the session. Raw downloads remain management-only.
         boolean script = !management && action.equals("export_text");
         if (script) request.put("action","download");
+        String target;
+        try { target=route(socket,routes,asset.path("url").asText()); }
+        catch(IllegalArgumentException invalid) {
+            store.audit(principal,id,action,"ORIGIN_DENIED");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Browser origin unavailable");
+        }
         request.set("asset",asset);
         request.set("credentials",store.secret(asset.path("id").asText()));
         request.set("input",args.path("input"));
@@ -81,7 +109,7 @@ public class BusinessBrowser {
         try(var channel=SocketChannel.open(StandardProtocolFamily.UNIX)){
             var result=CompletableFuture.supplyAsync(()->{
                 try{
-                    channel.connect(UnixDomainSocketAddress.of(socket));
+                    channel.connect(UnixDomainSocketAddress.of(target));
                     var out=Channels.newOutputStream(channel);
                     out.write(json.writeValueAsBytes(request));out.write(10);out.flush();
                     var bytes=Channels.newInputStream(channel).readNBytes(6000001);

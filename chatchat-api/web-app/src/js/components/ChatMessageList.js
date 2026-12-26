@@ -622,6 +622,27 @@ export default {
       if (this.hasDeliveryContent(message)) return '';
       return this.parsedArchivedResult(message)?.markdown || '';
     },
+    browserViews(message) {
+      const target = this.liveResultsTarget(message, true);
+      const result = this.liveResults.get(message.id);
+      if (!target || !result?.browserView || target.runId !== result.runId || target.taskId !== result.taskId) return [];
+      const actions = { open:'打开系统', login:'托管登录', snapshot:'查看页面', click:'点击控件', double_click:'双击控件',
+        type:'填写条件', press:'按键', exports:'查看下载', download:'下载文件', export_text:'导出文本',
+        copy_text:'读取文本', close:'关闭浏览器', diagnostics:'检查运行状态', answer:'提交验证', captcha:'请求验证' };
+      actions.hover = '悬停查看';
+      actions.context_menu = '查看快捷菜单';
+      const statuses = { LOGIN_REQUIRED:'需要登录', LOGIN_FAILED:'登录失败', LOGIN_UNAVAILABLE:'无法登录',
+        OPEN_REQUIRED:'需要先打开系统', CLOSED:'已关闭', ACTION_FAILED:'未完成', BUSY:'浏览器忙', LIMIT:'已达上限',
+        FOCUS_EDITOR_REQUIRED:'需要定位编辑器', NO_SAFE_TEXT:'没有可安全导出的文本', UNAVAILABLE:'浏览器暂不可用',
+        UNSAFE_OR_TOO_LARGE:'文件不符合导出要求', PASSED:'验证通过',
+        HUMAN_REQUIRED:'需要人工验证', AUTHENTICATED:'已登录', READY:'页面已打开', DENIED:'访问被拒绝',
+        OK:'完成', FAILED:'操作失败', SNAPSHOT_UNAVAILABLE:'暂时无法读取页面', TEXT_CAPTURED:'已读取文本' };
+      const view = result.browserView;
+      return [{ ...view, terminal:result.terminal, history:view.history.map(item => ({
+        action:actions[item.action] || '浏览操作', status:statuses[item.status] || item.status,
+        time:new Date(item.at).toLocaleTimeString()
+      })) }];
+    },
     browserExports(message) {
       const target = this.liveResultsTarget(message, true);
       const result = this.liveResults.get(message.id);

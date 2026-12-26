@@ -873,8 +873,12 @@ public class AgentToolPolicyResolver {
 
     public boolean isInteractiveBrowser(ToolPolicy policy, SkillDefinition skill) {
         if (policy.availableTools().isEmpty() || !policy.hasMcpBinding()
-                || skill.boundMcpToolNames() == null || skill.boundMcpToolNames().size() != 1
+                || skill.boundMcpToolNames() == null || skill.boundMcpToolNames().isEmpty()
                 || !policy.availableTools().containsAll(skill.boundMcpToolNames())) return false;
+        // Mixed workflows keep their existing planner and confirmation policy.
+        if (skill.boundMcpToolNames().size()>1 && !skill.boundMcpToolNames().stream().allMatch(name ->
+                "business_system".equals(com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata
+                    .assetType(toolRegistry.getToolMetadata(name))))) return false;
         var workflow = skill.workflowConfig();
         if (workflow != null) {
             if (workflow.containsKey("mcpWorkflow")) return false;

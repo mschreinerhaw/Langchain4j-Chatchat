@@ -96,7 +96,21 @@ async function start(asset,tests){
   let text=match[1].replace(/^\s*- \/url:.*$/gm,'').replace(/https?:\/\/\S+/g,'[url]');
   for(const v of Object.values(credentials))if(v)text=text.replaceAll(v,'[redacted]');
   const regions=Array.from(text.matchAll(/^\s*- code\b[^\n]*?\[ref=(e\d+)\]/gm),m=>m[1]).slice(0,20);
-  const view={};
+  // Only navigation labels are eligible for chat feedback. Never forward input values or raw DOM.
+  const safeName=value=>{
+   const name=value.trim().replace(/\s+/g,' ');
+   if(!/^[\p{L}\p{N} ._()（）·—|,-]{1,48}$/u.test(name)
+     ||/password|token|secret|cookie|bearer|密码|口令|验证码|\d{6}|[A-Za-z0-9_-]{24}/i.test(name)
+     ||Object.values(credentials).some(v=>v&&name.toLowerCase().includes(v.toLowerCase())))return '';
+   return name;
+  };
+  const labels=new Set();
+  for(const m of text.matchAll(/^\s*- (?:heading|tab|menuitem|navigation|link|button|treeitem) "([^"\n]{1,48})"/gm)){
+   const name=safeName(m[1]);
+   if(name)labels.add(name);
+   if(labels.size>=10)break;
+  }
+  const view={pageView:{title:safeName(await page.title().catch(()=>'')),labels:[...labels]}};
   if(regions.length){
    view.codeRegions=regions;
    view.editorHelp='Code regions above are click targets. Accessibility textboxes may be hidden. To focus a code region, click with input.ref from codeRegions. copy_text takes no input and captures the focused editor; export_text takes input.id and input.fileName.';
@@ -128,7 +142,7 @@ async function start(asset,tests){
    if(result.status==='AUTHENTICATED'){
     await page.waitForLoadState('networkidle',{timeout:2000}).catch(()=>{});
     const view=await observe(credentials,0,true).catch(()=>null);
-    if(view?.controls)Object.assign(result,view);
+    if(view?.pageView)Object.assign(result,view);
    }
    return result;
   }
@@ -199,7 +213,7 @@ async function start(asset,tests){
   const response={status:await ready()?'OK':'LOGIN_REQUIRED'};
   if(!tests&&response.status==='OK'&&['click','double_click','press'].includes(action)){
    const view=await observe(credentials,0,true).catch(()=>null);
-   if(view?.controls)Object.assign(response,view);
+   if(view?.pageView)Object.assign(response,view);
   }
   if(tests&&action==='click'){
    const code=result.match(/### Ran Playwright code\s+\x60\x60\x60[^\n]*\n([^\n]{1,500})\n\x60\x60\x60/)?.[1];

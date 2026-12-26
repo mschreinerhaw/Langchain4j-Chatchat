@@ -12,6 +12,19 @@ import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/r
 const markdown = new MarkdownIt({ breaks: true });
 const methods = ChatMessageList.methods;
 
+it('keeps live browser feedback scoped to its task and run', () => {
+  const browserView = { system:'Portal', history:[{ at:1, action:'login', status:'OPEN_REQUIRED' }] };
+  const result = { browserView, taskId:'a', runId:'first', terminal:false };
+  const ctx = { liveResults:new Map([['m',result]]), liveResultsTarget:()=>({ taskId:'a', runId:'first' }) };
+  const read = () => methods.browserViews.call(ctx, { id:'m' });
+  expect(read()[0].history[0].status).toBe('需要先打开系统');
+  result.runId='second';
+  expect(read()).toEqual([]);
+  result.runId='first';
+  result.taskId='b';
+  expect(read()).toEqual([]);
+});
+
 it('groups current conversation files newest message first and preserves the matching report descriptor', () => {
   const messages = [{id:'old'}, {id:'recent'}, {id:'pending'}];
   const version = {entryFileId:'new-file'};

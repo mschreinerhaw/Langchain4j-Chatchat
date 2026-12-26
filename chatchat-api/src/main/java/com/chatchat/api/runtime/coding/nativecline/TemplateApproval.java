@@ -13,6 +13,7 @@ import java.util.*;
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public final class TemplateApproval {
     static final String PREFIX = "frm_workflow_";
+    static final String BROWSER = "browser-consent-v1";
     private static final String KEY = DurableCodingTaskService.TEMPLATE_APPROVAL;
     private final DurableCodingTaskService tasks;
     private final Clock clock;
@@ -81,10 +82,12 @@ public final class TemplateApproval {
     Map<String,Object> form(KernelDataScope scope,String task) {
         var pending=waiting(scope,task);
         if(pending==null) return Map.of();
-        var choices = List.of(Map.of("label","仅允许本次","value","approve","description","按所示参数执行一次"),
+        boolean browser=BROWSER.equals(pending.path("token").asText());
+        var choices = List.of(Map.of("label",browser?"允许本次任务":"仅允许本次","value","approve","description",
+                browser?"允许托管登录、只读浏览和授权范围内的导出，可随时停止任务":"按所示参数执行一次"),
             Map.of("label","拒绝","value","reject","description","不执行本次调用"));
         return Map.of("id",pending.get("id").asText(),"fields",List.of(Map.of("key","q0","type","string",
-            "title","确认执行模板","description",pending.get("description").asText(),"options",choices)));
+            "title",browser?"允许助手访问此系统？":"确认执行模板","description",pending.get("description").asText(),"options",choices)));
     }
 
     void respond(KernelDataScope scope,String task,String form,Map<String,Object> answer) {

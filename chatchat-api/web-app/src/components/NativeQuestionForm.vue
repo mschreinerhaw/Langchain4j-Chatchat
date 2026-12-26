@@ -13,7 +13,7 @@
           :name="question.id + field.key" :value="option.value" />
         <span>{{ option.label }}<small v-if="option.description">{{ option.description }}</small></span>
       </label>
-      <input v-model="extra[field.key]" type="text" maxlength="2000"
+      <input v-if="!question.id.startsWith('frm_workflow_')" v-model="extra[field.key]" type="text" maxlength="2000"
         :aria-label="field.title + ' 自定义回答'" placeholder="输入自定义回答" />
     </fieldset>
     <p v-if="error" role="alert">{{ error }}</p>

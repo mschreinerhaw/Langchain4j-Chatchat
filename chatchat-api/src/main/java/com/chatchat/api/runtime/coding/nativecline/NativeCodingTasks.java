@@ -435,6 +435,19 @@ public final class NativeCodingTasks {
                 "terminal", latest.status().terminal());
         var result = new LinkedHashMap<String,Object>(Map.of("stdout", stdout, "files", files,
             "archivedFiles", archived, "filesAvailable", filesAvailable, "terminal", latest.status().terminal()));
+        if (contract.runtimeContext().containsKey("businessResources")) {
+            var view=tasks.privateState(scope,task,TemplateWorkflowMcp.BROWSER_VIEW);
+            if(view!=null && contract.authorization().allowedTools().contains("execute_template")) {
+                try {
+                    var entry=workflowDirectories.getObject().live(contract).get(view.path("entry").asText());
+                    if(entry!=null && "business-template-workflow.v1".equals(entry.plugin())
+                            && "read".equals(entry.row().path("operationLevel").asText()))
+                        result.put("browserView",((com.fasterxml.jackson.databind.node.ObjectNode)view).deepCopy().without("entry"));
+                } catch (RuntimeException unavailable) {
+                    // Failed or revoked live authorization hides the view without breaking the task controls.
+                }
+            }
+        }
         if (latest.status().terminal() && contract.runtimeContext().containsKey("businessResources")) {
             result.put("browserExports", assets.list(UserAssetService.Owner.of(scope),UserAssetService.Kind.ARTIFACT,task,100)
                 .stream().filter(f -> scope.runId().equals(f.runId()) && "AVAILABLE".equals(f.state())

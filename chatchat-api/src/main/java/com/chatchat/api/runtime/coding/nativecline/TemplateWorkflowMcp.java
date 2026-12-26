@@ -113,11 +113,11 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             Entry e=entries.get(args.path("templateId").asText());
             if(e==null) throw new SecurityException();
             if ("business-template-workflow.v1".equals(e.plugin())) {
-                if (resume!=null || !e.row().path("templateKey").asText().startsWith("business_system:"))
+                if (!e.row().path("templateKey").asText().startsWith("business_system:"))
                     throw new SecurityException();
                 if ("describe_template".equals(tool)) return Map.of("templateId",e.id(),"title",e.row().path("title"),
                     "parameters", Map.of("action","string","input","object"),"instructions", BROWSER);
-                return browser(task,e,args.path("parameters"));
+                return browser(task,e,args.path("parameters"),resume);
             }
             var schema=e.row().has("inputSchema")?e.row().get("inputSchema"):e.row().path("parameterSchema");
             if(tool.equals("describe_template")) {
@@ -245,6 +245,9 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
 
     private static final String BROWSER = """
         Interactive read-only PC browser. Use execute_template repeatedly with the same templateId.
+        The platform asks for consent on first access. Stop on BROWSER_ACCESS_DECLINED.
+        Explain the visible page and relevant options in the user's language. Ask before choosing an ambiguous destination.
+        用户以中文提问时，请用中文反馈当前页面、可见选项和下一步建议，保留系统内的原始名称。
         parameters={"action":"snapshot","input":{}}. Each action returns current state, not a dataset.
         skill returns site guidance. open starts a new session. login uses protected credentials when LOGIN_REQUIRED.
         Never type credentials. Stop on HUMAN_REQUIRED. snapshot input.offset pages through the accessibility tree.
@@ -280,13 +283,70 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             || !input.path("fileName").asText().matches("[\\p{L}0-9_-]{1,110}\\.(sql|txt)"))) throw new IllegalArgumentException();
     }
 
-    private Map<String,Object> browser(CodingTaskContract c,Entry e,JsonNode params) {
+    static final String BROWSER_VIEW="browser-view:current";
+
+    private Map<String,Object> consent(CodingTaskContract c,Entry e,JsonNode params,String resume) {
+        String binding=evidence.hash(List.of("browser",c.taskId(),c.scope().tenantId(),c.scope().userId(),
+            e.id(),e.assetId(),e.revision(),e.row().path("revision").asText()));
+        String key="browser-consent:"+binding;
+        String execution=evidence.hash(List.of(binding,params));
+        var prior=tasks.privateState(c.scope(),c.taskId(),key);
+        if(resume!=null && (prior!=null || !execution.equals(resume))) throw new SecurityException();
+        boolean allowed;
+        if(prior!=null) allowed=prior.path("allowed").asBoolean(false);
+        else {
+            var decision=approvals.claim(c,execution,binding);
+            if(decision==null) {
+                String detail=e.label()+" · "+e.row().path("title").asText()+"（仅本轮有效）";
+                if(resume!=null || !approvals.open(c,execution,binding,detail,TemplateApproval.BROWSER))
+                    throw new SecurityException();
+                return waiting(execution);
+            }
+            if("WAITING".equals(decision.status())) return waiting(execution);
+            allowed="APPROVED".equals(decision.status()) && TemplateApproval.BROWSER.equals(decision.token());
+            tasks.privateState(c.scope(),c.taskId(),tasks.ownership(c.scope(),c.taskId()),key,null,
+                json.valueToTree(Map.of("allowed",allowed)));
+        }
+        return allowed?null:Map.of("error","BROWSER_ACCESS_DECLINED","guidance","Stop browsing. Do not retry.");
+    }
+
+    private void publishBrowser(CodingTaskContract c,Entry e,String action,JsonNode data) {
+        if("skill".equals(action)) return;
+        var previous=tasks.privateState(c.scope(),c.taskId(),BROWSER_VIEW);
+        var view=json.createObjectNode().put("system",e.label()).put("entry",e.id());
+        var history=view.putArray("history");
+        String status=data.path("status").asText("FAILED");
+        history.addObject().put("action",action).put("status",status.matches("[A-Z_]{2,40}")?status:"FAILED")
+            .put("at",System.currentTimeMillis());
+        if(previous!=null && e.id().equals(previous.path("entry").asText())) {
+            for(var item:previous.path("history")) if(history.size()<6) history.add(item);
+            if(previous.has("page") && !Set.of("close","open","login").contains(action)
+                && Set.of("OK","PASSED","TEXT_CAPTURED").contains(status)) view.set("page",previous.get("page"));
+        }
+        var page=data.path("pageView");
+        if(page.isObject() && Set.of("OK","AUTHENTICATED","READY").contains(status)) {
+            var out=view.putObject("page");
+            String title=page.path("title").asText("");
+            if(title.length()<=80) out.put("title",title);
+            var labels=out.putArray("labels");
+            for(var label:page.path("labels"))
+                if(label.isTextual() && label.asText().length()<=48 && labels.size()<10) labels.add(label);
+        }
+        tasks.privateState(c.scope(),c.taskId(),tasks.ownership(c.scope(),c.taskId()),BROWSER_VIEW,previous,view);
+    }
+
+    private Map<String,Object> browser(CodingTaskContract c,Entry e,JsonNode params,String resume) {
         validateBrowser(params);
         var lease=tasks.ownership(c.scope(),c.taskId());
         var task=tasks.get(c.scope(),c.taskId());
         if(task.status().terminal() || task.cancellationRequested() || task.executionControl().stopReason()!=null)
             throw new SecurityException();
         var agent=(String)((Map<?,?>)c.runtimeContext().get("businessResources")).get("agentId");
+        String action=params.path("action").asText();
+        if(!"skill".equals(action)) {
+            var pending=consent(c,e,params,resume);
+            if(pending!=null) return pending;
+        } else if(resume!=null) throw new SecurityException();
         var args=json.convertValue(params,MAP);
         args.put("template",e.template());
         args.put("task",evidence.hash(List.of(c.taskId(),e.id())));
@@ -306,11 +366,13 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         if(run.output()==null || !run.output().isSuccess()) {
             LOG.warn("Browser action rejected task={} action={} outcome={} type={}",c.taskId(),args.get("action"),
                 run.outcome(),run.output()==null?null:run.output().getExceptionType());
+            publishBrowser(c,e,action,json.createObjectNode());
             return Map.of("error","BROWSER_ACTION_FAILED","outcome",Objects.toString(run.outcome(),"unknown"));
         }
         if(lease.fencingToken()!=tasks.ownership(c.scope(),c.taskId()).fencingToken()
             || !e.equals(directory.live(c).get(e.id()))) throw new SecurityException();
         JsonNode data=json.valueToTree(McpAnalysisPayload.canonicalData(run.output().getData()));
+        publishBrowser(c,e,action,data);
         if(!data.isObject()) return Map.of("error","BROWSER_RESULT_UNAVAILABLE");
         var result=json.convertValue(data,MAP);
         LOG.info("Browser action task={} action={} status={}",c.taskId(),args.get("action"),data.path("status").asText());

@@ -10,6 +10,8 @@ final class NativeSnapshotStatistics {
     private final Map<String, Column> columns = new LinkedHashMap<>();
 
     void observe(String field, Object value) {
+        // Keep numeric observation costs independent of the wider SQL name inventory.
+        if (columns.size() >= 16 && !columns.containsKey(field)) return;
         columns.computeIfAbsent(field, ignored -> new Column()).observe(value);
     }
 

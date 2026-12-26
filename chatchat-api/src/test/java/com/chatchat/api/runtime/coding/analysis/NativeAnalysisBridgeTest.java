@@ -317,8 +317,8 @@ class NativeAnalysisBridgeTest {
             String id = "source-" + i;
             var row = new LinkedHashMap<String, Object>();
             row.put("n", i);
-            if (i == 1) {
-                for (int field = 0; field < 20; field++) row.put("field" + field, field);
+            if (i <= 2) {
+                for (int field = 0; field < (i == 1 ? 20 : 260); field++) row.put("field" + field, field);
             }
             sources.put(id, new Dataset(id, Map.of(), List.of(row)));
         }
@@ -381,8 +381,10 @@ class NativeAnalysisBridgeTest {
         assertThat(manifest.path("datasets").get(0).path("countAssurance").asText()).isEqualTo("VERIFIED_TOTAL");
         assertThat(manifest.path("datasets").get(0).path("observedFields").toString()).isEqualTo("[\"lateField\",\"n\"]");
         assertThat(manifest.path("datasets").get(0).path("fieldInventoryComplete").asBoolean()).isTrue();
-        assertThat(manifest.path("datasets").get(1).path("fieldInventoryComplete").asBoolean()).isFalse();
-        assertThat(manifest.path("datasets").get(1).path("observedFields").size()).isEqualTo(16);
+        assertThat(manifest.path("datasets").get(1).path("fieldInventoryComplete").asBoolean()).isTrue();
+        assertThat(manifest.path("datasets").get(1).path("observedFields").size()).isEqualTo(21);
+        assertThat(manifest.path("datasets").get(2).path("fieldInventoryComplete").asBoolean()).isFalse();
+        assertThat(manifest.path("datasets").get(2).path("observedFields").size()).isEqualTo(256);
         assertThat(manifest.toString()).doesNotContain("row value stays in snapshot");
         assertThat(new String(transferred.get("source-1.jsonl"), java.nio.charset.StandardCharsets.UTF_8).lines().count())
             .isEqualTo(10_000);

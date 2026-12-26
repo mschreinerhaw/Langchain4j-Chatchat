@@ -330,3 +330,34 @@ test('Code Mode flags count-only query projection without changing other returns
   assert.equal(run('r.rows','16',true),'16');
   assert.equal(run('r.rows','[]'),'[]');
 });
+
+test('wide snapshot pages preserve exact names and keep declarations separate from columns',async()=>{
+  const {snapshotMeaning,semanticView,catalogSemantics,snapshotRecovery}=await import('../src/opencode-analysis/snapshot-meaning.mjs');
+  const names=Array.from({length:256},(_,i)=>'field_'+i);
+  const declared={semanticStatus:'DECLARED',declaration:{unit:'kg',description:'Net weight'}};
+  const entry={observedFields:names,fieldInventoryComplete:true,datasetReference:'verified'};
+  const row=snapshotMeaning(entry,{fields:{field_255:declared,absent:declared}},'s4');
+  const brief=catalogSemantics(row,480);
+  assert.equal(brief.fieldInventoryComplete,false);
+  assert.equal(brief.more,true);
+  const seen=[];
+  let last;
+  for(let offset=0;offset!==undefined;){
+    last=semanticView(row,true,offset);
+    seen.push(...last.observedFields);
+    assert.ok(last.nextOffset===undefined||last.nextOffset>offset);
+    offset=last.nextOffset;
+  }
+  assert.deepEqual(seen,names);
+  assert.equal(last.fields.field_255.unit,'kg');
+  assert.equal(last.fields.absent,undefined);
+  const other=snapshotMeaning({...entry,datasetReference:'other',observedFields:['gross']},{},'s5');
+  const fix=snapshotRecovery({tables:{input:'other'}},{code:'SQL_EXECUTION_ERROR',detail:'Binder Error: absent'},[row,other]);
+  assert.deepEqual(fix.arguments,{semantics:'s5'});
+  assert.deepEqual(fix.sources[0].observedFields,['gross']);
+  assert.equal(fix.sources.length,1);
+  assert.match(fix.use,/Skills/);
+  const invalid=snapshotRecovery({},{code:'INVALID_REQUEST',detail:'Use tableName from analysis_catalog or supply explicit tables'},[other]);
+  assert.deepEqual(invalid.sources[0].tables,{s5:'other'});
+  assert.equal(snapshotRecovery({},{code:'SQL_EXECUTION_ERROR',detail:'Parser Error'},[row]),undefined);
+});

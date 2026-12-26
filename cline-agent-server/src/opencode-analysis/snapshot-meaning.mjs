@@ -4,9 +4,10 @@ function declaredFields(semantic,names){
   const result=Object.create(null);
   for(const name of names){
     const field=semantic.fields?.[name];
-    if(field?.semanticStatus!=='DECLARED')continue;
-    const d=field.declaration;
+    const d=field?.semanticStatus==='DECLARED'?field.declaration:undefined;
     const details={};
+    const sourceType=label(field?.physicalType?.typeName);
+    if(sourceType)details.sourceType=sourceType;
     for(const k of ['description','title','unit','currency','type','statisticKind','statisticDefinition','timeScope','timeGrain','missingValueMeaning']){
       if(label(d?.[k]) && d[k]!=='UNKNOWN')details[k]=label(d[k]);
     }
@@ -29,7 +30,8 @@ export function snapshotMeaning(entry,semantic,alias){
     grain:label(declared?.grain),timeScope:label(declared?.timeScope),
     statisticDefinition:label(declared?.statisticDefinition),primaryKeys:keys(semantic.primaryKeys),
     relationshipFields:keys(semantic.relationshipFields),
-    fields:declaredFields(semantic,names),fieldInventoryComplete:entry.fieldInventoryComplete===true};
+    observedFields:names,fields:declaredFields(semantic,names),
+    fieldInventoryComplete:entry.fieldInventoryComplete===true && names.length===entry.observedFields?.length};
 }
 
 // Resolve only against independently verified bindings in this snapshot.
@@ -70,15 +72,15 @@ export function labelPage(row,name,offset){
 }
 
 export function semanticView(row,detail=false,offset=0){
-  const {fields,...head}=row;
-  const view=detail?{...head,fields:Object.create(null)}:
+  const {fields,observedFields=Object.keys(fields),...head}=row;
+  const view=detail?{...head,observedFields:[],fields:Object.create(null)}:
     {alias:row.alias,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,timeScope:row.timeScope,statisticDefinition:row.statisticDefinition,primaryKeys:row.primaryKeys,fieldLabels:Object.create(null)};
   if(detail){
     for(const key of ['relationships','relationshipFields','primaryKeys']){
       if(bytes(view[key]??[])>900){delete view[key];view.moreInContext=true;}
     }
   }
-  const entries=Object.entries(fields);
+  const entries=detail?observedFields.map(k=>[k,fields[k]??{}]):Object.entries(fields);
   for(let i=offset;i<entries.length;i++){
     const [name,{valueLabels,...definition}]=entries[i];
     const target=detail?view.fields:view.fieldLabels;
@@ -92,17 +94,55 @@ export function semanticView(row,detail=false,offset=0){
         if(bytes(valueLabels)<=600)definition.valueLabels=valueLabels;
         else definition.valueLabelCount=Object.keys(valueLabels).length;
       }
-      target[name]=definition;
+      view.observedFields.push(name);
+      if(Object.hasOwn(fields,name))target[name]=definition;
     }
-    if(bytes(view)>(detail?5200:800)){
+    if(bytes(view)>(detail?5200:800) || (detail && view.observedFields.length>96)){
       delete target[name];
       if(detail && i===offset){
         target[name]={useFieldLookup:true};
         if(i+1<entries.length)view.nextOffset=i+1;
-      }else if(detail)view.nextOffset=i;
+      }else if(detail){view.observedFields.pop();view.nextOffset=i;}
       else view.more=true;
       break;
     }
   }
   return view;
+}
+
+
+// Keep table identities even when a wide earlier table uses up its own page.
+export function catalogSemantics(row,budget){
+  const view=semanticView(row);
+  const base={alias:row.alias,fieldInventoryComplete:row.fieldInventoryComplete,observedFields:[]};
+  if(bytes(view)<budget/2)Object.assign(base,view);
+  for(const name of row.observedFields){
+    base.observedFields.push(name);
+    if(bytes(base)>budget){
+      base.observedFields.pop();
+      base.more=true;
+      base.fieldInventoryComplete=false;
+      break;
+    }
+  }
+  if(bytes({...view,...base})<=budget)return {...view,...base};
+  return {...base,displayName:row.displayName,more:true};
+}
+
+export const sqlGuidance='Before SQL verify each tableName and exact observed columns. sampleFields is partial. For more or incomplete inventories check analysis_catalog({semantics:alias}) and analysis_profile for missing schema. Load relevant authorized business Skills for grain, units, formulas and codes. Never infer a column from a Skill or similar spelling.';
+
+export function snapshotRecovery(input,receipt,rows){
+  const binding=receipt.code==='INVALID_REQUEST' && receipt.detail?.includes('Use tableName from analysis_catalog');
+  const binder=receipt.code==='SQL_EXECUTION_ERROR' && /Binder Error/i.test(receipt.detail);
+  if(!rows.length||(!binding&&!binder))return;
+  const refs=Object.values(input.tables??{});
+  const selected=refs.length?rows.filter(r=>refs.includes(r.datasetReference)):rows;
+  const sources=[];
+  for(const row of selected.slice(0,8)){
+    const source={...catalogSemantics(row,800),tables:{[row.alias]:row.datasetReference}};
+    if(bytes([...sources,source])>4000)break;
+    sources.push(source);
+  }
+  return {tool:'runtime_python_analysis_catalog',arguments:sources.length===1?{semantics:sources[0].alias}:{},
+    sources,use:'Use catalog tableName directly in FROM or pass matching tables for supply aliases. '+sqlGuidance};
 }

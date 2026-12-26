@@ -1,4 +1,5 @@
 import {discover,overview,guideCall,draftGuide,guideIndex,runTool,groupedEvidence,continuation,keepGuideHandoff} from './analysis-guide.mjs';
+import {sqlGuidance,catalogSemantics,snapshotRecovery} from './opencode-analysis/snapshot-meaning.mjs';
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -607,8 +608,9 @@ function queryHint(items){
     }
     return {sqlHint:sheetHint+' Omit tables when using tableName or candidateTableName directly. If mapping aliases use candidateTableRef for that header, never a path.'};
   }
-  const first=items.find(item=>item?.tableRef && ['CSV','TSV'].includes(item.format))
-    ?? items.find(item=>item?.tableRef);
+  const usable=items.filter(item=>!item.skipDataRead);
+  const first=usable.find(item=>item?.tableRef && ['CSV','TSV'].includes(item.format))
+    ?? usable.find(item=>item?.tableRef);
   const ref=first?.tableRef;
   if(!ref || hintedRefs.has(ref))return {};
   if(hintedRefs.size>=64)hintedRefs.delete(hintedRefs.values().next().value);
@@ -710,6 +712,8 @@ async function sdkCall(name,input={},bindingRepair){
           const hint=helpers.priorBindingHint(input,receipt,priorResults,queryKeys);
           if(hint)return fileError(JSON.stringify({recovery:hint,...receipt}));
         }
+        if(!receipt.recovery && tableRefs && ['INVALID_REQUEST','SQL_EXECUTION_ERROR'].includes(receipt.code))
+          receipt.recovery=snapshotRecovery(input,receipt,await meanings());
         const error=JSON.stringify(receipt);
         const topic=/binder/i.test(error)?'Binder Error':/parser|syntax/i.test(error)?'Parser Error':
           /conversion|cast/i.test(error)?'Conversion Error':null;
@@ -744,15 +748,15 @@ async function sdkCall(name,input={},bindingRepair){
     }
     if(name==='analysis_catalog' && receipt.tables){
       const metadata=await meanings();
+      const tableBudget=Math.max(320,Math.floor(4800/Math.max(1,receipt.tables.length)));
       for(const item of receipt.tables){
         const row=metadata.find(m=>m.path===item.path);
         if(row){
-          item.semantics=helpers.semanticView(row);
-          if(Buffer.byteLength(JSON.stringify(receipt))>6800)
-            item.semantics={alias:row.alias,displayName:row.displayName,more:true};
+          item.semantics=catalogSemantics(row,tableBudget);
+          if(!item.skipDataRead)item.queryBindings={[row.alias]:row.datasetReference};
         }
       }
-      if(metadata.length)receipt.semanticHint='Use analysis_catalog({semantics:alias}) for declarations and explicit tables binding. '+semanticsPolicy;
+      if(metadata.length)receipt.semanticHint=sqlGuidance+' Use tableName directly or pass relevant queryBindings as tables for supply aliases. '+semanticsPolicy;
       const recent=await progress.recentQueries().catch(()=>[]);
       for(const derived of receipt.resultTables??[]){
         const paths=recent.find(q=>q.resultTable===derived.tableName)?.registration?.inputs;
@@ -1371,7 +1375,7 @@ let warming;
 async function startupTools(){
   // Snapshot bindings need no Python scan. Publish MCP tools immediately, even for large inputs.
   if (/^JSONL x[0-9]+$/.test(formats)) {
-    const hint=' JSONL snapshots: pass relevant supply manifest queryBindings as tables (alias to dataset ID), or use catalog tableNames directly.';
+    const hint=' JSONL snapshots: '+sqlGuidance+' Use tableName directly. Supply aliases require explicit tables from semantics lookup.';
     const aliases=(await meanings()).map(m=>m.alias).slice(0,32);
     const semanticHint=aliases.length?' Source aliases '+aliases.join(', ')+'. Use analysis_catalog({semantics:alias}) for declared meanings and tables binding before guessing filters.':'';
     return sdkTools.map(t=>['analysis_catalog','analysis_query'].includes(t.name)?

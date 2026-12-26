@@ -36,7 +36,7 @@ import static com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.*;
 @Service
 @ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public final class NativeAnalysisBridge {
-    private static final int MAX_INVENTORY_FIELDS = 16;
+    private static final int MAX_INVENTORY_FIELDS = 256;
     private static final int MAX_INVENTORY_FIELD_CHARS = 128;
     private static final int MAX_CITABLE_SNAPSHOT_CHARS = 8192;
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities capabilities;

@@ -8,7 +8,13 @@
       <div class="permission-heading-actions"
         ><button type="button" :disabled="busy" @click="refresh">刷新</button
         ><button
-          v-if="editable"
+          v-if="editing"
+          type="button"
+          :disabled="busy"
+          @click="cancel"
+          >返回工具列表</button
+        ><button
+          v-else-if="editable"
           class="permission-primary"
           type="button"
           :disabled="busy"
@@ -282,7 +288,9 @@
               ? "修改会清除当前版本旧的测试结果，运行版本与历史快照保留。"
               : "运行版本与历史记录保留，新版本始终属于当前工具。"
           }}</span
-          ><button
+          ><div class="permission-heading-actions">
+            <button type="button" :disabled="busy" @click="cancel">取消</button>
+            <button
             class="permission-primary"
             type="submit"
             :disabled="
@@ -292,7 +300,7 @@
               !!unavailableTemplates.length
             "
             >{{ editingId ? "保存当前草稿" : "保存新草稿" }}</button
-          ></footer
+          ></div></footer
         >
       </form>
       <section v-else-if="selected" class="permission-detail publication-detail">

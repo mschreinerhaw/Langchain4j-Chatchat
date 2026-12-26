@@ -59,6 +59,34 @@ async function mount() {
   await flush();
   return vm;
 }
+it("returns to the tool list and lets users cancel a draft without saving", async () => {
+  const vm = await mount();
+  const selected = vm.selected.id;
+  vm.reset();
+  await nextTick();
+  const back = root.querySelector(".permission-page-heading [type=button]:last-child");
+  expect(back.textContent.trim()).toBe("返回工具列表");
+  back.click();
+  await nextTick();
+  expect(vm.editing).toBe(false);
+  vm.reset();
+  await nextTick();
+  vm.form.title = "未保存的工具";
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    const cancel = root.querySelector(".publication-editor footer button[type=button]");
+    expect(cancel.textContent.trim()).toBe("取消");
+    cancel.click();
+    expect(vm.editing).toBe(true);
+    cancel.click();
+    expect(vm.editing).toBe(false);
+    expect(vm.selected.id).toBe(selected);
+    expect(apiRequest.mock.calls.some(([, options]) => options?.method)).toBe(false);
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
 it('renders names, scope and parameter fields instead of definition JSON, preserving the version snapshot', async () => {
   const original = apiRequest.getMockImplementation();
   const live = { ...release('live', 1, 'RUNNING'),

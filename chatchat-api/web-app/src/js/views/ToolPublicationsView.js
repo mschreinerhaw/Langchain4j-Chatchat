@@ -391,7 +391,13 @@ export default {
       return startRevision(true);
     }
     function cancel() {
-      if (discard()) editing.value = false;
+      if (busy.value || !discard()) return;
+      ++templateSerial;
+      templatesLoading.value = false;
+      editing.value = false;
+      notice.value = "";
+      failed.value = false;
+      activeTab.value = "overview";
     }
     async function save() {
       if (!editable || busy.value || templatesLoading.value) return;

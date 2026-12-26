@@ -202,6 +202,24 @@ def test_compare_selected_pair(tmp_path):
             compare_files(workspace=tmp_path)
 
 
+def test_inventory_content_requires_exact_verified_task_path(tmp_path):
+    from analysis_sdk.files import file_content
+    name = "input/data/2/data-supply-manifest.json"
+    source = b'{"schemaVersion":"native-data-supply-inventory.v1","datasets":[]}'
+    mount(tmp_path, {name: source})
+    assert file_content(name, workspace=tmp_path)["text"] == source.decode()
+    assert not list_files(workspace=tmp_path)
+    for wrong in ("data-supply-manifest.json", name.replace("/2/", "/3/"), "input/manifest.json"):
+        with pytest.raises(AnalysisError):
+            file_content(wrong, workspace=tmp_path)
+    (tmp_path / name).write_bytes(source + b" ")
+    with pytest.raises(AnalysisError, match="Snapshot"):
+        file_content(name, workspace=tmp_path)
+    mount(tmp_path, {name: source + b" " * 6200})
+    with pytest.raises(AnalysisError, match="Large supply inventory"):
+        file_content(name, workspace=tmp_path)
+
+
 def test_content_preserves_nested_values_without_widening_table_discovery(tmp_path):
     from analysis_sdk import file_content
     text = '{"nested":[{"n":1.2300,"id":9007199254740993}]}'

@@ -335,7 +335,18 @@ def _content_outline(item, workspace):
 
 def file_content(name, *, workspace="."):
     """Return complete bounded UTF-8 content, preserving nested JSON and numeric spelling."""
-    path, bound, fmt, _ = _resolve(name, workspace, False, documents=True)
+    if re.fullmatch(r"input/data/[0-9]+/data-supply-manifest\.json", str(name)):
+        # The inventory is readable metadata only. Keep it out of table discovery.
+        root = Path(workspace).resolve()
+        ctx = AnalysisContext.from_task(root)
+        bound = ctx._files.get(str(name))
+        if bound is None:
+            raise AnalysisError("DATASET_NOT_FOUND", "Supply inventory is not mounted at this path")
+        path, fmt = _safe_path(root, bound.path), "JSON"
+        if bound.size > 6144:
+            raise AnalysisError("RESOURCE_LIMIT", "Large supply inventory. Use analysis_catalog or read with pagination.")
+    else:
+        path, bound, fmt, _ = _resolve(name, workspace, False, documents=True)
     if fmt not in ("JSON", "TEXT") or bound.size > 6144:
         raise AnalysisError("RESOURCE_LIMIT", "Content requires JSON, MD or TXT up to 6144 bytes")
     with path.open("rb") as handle:

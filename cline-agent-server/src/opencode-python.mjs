@@ -200,7 +200,7 @@ const filesTool = {
       rowCount:{type:'integer',minimum:1,description:'Requested rows. Continue at nextStartRow if clipped.'},
       offset:{type:'integer',minimum:0,description:'For SQL JSON content, pass nextOffset from the previous page.'}}:{}),
     name:{type:'string',minLength:1,maxLength:512,description:'Unique filename or exact input/ path'+(tableRefs?'; for SQL JSON use content with exact resultRef.path':'')},
-    operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. content accepts small JSON/MD/TXT only. JSONL/NDJSON content returns a bounded preview. Supply manifests are metadata, not data tables. stats counts distinct non-null values and nulls per column.'},
+    operation:{type:'string',enum:['preview','workbook','content','compare','stats','first','recent'],description:'Default preview. content accepts small JSON/MD/TXT only. JSONL/NDJSON content returns a bounded preview. For small supply manifests use content with the exact mounted input/data/<index>/data-supply-manifest.json path. For large inventories use analysis_catalog. Metadata is not a data table. stats counts distinct non-null values and nulls per column.'},
     receiptId:{type:'string',maxLength:36,description:'From this workspace. Use alone to replay the full inspection.'},
     sheet:{type:'string',minLength:1,maxLength:31,description:'Exact worksheet for workbook statistics.'},
     headerRow:{type:'integer',minimum:1,maximum:50000,description:'One-based Excel header row.'},
@@ -287,8 +287,7 @@ async function inspectFiles(input={},excelOptions={}) {
       || Object.hasOwn(input,'sheet')&&(typeof input.sheet!=='string'||!input.sheet||input.sheet.length>31)
       || Object.hasOwn(input,'headerRow')&&(!Number.isInteger(input.headerRow)||input.headerRow<1||input.headerRow>50000))
     return fileError('INVALID_REQUEST: workbook accepts an exact sheet and a one-based headerRow.');
-  if(operation==='content' && /(?:^|\/)data-supply-manifest\.json$/i.test(input.name))
-    return fileError('INVALID_REQUEST: Supply manifest is metadata. Use files({}) for mounted inputs.'+tableHint);
+  // The SDK verifies exact inventory paths against the same task transport as other content.
   if(operation==='content' && /\.xlsx?$/i.test(input.name))
     return fileError('INVALID_REQUEST: Excel is binary. Use runtime_python_excel_profile for statistics or runtime_python_excel_read for cells.');
   const selected=operation==='compare' && !preview && !Object.hasOwn(input,'compareWith');

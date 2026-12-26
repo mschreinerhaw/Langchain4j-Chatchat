@@ -40,3 +40,27 @@ export function openCodeToolFailure(event, { python, shell, output, process }) {
   stderr: process?.stderr || (!process ? output : undefined),
  };
 }
+
+// Preserve a parseable failure envelope in the audit event. Never trim serialized
+// JSON mid-field or alter the native tool response that OpenCode receives.
+export function auditToolError(raw,redact) {
+  const safe=redact(raw);
+  if(typeof safe!=='string')return;
+  let source;
+  try{source=JSON.parse(raw);}catch{return safe.slice(0,2048);}
+  if(!source||typeof source!=='object')return safe.slice(0,2048);
+  if(safe.length<=2048){
+    try{JSON.parse(safe);return safe;}catch{/* redaction may have removed JSON quotes */}
+  }
+  const nested=source.error;
+  const take=(...values)=>values.find(v=>typeof v==='string'&&v.trim());
+  const code=take(nested?.errorCode,nested?.code,source.errorCode,source.code);
+  const status=take(source.status);
+  const detail=redact(take(nested?.detail,nested?.message,source.detail,source.message,source.errorMessage,nested));
+  const out={truncated:true};
+  if(code)out.code=redact(code.slice(0,128));
+  if(status)out.status=redact(status.slice(0,64));
+  if(detail)out.detail=detail.slice(0,1600);
+  while(JSON.stringify(out).length>2048 && out.detail)out.detail=out.detail.slice(0,Math.floor(out.detail.length*0.8));
+  return JSON.stringify(out);
+}

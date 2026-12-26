@@ -77,3 +77,36 @@ test('one parallel batch does not generate a streak or carry over into later tur
     }
   }
 });
+
+test('isolated relay only records matching Code Mode channels and granted tool replies',{skip:process.getuid?.()!==0},async()=>{
+  const {resourceChannel,observeResource}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  const {EventEmitter}=await import('node:events');
+  const {mkdtempSync,readFileSync,rmSync}=await import('node:fs');
+  const root=mkdtempSync('/tmp/receipts-');
+  const path=root+'/config';
+  const channel=resourceChannel(path,process.getgid(),['document_search']);
+  try{
+    const send=(key,name)=>{
+      const req=new EventEmitter(),upstream=new EventEmitter(),reply=new EventEmitter();
+      observeResource(key,req,upstream);
+      req.emit('data',Buffer.from(JSON.stringify({method:'tools/call',params:{name,arguments:{query:'private-input'}}})));
+      req.emit('end');
+      reply.statusCode=200;
+      upstream.emit('response',reply);
+      reply.emit('data',Buffer.from(JSON.stringify({result:{content:[{type:'text',text:'empty'}]}})));
+      reply.emit('end');
+    };
+    send('different','document_search');
+    send(channel.key,'not_granted');
+    send(channel.key,'document_search');
+    const raw=readFileSync(path+'.resource-receipts','utf8');
+    assert.doesNotMatch(raw,/private-input|not_granted/);
+    const {sequence,receipts}=JSON.parse(raw);
+    assert.equal(sequence,1);
+    assert.equal(receipts[0].state,'RETURNED');
+    assert.equal(receipts[0].tool,'document_search');
+  }finally{
+    channel.close();
+    rmSync(root,{recursive:true});
+  }
+});

@@ -11,7 +11,7 @@ import {initializePythonStudio, studioSourceDraft, writeStudioProposal} from './
 import {verifyWorkspaceAccess} from './workspace-access.mjs';
 import {initializeWorkspace} from './workspace-initialize.mjs';
 import {loadNative,startHostBridge} from './host-bridge.mjs';
-import {openCodePythonResult,openCodeToolFailure,toolFailed} from './tool-outcome.mjs';
+import {auditToolError,openCodePythonResult,openCodeToolFailure,toolFailed} from './tool-outcome.mjs';
 import {validateRuntime} from './runtime-assets.mjs';
 import {nativeModelSettings} from './native-model-settings.mjs';
 import {forkNativeWorker} from './native-process.mjs';
@@ -635,7 +635,7 @@ const server=http.createServer(async(req,res)=>{
       const safeDiagnostic=value=>redactDiagnosticText(value,[openCodeLocalCredential]);
       emit(s,failure?'tool.failed':'tool.completed',{
        toolName,toolCallId:event.data.id,nativeSessionId:sessionID,
-       ...(failure?{error:safeDiagnostic(failure.error)?.slice(0,2048),
+       ...(failure?{error:auditToolError(failure.error,safeDiagnostic),
         stderr:safeDiagnostic(failure.stderr)?.slice(-4096),exitCode:failure.exitCode,signal:failure.signal}
         :{output:output?.slice(0,16384)}),
       });

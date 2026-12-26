@@ -26,3 +26,15 @@ test('Shell failures are scoped to the native invocation even with interleaved e
  assert.equal(result({metadata:{exit:0}},'OCI Shell status unknown.'),undefined);
  assert.equal(result({},'ok'),undefined);
 });
+
+test('large diagnostic JSON retains safe parseable error fields without recovery payloads',async()=>{
+ const {auditToolError}=await import('../src/tool-outcome.mjs');
+ const {redactDiagnosticText}=await import('../src/model-receipt.mjs');
+ const raw=JSON.stringify({code:'SQL_EXECUTION_ERROR',detail:'Binder Error: Bearer private '+String.fromCharCode(10).repeat(3000),recovery:{sources:['do-not-copy']}});
+ const saved=auditToolError(raw,redactDiagnosticText);
+ assert(saved.length<=2048);
+ assert.equal(JSON.parse(saved).code,'SQL_EXECUTION_ERROR');
+ assert.match(JSON.parse(saved).detail,/Binder Error/);
+ assert.doesNotMatch(saved,/private|do-not-copy/);
+ assert.equal(auditToolError('exit 1',redactDiagnosticText),'exit 1');
+});

@@ -30,7 +30,7 @@ export async function acceptsReportSections(config, workspace) {
   if (config.openCodeAgent !== 'runtime-analysis' || config.openCodeStudio || config.nativeAnalysisText ||
       !config.toolPermissions.includes('editor') || !/^input\/data\/\d+\/data-supply-manifest\.json$/.test(config.analysisMetadataPath) ||
       !config.deliveryRules?.some(rule => rule.type === 'RESULT' && rule.directory === 'output/result' &&
-        rule.maxCount === 1 && rule.formats?.includes('json'))) return false;
+        rule.maxCount >= 1 && rule.formats?.includes('json'))) return false;
   const path = join(workspace, config.analysisMetadataPath);
   try {
     const stat = await lstat(path);

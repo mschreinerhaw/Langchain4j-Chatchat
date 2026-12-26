@@ -2035,14 +2035,6 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         }
         return receipt;
     }
-    private static boolean matches(Map<String,Object> schema,Map<String,Object> row){
-        try{
-            com.chatchat.agents.orchestration.analysis.graph.WorkspaceResultSchema.validate(row,schema);
-            return true;
-        }catch(IllegalArgumentException mismatch){
-            return false;
-        }
-    }
     static JsonNode observedSessionBinding(JsonNode binding,JsonNode remote,String runId,String taskId) {
         var nativeState=remote.path("native");
         if(!nativeState.hasNonNull("sessionId")||!nativeState.hasNonNull("epoch")) return binding;
@@ -2135,10 +2127,16 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
         var schema=(Map<String,Object>)frozen.getOrDefault("resultSchema",Map.of());if(!types.contains("RESULT")||schema.isEmpty())return null;
         var b=state(r,BINDING);
         var diagnostics=new ArrayList<String>();
-        for(var a:preview.path("artifacts"))if(a.path("type").asText().equals("RESULT")){
+        // OpenCode places newer revisions last. Use the same order for preview and commit.
+        var candidates=preview.path("artifacts");
+        for(int i=candidates.size()-1;i>=0;i--){
+            var a=candidates.get(i);
+            if(!"RESULT".equals(a.path("type").asText()))continue;
+            if(candidates.size()>1 && a.path("size").asLong()>8L*1024*1024
+                    && com.chatchat.common.runtime.coding.ReportPresentation.NARRATIVE_SCHEMA.equals(schema))continue;
             String path=a.path("path").asText();
             byte[] content=client(r).previewContent(b.path("grant").asText(),b.path("sessionId").asText(),preview,path);
-            String diagnostic=validateResultJson(content,schema);
+            String diagnostic=validateResultJson(content,schema,null);
             if(diagnostic==null)return null;
             if(diagnostics.size()<3)diagnostics.add(path+" - "+diagnostic);
         }
@@ -2218,7 +2216,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 :List.of(a.path("path").asText(),a.path("type").asText(),a.path("sha256").asText()))
             .sorted(Comparator.comparing(a->String.join("\u0000",a))).toList();
     }
-    private String validateResultJson(byte[] content,Map<String,Object> schema){
+    private String validateResultJson(byte[] content,Map<String,Object> schema,List<Map<String,Object>> accepted){
         try{
             var data=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                 .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(content);
@@ -2232,6 +2230,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                         json.convertValue(row,Object.class),schema,"/"+index++);
                 }
             }else com.chatchat.agents.orchestration.analysis.graph.WorkspaceResultSchema.validate(json.convertValue(data,Object.class),schema);
+            if(accepted!=null)accepted.addAll(json.convertValue(data.isArray()?data:json.createArrayNode().add(data),
+                new com.fasterxml.jackson.core.type.TypeReference<List<Map<String,Object>>>(){}));
             return null;
         }catch(java.io.IOException invalid){
             return "INVALID_JSON - correct the JSON syntax and keep a single document";
@@ -2386,11 +2386,14 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             return;
         }
         var schema=(Map<String,Object>)inputs.requireAuthorized(r.c).getOrDefault("resultSchema",Map.of());
-        if(!schema.isEmpty())for(var a:assetRows)if(a.get("type").equals("RESULT"))try{
-            var document=json.readTree(evidence.assets.readTask(r.c.scope(),r.c.taskId(),a.get("assetId").toString()));
-            var decoded=json.convertValue(document.isArray()?document:json.createArrayNode().add(document),new com.fasterxml.jackson.core.type.TypeReference<List<Map<String,Object>>>(){});
-            if(!decoded.isEmpty()&&decoded.stream().allMatch(row->matches(schema,row))){rows.addAll(decoded);break;}
-        }catch(Exception rejected){/* No fallback to fabricated structured data. */}
+        if(!schema.isEmpty())for(int i=assetRows.size()-1;i>=0;i--){
+            var a=assetRows.get(i);
+            if(!"RESULT".equals(a.get("type")))continue;
+            if(assetRows.size()>1 && ((Number)a.get("size")).longValue()>8L*1024*1024
+                    && com.chatchat.common.runtime.coding.ReportPresentation.NARRATIVE_SCHEMA.equals(schema))continue;
+            byte[] bytes=evidence.assets.readTask(r.c.scope(),r.c.taskId(),a.get("assetId").toString());
+            if(validateResultJson(bytes,schema,rows)==null)break;
+        }
         if(!schema.isEmpty()&&rows.isEmpty())throw new IllegalStateException("Sealed RESULT no longer matches its validated schema");
         if(rows.isEmpty())rows.add(Map.of("reportMarkdown",report,"artifacts",assetRows,"businessEvaluated",false));
         byte[] rowBytes=evidence.bytes(rows);var rowAsset=evidence.archive(r.c,"result-rows","delivery-results.json",rowBytes);

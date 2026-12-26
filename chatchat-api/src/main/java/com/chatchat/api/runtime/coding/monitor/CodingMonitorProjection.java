@@ -556,7 +556,13 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         result.put("type",payload.getOrDefault("normalizedType",switch(event.type()){
             case TASK_STARTED->"TASK_STARTED";case EXECUTION_STARTED->event.operationId()!=null&&event.operationId().startsWith("model-")?"OBSERVATION":"COMMAND_STARTED";case EXECUTION_FINISHED->event.operationId()!=null&&event.operationId().startsWith("model-")?"OBSERVATION":"COMMAND_COMPLETED";
             case CODE_COMMITTED->"FILE_CHANGED";case VALIDATION_RECORDED->"DELIVERY_VALIDATED";
-            case TASK_FINISHED->event.status()==CodingTaskOutcome.Status.COMPLETED?"TASK_COMPLETED":event.status()==CodingTaskOutcome.Status.CANCELLED?"TASK_CANCELLED":"TASK_FAILED";
+            case TASK_FINISHED->switch(event.status()){
+                case COMPLETED -> "TASK_COMPLETED";
+                case PARTIAL -> "TASK_PARTIAL";
+                case CANCELLED -> "TASK_CANCELLED";
+                case FAILED, BUDGET_EXCEEDED -> "TASK_FAILED";
+                default -> "OBSERVATION";
+            };
             default->"OBSERVATION";}));
         result.put("status",event.status());result.put("summary",Objects.toString(payload.getOrDefault("summary",event.summary()),""));result.put("evidenceRefs",event.evidenceRefs());
         if (Set.of("WAITING_MODEL","RECOVERING_MODEL").contains(String.valueOf(payload.get("stage"))))

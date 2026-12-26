@@ -196,7 +196,7 @@ public final class NativeCodingTasks {
                 runtimeContext.put(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"data-analysis.v1");
             if (deliverables.equals(List.of("TEXT")) && openCode && schema.isEmpty())
                 runtimeContext.put(CodingRuntimeContext.NATIVE_ANALYSIS_TEXT,true);
-            else runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext,openCode));
+            else runtimeContext.put(CodingRuntimeContext.DELIVERY_RULES,NativeDeliveryPolicy.freeze(deliverables,runtimeContext,openCode,schema));
             runtimeContext.computeIfAbsent("analysisReportLanguage",
                 key->NativeReportLanguage.resolve(instruction,Map.of(),Map.of()));
         }

@@ -12,6 +12,23 @@ import static org.junit.jupiter.api.Assertions.*;
 class NativeDeliveryPolicyTest {
     private final ObjectMapper json = new ObjectMapper();
 
+    @Test void multipleJsonCandidatesOnlyForOpenCodeNarrative() {
+        var types=List.of("RESULT");
+        Map<String,Object> schema=Map.of("type","object","properties",Map.of("reportMarkdown",Map.of("type","string")),
+            "required",List.of("reportMarkdown"),"additionalProperties",true);
+        var files=json.valueToTree(List.of(file("output/result/summary.json","RESULT"),file("output/result/detail.json","RESULT")));
+        var rules=json.valueToTree(NativeDeliveryPolicy.freeze(types,Map.of(),true,schema));
+        assertTrue(NativeDeliveryPolicy.accepts(rules,files));
+        assertTrue(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(files.get(0)))));
+        assertFalse(NativeDeliveryPolicy.accepts(rules,json.createArrayNode()));
+        assertFalse(NativeDeliveryPolicy.accepts(rules,json.valueToTree(List.of(file("output/result/bad.txt","RESULT")))));
+        assertFalse(NativeDeliveryPolicy.accepts(json.valueToTree(NativeDeliveryPolicy.freeze(types,Map.of(),false,schema)),files));
+        assertFalse(NativeDeliveryPolicy.accepts(json.valueToTree(NativeDeliveryPolicy.freeze(types,Map.of(),true)),files));
+        assertFalse(NativeDeliveryPolicy.accepts(json.valueToTree(NativeDeliveryPolicy.freeze(types,
+            Map.of(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT,"strict"),true,schema)),files));
+    }
+
+
     @Test void validatesDeclaredTypesAndNamesIndependentlyOfLegacySelection() {
         var rules=json.valueToTree(NativeDeliveryPolicy.freeze(List.of("REPORT","RESULT","TEST"),Map.of()));
         var artifacts=List.of(file("output/report/overview.MD","REPORT"),file("output/result/data.json","RESULT"),

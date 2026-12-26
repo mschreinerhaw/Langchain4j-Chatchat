@@ -68,3 +68,8 @@ console.log('PASS: recovery, isolation, audit pairing, incomplete calls and resu
   {count:4,total:170,peak:120});
  assert.equal(timing([{}]).count,0);
 }
+
+const eventType=new Function(app.slice(app.indexOf('function timelineEventType('),app.indexOf('function renderTimeline('))+';return timelineEventType;')();
+assert.equal(eventType({type:'TASK_FAILED',status:'PARTIAL'}),'TASK_PARTIAL');
+assert.equal(eventType({type:'TASK_FAILED',status:'FAILED'}),'TASK_FAILED');
+assert.equal(eventType({type:'TOOL_FAILED',status:'PARTIAL'}),'TOOL_FAILED');

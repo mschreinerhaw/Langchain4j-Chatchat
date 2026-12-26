@@ -5,6 +5,10 @@ import java.util.*;
 /** Presentation only. No data, tools, model identity or executable rendering configuration. */
 public final class ReportPresentation {
     private ReportPresentation() { }
+
+    public static final Map<String,Object> NARRATIVE_SCHEMA = Map.of("type","object",
+        "properties",Map.of("reportMarkdown",Map.of("type","string")),
+        "required",List.of("reportMarkdown"),"additionalProperties",true);
     public enum OutputMode { MARKDOWN_PNG, HTML_PNG, HTML_JS }
 
     public static OutputMode outputMode(Map<String,?> attributes) {

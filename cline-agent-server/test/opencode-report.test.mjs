@@ -26,6 +26,8 @@ test('only expose the writer for authorized single-report contracts', async t =>
   assert.equal(await acceptsReportSections(config,root),true);
   for (const override of [{toolPermissions:[]},{nativeAnalysisText:true},{openCodeAgent:'runtime-coding'},{deliveryRules:[]}])
     assert.equal(await acceptsReportSections({...config,...override},root),false);
+  config.deliveryRules[0].maxCount=1000;
+  assert.equal(await acceptsReportSections(config,root),true);
   schema.required.push('dataset');
   await save();
   assert.equal(await acceptsReportSections(config,root),false);

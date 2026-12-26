@@ -16,6 +16,20 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class CodingMonitorProjectionReplayTest {
+    @Test void partialDeliveryIsNotExecutionFailure() {
+        Map.of(CodingTaskOutcome.Status.PARTIAL,"TASK_PARTIAL",
+               CodingTaskOutcome.Status.FAILED,"TASK_FAILED",
+               CodingTaskOutcome.Status.COMPLETED,"TASK_COMPLETED",
+               CodingTaskOutcome.Status.CANCELLED,"TASK_CANCELLED").forEach((status,type)->{
+            Fixture f=new Fixture();
+            var event=f.event("terminal");
+            when(event.type()).thenReturn(CodingExecutionEvent.Type.TASK_FINISHED);
+            when(event.status()).thenReturn(status);
+            f.publish(event);
+            assertThat(f.projection.events("tenant","owner","run","task",0,10).get(0)).containsEntry("type",type);
+        });
+    }
+
     @Test void repeatedJournalReplayDoesNotAttemptDuplicateInserts() {
         Fixture f=new Fixture();
         for(int i=0;i<20;i++)f.publish(f.event("original"));

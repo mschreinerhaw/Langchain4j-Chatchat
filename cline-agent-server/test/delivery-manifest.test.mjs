@@ -135,3 +135,18 @@ test('signed visual report discovers either entry format and preserves the deliv
   await assert.rejects(discoverContractDelivery(root,[rule]),/Unsupported file format/);
  } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+test('OpenCode preserves narrative JSON and query outputs within the signed count', async t=>{
+ const root=await mkdtemp(join(tmpdir(),'json-report-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const dir=join(root,'output/result');
+ await mkdir(dir,{recursive:true});
+ const rule={directory:'output/result',type:'RESULT',formats:['json'],minCount:1,maxCount:1000,htmlCompanions:{}};
+ await writeFile(join(dir,'summary.json'),JSON.stringify({reportMarkdown:'summary'}));
+ for(let i=0;i<8;i++) await writeFile(join(dir,i+'.json'),JSON.stringify([{count:i}]));
+ const files=await discoverContractDelivery(root,[rule],undefined,true);
+ assert.equal(files.length,9);
+ assert.ok(files.every(file=>file.type==='RESULT'));
+ assert.ok(files.some(file=>file.path==='output/result/summary.json'));
+ await assert.rejects(discoverContractDelivery(root,[{...rule,maxCount:1}],undefined,true),/exactly one RESULT/);
+});

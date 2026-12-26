@@ -537,8 +537,7 @@ public final class NativeAnalysisBridge {
             // Ordinary visual analysis uses the signed output inventory. SDK query JSON is not a required row envelope.
             Map<String,Object> frozenSchema=visual && programs.execution()==null ? Map.of()
                 : !workflowText && !visual && submittedSchema.isEmpty()
-                ? Map.of("type","object","properties",Map.of("reportMarkdown",Map.of("type","string")),
-                    "required",List.of("reportMarkdown"),"additionalProperties",true)
+                ? com.chatchat.common.runtime.coding.ReportPresentation.NARRATIVE_SCHEMA
                 : submittedSchema;
             var discovery=new LinkedHashMap<>(programs.discovery());
             Map<String,Object> programBinding = null;

@@ -19,6 +19,18 @@ final class NativeDeliveryPolicy {
     }
 
     static List<Map<String,Object>> freeze(List<String> types, Map<String,Object> context, boolean openCode) {
+        return freeze(types,context,openCode,Map.of());
+    }
+
+    static List<Map<String,Object>> freeze(List<String> types, Map<String,Object> context, boolean openCode,
+                                           Map<String,Object> schema) {
+        // Only the built-in narrative contract permits multiple JSON candidates.
+        // Business programs and downstream consumers retain their exact cardinality.
+        boolean narrative=openCode && types.equals(List.of("RESULT"))
+            && !context.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
+            && !context.containsKey(CodingRuntimeContext.PUBLISHED_ANALYSIS_PROGRAM)
+            && !context.containsKey(CodingRuntimeContext.NATIVE_BUSINESS_NODE)
+            && schema.equals(ReportPresentation.NARRATIVE_SCHEMA);
         boolean visual=VisualReportMode.active(context);
         var mode=ReportPresentation.outputMode(context);
         if (openCode && types.equals(List.of("REPORT"))
@@ -48,7 +60,7 @@ final class NativeDeliveryPolicy {
                 "AUXILIARY",List.of("css","js","json","csv","txt","jpg","jpeg","webp","gif","woff","woff2"))
                 :Map.<String,List<String>>of();
             rules.add(Map.of("directory","output/"+type.toLowerCase(Locale.ROOT),"type",type,"formats",formats,
-                "minCount",1,"maxCount",List.of("REPORT","RESULT").contains(type)?1:1000,"htmlCompanions",companions));
+                "minCount",1,"maxCount",!narrative && List.of("REPORT","RESULT").contains(type)?1:1000,"htmlCompanions",companions));
         }
         return List.copyOf(rules);
     }

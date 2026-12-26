@@ -79,7 +79,7 @@ else {
  running.value='ACTIVE';
  running.after(new Option('\u505c\u6b62\u5f85\u786e\u8ba4','STOPPING'));
 }
-const labels={SEALED_PENDING_VALIDATION:"Native sealed; awaiting acceptance",CREATED:'已创建',RUNNING:'执行中',COMPLETED:'已完成',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',BUDGET_EXCEEDED:'失败（超时或资源限制）',TASK_STARTED:'任务开始',MODEL_REQUEST_STARTED:'模型请求',MODEL_REQUEST_COMPLETED:'模型回执',TOOL_STARTED:'工具开始',TOOL_COMPLETED:'工具完成',FILE_CHANGED:'文件修改',COMMAND_STARTED:'命令执行',COMMAND_COMPLETED:'执行回执',ERROR_OCCURRED:'执行失败',REPAIR_ATTEMPTED:'修复证据',ARTIFACT_UPLOADED:'成果上传',DELIVERY_VALIDATED:'技术交付',TASK_COMPLETED:'任务完成',TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',OBSERVATION:'执行记录'};
+const labels={SEALED_PENDING_VALIDATION:"Native sealed; awaiting acceptance",CREATED:'已创建',RUNNING:'执行中',COMPLETED:'已完成',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',BUDGET_EXCEEDED:'失败（超时或资源限制）',TASK_STARTED:'任务开始',MODEL_REQUEST_STARTED:'模型请求',MODEL_REQUEST_COMPLETED:'模型回执',TOOL_STARTED:'工具开始',TOOL_COMPLETED:'工具完成',FILE_CHANGED:'文件修改',COMMAND_STARTED:'命令执行',COMMAND_COMPLETED:'执行回执',ERROR_OCCURRED:'执行失败',REPAIR_ATTEMPTED:'修复证据',ARTIFACT_UPLOADED:'成果上传',DELIVERY_VALIDATED:'技术交付',TASK_COMPLETED:'任务完成',TASK_PARTIAL:'任务部分完成',TASK_FAILED:'任务失败',TASK_CANCELLED:'任务取消',OBSERVATION:'执行记录'};
 function compressionLabel(row){
  if(row.executionStage!=='COMPACTION')return '';
  if(row.type==='MODEL_REQUEST_STARTED')return '正在压缩上下文';
@@ -1372,9 +1372,14 @@ async function loadEvents(after=0,before=null){
 }
 function mergeEvents(rows){for(const row of rows||[]){if(!Number.isSafeInteger(row.sequence))continue;events.set(row.sequence,row);cursor=Math.max(cursor,row.sequence);}renderTimeline();renderRepairs();renderDiagnosis();refreshWorkbenchEvents();}
 function detailButton(assetId,label='查看原始回执'){const button=text('button',label);button.onclick=()=>preview(assetId,label).catch(error=>notice(error.message));return button;}
+// Historical projections classified every non-completed, non-cancelled outcome as failed.
+function timelineEventType(row) {
+ return row.type==='TASK_FAILED' && row.status==='PARTIAL' ? 'TASK_PARTIAL' : row.type;
+}
 function renderTimeline(){
  const fragment=document.createDocumentFragment(),rows=[...events.values()].sort((a,b)=>a.sequence-b.sequence);
- const stage={'worker.ready':'Worker 就绪','analysis.starter.initialized':'分析环境与 Catalog','template.query.delivered':'授权数据交付',
+ const stage={'delivery.selection.invalid':'交付文件未通过选择校验','WORKER_STOP_CONFIRMED':'执行进程已停止',
+  'worker.ready':'Worker 就绪','analysis.starter.initialized':'分析环境与 Catalog','template.query.delivered':'授权数据交付',
   'evidence.checked':'证据核对','model.request.evidence_observed':'证据回执送达模型','delivery.evidence_binding.checked':'结果证据校验',
   'native.node.validation':'交付结构校验','delivery.sealed':'产物封存','s3.delivery.uploaded':'交付产物上传',
   'native.coding.recovery.prepared':'跨 Worker 恢复','task.accepted':'任务接收'};
@@ -1382,7 +1387,7 @@ function renderTimeline(){
  for(const row of rows){
   const item=text('article','','event');item.append(text('time',date(row.occurredAt)));const body=document.createElement('div');
   const phaseStatus=row.observedStatus||{'tool.completed':'SUCCEEDED','tool.failed':'FAILED'}[row.nativeEventType]||row.status;
-  body.append(text('strong',compressionLabel(row)||stage[row.nativeEventType]||labels[row.type]||row.type));
+  body.append(text('strong',compressionLabel(row)||stage[row.nativeEventType]||labels[timelineEventType(row)]||row.type));
   body.append(text('small',[
    labels[phaseStatus]||phaseStatus,typeof row.durationMs==='number'?latency(row.durationMs):null,
    row.toolCallId?'Tool '+row.toolCallId:null,row.requestId?'请求 '+row.requestId:null

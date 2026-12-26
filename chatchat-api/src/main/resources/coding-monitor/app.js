@@ -1811,30 +1811,88 @@ function renderDiagnosis(){
   ['源码修改及再次执行',metric(verified.length||metrics?.reruns.length,verified.length)]
  ]));
  const host=$('evidence-trace');
- const expanded=new Set([...host.querySelectorAll('details[open]')].map(box=>box.dataset.call));
- host.replaceChildren();
- if(incomplete)host.append(text('p',(history?.error||history&&!history.loading&&missing)?'事件读取不完整，请重新打开结果诊断重试。':'正在核对完整任务事件…','muted'));
- if(native&&!incomplete){
-  host.append(text('p','按会话和工具调用 ID 去重。送达表示已在实际模型请求中找到对应回执和 SHA-256，未确认送达不代表执行失败。','muted'));
-  if(evidence.length)host.append(text('h3','专项证据核验'),facts([
-   ['证据工具调用',number(selected.evidenceAcceptance?.observedCalls)],
-   ['专项回执送达次数',number(selected.evidenceAcceptance?.delivery?.numerator)]
-  ]));
+ const scope=JSON.stringify([detailGeneration,selected.runId,selected.taskId,selected.readOnly,native]);
+ if(host.receiptScope!==scope){
+  host.receiptScope=scope;
+  const status=text('p','','muted'),header=document.createElement('div');
+  const controls=text('div','','receipt-controls'),list=text('div','','receipt-list');
+  list.tabIndex=0;
+  list.setAttribute('role','region');
+  list.setAttribute('aria-label','证据回执列表');
+  const count=text('span','','muted');
+  controls.append(count);
+  for(const [label,open] of [['全部展开',true],['全部收起',false]]){
+   const button=text('button',label);
+   button.type='button';
+   button.onclick=()=>{
+    for(const box of list.querySelectorAll(':scope > details'))box.open=open;
+   };
+   controls.append(button);
+  }
+  host.replaceChildren(status,header,controls,list);
+  host.receiptView={status,header,controls,list,count,boxes:new Map()};
  }
- const receipts=native&&!incomplete?metrics.evidence:[];
- if(receipts.length&&!selected.readOnly){
-  host.append(text('p','导出当前任务的脱敏诊断。仅异常包含执行失败和已识别的业务异常。原始正文、凭据及数据行不导出。','muted'));
-  auditActions(host,receipts,metrics);
+ const view=host.receiptView;
+ const {status,header,controls,list,count}=view;
+ const receipts=metrics?.evidence||[];
+ const total=evidence.length+receipts.length;
+ status.hidden=!incomplete&&!!total;
+ if(incomplete){
+  status.textContent=(history?.error||history&&!history.loading&&missing)?
+   '事件读取不完整，请重新打开结果诊断重试。':'正在核对完整任务事件…';
+  // Keep the last complete snapshot while history catches up.
+  header.inert=list.inert=true;
+  controls.hidden=list.hidden=!view.boxes.size;
+  return;
+ }
+ header.inert=list.inert=false;
+ controls.hidden=list.hidden=!total;
+ if(!total)status.textContent='暂无可对账的证据回执。';
+ const label='共 '+total+' 条';
+ if(count.textContent!==label)count.textContent=label;
+ const signature=JSON.stringify([evidence.length,selected.evidenceAcceptance,
+  receipts.map(row=>[row.sessionId,row.toolCallId,row.start?.sequence,row.end?.sequence,row.requestId,
+   row.observedAt,row.receiptSha256,metrics.recovered.get(row.sequence),metrics.rechecked.get(row.sequence)])]);
+ if(view.signature!==signature){
+  view.signature=signature;
+  header.replaceChildren();
+  if(native){
+   header.append(text('p','按会话和工具调用 ID 去重。送达表示已在实际模型请求中找到对应回执和 SHA-256，未确认送达不代表执行失败。','muted'));
+   if(evidence.length)header.append(text('h3','专项证据核验'),facts([
+    ['证据工具调用',number(selected.evidenceAcceptance?.observedCalls)],
+    ['专项回执送达次数',number(selected.evidenceAcceptance?.delivery?.numerator)]
+   ]));
+  }
+  if(receipts.length&&!selected.readOnly){
+   header.append(text('p','导出当前任务的脱敏诊断。仅异常包含执行失败和已识别的业务异常。原始正文、凭据及数据行不导出。','muted'));
+   auditActions(header,receipts,metrics);
+  }
+ }
+ const next=new Map(),top=list.scrollTop;
+ const follow=top>0&&list.scrollHeight-list.clientHeight-top<=2&&total>view.boxes.size;
+ let cursor=list.firstElementChild;
+ function place(node){
+  if(cursor!==node)list.insertBefore(node,cursor);
+  cursor=node.nextElementSibling;
  }
  let wrapperBudget=96; // Batch the initial summaries. Later entries load when expanded.
  const changes=rows.filter(event=>event.type==='FILE_CHANGED');
- for(const row of [...evidence,...receipts]){
-  if(evidence.length&&row===receipts[0])host.append(text('h3','Agent 工具回执'));
+ for(const [index,row] of [...evidence,...receipts].entries()){
+  if(evidence.length&&index===evidence.length)place(view.heading??=text('h3','Agent 工具回执'));
   const later=row.observedAt?changes.filter(event=>event.sessionId===row.sessionId
    &&Date.parse(event.occurredAt)>Date.parse(row.observedAt)):null;
+  const key=JSON.stringify([index<evidence.length?index:'agent',row.sessionId,row.toolCallId,row.tool]);
+  const version=JSON.stringify([row,later?.map(event=>event.sequence),
+   metrics?.recovered.get(row.sequence),metrics?.rechecked.get(row.sequence)]);
+  const previous=view.boxes.get(key);
+  if(previous?.version===version){
+   next.set(key,previous);
+   place(previous.box);
+   continue;
+  }
   const box=document.createElement('details');
-  box.dataset.call=JSON.stringify([row.sessionId,row.toolCallId,row.tool]);
-  box.open=expanded.has(box.dataset.call);
+  box.dataset.call=key;
+  box.open=previous?.box.open||false;
   const executionStatus=row.status==='成功'?'已返回':row.status;
   box.append(text('summary',
    [...(row.tool?[row.tool]:[]),executionStatus,row.observedAt?'已在实际请求中核对':'送达未确认',row.toolCallId].join(' · ')),
@@ -1855,9 +1913,15 @@ function renderDiagnosis(){
   if(row.paths?.length)box.append(text('p',row.paths.join('、'),'muted'));
   for(const candidate of row.candidates||[])
    box.append(text('p',[candidate.status,candidate.reason,candidate.reference].filter(Boolean).join(' · '),'muted'));
-  host.append(box);
+  next.set(key,{box,version});
+  if(previous?.box===cursor)cursor.replaceWith(box);
+  else place(box);
+  cursor=box.nextElementSibling;
  }
- if(!incomplete&&!receipts.length&&!evidence.length)host.append(text('p','暂无可对账的证据回执。','muted'));
+ while(cursor){const stale=cursor;cursor=cursor.nextElementSibling;stale.remove();}
+ view.boxes=next;
+ if(follow)list.scrollTop=list.scrollHeight;
+ else if(list.scrollTop!==top)list.scrollTop=top;
 }
 function renderRepairs(){
  if(!selected)return;const openErrors=expandedErrors($('repairs'));$('repairs').replaceChildren();const rows=diagnosticEvents();

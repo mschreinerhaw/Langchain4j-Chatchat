@@ -104,12 +104,44 @@ it('reconciles OpenCode receipts across pages and counts only same-session sourc
   });
   try {
     window.eval(monitorFile('app.js')+
-      ';window.readDiagnosis=async(task,tail)=>{selected=task;events=new Map([[tail.sequence,tail]]);await loadDiagnosisHistory();};');
+      ';window.redraw=renderDiagnosis;window.appendReceipt=row=>mergeEvents([row]);window.readDiagnosis=async(task,tail)=>{selected=task;events=new Map([[tail.sequence,tail]]);await loadDiagnosisHistory();};');
     await window.readDiagnosis(task,rows.at(-1));
     const pane=window.document.getElementById('pane-diagnosis');
     expect(window.fetch).toHaveBeenCalledTimes(3);
     expect([...pane.querySelectorAll('#judgment dd')].slice(1).map(item=>item.textContent)).toEqual(['—','1','0','0','3','1','1','1','1']);
     expect(pane.querySelectorAll('#evidence-trace details')).toHaveLength(3);
+    const list=pane.querySelector('.receipt-list');
+    const [expand,collapse]=pane.querySelectorAll('.receipt-controls button');
+    const first=list.firstElementChild;
+    expect(first.open).toBe(false);
+    expand.click();
+    expect(list.querySelectorAll(':scope > details[open]')).toHaveLength(3);
+    first.open=false;
+    list.scrollTop=42;
+    window.redraw();
+    expect(list.firstElementChild).toBe(first);
+    expect(list.scrollTop).toBe(42);
+    task.outcome.lastEventSequence=10;
+    window.redraw();
+    expect(list.firstElementChild).toBe(first);
+    task.outcome.lastEventSequence=9;
+    window.redraw();
+    expect(list.querySelectorAll(':scope > details[open]')).toHaveLength(2);
+    task.outcome.lastEventSequence=10;
+    window.appendReceipt(tool(10,'d','tool.started','output/new.txt'));
+    expect(list.firstElementChild).toBe(first);
+    expect(list.children).toHaveLength(4);
+    expect(list.lastElementChild.open).toBe(false);
+    const pending=list.lastElementChild;
+    pending.open=true;
+    await vi.waitFor(()=>expect(pending.querySelector('.tool-feedback')?.textContent).toContain('调用 ID'));
+    task.outcome.lastEventSequence=11;
+    window.appendReceipt(tool(11,'d','tool.completed'));
+    expect(list.lastElementChild.open).toBe(true);
+    await vi.waitFor(()=>expect(list.lastElementChild.querySelector('.tool-feedback')?.textContent).toContain('调用 ID'));
+    expect(list.lastElementChild.querySelector('summary').textContent).toContain('已返回');
+    collapse.click();
+    expect(list.querySelectorAll(':scope > details[open]')).toHaveLength(0);
     expect(pane.querySelector('#repairs').textContent).toContain('再次执行 #5');
     expect(pane.querySelector('#repairs').textContent).toContain('失败事件 #7');
   } finally { window.close(); }

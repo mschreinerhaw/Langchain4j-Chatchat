@@ -37,6 +37,17 @@ class BrowserWorkflowTest {
         }
     }
 
+    @Test void flatBrowserRefsAreAcceptedWithoutOverridingExplicitOrProtectedInputs() {
+        var click = TemplateWorkflowMcp.browserParameters(json.valueToTree(Map.of("action","click","ref","e22")));
+        assertEquals("e22",click.at("/input/ref").asText());
+        TemplateWorkflowMcp.validateBrowser(click);
+        for (var args : List.of(Map.of("action","click","ref","e22","input",Map.of("ref","e23")),
+                Map.of("action","login","username","x"), Map.of("action","export_text","fileName","a.sql"))) {
+            assertThrows(IllegalArgumentException.class, () -> TemplateWorkflowMcp.validateBrowser(
+                TemplateWorkflowMcp.browserParameters(json.valueToTree(args))));
+        }
+    }
+
     @Test void sessionIdentityAndSecretsAreNeverModelArguments() {
         for (var field : List.of("task", "template", "asset", "username", "password", "url")) {
             assertThrows(IllegalArgumentException.class, () -> TemplateWorkflowMcp.validateBrowser(

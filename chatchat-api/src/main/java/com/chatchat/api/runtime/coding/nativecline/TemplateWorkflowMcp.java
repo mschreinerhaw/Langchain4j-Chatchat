@@ -109,7 +109,14 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                 if(args.path("semantic").asBoolean(false)) result.put("searchMode","literal");
                 return result;
             }
-            if(args.has("executionId")) return receipt(task,entries,args.get("executionId").asText(),tool.equals("get_dataset"));
+            if(args.has("executionId")) {
+                String id=args.get("executionId").asText();
+                Entry mistaken=entries.get(id);
+                if(mistaken!=null && "business-template-workflow.v1".equals(mistaken.plugin()))
+                    return Map.of("error","EXPECTED_EXECUTION_ID","guidance",
+                        "浏览器模板 ID 不是执行回执。使用 execute_template 的 snapshot 查看当前页面，exports 查看已捕获的文件。不要重新打开系统。");
+                return receipt(task,entries,id,tool.equals("get_dataset"));
+            }
             Entry e=entries.get(args.path("templateId").asText());
             if(e==null) {
                 LOG.info("Template unavailable in live directory task={} tool={}",task.taskId(),tool);
@@ -121,7 +128,11 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                     throw new SecurityException();
                 if ("describe_template".equals(tool)) return Map.of("templateId",e.id(),"title",e.row().path("title"),
                     "parameters", Map.of("action","string","input","object"),"instructions", BROWSER);
-                return browser(task,e,args.path("parameters"),resume);
+                JsonNode params=browserParameters(args.path("parameters"));
+                if ("export_text".equals(params.path("action").asText()) && !params.path("input").hasNonNull("id"))
+                    return Map.of("error","CAPTURE_ID_REQUIRED","guidance",
+                        "缺少 input.id。先打开编辑器并聚焦代码区，用 copy_text 获取 id，或从 exports 取得已下载文件 id。不能使用模板 ID。");
+                return browser(task,e,params,resume);
             }
             var schema=e.row().has("inputSchema")?e.row().get("inputSchema"):e.row().path("parameterSchema");
             if(tool.equals("describe_template")) {
@@ -263,6 +274,9 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         Never type credentials. Stop on HUMAN_REQUIRED. snapshot input.offset pages through the accessibility tree.
         click, double_click, context_menu, hover take input.ref (e.g. e42); type takes ref and text; press takes key.
         Use fresh observations. Only navigate, query and export. Never run, save or modify business content.
+        浏览器操作即时返回，不使用 get_execution_status 或 get_dataset。不要重复 open，重复会清空当前页面和文件。
+        单击结果可能仅选中一行。若未出现编辑器，可对已确认的只读文件条目使用 double_click，检查新的 codeRegions。
+        聚焦目标代码区后用 copy_text 获取选区 id。只有 export_text 返回 attached 才代表附件已生成。
         exports lists downloaded files. copy_text captures a focused text editor as a selection.
         export_text takes input.id from copy_text or exports and input.fileName (safe .sql or .txt).
         It attaches verified text to this chat and returns text for analysis. Distinguish selection from site download.
@@ -278,6 +292,17 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             result.put("nextCall", Map.of("templateId",templateId,"parameters",result.get("login")));
             result.put("guidance","Use execute_template with nextCall for managed login. Never search for or type credentials.");
         }
+    }
+
+    // Accept flat action arguments only when unambiguous. The same strict validator
+    // still checks every nested key before consent or execution.
+    static JsonNode browserParameters(JsonNode params) {
+        if (!params.isObject() || params.has("input") || !params.has("action") || params.size()<2) return params;
+        var input=(com.fasterxml.jackson.databind.node.ObjectNode)params.deepCopy();
+        var result=input.objectNode();
+        result.set("action",input.remove("action"));
+        result.set("input",input);
+        return result;
     }
 
     static void validateBrowser(JsonNode params) {
@@ -424,11 +449,15 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             if (next<data.path("total").asInt()) result.put("nextOffset",next);
         }
         if ("FOCUS_EDITOR_REQUIRED".equals(result.get("status"))) {
-            result.put("guidance","Only a focused editor can be copied. Use the current accessibility tree to locate it.");
+            result.put("guidance","尚未聚焦编辑器。查看 snapshot 的 codeRegions。若仅选中了任务行，请确认目标后用 double_click 打开只读条目，再点击代码区。不要重新 open。");
+        }
+        if (data.path("codeRegions").isArray() && !data.path("codeRegions").isEmpty()) {
+            result.put("editorHelp","确认目标编辑器后，以 codeRegions 中相应 ref 调用 click 聚焦代码区，再用 copy_text 获取选区 id。");
         }
         browserSessionHints(result,e.id());
         if ("TEXT_CAPTURED".equals(result.get("status"))) {
-            result.put("guidance","This is a private selection, not yet attached. export_text accepts input.id and input.fileName to attach and read it.");
+            result.put("guidance","已复制选区，尚未生成附件。使用 export_text，将返回的 id 和所需文件名一起放在 input 中。");
+            result.put("exportExample",Map.of("action","export_text","input",Map.of("id",data.path("id").asText(),"fileName","script.sql")));
         }
         if("export_text".equals(args.get("action")) && "OK".equals(result.get("status"))) {
             var bytes=data.path("text").asText("").getBytes(java.nio.charset.StandardCharsets.UTF_8);

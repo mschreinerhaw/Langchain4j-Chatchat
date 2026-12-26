@@ -54,7 +54,7 @@ async function handle(r){
     if(r.action==='login'&&result.status==='AUTHENTICATED'||r.action==='open'&&result.loginInfo?.sso==='CONFIRMED'){
      const state=await s.loginState().catch(()=>null);
      if(state)s.saved.put(state);
-    }else if(['LOGIN_REQUIRED','LOGIN_FAILED','HUMAN_REQUIRED'].includes(result.status))s.saved.clear();
+    }else if(['OPEN_REQUIRED','LOGIN_REQUIRED','LOGIN_FAILED','HUMAN_REQUIRED'].includes(result.status))s.saved.clear();
    }
    return result;
   }catch(e){

@@ -84,6 +84,10 @@ async function start(asset,tests,storageState){
  });
  const onForm=async()=>!!policy.password&&await page.locator(policy.password).first().isVisible();
  const ready=async()=>logged&&!await onForm()&&new URL(page.url()).origin===entry.origin;
+ // A rejected session without a visible sign-in form cannot accept credentials.
+ const inactive=async()=>expired&&!await onForm()
+  ? {status:'OPEN_REQUIRED',reason:'SESSION_EXPIRED'}
+  : {status:'LOGIN_REQUIRED'};
  async function sign(creds,answer){
   if(accountDenied||!policy.username||!policy.password||!policy.submit||!await onForm()||attempts>=3)return {status:'LOGIN_UNAVAILABLE'};
   const hasImage=policy.code&&policy.image&&await page.locator(policy.code).first().isVisible();
@@ -252,6 +256,7 @@ async function start(asset,tests,storageState){
   }
   if(action==='login'){
    if(logged&&await ready())return {status:'READY'};
+   if(expired&&!await onForm())return inactive();
    if(redirected||loginInfo?.sso==='APPROVED_LINK'&&process.env.BROWSER_AUTHENTICATED_SELECTOR)
     return {status:'DENIED',reason:'SIGN_IN_REVIEW_REQUIRED'};
    if(input.refreshImage===true&&captcha)return renew(credentials,'REFRESHED');
@@ -274,7 +279,7 @@ async function start(asset,tests,storageState){
   }
   if(action==='answer'&&captcha&&typeof input.answer==='string')return sign(credentials,input.answer);
   if(action==='diagnostics')return {status:'OK',counts};
-  if(!await ready())return {status:'LOGIN_REQUIRED'};
+  if(!await ready())return inactive();
   if(action==='exports')return {status:'OK',files:[...files.values()].map(({id,size,ext,origin})=>({id,size,ext,origin:origin||'download'}))};
   if(action==='copy_text'){
    // Clipboard belongs to this session's private Chromium process. Never return
@@ -331,7 +336,7 @@ async function start(asset,tests,storageState){
     result=await native.call('browser_type',{target:input.ref,text:input.text});
   }
   if(result===undefined)return {status:'DENIED'};
-  const response={status:await ready()?'OK':'LOGIN_REQUIRED'};
+  const response=await ready()?{status:'OK'}:await inactive();
   if(!tests&&response.status==='OK'&&['click','double_click','press'].includes(action)){
    const view=await observe(credentials,0,true).catch(()=>null);
    if(view?.pageView)Object.assign(response,view);

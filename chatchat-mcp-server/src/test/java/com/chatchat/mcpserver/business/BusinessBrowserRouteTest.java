@@ -5,6 +5,18 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BusinessBrowserRouteTest {
+    @Test void legacyEntriesAreExplicitAndIsolated(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        var store=new BusinessStore(null,null,dir.resolve("key").toString());
+        String url="http://internal:8080/page";
+        assertThrows(IllegalArgumentException.class,()->store.legacyWorker(url));
+        Path workers=java.nio.file.Files.createDirectory(dir.resolve("workers"));
+        java.nio.file.Files.writeString(workers.resolve("entries"),"a="+url+"\nb="+url+"#/login");
+        assertEquals(workers.resolve("a/browser.sock"),store.legacyWorker(url));
+        assertEquals(workers.resolve("b/browser.sock"),store.legacyWorker(url+"#/login"));
+        assertThrows(IllegalArgumentException.class,()->store.legacyWorker(url+"/other"));
+        java.nio.file.Files.writeString(workers.resolve("entries"),"../a="+url);
+        assertThrows(IllegalArgumentException.class,()->store.legacyWorker(url));
+    }
     private final String socket="/run/biz/browser.sock";
     private final String routes="https://one.example=one,https://two.example:8443=two";
 

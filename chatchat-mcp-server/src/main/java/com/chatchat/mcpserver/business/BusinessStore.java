@@ -20,6 +20,25 @@ public class BusinessStore {
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final String keyFile;
+
+    // Cleartext legacy sites require a deployment-owned exact entry and an isolated worker.
+    Path legacyWorker(String url) {
+        if(keyFile==null || keyFile.isBlank()) throw new IllegalArgumentException();
+        Path root=Path.of(keyFile).resolveSibling("workers");
+        try {
+            Map<String,String> entries=new HashMap<>();
+            for(String line:Files.readAllLines(root.resolve("entries"))) {
+                if(line.isBlank()) continue;
+                String[] pair=line.split("=",2);
+                if(pair.length!=2 || !pair[0].matches("[a-z0-9][a-z0-9_-]{0,32}")
+                    || entries.containsValue(pair[0]) || entries.putIfAbsent(pair[1],pair[0])!=null)
+                    throw new IllegalArgumentException();
+            }
+            String id=entries.get(url);
+            if(id==null) throw new IllegalArgumentException();
+            return root.resolve(id).resolve("browser.sock");
+        } catch(java.io.IOException ex) { throw new IllegalArgumentException(); }
+    }
     public BusinessStore(JdbcTemplate db,ObjectMapper json,@Value("${browser.key-file:}") String keyFile) {
         this.db=db; this.json=json; this.keyFile=keyFile;
     }
@@ -89,7 +108,10 @@ public class BusinessStore {
             }
         }else{
             URI u=URI.create(v.get("url").asText());
-            check("https".equals(u.getScheme())&&u.getHost()!=null&&u.getUserInfo()==null&&u.getQuery()==null&&u.getFragment()==null);
+            check(u.getHost()!=null&&u.getUserInfo()==null&&u.getQuery()==null);
+            if("http".equals(u.getScheme())) {
+                try { legacyWorker(u.toString()); } catch(IllegalArgumentException denied) { check(false); }
+            } else check("https".equals(u.getScheme()) && u.getFragment()==null);
             String mode=v.get("loginMode").asText();
             check(Set.of("PASSWORD","NONE").contains(mode));
             check(Set.of("NONE","IMAGE","SMS").contains(v.path("captchaType").asText()));

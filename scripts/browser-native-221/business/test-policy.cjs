@@ -17,4 +17,18 @@ assert.equal(allow(request('query X { x }'),entry,policy,false),true);
 for(const path of ['https://another.invalid/static/app.js','/static/%2Fdelete','/delete','/graphql?method=delete']){
  assert.equal(allow(request(null,path,'GET','script'),entry,policy,false),false);
 }
+const forms={loginSteps:['/session'],readPost:['/preferences/read'],timedRead:['/image'],captchaCheck:'/check'};
+const check=request(null,'/check?captcha=Ab12','GET');
+assert.equal(allow(check,entry,forms,true,'Ab12'),true);
+assert.equal(allow(check,entry,forms,false,'Ab12'),false);
+assert.equal(allow(check,entry,forms,true,'other'),false);
+assert.equal(allow(request(null,'/check?captcha=Ab12&save=1','GET'),entry,forms,true,'Ab12'),false);
+assert.equal(allow(request(null,'/session'),entry,forms,false),false);
+assert.equal(allow(request(null,'/session'),entry,forms,true),true);
+assert.equal(allow(request(null,'/preferences/read'),entry,forms,false),true);
+assert.equal(allow(request(null,'/preferences/read?write=1'),entry,forms,false),false);
+for(const path of ['/image?t=1234567890123','/image?_t=0.34567'])
+ assert.equal(allow(request(null,path,'GET'),entry,forms,false),true);
+for(const path of ['/image?t=1','/image?t=1234567890123&x=1','/image?_t=0.2&save=true'])
+ assert.equal(allow(request(null,path,'GET'),entry,forms,false),false);
 console.log('PASS query, login binding, mutation, mixed operations, invalid body, origin and path checks');

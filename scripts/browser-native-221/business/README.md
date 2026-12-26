@@ -11,7 +11,7 @@
 5. 管理员在业务系统 Tab 新建资产。登录方式 PASSWORD 或 NONE，验证码 NONE、IMAGE 或 SMS。policy 为 JSON 对象。username、password、submit 是 CSS 定位器。image、code 用于人工验证码。static 是经审核的静态目录数组，read 是含查询串的精确 GET 路径列表。graphql 为精确 GraphQL 路径，query 为允许查询的布尔值，loginHash 为审核过的登录 mutation 文本 SHA-256。其他 POST 登录只能用专用的 loginPost 路径。不得将通用数据接口配置成登录地址。业务写请求及混合 GraphQL 操作默认拒绝。仍需系统所有者审核 GET 与 query 的真实语义，优先配置上游只读账号。
 6. 在执行模板中创建业务系统父模板，指定租户、资产、说明与经验。维护授权时同时约束模板及 business_browser_execute 资产执行范围。运行时 business_system_template_query 提供目录，调用前重新核验调用者和资产。应用现有的授权快照同步和 Agent 资源分配仍是完整运行前提。
 7. OpenCode 的本地 business-worker.cjs 需要由受信任的启动器提供 /io/business.sock，单任务独占。RUNTIME_BUSINESS_BROWSER=1 和原有 OCI 分析权限同时满足才启用。任务桥向受信任 Java 端传递动作，不得从模型输入解析用户、模板或目标地址。任务 input 以只读方式挂载，下载原件和编辑器选区用 origin 区分。禁止将服务端 browser.sock 挂入模型容器。RUNTIME_BROWSER_DESKTOP_ONLY=1 限定离线桌面，RUNTIME_BROWSER_DIAGNOSTICS=1 开诊断，RUNTIME_BROWSER_CODEGEN=1 增加可选测试。
-8. task_bridge.py 为隔离验收适配器，需要调用方传入已绑定授权的 invoke 回调。正式 Java 任务调度器自动挂载、人工验证码待办、跨任务经验审核和下载归档尚未完整接线。验证码只提供 HUMAN_REQUIRED 及同一管理测试会话的 captcha、answer 接口，不得将验证码、图片或凭据交给模型。
+8. task_bridge.py 为隔离验收适配器，需要调用方传入已绑定授权的 invoke 回调。正式 PC 对话走 Java 模板工具和授权确认。图片验证码由用户在当前任务表单填写，图片和回答仅在当前 API 实例临时保存，不交给模型。单机验证窗口最多 150 秒，上游可能更短。多副本部署需保持请求在同一实例。
 
 ## 对话中使用
 
@@ -27,6 +27,20 @@
 保留现有单系统配置时，侧车继续校验 BROWSER_ORIGIN。部署多个站点时，每个 HTTPS 来源使用一个独立侧车、独立转发通道和独立套接字目录。只将对应目录挂载为该侧车的 /run/biz。MCP 服务挂载所有目录的共同父目录，侧车之间不可共用可写目录。
 
 例如 MCP 的 BROWSER_SOCKET 为 /run/biz/browser.sock，BROWSER_ROUTES 为 `https://one.example=one,https://two.example:8443=two`。MCP 将分别使用 /run/biz/one/browser.sock 和 /run/biz/two/browser.sock。左侧为小写域名的精确来源，省略默认 443 端口，不含路径。右侧为唯一目录名。启用路由后请列全站点，未匹配的站点会被拒绝。每个侧车的 BROWSER_ORIGIN、证书和上游仍需匹配本站点。改变路由后重启 MCP，并分别验证拒绝和允许分支。
+
+## 登录状态与验证码
+
+浏览器默认关闭跨任务登录复用。经部署方同意后，为指定隔离容器配置 BROWSER_LOGIN_TTL_SECONDS，取值 1 至 600 秒。运行 node test-login-cache.cjs 验证身份隔离和过期。只有 Java 已授权并给出登录范围的请求可以复用。缓存以租户、用户、工作区、客户端、业务模板、资产、版本和入口为边界。只在容器内存中暂存站点 Cookie 和审核过的首页路径，不保存查询参数、浏览历史、表单、文件或本地存储。进程重启或超时后清空。
+
+每轮仍需用户确认。命中缓存会启动新浏览器上下文，尝试打开已获准页面。页面出现登录表单、服务端拒绝、页面无法确认时，不能将缓存命中报告为已登录。无效缓存将清除。依赖浏览器本地存储、单次令牌或强制二次认证的系统，可能仍需再次登录。
+
+当站点要求图片验证码时，助手请求登录会触发图片表单。浏览器负责获取图片，用户输入后由平台提交到同一登录会话，模型只接收结果。系统不识别图片字符。首次登录无人值守需由站点提供获准的服务身份或单点登录方案。
+
+## 兼容内网 HTTP
+
+HTTP 链路不提供加密，优先升级站点至 HTTPS。确需兼容时，在 MCP 密钥同级目录的 workers/entries 中按行配置“目录名=完整入口”，包括前端路由的片段标识。每个入口必须独立，目录名只能使用小写字母、数字、下划线及连字符，不得共享。MCP 只读挂载该目录。每个浏览器只挂载对应子目录到 /run/biz，分别设置 BROWSER_HTTP_ENTRY 为完整入口、BROWSER_ORIGIN 为对应来源。现有单站 HTTPS 保持原配置。不要把密钥目录挂给浏览器。
+
+登录辅助 POST 路径放在 loginSteps。若站点需要单独提交图片验证码进行校验，captchaCheck 仅允许本轮用户填写的 captcha 查询参数。timedRead 仅用于带缓存时间戳的只读 GET 请求。readPost 只能填写业务方确认所有参数组合都只读的独立路径，禁止通用执行或共享写接口。未登记的地址和参数默认拦截。
 
 ## 边界
 

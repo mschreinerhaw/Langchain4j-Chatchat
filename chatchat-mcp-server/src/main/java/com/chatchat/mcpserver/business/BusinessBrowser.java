@@ -72,8 +72,13 @@ public class BusinessBrowser {
             store.audit(caller.userId(),id,"access","denied");
             throw new SecurityException("Business asset access denied");
         }
+        ObjectNode request=json.valueToTree(args);
+        // Always derive the reuse boundary from authenticated Java context, never from tool input.
+        request.set("loginScope",json.createArrayNode().add(caller.tenantId()).add(caller.userId())
+            .add(ctx.workspaceId()==null?null:ctx.workspaceId().toString())
+            .add(ctx.clientId()==null?null:ctx.clientId().toString()));
         return invoke("caller/"+List.of(caller.tenantId(),caller.userId(),String.valueOf(ctx.workspaceId()),
-            String.valueOf(ctx.clientId())),id,json.valueToTree(args),false);
+            String.valueOf(ctx.clientId())),id,request,false);
     }
     ObjectNode invoke(String actor,String id,ObjectNode args,boolean management){
         var t=store.find(true,id);
@@ -96,11 +101,13 @@ public class BusinessBrowser {
         boolean script = !management && action.equals("export_text");
         if (script) request.put("action","download");
         String target;
-        try { target=route(socket,routes,asset.path("url").asText()); }
+        String entry=asset.path("url").asText();
+        try { target=entry.startsWith("http:") ? store.legacyWorker(entry).toString() : route(socket,routes,entry); }
         catch(IllegalArgumentException invalid) {
             store.audit(principal,id,action,"ORIGIN_DENIED");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Browser origin unavailable");
         }
+        if(!management && args.has("loginScope"))request.set("loginScope",args.get("loginScope"));
         request.set("asset",asset);
         request.set("credentials",store.secret(asset.path("id").asText()));
         request.set("input",args.path("input"));

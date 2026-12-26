@@ -1,6 +1,9 @@
 // No DNS or arbitrary egress. One pinned upstream per isolated deployment.
 const https=require('node:https'),tls=require('node:tls'),net=require('node:net');
 const {X509Certificate,createHash}=require('node:crypto');
+const http=require('node:http');
+const legacyAgent=new http.Agent({keepAlive:true,maxSockets:12});
+legacyAgent.createConnection=()=>net.connect('/run/biz/upstream.sock');
 const agent=new https.Agent({keepAlive:true,maxSockets:12,maxCachedSessions:0});
 agent.createConnection=(_,cb)=>{
  const sock=net.connect('/run/biz/upstream.sock');
@@ -18,13 +21,15 @@ agent.createConnection=(_,cb)=>{
  });
 };
 module.exports=async q=>{
+ const url=new URL(q.url()),legacy=url.protocol==='http:';
+ if(url.origin!==process.env.BROWSER_ORIGIN||legacy&&new URL(process.env.BROWSER_HTTP_ENTRY).origin!==url.origin)throw Error('Origin not assigned');
  const headers=await q.allHeaders();
  for(const k of Object.keys(headers))if(k.startsWith(':')||['host','connection','proxy-authorization','transfer-encoding','content-length'].includes(k))delete headers[k];
  headers['accept-encoding']='identity';
  const data=q.postDataBuffer();
  if(data)headers['content-length']=String(data.length);
  return new Promise((resolve,reject)=>{
-  const req=https.request(q.url(),{agent,method:q.method(),headers},res=>{
+  const req=(legacy?http:https).request(q.url(),{agent:legacy?legacyAgent:agent,method:q.method(),headers},res=>{
    const chunks=[];let size=0;
    res.on('data',b=>{if((size+=b.length)>24000000)res.destroy(Error('Too large'));else chunks.push(b);});
    res.on('error',reject);

@@ -28,28 +28,36 @@ async function client(context,tests,dir){
  }};
 }
 
-async function start(asset,tests){
+async function start(asset,tests,storageState){
  const entry=new URL(asset.url),policy=JSON.parse(asset.policy);
- if(entry.origin!==process.env.BROWSER_ORIGIN||entry.protocol!=='https:')throw Error('Origin not assigned');
+ const legacy=entry.protocol==='http:'&&asset.url===process.env.BROWSER_HTTP_ENTRY;
+ if(entry.origin!==process.env.BROWSER_ORIGIN||(!legacy&&entry.protocol!=='https:')||entry.username||entry.password)throw Error('Origin not assigned');
  const dir=await fs.mkdtemp('/tmp/biz-');
  const args=['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-quic','--disable-background-networking','--proxy-server=http://127.0.0.1:8877','--proxy-bypass-list=<-loopback>'];
  if(process.env.BROWSER_SPKI)args.push('--ignore-certificate-errors-spki-list='+process.env.BROWSER_SPKI);
  const browser=await chromium.launch({executablePath:'/usr/bin/chromium',args,downloadsPath:dir});
  try{
- const context=await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true,serviceWorkers:'block'});
+ const context=await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true,serviceWorkers:'block',
+  storageState:storageState?{cookies:storageState.cookies,origins:[]}:undefined});
  const page=await context.newPage();
  const native=await client(context,tests,dir);
- let auth=false,logged=asset.loginMode==='NONE',captcha=false,attempts=0;
+ let auth=false,logged=asset.loginMode==='NONE',captcha=false,attempts=0,verification;
  const files=new Map(),counts={blocked:0,errors:0,requests:0,failed:0};
  const cases=new Map();
  page.on('console',m=>{if(m.type()==='error')counts.errors++;});
  page.on('pageerror',()=>counts.errors++);
- context.on('response',r=>{if(r.status()>=400)counts.failed++;if(r.status()===401)logged=false;});
+ let expired=false,readSucceeded=false;
+ context.on('response',r=>{
+  if(r.status()>=400)counts.failed++;
+  if(r.status()===401||r.status()===403){logged=false;expired=true;}
+  if(r.ok()&&['xhr','fetch'].includes(r.request().resourceType())&&r.request().method()==='GET'&&
+     new URL(r.url()).origin===entry.origin&&new URL(r.url()).pathname!==policy.captchaCheck)readSucceeded=true;
+ });
  context.on('page',p=>{if(p!==page)p.close().catch(()=>{});});
  await context.routeWebSocket('**/*',ws=>ws.close());
  await context.route('**/*',async r=>{
   const q=r.request();counts.requests++;
-  if(!allow(q,entry,policy,auth)){counts.blocked++;return r.abort().catch(()=>{});}
+  if(!allow(q,entry,policy,auth,verification)){counts.blocked++;return r.abort().catch(()=>{});}
   // One approved request per hop. Never follow a redirect outside the policy.
   try{
    const res=await require('./fetch.cjs')(q);
@@ -72,20 +80,41 @@ async function start(asset,tests){
  const ready=async()=>logged&&!await onForm()&&new URL(page.url()).origin===entry.origin;
  async function sign(creds,answer){
   if(!policy.username||!policy.password||!policy.submit||!await onForm()||attempts>=3)return {status:'LOGIN_UNAVAILABLE'};
-  if(asset.captchaRequired&&!answer){captcha=true;return {status:'HUMAN_REQUIRED'};}
+  if(asset.captchaRequired&&!answer){
+   if(asset.captchaType!=='IMAGE')return {status:'HUMAN_REQUIRED'};
+   if(!await page.locator(policy.code).isVisible()){
+    try{
+     await page.locator(policy.username).fill(creds.username,{timeout:3000});
+     await page.locator(policy.password).fill(creds.password,{timeout:3000});
+     auth=true;
+     await page.locator(policy.submit).click({timeout:4000});
+     await page.locator(policy.code).waitFor({state:'visible',timeout:6000});
+    }finally{auth=false;}
+   }
+   const image=page.locator(policy.image);
+   await image.waitFor({state:'visible',timeout:4000});
+   await image.evaluate(img=>img.decode?.());
+   const box=await image.boundingBox();
+   if(!box||box.width>360||box.height>160||box.width<30)return {status:'LOGIN_UNAVAILABLE'};
+   const png=await image.screenshot({timeout:3000});
+   if(png.length>48000)return {status:'LOGIN_UNAVAILABLE'};
+   captcha=true;
+   return {status:'HUMAN_REQUIRED',challenge:png.toString('base64')};
+  }
   if(answer&&!captcha)return {status:'DENIED'};
   attempts++;logged=false;
   try{
    await page.locator(policy.username).fill(creds.username,{timeout:3000});
    await page.locator(policy.password).fill(creds.password,{timeout:3000});
-   if(answer)await page.locator(policy.code).fill(answer,{timeout:3000});
+   verification=answer;
    auth=true;
+   if(answer)await page.locator(policy.code).fill(answer,{timeout:3000});
    await page.locator(policy.submit).click({timeout:4000});
    await page.locator(policy.password).waitFor({state:'hidden',timeout:14000});
-   logged=true;captcha=false;
+   logged=true;captcha=false;expired=false;
    return {status:'AUTHENTICATED'};
   }catch{return {status:'LOGIN_FAILED'};}
-  finally{auth=false;}
+  finally{auth=false;verification=undefined;}
  }
  // Keep the native accessibility refs. Surface code regions separately from
  // editor accessibility textboxes, which may be hidden behind the rendered text.
@@ -133,12 +162,28 @@ async function start(asset,tests){
  async function run({action,input,credentials}){
   input=input||{};
   if(action==='open'){
-   await page.goto(asset.url,{waitUntil:'domcontentloaded',timeout:25000});
+   const home=storageState?.home;
+   const resume=home && new URL(home).origin===entry.origin &&
+    (home===entry.origin+entry.pathname||policy.read?.includes(new URL(home).pathname));
+   await page.goto(resume?home:asset.url,{waitUntil:'domcontentloaded',timeout:25000});
+   if(storageState&&!logged){
+    await page.waitForLoadState('networkidle',{timeout:4000}).catch(()=>{});
+    // Restore only a fresh page on the configured origin. Never transfer page history or files.
+    if(!expired&&!await onForm()&&new URL(page.url()).origin===entry.origin&&
+       (await page.locator('nav:visible,[role=menu]:visible,[role=tab]:visible,main:visible,header:visible,[role=menuitem]:visible').count()||
+        readSucceeded&&await page.locator('a:visible').count()>=2)){
+     logged=true;
+     const view=await observe(credentials,0,true).catch(()=>null);
+     if(view?.pageView&&await ready())return {status:'READY',...view};
+     logged=false;
+    }
+    if(!await onForm())return {status:'LOGIN_REQUIRED',guidance:'Stored login not confirmed. Open a fresh session.'};
+   }
    if(!logged)await page.locator(policy.password).waitFor({timeout:12000});
    return {status:logged?'READY':'LOGIN_REQUIRED'};
   }
   if(action==='login'){
-   const result=await sign(credentials);
+   const result=await sign(credentials,input.verification);
    if(result.status==='AUTHENTICATED'){
     await page.waitForLoadState('networkidle',{timeout:2000}).catch(()=>{});
     const view=await observe(credentials,0,true).catch(()=>null);
@@ -221,7 +266,16 @@ async function start(asset,tests){
   }
   return response;
  }
- return {run,async close(){await browser.close();await native.server.close().catch(()=>{});await fs.rm(dir,{recursive:true,force:true});}};
+ async function loginState(){
+  if(expired||!await ready())return null;
+  const target=new URL(page.url());
+  // Only the approved document path is reusable. Never retain fragment or search parameters.
+  const home=target.origin===entry.origin&&!target.search&&
+    (target.pathname===entry.pathname||policy.read?.includes(target.pathname))
+    ?target.origin+target.pathname:undefined;
+  return {cookies:await context.cookies(),home};
+ }
+ return {run,loginState,async close(){await browser.close();await native.server.close().catch(()=>{});await fs.rm(dir,{recursive:true,force:true});}};
  }catch(e){await browser.close();await fs.rm(dir,{recursive:true,force:true});throw e;}
 }
 module.exports={start};

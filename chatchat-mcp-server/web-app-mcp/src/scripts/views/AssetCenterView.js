@@ -209,7 +209,7 @@ export default {
       const choices = items => items.map(([value,label]) => ({ value,label }));
       return executionCatalog('business','业务系统',[
         { key:'name', label:'系统名称', required:true },
-        { key:'url', label:'HTTPS 访问地址', required:true, help:'地址不可变，变更地址请新建资产。' },
+        { key:'url', label:'系统访问地址', required:true, help:'优先使用 HTTPS。HTTP 明文传输仅允许部署方预先登记的完整入口。变更地址请新建资产。' },
         { key:'loginMode', label:'登录方式', type:'select', options:choices([['PASSWORD','账号密码'],['NONE','无需登录']]) },
         { key:'captchaType', label:'是否需要验证码及类型', type:'select', options:choices([['NONE','无需验证码'],['IMAGE','图片人工输入'],['SMS','短信人工输入']]) },
         { key:'username', label:'登录账号', type:'password', placeholder:'编辑时留空保留原值' },

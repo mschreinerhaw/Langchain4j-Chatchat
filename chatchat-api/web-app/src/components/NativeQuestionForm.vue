@@ -13,6 +13,11 @@
           :name="question.id + field.key" :value="option.value" />
         <span>{{ option.label }}<small v-if="option.description">{{ option.description }}</small></span>
       </label>
+      <template v-if="question.id.startsWith('frm_workflow_') && field.challenge">
+        <img :src="'data:image/png;base64,' + field.challenge" alt="业务系统图片验证码" />
+        <input v-model.trim="extra[field.key]" type="text" maxlength="12" autocomplete="off"
+          placeholder="填写图片验证码" aria-label="图片验证码" />
+      </template>
       <input v-if="!question.id.startsWith('frm_workflow_')" v-model="extra[field.key]" type="text" maxlength="2000"
         :aria-label="field.title + ' 自定义回答'" placeholder="输入自定义回答" />
     </fieldset>

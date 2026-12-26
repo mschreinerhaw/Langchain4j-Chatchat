@@ -1,6 +1,8 @@
 const net=require('node:net'),fs=require('node:fs');
 const {start}=require('./browser.cjs');
 const sessions=new Map(),busy=new Set();
+const {createLoginCache}=require('./login-cache.cjs');
+const logins=createLoginCache(Number(process.env.BROWSER_LOGIN_TTL_SECONDS||0));
 const file='/run/biz/browser.sock';
 async function close(key){
  const s=sessions.get(key);
@@ -10,7 +12,7 @@ setInterval(()=>{
  for(const [key,s] of sessions)if(!busy.has(key)&&Date.now()-s.time>180000)close(key);
 },10000);
 async function handle(r){
- const key=JSON.stringify([r.owner,r.template]);
+ const key=JSON.stringify([r.owner,r.template,r.loginScope]);
  if(busy.has(key))return {status:'BUSY'};
  busy.add(key);
  try{
@@ -20,14 +22,23 @@ async function handle(r){
   if(r.action==='open'){
    await close(key);
    if(sessions.size+busy.size>4)return {status:'BUSY'};
-   s=await start(r.asset,r.nativeTests===true);
+   const saved=logins.forRequest(r);
+   s=await start(r.asset,r.nativeTests===true,saved?.get());
+   s.saved=saved;
    s.version=version;sessions.set(key,s);
   }
   if(!s||version!==s.version){await close(key);return {status:'OPEN_REQUIRED'};}
   s.time=Date.now();
   let timer;
   try{
-   return await Promise.race([s.run(r),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Timeout')),39000);})]);
+   const result=await Promise.race([s.run(r),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Timeout')),39000);})]);
+   if(s.saved){
+    if(r.action==='login'&&result.status==='AUTHENTICATED'){
+     const state=await s.loginState().catch(()=>null);
+     if(state)s.saved.put(state);
+    }else if(['LOGIN_REQUIRED','LOGIN_FAILED','HUMAN_REQUIRED'].includes(result.status))s.saved.clear();
+   }
+   return result;
   }catch(e){
    if(e.message==='Timeout')await close(key);
    return {status:'ACTION_FAILED'};

@@ -14,6 +14,23 @@ import java.util.*;
 public final class TemplateApproval {
     static final String PREFIX = "frm_workflow_";
     static final String BROWSER = "browser-consent-v1";
+    private static final String IMAGE="browser-image:";
+    // Keep the human reply out of the journal and the model. A restart invalidates pending images.
+    private final java.util.concurrent.ConcurrentHashMap<String,Verification> images=new java.util.concurrent.ConcurrentHashMap<>();
+    private record Verification(String image,String answer) {}
+    boolean challenge(CodingTaskContract c,String execution,String binding,String name,String png) {
+        if(!png.startsWith("iVBOR") || png.length()>64000 || images.size()>=64)return false;
+        String key=IMAGE+UUID.randomUUID();
+        images.put(key,new Verification(png,null));
+        java.util.concurrent.CompletableFuture.delayedExecutor(165,java.util.concurrent.TimeUnit.SECONDS)
+            .execute(()->images.remove(key));
+        return open(c,execution,binding,name,key);
+    }
+    String consume(Decision decision) {
+        if(decision.token()==null || !decision.token().startsWith(IMAGE))return null;
+        var reply=images.remove(decision.token());
+        return reply==null?null:reply.answer();
+    }
     private static final String KEY = DurableCodingTaskService.TEMPLATE_APPROVAL;
     private final DurableCodingTaskService tasks;
     private final Clock clock;
@@ -44,7 +61,9 @@ public final class TemplateApproval {
     boolean open(CodingTaskContract c,String execution,String binding,String description,String token) {
         var previous=tasks.privateState(c.scope(),c.taskId(),KEY);
         if(previous!=null && !"CLAIMED".equals(previous.path("state").asText()) && !expired(previous)) return false;
-        long expires=clock.instant().plus(window).toEpochMilli();
+        Instant now=clock.instant();
+        long expires=now.plus(window).toEpochMilli();
+        if(token.startsWith(IMAGE))expires=Math.min(expires,now.plusSeconds(150).toEpochMilli());
         if(c.budget().hasDeadline()) expires=Math.min(expires,c.budget().deadlineAt().toEpochMilli());
         var pending=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
             .put("id",PREFIX+UUID.randomUUID()).put("execution",execution).put("binding",binding)
@@ -82,20 +101,38 @@ public final class TemplateApproval {
     Map<String,Object> form(KernelDataScope scope,String task) {
         var pending=waiting(scope,task);
         if(pending==null) return Map.of();
-        boolean browser=BROWSER.equals(pending.path("token").asText());
+        String token=pending.path("token").asText();
+        if(token.startsWith(IMAGE)) {
+            var challenge=images.get(token);
+            if(challenge==null)return Map.of();
+            return Map.of("id",pending.get("id").asText(),"fields",List.of(Map.of("key","q0","type","string",
+                "title","请完成登录验证","description",pending.path("description").asText()+" · 请在 150 秒内填写，超时需重新验证",
+                "challenge",challenge.image(),"options",List.of())));
+        }
+        boolean browser=BROWSER.equals(token);
         var choices = List.of(Map.of("label",browser?"允许本次任务":"仅允许本次","value","approve","description",
-                browser?"允许托管登录、只读浏览和授权范围内的导出，可随时停止任务":"按所示参数执行一次"),
+                browser?"允许托管登录或复用本人有效登录状态、只读浏览和授权导出。登录状态最多暂存 10 分钟，可停止任务。":"按所示参数执行一次"),
             Map.of("label","拒绝","value","reject","description","不执行本次调用"));
         return Map.of("id",pending.get("id").asText(),"fields",List.of(Map.of("key","q0","type","string",
             "title",browser?"允许助手访问此系统？":"确认执行模板","description",pending.get("description").asText(),"options",choices)));
     }
 
     void respond(KernelDataScope scope,String task,String form,Map<String,Object> answer) {
-        if (answer == null || !(answer.equals(Map.of("q0","approve")) || answer.equals(Map.of("q0","reject"))))
-            throw new IllegalArgumentException("Explicit approval choice required");
         var pending=waiting(scope,task);
         if(pending==null || !pending.path("id").asText().equals(form))
             throw new IllegalStateException("Approval is no longer pending");
+        String token=pending.path("token").asText();
+        if(token.startsWith(IMAGE) && answer!=null && !answer.equals(Map.of("q0","reject"))) {
+            if(answer.size()!=1 || !(answer.get("q0") instanceof String code) || !code.matches("[A-Za-z0-9]{1,12}"))
+                throw new IllegalArgumentException("Invalid verification");
+            var old=images.get(token);
+            if(old==null || old.answer()!=null || !images.replace(token,old,new Verification(old.image(),code)))
+                throw new IllegalStateException("Verification expired");
+            tasks.answerTemplateApproval(scope,task,form,true);
+            return;
+        }
+        if (answer == null || !(answer.equals(Map.of("q0","approve")) || answer.equals(Map.of("q0","reject"))))
+            throw new IllegalArgumentException("Explicit approval choice required");
         tasks.answerTemplateApproval(scope,task,form,"approve".equals(answer.get("q0")));
     }
 }

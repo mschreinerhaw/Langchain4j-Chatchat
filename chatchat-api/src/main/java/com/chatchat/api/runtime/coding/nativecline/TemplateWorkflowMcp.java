@@ -343,11 +343,22 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             throw new SecurityException();
         var agent=(String)((Map<?,?>)c.runtimeContext().get("businessResources")).get("agentId");
         String action=params.path("action").asText();
+        String challenge=evidence.hash(List.of("image",c.taskId(),e.id(),params));
+        boolean verifying="login".equals(action)&&challenge.equals(resume);
         if(!"skill".equals(action)) {
-            var pending=consent(c,e,params,resume);
+            var pending=consent(c,e,params,verifying?null:resume);
             if(pending!=null) return pending;
         } else if(resume!=null) throw new SecurityException();
         var args=json.convertValue(params,MAP);
+        if(verifying) {
+            var reply=approvals.claim(c,challenge,e.id());
+            if(reply==null)throw new SecurityException();
+            if("WAITING".equals(reply.status()))return waiting(challenge);
+            String code=approvals.consume(reply);
+            if(code==null)return Map.of("error","VERIFICATION_INCOMPLETE","guidance",
+                "Stop. Explain that the login challenge expired or was dismissed. A new request requires fresh verification.");
+            args.put("input",Map.of("verification",code));
+        }
         args.put("template",e.template());
         args.put("task",evidence.hash(List.of(c.taskId(),e.id())));
         var binding=new McpTemplateBindingEvidence(McpTemplateBindingEvidence.SCHEMA_VERSION,
@@ -375,6 +386,10 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         publishBrowser(c,e,action,data);
         if(!data.isObject()) return Map.of("error","BROWSER_RESULT_UNAVAILABLE");
         var result=json.convertValue(data,MAP);
+        result.remove("challenge");
+        if("login".equals(action)&&"HUMAN_REQUIRED".equals(data.path("status").asText())
+                && data.hasNonNull("challenge") && approvals.challenge(c,challenge,e.id(),e.label(),data.path("challenge").asText()))
+            return waiting(challenge);
         LOG.info("Browser action task={} action={} status={}",c.taskId(),args.get("action"),data.path("status").asText());
         if (data.has("snapshot")) {
             int next=params.path("input").path("offset").asInt(0)+data.path("snapshot").asText().length();

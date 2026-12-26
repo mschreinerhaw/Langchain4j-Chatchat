@@ -214,7 +214,15 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
                 "template",Map.of("type","string"),"task",Map.of("type","string","minLength",12),
                 "action",Map.of("type","string"),"input",Map.of("type","object")),
                 discover?List.of():List.of("template","task","action"),false,null,null))
-            .meta(Map.of("assetType","business_system","rawConnectionSpecReturned",false,
+            .meta(businessMetadata(discover))
+            .build();
+        return McpServerFeatures.SyncToolSpecification.builder().tool(tool)
+            .callHandler((exchange,request)->concurrencyManager.execute(name,"http",request.arguments(),
+                ()->toCallToolResult(discover?browser.discover():browser.execute(request.arguments())))).build();
+    }
+
+    static Map<String,Object> businessMetadata(boolean discover) {
+        var metadata = new java.util.LinkedHashMap<String,Object>(Map.of("assetType","business_system","rawConnectionSpecReturned",false,
                 "authorizationScope",Map.of("assetType","business_system","capability","execute","action","query"),
                 "runtimeAction","readonly","riskLevel","low",
                 ToolWorkflowContract.METADATA_KEY,discover
@@ -223,11 +231,9 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
                 ToolProtocolDriverContract.METADATA_KEY,ToolProtocolDriverContract.of(
                     discover?"mcp.template-discovery.v1":"mcp.business-template.v1",
                     List.of("Use only granted template IDs. Browser access is restricted to queries and exports."),
-                    List.of("Refresh the snapshot after navigation. Never provide secrets or request raw network data."))))
-            .build();
-        return McpServerFeatures.SyncToolSpecification.builder().tool(tool)
-            .callHandler((exchange,request)->concurrencyManager.execute(name,"http",request.arguments(),
-                ()->toCallToolResult(discover?browser.discover():browser.execute(request.arguments())))).build();
+                    List.of("Refresh the snapshot after navigation. Never provide secrets or request raw network data."))));
+        if (!discover) metadata.put("templateDiscoveryTool", "business_system_template_query");
+        return Map.copyOf(metadata);
     }
 
     private McpServerFeatures.SyncToolSpecification httpRequestGatewayTool() {

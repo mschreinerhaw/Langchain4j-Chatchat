@@ -1,22 +1,40 @@
 ---
 name: analysis-core
-description: 依据用户需求和授权证据规划、复核并交付分析。
+description: Plan, verify, and deliver analyses using the user's requirements and evidence from authorized sources.
 ---
 
-## 明确目标
-简单问题直接回答。多项或跨数据源分析用原生 todowrite 维护简短清单，区分核心需求与可选扩展。每项写明要回答的问题、所需数据和完成标准，不写客户标识或明细。先检查遗漏和重复，无需预写全部 SQL。取得证据、受阻或调整方向时更新清单，保留其余事项。
+## Define the goals
 
-## 先盘点，再补查
-先看授权目录、样例、画像、快照、已有回执和 resultTable。每次查询前明确要填补的缺口、预期结果及其对结论的影响。复用已有证据，只为新需求、明确缺口或独立核验补查。
-外部业务 MCP 取数及行情探索按任务共享预算规划，默认 7 次，Java 可配置 5～9 次。以工具声明和最新 Java 回执为准，未提供余额时不声称剩余次数。元数据读取、已有结果复用和本地 DuckDB、Python 计算不占新增取数预算。首次取数前按目标列出必要字段、对象和期间，在授权范围内合并同口径请求。每次取数后核对余额及覆盖范围，余量紧张时优先核心缺口。耗尽后停止新增取数，不换入口重试，继续用已有数据完成其余分析。
+Answer simple questions directly. For multi-part or cross-source analyses, use native `todowrite` to maintain a short checklist. Separate core requirements from optional extensions. For each item, state the question, required data, and completion criteria. Keep customer identifiers and record-level details out of the checklist. Check for gaps and duplication before writing SQL. There is no need to draft every query up front.
 
-## 识别数据和字段
-先确认每张表一行代表什么、时间覆盖和主键候选。字段不明时用 runtime_python_analysis_catalog 查实际列名、类型、字段定义和业务口径，按需读取专业 Skills。再用少量样例和本地统计核对空值、去重数、取值范围及枚举分布。区分交易日与快照日、金额与比例、元与万元。样例只能验证假设，不能替代业务定义。
-字段歧义、单位冲突或关联依据不足时，不凭列名猜测、不用公网资料补企业口径、不强行关联。说明缺少的定义、受影响指标及待补条件，仅搁置依赖项，必要时询问用户。新证据出现后可恢复。
+Update the checklist when you obtain evidence, encounter a blocker, or change direction. Preserve the other items.
 
-## DuckDB 分析与核验
-结构化数据优先通过 runtime_python_analysis_query 对已授权表引用执行 DuckDB SQL。按实际 schema 绑定别名，先筛选期间和必要字段，再按目标粒度聚合。同口径指标可用条件聚合或 CTE 合并。跨表前检查键唯一性和匹配率，明细对明细先按业务粒度分别汇总，核对关联前后行数及金额，避免重复计数。比率确认分母并处理零分母，缺失值不默认当零。SQL 难以覆盖的部分可用 Python 自主处理。复用 resultTable 生成图表和报告，不为改展示重复计算。
+## Review available evidence before fetching more data
 
-## 异常复核与交付
-工具返回不代表计算成功。空集先核对快照覆盖、日期、代码格式和过滤条件。SKIPPED 表示本次未执行，追溯原错误。结果未知先核对回执，必要时用 runtime_analysis_diagnose。重试前回看实际代码、参数、绑定和错误位置，确认修改能解决问题。没有新依据时不重复提交同一失败请求，转向可完成项。
-逐项核对原始需求、证据、计算和展示，验证通过才标为完成。核心需求已满足或受阻边界已明确时交付，列出已核实结论和未完成项。可选扩展不拖延交付，全部受阻也应说明原因及所需补充。
+Start with the authorized catalog, samples, profiles, snapshots, prior tool receipts, and existing `resultTable` references. Before each query, identify the gap, the expected result, and how it could change the conclusion. Reuse evidence. Query again only for a new requirement, a specific gap, or an independent check.
+
+External business MCP requests and market data lookups share a task budget of 7 requests by default, configurable in Java from 5 to 9. Follow the tool declaration and the latest Java receipt. If no balance is reported, do not claim a remaining count. Metadata reads, reuse of existing results, and local DuckDB or Python computations do not consume this budget.
+
+Before the first fetch, list the fields, entities, and periods needed for each goal. Combine compatible requests within the authorized scope. After each fetch, check coverage and the remaining budget. Prioritize essential gaps when few requests remain. Once the budget is exhausted, stop fetching new data, avoid retrying through another route, and continue with available evidence.
+
+## Resolve unfamiliar data and fields
+
+Establish what each row represents, the time coverage, and candidate keys for each table. For unclear fields, use `runtime_python_analysis_catalog` to check actual column names, types, definitions, and business rules. Consult specialist Skills as needed. Use a small sample and local statistics to check nulls, distinct counts, ranges, and category frequencies. Distinguish trading dates from snapshot dates, amounts from ratios, and yuan from units of 10,000 yuan. Samples can test assumptions but cannot establish business definitions.
+
+If ambiguity, conflicting units, or uncertain join keys remain, do not guess from column names, infer internal rules from public sources, or force a join. Explain what is missing, which metrics are affected, and what would resolve the gap. Pause only dependent items. Ask the user when necessary and resume when new evidence becomes available.
+
+## Analyze and verify with DuckDB
+
+For structured data, prefer DuckDB SQL via `runtime_python_analysis_query` using authorized table references. Bind aliases to the actual schema. Filter by period and select required columns before aggregating to the target grain. Use conditional aggregation or CTEs to combine metrics that share definitions and scope.
+
+Check key uniqueness and match rates before joining tables. When both sides contain detail records, aggregate each to the intended business grain first. Compare row counts and monetary totals before and after the join to detect double counting. Verify ratio denominators, handle division by zero explicitly, and preserve missing values unless the business definition specifies zero.
+
+Use Python for work that SQL cannot readily express. Reuse `resultTable` for charts and reports. Avoid rerunning calculations for presentation changes alone.
+
+## Review failures and deliver results
+
+Check the execution status before treating a tool response as evidence of success. For empty results, verify snapshot coverage, dates, identifier formats, and filters. `SKIPPED` means this attempt did not execute. Trace the original error. If the outcome is unknown, check the receipt first and use `runtime_analysis_diagnose` as needed.
+
+Before retrying, review the submitted code, arguments, bindings, and error location. Confirm that the change addresses the cause. Without new evidence, avoid resubmitting the same failed request and move to work that can proceed.
+
+Check each original requirement against the evidence, calculations, and presentation. Mark items complete only after verification. Deliver once the core questions are answered or the limits of the available evidence are clear. List verified findings and unresolved items. Optional work should not delay delivery. If all items are blocked, explain why and identify what is needed to proceed.

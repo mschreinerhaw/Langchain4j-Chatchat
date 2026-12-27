@@ -262,6 +262,9 @@ for(const authorized of sectionProbe?['text']:logical?[false,true]:[false,"text"
           assert.equal(receipt.report.sha256,repeated.report.sha256);
           const reordered=await rpc(report,{sections:request.sections,layout:'auto',scene:'analysis',tableRef:r.resultTable,title:'Report',theme:'financial-light'});
           assert.equal(reordered.reuseSource,'verifiedAssembly');
+          assert.equal(reordered.analysisItem?.reason,'UNCHANGED_RESULT');
+          assert.equal(reordered.report.sha256,receipt.report.sha256);
+          assert.ok(reordered.browserBatch);
           const noop=await rpc(report,{base:receipt.report.revision,changes:[{section:1,set:{title:'Comparison'}}]});
           assert.equal(noop.reuseSource,'unchangedEdit');
           assert.equal(noop.report.path,receipt.report.path);

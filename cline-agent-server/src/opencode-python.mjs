@@ -560,6 +560,7 @@ const boundary=progress && helpers.analysisBoundary({
 const observeCycle=progress && helpers.cycleObserver();
 const pages=progress && helpers.pageCoverage();
 const deliveries=new Map();
+const replayedReports=new Map();
 const failedKeys=new Set();
 async function bindingKey(scopeKey,key,input){
   return createHash('sha256').update(JSON.stringify([scopeKey,key,
@@ -1324,6 +1325,20 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
   if(replay.report){
     const {browserSteps,...report}=replay.report;
     const batch=helpers.browserBatch(report.path);
+    // reportReplay checks every dependency and file before this point.
+    // Repeated renders are not new evidence. Keep the locator and validation action.
+    const identity=JSON.stringify([report.path,report.sha256,report.revision]);
+    const count=(replayedReports.get(identity)??0)+1;
+    if(replayedReports.size>=64&&!replayedReports.has(identity))replayedReports.delete(replayedReports.keys().next().value);
+    replayedReports.set(identity,count);
+    if(count>=2 && report.sha256 && report.revision){
+      const {path,sha256,revision}=report;
+      return resultContent({component:'dashboard',status:'SKIPPED',exitCode:0,
+        computation:'reused',reuseSource:replay.unchanged?'unchangedEdit':'verifiedAssembly',
+        analysisItem:{status:'COMPLETED',reason:'UNCHANGED_RESULT',evidence:sha256},
+        report:{path,sha256,revision},browserBatch:batch,
+        next:'Existing assembly verified. No render performed. Check pending validation and unresolved evidence. Only revise if a change is needed.'});
+    }
     return resultContent({at:new Date().toISOString(),component:'dashboard',status:'succeeded',exitCode:0,
       computation:'reused',reuseSource:replay.unchanged?'unchangedEdit':'verifiedAssembly',report,browserBatch:batch,outputSnapshot:await outputSnapshot(),
       ...(binding?.repairs.length?{correctedRefs:binding.repairs.slice(0,12)}:{}),

@@ -908,6 +908,7 @@ async function sdkCall(name,input={},bindingRepair){
       const item=key && boundary.verified(key,receipt);
       if(item && receipt.projectionCheck.state!=='MISMATCH'){
         const skipped={status:'SKIPPED',tool:receipt.tool,analysisItem:item,resultTable:receipt.resultTable,
+          reuseSource:run.replayed?'verifiedDelivery':receipt.reuseSource,projectionCheck:receipt.projectionCheck,
           resultRef:receipt.resultRef,rows:receipt.rows,computation:'reused',previewComplete:false};
         const delivery=deliveries.get(key);
         if(run.replayed && delivery && JSON.parse(delivery.stdout).resultRef.sha256===receipt.resultRef.sha256)
@@ -1074,7 +1075,7 @@ async function sdkCall(name,input={},bindingRepair){
       if(receipt.outerSelect?.constantRows){
         delete receipt.reportBinding;
         delete receipt.reuseFeedback;
-        receipt.evidenceNote='SQL literals only. These rows may be labels or parameters, not observed measures. Use text or risk for commentary.';
+        receipt.evidenceNote=(receipt.evidenceNote ? receipt.evidenceNote+' ' : '')+'SQL literals only. These rows may be labels or parameters, not observed measures. Use text or risk for commentary.';
       }
       // Only reduce the model-facing view, after evidence and registration are saved.
       if(dashboard && receipt.resultTable && !receipt.scratch && receipt.outputs?.length===1 &&

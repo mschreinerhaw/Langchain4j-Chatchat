@@ -225,6 +225,8 @@ for(const authorized of sectionProbe?['text']:logical?[false,true]:[false,"text"
           assert.equal(replayNamed.resultTable,firstNamed.resultTable);
           const retitled=await rpc('analysis_query',{title:'Different heading',resultPath:dest,sql:named.sql});
           assert.equal(retitled.reuseSource,'verifiedDelivery');
+          assert.equal(retitled.analysisItem?.reason,'UNCHANGED_RESULT');
+          assert.equal(retitled.resultRef.sha256,firstNamed.resultRef.sha256);
           assert.equal(retitled.resultTable,firstNamed.resultTable);
           const other={...named,resultPath:'output/result/another-name.json'};
           const renamed=await rpc('analysis_query',other);
@@ -299,7 +301,18 @@ for(const authorized of sectionProbe?['text']:logical?[false,true]:[false,"text"
           const flagged=await rpc('frontend_generate_report',{title:'Review',version:2,sections:[
             {title:'Review',component:'table',tableRef:synthetic.resultTable,fields:['label','amount']},
             {title:'Note',markdown:'<b>Test</b>'}]});
-          assert.deepEqual(flagged.report?.evidence?.sourceReview?.[0]?.selectItems,[2],JSON.stringify(flagged).slice(0,340));
+          {
+  // A table made entirely of literals is rejected before rendering.
+            const rejected=JSON.parse(flagged.error);
+            assert.equal(rejected.code,'REPORT_PREFLIGHT_FAILED');
+            assert.match(rejected.error,/only SQL constants/);
+            assert.equal(flagged.report,undefined);
+            const mixed=await rpc('analysis_query',{sql:'select category, 123.4 as referenceValue, amount from '+r.resultTable});
+            const reviewed=await rpc(report,{title:'Review',version:2,sections:[
+              {title:'Review',component:'table',tableRef:mixed.resultTable,fields:['category','referenceValue','amount']},
+              {title:'Note',markdown:'Review'}]});
+            assert.deepEqual(reviewed.report?.evidence?.sourceReview?.[0]?.selectItems,[2],JSON.stringify(reviewed).slice(0,340));
+          }
           writeFileSync('/tmp/report-code-only','1',{flag:'wx'});
           try{
             const skipped=JSON.parse((await rpc(report,request)).error);

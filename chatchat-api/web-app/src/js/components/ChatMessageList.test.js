@@ -694,6 +694,13 @@ it('streams OpenCode analysis receipts and replaces draft text when the final pa
     expect(log.querySelectorAll('li')).toHaveLength(8);
     expect(log.textContent).not.toContain('tool_0');
     expect(log.textContent).toContain('tool_11');
+    await append(receipt(20,'TOOL_STARTED',{tool:'execute',toolCallId:'q',analysisAction:'AGGREGATE:s3'}));
+    expect(log.textContent).toContain('正在统计汇总 · 表 s3');
+    expect(host.querySelector('.chat-stage-activity-latest').textContent).toContain('正在统计汇总');
+    await append(receipt(21,'TOOL_STARTED',{tool:'execute',toolCallId:'q2',analysisAction:'HISTORY'}),
+      receipt(22,'TOOL_COMPLETED',{tool:'execute',toolCallId:'q',rowCount:0,executionState:'SUCCEEDED'}));
+    expect(log.lastElementChild.lastElementChild.textContent).toContain('统计汇总 · 表 s3已完成 · 返回 0 行');
+    expect(host.querySelector('.chat-stage-activity-latest').textContent).toContain('返回 0 行');
     Object.assign(message,{content:'复核完成：三条记录。',streaming:false,status:'completed',executionTerminal:true});
     await nextTick();
     expect(host.querySelector('.analysis-live-preview')).toBeNull();

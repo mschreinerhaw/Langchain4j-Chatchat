@@ -22,6 +22,65 @@ public final class ToolFeedbackView {
     private static final Pattern SQL = Pattern.compile(
         "\\s*(?:sql|\"sql\"|'sql')\\s*:\\s*([\u0060'\"])((?:[^\\x60'\"\\\\]|(?!\\1)['\"\\x60]|\\\\.){1,16384}+)\\1\\s*[,}]");
 
+
+    // Chat receives only a closed operation vocabulary and anonymous SDK table aliases.
+    // A Code Mode call site describes intent, not proof of a downstream dispatch.
+    private static final Pattern INNER_TOOL = Pattern.compile(
+        "^\\s*(?:(?:const|let|var)\\s+[\\w$]+\\s*=\\s*|return\\s+)?(?:await\\s+)?tools\\.([a-z_]{1,96})\\s*\\(");
+    private static final Pattern SOURCES = Pattern.compile("(?i)\\b(?:from|join)\\s+(s[0-9]{1,4})(?=\\s|[,);]|$)");
+    private static final Pattern AGGREGATE = Pattern.compile("\\b(?:count|sum|avg|min|max)\\s*\\(");
+    private static final Pattern SQL_TEXT = Pattern.compile("'(?:[^']*+)'|--[^\\n]*|/\\*.*?\\*/", Pattern.DOTALL);
+
+    public static String analysisAction(String tool, JsonNode input) {
+        String sql = "";
+        if ("execute".equals(tool)) {
+            String code = input.path("code").asText("");
+            if (code.length() > 65536) return "";
+            var inner = INNER_TOOL.matcher(code);
+            if (!inner.find()) return "";
+            tool = inner.group(1);
+            if ((PREFIX+"query").equals(tool)) {
+                int brace=inner.end();
+                while(brace<code.length() && Character.isWhitespace(code.charAt(brace))) brace++;
+                if(brace<code.length() && code.charAt(brace)=='{'){
+                    var literal=SQL.matcher(code).region(brace+1,code.length());
+                    if(literal.lookingAt() && !literal.group(2).contains("$"+"{")) sql=literal.group(2);
+                }
+            }
+        } else if ((PREFIX+"query").equals(tool)) {
+            sql = input.path("sql").asText("");
+        }
+        if (sql.isBlank() || sql.length()>16384) {
+            if (tool.startsWith("runtime_direct_")) tool=tool.substring("runtime_direct_".length());
+            return switch(tool) {
+                case "runtime_python_analysis_query" -> "SQL";
+                case "runtime_python_analysis_catalog","runtime_python_analysis_discover","runtime_python_analysis_profile" -> "CATALOG";
+                case "market_get_history" -> "HISTORY";
+                case "market_get_snapshot","market_get_indicators" -> "MARKET";
+                case "market_search","market_resolve_security" -> "LOOKUP";
+                case "web_search","web_fetch" -> "WEB";
+                case "runtime_python_execute" -> "PYTHON";
+                case "runtime_python_frontend_generate_report" -> "REPORT";
+                case "runtime_python_frontend_generate_chart" -> "CHART";
+                case "runtime_analysis_diagnose" -> "DIAGNOSE";
+                default -> "";
+            };
+        }
+        String text=SQL_TEXT.matcher(sql).replaceAll(" ").toLowerCase(java.util.Locale.ROOT).replaceAll("\\s+"," ");
+        String action=text.contains("group by")?"GROUP":AGGREGATE.matcher(text).find()?"AGGREGATE":
+            text.contains(" join ")?"JOIN":text.contains(" where ")?"FILTER":"DETAIL";
+        var sources=new LinkedHashSet<String>();
+        var tables=SOURCES.matcher(text);
+        while(sources.size()<4 && tables.find()) sources.add(tables.group(1));
+        return sources.isEmpty()?action:action+":"+String.join(",",sources);
+    }
+
+    public static Integer projectedRowCount(String output) {
+        var facts = new LinkedHashMap<String,Object>();
+        projectedQuery(facts,output);
+        return facts.get("rows") instanceof Integer rows && rows>=0 ? rows : null;
+    }
+
     private static void projectedQuery(Map<String,Object> view, String output) {
         if (output.length()>65536) return;
         int marker=output.lastIndexOf("\n[Runtime query] ");

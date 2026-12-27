@@ -429,7 +429,7 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                     "admissionPending", "operationId", "toolCallId", "codeSha256", "status", "validationStatus", "reasonCode",
                     "resultAvailable", "resultDatasetRef", "validationRecordRef", "evidenceBundleRef",
                     "normalizedType", "nativeEventType", "nativeEventId", "nativeOccurredAt", "requestId", "exitCode",
-                    "validationState", "attempt", "terminal", "rowCount", "resultBytes"));
+                    "validationState", "attempt", "terminal", "rowCount", "resultBytes", "analysisAction", "executionState", "sqlComputation"));
                 if ((Boolean.TRUE.equals(metadata.get("openCode")) || Boolean.TRUE.equals(metadata.get("openCodeAnalysis")))
                         && ("AGENT_PUBLIC_TEXT".equals(worker.get("normalizedType"))
                             || "AGENT_PUBLIC_TEXT_PREVIEW".equals(worker.get("normalizedType")))

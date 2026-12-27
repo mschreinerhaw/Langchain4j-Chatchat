@@ -66,6 +66,14 @@ public final class NativeCodingProgress {
             Object value=event.payload().get(key);
             if(value instanceof Number||value instanceof Boolean||value instanceof String text&&text.length()<=512)payload.put(key,value);
         }
+        if (openCode) {
+            for (String key : List.of("analysisAction","executionState","sqlComputation")) {
+                if (event.payload().get(key) instanceof String value && value.matches("[A-Za-z_]{1,32}(:s[0-9]{1,4}(,s[0-9]{1,4}){0,3})?"))
+                    payload.put(key,value);
+            }
+            if (event.payload().get("rowCount") instanceof Number count && count.longValue()>=0)
+                payload.put("rowCount",count);
+        }
         if("template.workflow.delivered".equals(payload.get("nativeEventType")))
             for(String key:List.of("datasetReference","reportCitation","sha256","size","executionId","templateId","rowCount","complete","evidenceRef")){
                 Object value=event.payload().get(key);

@@ -1633,6 +1633,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
             if(p.has("input"))projected.put("argumentSha256",evidence.hash(p.get("input")));
             if ("tool.started".equals(type)) {
+                String action = com.chatchat.api.runtime.coding.monitor.ToolFeedbackView.analysisAction(tool,p.path("input"));
+                if (!action.isEmpty()) projected.put("analysisAction",action);
                 String target = AnalysisUsage.target(tool,p.path("input"));
                 if (!target.isBlank()) projected.put("retryTarget",evidence.hash(List.of(p.path("nativeSessionId").asText(),target)));
             } else if ("tool.failed".equals(type) && !p.path("error").asText().isBlank()) {
@@ -1641,6 +1643,10 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 projected.put("docLookup",AnalysisUsage.lookup(json,p.path("output").asText()));
             }
             if(p.has("output")){
+                if ("execute".equals(tool) && "tool.completed".equals(type) && p.path("output").isTextual()) {
+                    Integer rows = com.chatchat.api.runtime.coding.monitor.ToolFeedbackView.projectedRowCount(p.path("output").asText());
+                    if (rows!=null) projected.put("rowCount",rows);
+                }
                 projected.put("resultSha256",evidence.hash(p.get("output")));
                 projected.put("resultBytes",evidence.bytes(p.get("output")).length);
                 if ("tool.completed".equals(type) && Set.of("runtime_python_analysis_query",

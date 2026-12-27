@@ -469,6 +469,47 @@ const OPEN_CODE_ACTIVITY_LABELS = {
   ARTIFACT_UPLOADED: '产物已归档'
 };
 
+const ANALYSIS_ACTIONS = {
+  GROUP:'分组汇总', AGGREGATE:'统计汇总', JOIN:'关联数据表', FILTER:'筛选明细', DETAIL:'读取明细',
+  SQL:'执行 SQL 查询', CATALOG:'查看数据目录和字段', HISTORY:'查询历史行情', MARKET:'查询市场数据',
+  LOOKUP:'查找证券信息', WEB:'检索公开资料', PYTHON:'运行 Python 计算', REPORT:'生成报告',
+  CHART:'生成图表', DIAGNOSE:'核对执行记录'
+};
+const ANALYSIS_TOOLS = {
+  runtime_python_analysis_catalog:'查看数据目录', runtime_python_analysis_profile:'查看数据特征',
+  runtime_python_analysis_discover:'查找可用数据', runtime_python_execute:'运行 Python 计算',
+  runtime_direct_market_get_history:'查询历史行情', runtime_direct_market_search:'查找证券信息',
+  runtime_direct_web_search:'检索公开资料', runtime_analysis_diagnose:'核对执行记录',
+  runtime_python_frontend_generate_report:'生成报告', runtime_python_frontend_generate_chart:'生成图表',
+  execute:'运行分析代码', todowrite:'更新分析计划', skill:'查阅分析方法',
+  runtime_python_analysis_query:'执行 SQL 查询', runtime_python_analysis_explore:'探索数据',
+  runtime_python_files:'查看工作区文件', runtime_browser_test:'检查页面显示',
+  runtime_python_analysis_run_guide:'运行分析示例', write:'写入文件', edit:'编辑文件',
+  runtime_direct_document_search:'检索授权文档', runtime_python_dashboard:'生成交互页面'
+};
+
+function analysisToolActivity(receipt, tool, type) {
+  const [,action,refs] = /^([A-Z_]+)(?::(s\d{1,4}(?:,s\d{1,4}){0,3}))?$/.exec(receipt.analysisAction || '') || [];
+  const subject = Object.hasOwn(ANALYSIS_ACTIONS,action)
+    ? ANALYSIS_ACTIONS[action] + (refs ? ' · 表 ' + refs.split(',').join('、') : '')
+    : Object.hasOwn(ANALYSIS_TOOLS,tool) ? ANALYSIS_TOOLS[tool] : '';
+  const start = type === 'TOOL_STARTED';
+  const state = receipt.executionState;
+  let status = '已返回';
+  if (start) status = '正在';
+  else if (state === 'BUDGET_EXHAUSTED') status = '额度已用完';
+  else if (state === 'UNKNOWN') status = '结果待确认';
+  else if (state === 'NOT_EXECUTED') status = '未执行';
+  else if (state === 'SKIPPED') status = '已跳过';
+  else if (state === 'FAILED' || type === 'ERROR_OCCURRED') status = '执行失败';
+  else if (receipt.sqlComputation === 'reused') status = '已复用结果';
+  else if (state === 'SUCCEEDED') status = '已完成';
+  const facts = [];
+  if (!start && Number.isSafeInteger(receipt.rowCount) && receipt.rowCount >= 0) facts.push('返回 ' + receipt.rowCount + ' 行');
+  if (!start && Number.isFinite(receipt.durationMs)) facts.push('用时 ' + executionDuration(receipt.durationMs));
+  return {subject,start,status,facts};
+}
+
 export function openCodeReceipt(event) {
   const metadata = eventMetadata(event);
   if (metadata.openCode !== true && metadata.openCodeAnalysis !== true) return null;
@@ -514,6 +555,13 @@ export function openCodeReceipt(event) {
     return {...provenance, id: `${metadata.taskId}:event:${eventId}`, label: `${tool} · 回执`,
       text: details.join(' · ') || label, output, outputTruncated: receipt.shellOutputTruncated === true};
   }
+  if (stage === 'ANALYZE' && tool && ['TOOL_STARTED','TOOL_COMPLETED','ERROR_OCCURRED'].includes(type)) {
+    const action = analysisToolActivity(receipt, tool, type);
+    if (action.subject || receipt.toolCallId && !action.start) {
+      return {...provenance, id: `${metadata.taskId}:event:${eventId}`, label, text: tool, action,
+        callKey: receipt.toolCallId && JSON.stringify([provenance.attemptId,metadata.taskId,receipt.sessionId,receipt.toolCallId])};
+    }
+  }
   const details = [tool];
   if (type === 'TOOL_STARTED' && typeof receipt.publicActivity === 'string') details.push(receipt.publicActivity);
   if (Number.isInteger(receipt.rowCount)) details.push(`返回 ${receipt.rowCount} 行`);
@@ -529,7 +577,16 @@ function openCodeRows(steps) {
     if (!row || row.pending && rows.has(row.id) && !rows.get(row.id).pending) continue;
     rows.set(row.id, row);
   }
-  return [...rows.values()];
+  const started = new Map();
+  return [...rows.values()].map(row => {
+    if (!row.action) return row;
+    const {start,subject,status,facts} = row.action;
+    if (start && row.callKey) started.set(row.callKey,subject);
+    const title = started.get(row.callKey) || subject;
+    if (!title) return {...row, text:[row.text,...facts].join(' · ')};
+    return {...row, label:start ? '正在' + title : title, text:start ? '' : [status,...facts].join(' · '),
+      currentAction:start ? '正在' + title : [title,status,...facts].join(' · ')};
+  });
 }
 
 export function openCodeActivity(steps = [], {history = false, separatePreview = false} = {}) {

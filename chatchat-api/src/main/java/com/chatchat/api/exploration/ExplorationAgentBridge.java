@@ -193,7 +193,7 @@ public class ExplorationAgentBridge {
                 copyProgressFields(activity,original.path("payload"),List.of("normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","requestId","model","providerModel","executionStage","nativeOccurredAt","tool","status","exitCode","toolCallId","operationId","startedAt","finishedAt","durationMs","toolDurationMs","planText","executionOrigin","admissionPending"));
                 copyProgressFields(activity,worker,List.of("normalizedType","nativeEventType","nativeEventId","nativeEvidenceRef","sessionId","requestId","model","providerModel","executionStage","nativeOccurredAt","type","tool","toolCallId","operationId","modelCall","scriptVersion","status",
                     "timestamp","startedAt","finishedAt","durationMs","toolDurationMs","planText","executionOrigin","reason","admissionPending",
-                    "executorStopped","exitCode","resultAvailable","resultDatasetRef","validationRecordRef","evidenceBundleRef","rowCount","resultBytes"));
+                    "executorStopped","exitCode","resultAvailable","resultDatasetRef","validationRecordRef","evidenceBundleRef","rowCount", "resultBytes", "analysisAction", "executionState", "sqlComputation"));
                 if ((meta.path("openCode").booleanValue() || meta.path("openCodeAnalysis").booleanValue())
                         && Set.of("AGENT_PUBLIC_TEXT","AGENT_PUBLIC_TEXT_PREVIEW").contains(activity.path("normalizedType").asText())
                         && worker.path("publicText").isTextual() && worker.path("publicText").textValue().length()<=8256) {

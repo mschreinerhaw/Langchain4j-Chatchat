@@ -6,6 +6,16 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ToolFeedbackViewTest {
+    @Test void chatActionOnlyContainsOperationAndSnapshotAliases(){
+        assertThat(ToolFeedbackView.projectedRowCount("42")).isNull();
+        assertThat(ToolFeedbackView.projectedRowCount("{\"tool\":\"analysis.query\",\"rows\":0}")).isZero();
+        var code=json.createObjectNode().put("code","const result = await tools.runtime_python_analysis_query({sql:'SELECT SUM(price) FROM s3 WHERE id = 42'});");
+        assertThat(ToolFeedbackView.analysisAction("execute",code)).isEqualTo("AGGREGATE:s3");
+        assertThat(ToolFeedbackView.analysisAction("runtime_python_analysis_query",json.createObjectNode()
+            .put("sql","select name, count(*) from s1 join s2 on s1.id=s2.id where x='from s9' group by name"))).isEqualTo("GROUP:s1,s2");
+        assertThat(ToolFeedbackView.analysisAction("execute",code.put("code","return await tools.market_get_history({})"))).isEqualTo("HISTORY");
+        assertThat(ToolFeedbackView.analysisAction("execute",code.put("code","return secret"))).isEmpty();
+    }
     private final ObjectMapper json=new ObjectMapper();
     private Map<String,Object> project(String type,String tool,Map<String,Object> payload){
         var event=json.createObjectNode().put("eventId",5).put("eventType",type);

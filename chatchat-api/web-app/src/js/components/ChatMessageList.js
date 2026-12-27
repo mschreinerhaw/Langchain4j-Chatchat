@@ -316,6 +316,8 @@ export default {
         const running = this.isExecutionRunning(message);
         const terminal = message.executionTerminal || (!running && progress.terminal);
         const liveActivity = openCodeActivity(events, {history: true, separatePreview: running});
+        const actions = new Map(liveActivity.filter(item => item.currentAction && item.order)
+          .map(item => [item.order, item.currentAction]));
         const liveOutput = running || this.isStoppedMessage(message) ? latestOpenCodeAnalysisOutput(events) : '';
         if (!rows.length && !liveActivity.length && !liveOutput) continue;
         const stages = new Map();
@@ -327,6 +329,8 @@ export default {
           }
           const group = stages.get(stage);
           const activity = userFacingTimelineActivity(row, terminal);
+          if (stage === 'ANALYZE' && !activity.critical && actions.has(activity.sequence))
+            activity.title = actions.get(activity.sequence);
           group.rows.push(activity);
           if (row.startedAt && (!group.startedAt || row.startedAt < group.startedAt)) group.startedAt = row.startedAt;
           group.lastActivityAt = Math.max(group.lastActivityAt || 0, row.lastObservedAt);

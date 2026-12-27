@@ -1,3 +1,4 @@
+import {bindParameters} from './parameter-gateway.mjs';
 import {resourceChannel} from './opencode-analysis/resource-receipts.mjs';
 import {analysisTools} from './analysis-tools.mjs';
 import {runtimeProvider, skillServer, skillServerConfig, waitForSkillCatalog} from './opencode-discovery.mjs';
@@ -459,7 +460,9 @@ export async function openCodeWorker(config, session) {
     workspace: session.workspace, profile, configFile, localCredential: openCodeLocalCredential,
     uid: coreUid, signal: lifecycle.signal });
   const api = new OpenCodeSessionApi(native.request);
+  let parameters;
   const close = async () => {
+    parameters?.close();
     channel?.close();
     lifecycle.abort();
     await native.close();
@@ -467,9 +470,11 @@ export async function openCodeWorker(config, session) {
   try {
     const id = session.resumeNativeTaskId ?? 'ses_' + createHash('sha256').update(session.id).digest('hex').slice(0, 32);
     if (progressDir || channel) {
+      if(progress && draftDir && agent==='runtime-analysis' && (config.analysisMetadataPath||codeMode))
+        parameters=bindParameters(configFile,id,maxOutputTokens,process.env.RUNTIME_PARAMETER_MODE);
       const marker=configFile+'.progress';
       const deniedNative=permissions.filter(p=>p.effect==='deny'&&p.action!=='*'&&p.resource==='*').map(p=>p.action);
-      await writeFile(marker,JSON.stringify({id,progressDir,draftDir,resources,directAlias,deniedNative}),{flag:'wx',mode:0o440});
+      await writeFile(marker,JSON.stringify({id,progressDir,draftDir,resources,directAlias,deniedNative,parameterChannel:parameters?.key,parameterMode:parameters?process.env.RUNTIME_PARAMETER_MODE:undefined}),{flag:'wx',mode:0o440});
       await chown(marker,0,coreUid);
     }
     const signal = AbortSignal.timeout(15000);

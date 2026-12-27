@@ -1,3 +1,4 @@
+import {resolveParameter,parameterFeedback} from '../parameter-recovery.mjs';
 import {pageHistory,receiptProjection} from './resource-receipts.mjs';
 import {emptyExecutionFeedback} from './empty-results.mjs';
 import {populationReader,snapshotMeaning,semanticView} from './snapshot-meaning.mjs';
@@ -228,7 +229,11 @@ export default {
     let pages=pageHistory();
     const observeEmpty = emptyExecutionFeedback(progressBinding);
     if(session) await session.hook('model.request',request=>{
-      if(request.sessionID===progressBinding()?.id)receipts.begin();
+      const owner=progressBinding();
+      if(request.sessionID===owner?.id){
+        receipts.begin();
+        if(owner?.parameterChannel&&request.kind!=='compaction')request.headers['x-runtime-parameter-channel']=owner.parameterChannel;
+      }
       if(request.kind!=='compaction')branches.request(request.sessionID);
       observeEmpty.request(request);
       if(request.kind!=='compaction') return;
@@ -241,6 +246,7 @@ export default {
         {env:{},timeout:2000,maxBuffer:4096,encoding:'utf8',stdio:['ignore','pipe','ignore']}));
       discovery.request(request);
     });
+    const recovery=parameterFeedback();
     const root = process.cwd();
     let skillContext;
     const previous = new Map();
@@ -249,6 +255,7 @@ export default {
     // A second successful execution is an independent check. A third
     // identical query on the same immutable input cannot add evidence.
     await tool.hook('execute.before', event => {
+      resolveParameter(event,progressBinding());
       // A complete Python payload can use the execute tool's field name.
       // Keep the native write path, permission checks and execution unchanged.
       const input = event.input;
@@ -335,6 +342,7 @@ export default {
       }
     }
     await tool.hook('execute.after', event=>{
+      recovery(event,progressBinding());
       branches.observe(event);
       projectResult(event);
       const projected=event.tool==='execute' && event.sessionID===progressBinding()?.id && receipts.project(event);

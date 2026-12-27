@@ -67,14 +67,15 @@ export function emptyExecutionFeedback(binding,read=readResourceWindow) {
     counts.set(sessionID,{count,seen:true});
     const grant = binding();
     const grantedResources = grant?.id === sessionID ? grant.resources : undefined;
-    const directTools=grant?.directAlias===false?undefined:grantedResources?.map(name=>'runtime_direct_'+name);
     if (count < 3 && !grantedResources?.length) return;
     // Actual MCP inventory, distinct from the configured Java grant.
     const catalog=grantedResources && read()?.catalog?.filter(t=>grantedResources.includes(t.name));
+    const listed=catalog?.map(t=>t.name);
+    const directTools=grant?.directAlias===false?undefined:(listed??grantedResources)?.map(name=>'runtime_direct_'+name);
     const signatures=catalog && JSON.stringify(catalog).length<2200?catalog:undefined;
     const summary={consecutiveEmptyResults:count,wrapperOutput:'EMPTY_ARRAY',resourceReceipt:'NOT_OBSERVED',
       namespace:'runtime_resources',grantedResources,directTools};
-    const detail={...summary,listed:catalog?.map(t=>t.name),signatures:count===1?signatures:undefined};
+    const detail={...summary,listed,catalogState:listed?'OBSERVED':'UNCONFIRMED',signatures:count===1?signatures:undefined};
     const line=JSON.stringify(detail);
     part.text+=marker+(line.length<4000?line:JSON.stringify(summary));
   }

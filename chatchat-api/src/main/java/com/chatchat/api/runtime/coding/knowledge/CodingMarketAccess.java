@@ -48,7 +48,7 @@ public final class CodingMarketAccess {
             case "market_resolve_security" -> {
                 description = "Resolve a company name or symbol in the collected security directory.";
                 fields.put("query", Map.of("type", "string", "maxLength", 200));
-                fields.put("exchange", Map.of("type", "string", "maxLength", 32));
+                fields.put("exchange", Map.of("type", "string", "maxLength", 8));
                 required = List.of("query");
             }
             default -> {
@@ -57,18 +57,26 @@ public final class CodingMarketAccess {
                     case "market_get_indicators" -> "Read already-collected indicator fields from a financial dataset.";
                     default -> "Read paged historical observations from a collected financial dataset.";
                 };
-                fields.put("dataset", Map.of("type", "string", "maxLength", 64));
-                fields.put("filters", Map.of("type", "object", "maxProperties", 10));
+                fields.put("dataset", Map.of("type", "string", "maxLength", 64, "pattern", "^[a-z][a-z0-9_]{0,63}$",
+                    "description", "Published dataset identifier, not its display label."));
+                fields.put("filters", Map.of("type", "object", "maxProperties", 10,
+                    "description", "Exact matches on collected field names with scalar values. An empty object leaves the window unfiltered."));
                 fields.put("start_date", Map.of("type", "string", "format", "date"));
                 fields.put("end_date", Map.of("type", "string", "format", "date"));
                 fields.put("history_mode", Map.of("type", "string", "enum", List.of("auto", "daily", "weekly")));
                 required = List.of("dataset");
             }
         }
-        fields.put("limit", Map.of("type", "integer", "minimum", 1, "maximum", 20));
+        fields.put("limit", Map.of("type", "integer", "minimum", 1, "maximum", 20,
+            "description", "Maximum records in this page."));
         if (!tool.equals("market_resolve_security"))
-            fields.put("offset", Map.of("type", "integer", "minimum", 0, "maximum", 150));
-        return Map.of("name", tool, "description", description + " Results are historical collections, not live quotes.",
+            fields.put("offset", Map.of("type", "integer", "minimum", 0, "maximum", tool.equals("market_search") ? 40 : 150,
+                "description", "Zero-based number of rows skipped, not a page number. Adjacent offsets can overlap."));
+        return Map.of("name", tool, "description", description
+            + " Collected data, not live quotes. JSON items[] holds records. count is the returned item count."
+            + (fields.containsKey("offset")
+                ? " next_offset is the next row position within the current window, subject to the input maximum. A null cursor ends this window. window_may_be_truncated indicates incomplete coverage."
+                : " status describes directory coverage. Empty candidates do not prove absent observations."),
             "inputSchema", Map.of("type", "object", "properties", fields, "required", required, "additionalProperties", false));
     }
 

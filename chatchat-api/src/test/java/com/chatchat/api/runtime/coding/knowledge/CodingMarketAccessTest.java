@@ -15,6 +15,23 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class CodingMarketAccessTest {
+    @Test void advertisedWindowAndDirectoryBoundsMatchTheReadController() {
+        var json = new ObjectMapper();
+        var access = new CodingMarketAccess(mock(AgentResourceScopePort.class), mock(CodingResourceReader.class), json);
+        for (String name : CodingMarketAccess.TOOLS) {
+            var spec = json.valueToTree(access.specification(name));
+            var props = spec.at("/inputSchema/properties");
+            assertThat(spec.path("description").asText()).contains("items[]", "count");
+            if (name.equals("market_resolve_security")) {
+                assertThat(props.has("offset")).isFalse();
+                assertThat(props.at("/exchange/maxLength").asInt()).isEqualTo(8);
+            } else {
+                assertThat(props.at("/offset/maximum").asInt()).isEqualTo(name.equals("market_search") ? 40 : 150);
+                assertThat(spec.path("description").asText()).contains("next_offset", "window_may_be_truncated");
+            }
+        }
+    }
+
     @Test void aRevokedAgentGrantStopsTheReadEvenWhenTheTaskWasPreviouslyAuthorized() {
         var scope = new KernelDataScope("tenant-a", "user-a", "request-a", "session-a", "run-a", null, Map.of());
         var scopes = mock(AgentResourceScopePort.class);

@@ -93,17 +93,20 @@ export function resourceReceipt(tool,status,raw,pages,args){
   try{data=JSON.parse(payload);}catch{}
   const observation=data?.dataObservation;
   const code=data?.errorCode??error?.code;
+  const payloadKind=payload===undefined?'MCP_CONTENT':data===undefined?'TEXT':
+    Array.isArray(data)?'JSON_ARRAY':data===null?'JSON_NULL':'JSON_'+(typeof data).toUpperCase();
   const shape=!failed?pageReceipt(data):undefined;
   const page=shape&&pages?pages(tool,args,data,shape)??shape:shape;
   const sourceStatus=observation?.status??data?.status;
   const dataStatus=typeof sourceStatus==='string'&&/^[A-Z_]{1,64}$/.test(sourceStatus)?sourceStatus:undefined;
-  const outcome=status===401||status===403||code==='ACCESS_DENIED'?'ACCESS_DENIED':
-    status===400||status===422||code===-32602||code==='INVALID_REQUEST'?'INVALID_ARGUMENT':
-    failed?'FAILED':dataStatus??page?.state??(Array.isArray(content)?'RETURNED':'UNCONFIRMED');
+  const outcome=status===401||status===403||['ACCESS_DENIED','INTERNET_NOT_AUTHORIZED','AUTHORIZATION_DENIED'].includes(code)?'ACCESS_DENIED':
+    status===422||code===-32602||['INVALID_REQUEST','INVALID_ARGUMENT','INVALID_PARAMS'].includes(code)||status===400&&!error?'INVALID_ARGUMENT':
+    failed?'FAILED':dataStatus??page?.state??(Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED');
   const text=typeof payload==='string'&&payload.length?payload:JSON.stringify(content??error??null);
-  return {tool,httpStatus:status,outcome,...(page?{page}:{}),
+  return {tool,httpStatus:status,outcome,payloadKind,...(page?{page}:{}),
+    ...(typeof code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(code)?{errorCode:code}:{}),
     ...(Number.isSafeInteger(observation?.returnedRowCount)?{rows:observation.returnedRowCount}:{}),
-    state:failed?'FAILED':Array.isArray(content)?'RETURNED':'UNCONFIRMED',
+    state:failed?'FAILED':Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED',
     bytes:Buffer.byteLength(raw),sha256:digest(raw),
     ...(Number.isInteger(error?.code)?{rpcCode:error.code}:{}),
     ...(content!=null||error!=null?{content:text.slice(0,2600),truncated:text.length>2600}:{})};
@@ -184,6 +187,24 @@ export function receiptProjection(read=readResourceWindow){
         if(content&&part.text.includes(content))return {...item,previewVisible:true};
         return {...item,content};
       });
+      // Keep every dispatch status when a batch exceeds the projection budget.
+      // Clip previews before considering eviction, measuring escaped UTF-8 bytes.
+      if(Buffer.byteLength(JSON.stringify(receipts))>8192){
+        const previews=receipts.map(item=>{
+          const value=item.content;
+          if(value!==undefined){delete item.content;item.truncated=true;}
+          return value;
+        });
+        const room=8192-Buffer.byteLength(JSON.stringify(receipts));
+        const share=Math.floor(room/Math.max(1,previews.filter(Boolean).length))-16;
+        if(share>2)previews.forEach((value,i)=>{
+          if(!value)return;
+          let clipped=value.slice(0,share);
+          while(clipped && Buffer.byteLength(JSON.stringify(clipped))>share)
+            clipped=clipped.slice(0,Math.floor(clipped.length*0.75));
+          if(clipped)receipts[i].content=clipped;
+        });
+      }
       while(receipts.length>1&&Buffer.byteLength(JSON.stringify(receipts))>8192)receipts.shift();
       part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',emptyWrapper,count,omitted:count-receipts.length,receipts});
       return true;

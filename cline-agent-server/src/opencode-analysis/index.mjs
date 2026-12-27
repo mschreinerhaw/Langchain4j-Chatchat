@@ -207,10 +207,12 @@ export function queryHistory(){
       const prior=seen.get(key)??0;
       if(!prior&&seen.size>=128)seen.delete(seen.keys().next().value);
       seen.set(key,prior+1);
-      if(!prior||data.computation!=='reused')return;
-      data.replay={priorIdenticalResults:prior,newRows:0,tableRef:data.resultTable,
+      if(!prior||data.computation!=='reused'||Object.hasOwn(data,'replay'))return;
+      const replay={priorIdenticalResults:prior,newRows:0,tableRef:data.resultTable,
         totalRows:data.rows,previewRows:data.preview.length,complete:data.previewComplete===true};
-      result.content[0].text=JSON.stringify(data);
+      // Do not round arbitrary-precision values by reserializing the SDK preview.
+      const part=result.content[0];
+      part.text=part.text.slice(0,part.text.lastIndexOf('}'))+',"replay":'+JSON.stringify(replay)+'}';
     }
   };
 }

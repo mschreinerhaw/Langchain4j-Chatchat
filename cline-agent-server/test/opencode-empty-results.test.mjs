@@ -182,3 +182,42 @@ test('pagination diagnostics compare actual rows within one scope only',async()=
   assert.equal(observe('t',{offset:1},{offset:9,items:[2]}),undefined);
   assert.equal(observe('t',{}, {items:[2]}),undefined);
 });
+
+test('large combined receipts retain all dispatch outcomes under the byte limit',async()=>{
+  const {receiptProjection,resourceReceipt}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  const w={sequence:0,receipts:[]};
+  const projection=receiptProjection(()=>w);
+  projection.begin();
+  for(let i=0;i<12;i++){
+    const text=JSON.stringify({count:1,items:['数据'.repeat(1500)]});
+    const raw=Buffer.from(JSON.stringify({result:{content:[{type:'text',text}]}}));
+    w.receipts.push({...resourceReceipt('t'+i,i===0?403:200,raw),sequence:++w.sequence});
+  }
+  const e=event();
+  assert.equal(projection.project(e),true);
+  const report=JSON.parse(e.result.content[0].text.split('] ').at(-1));
+  assert.equal(report.omitted,0);
+  assert.equal(report.receipts.length,12);
+  assert.equal(report.receipts[0].outcome,'ACCESS_DENIED');
+  assert.equal(report.receipts[1].page.rows,1);
+  assert.equal(report.receipts[1].payloadKind,'JSON_OBJECT');
+  assert.ok(Buffer.byteLength(JSON.stringify(report.receipts))<=8192);
+});
+
+test('observed inventory never suggests direct aliases missing from the live listing',()=>{
+  const observe=emptyExecutionFeedback(()=>({id:'main',resources:['one','two']}),
+    ()=>({catalog:[{name:'one',params:[]},{name:'notGranted',params:[]}]}));
+  const e=event();observe(e);
+  const info=JSON.parse(e.result.content[0].text.split('] ').at(-1));
+  assert.deepEqual(info.directTools,['runtime_direct_one']);
+  assert.deepEqual(info.listed,['one']);
+  assert.equal(info.catalogState,'OBSERVED');
+});
+test('resource errors distinguish unavailable replies and access failures',async()=>{
+  const {resourceReceipt}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  const read=result=>resourceReceipt('t',200,Buffer.from(JSON.stringify({result})));
+  assert.equal(read({content:[]}).state,'UNCONFIRMED');
+  const denied=read({isError:true,content:[{type:'text',text:JSON.stringify({errorCode:'INTERNET_NOT_AUTHORIZED'})}]});
+  assert.equal(denied.outcome,'ACCESS_DENIED');
+  assert.equal(denied.errorCode,'INTERNET_NOT_AUTHORIZED');
+});

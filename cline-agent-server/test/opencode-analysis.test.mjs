@@ -384,3 +384,17 @@ test('verified replay keeps data and distinguishes coverage across session and c
   history.reset();
   assert.equal(query('a').replay,undefined);
 });
+
+test('repeat feedback preserves the original numeric literals in SDK results',async()=>{
+  const history=(await import('../src/opencode-analysis/index.mjs')).queryHistory();
+  const text='{"status":"SUCCEEDED","tool":"analysis.query","resultTable":"r","resultRef":{"sha256":"abc"},"computation":"reused","rows":1,"preview":[{"id":9007199254740993,"v":1.230000}],"previewComplete":true}';
+  function read(){
+    const result={content:[{text}]};
+    history.observe({sessionID:'a',input:{sql:'select * from s1'},result});
+    return result.content[0].text;
+  }
+  assert.equal(read(),text);
+  const next=read();
+  assert.ok(next.startsWith(text.slice(0,-1)));
+  assert.equal(JSON.parse(next).replay.priorIdenticalResults,1);
+});

@@ -916,7 +916,7 @@ async function sdkCall(name,input={},bindingRepair){
       if(item && receipt.projectionCheck.state!=='MISMATCH'){
         const skipped={status:'SKIPPED',tool:receipt.tool,analysisItem:item,resultTable:receipt.resultTable,
           reuseSource:run.replayed?'verifiedDelivery':receipt.reuseSource,projectionCheck:receipt.projectionCheck,
-          resultRef:receipt.resultRef,rows:receipt.rows,computation:'reused',previewComplete:false};
+          resultRef:receipt.resultRef,rows:receipt.rows,computation:'reused',...helpers.verifiedReplayPreview(receipt)};
         const delivery=deliveries.get(key);
         if(run.replayed && delivery && JSON.parse(delivery.stdout).resultRef.sha256===receipt.resultRef.sha256)
           delivery.paused=skipped;

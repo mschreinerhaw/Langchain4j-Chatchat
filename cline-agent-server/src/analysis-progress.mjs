@@ -1324,6 +1324,17 @@ export function analysisBoundary(config={}) {
   };
 }
 
+// A skipped recomputation still has a verified result. Preserve the original
+// complete small projection for Code Mode without re-reading data or growing a page.
+export function verifiedReplayPreview(r){
+  const projection={fields:r.fields,preview:r.preview,previewComplete:true,...(r.pagination?{pagination:r.pagination}:{})};
+  if(r.status==='SUCCEEDED' && r.computation==='reused' && r.resultRef?.sha256 && r.resultTable &&
+     !r.scratch && !r.sampleScope && r.projectionCheck?.state==='OUTPUT_MATCH' &&
+     r.previewComplete===true && Array.isArray(r.preview) && r.preview.length===r.rows &&
+     Buffer.byteLength(JSON.stringify(projection))<=2048)return projection;
+  return {previewComplete:false};
+}
+
 export function itemLedger(db){
   db.exec('CREATE TABLE IF NOT EXISTS analysis_items(goal TEXT PRIMARY KEY, body TEXT NOT NULL)');
   const states=['COMPLETED','SKIPPED','BLOCKED','FAILED'];

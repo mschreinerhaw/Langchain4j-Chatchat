@@ -268,7 +268,9 @@ public class NativeRuntimeMcpController {
                 if(AnalysisDiagnostics.TOOL.equals(tool)){
                     if(!canDiagnose(c))throw new ResponseStatusException(HttpStatus.FORBIDDEN);
                     var params=rpc.path("params");
-                    var data=new AnalysisDiagnostics(evidence,json).inspect(c,
+                    var data="history".equals(params.path("arguments").path("issue").asText())
+                        ? new AnalysisHistory(tasks,evidence,json,market).inspect(c,params.path("arguments"))
+                        : new AnalysisDiagnostics(evidence,json).inspect(c,
                         params.has("arguments")?params.path("arguments"):json.createObjectNode(),params.path("_meta"),market);
                     return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",rpc.path("id"),"result",
                         Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(data),StandardCharsets.UTF_8))),
@@ -320,14 +322,21 @@ public class NativeRuntimeMcpController {
                 if (CodingMarketAccess.TOOLS.contains(tool)) {
                     if (market == null || CodingEngineType.fromContext(c.runtimeContext()) != CodingEngineType.OPENCODE)
                         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Financial data outside Native task capability");
-                    var value = market.read(c, tool, rpc.path("params").path("arguments"));
+                    Map<String,Object> value;
+                    boolean rejected=false;
+                    try { value=market.read(c,tool,rpc.path("params").path("arguments")); }
+                    catch (CodingMarketAccess.InvalidArguments invalid) {
+                        market.requireCurrent(c,tool);
+                        value=invalid.receipt();
+                        rejected=true;
+                    }
                     requireActive(c);
                     String call = evidence.hash(List.of(tool, rpc.path("id"), rpc.path("params").path("arguments")));
                     var file=evidence.archive(c, "market-" + call, "market-read-receipt.json", evidence.bytes(value));
                     return ResponseEntity.ok(Map.of("jsonrpc", "2.0", "id", json.convertValue(rpc.path("id"), Object.class),
                         "result", Map.of("_meta",Map.of("analysisReceipt",new AnalysisDiagnostics(evidence,json).record(c,tool,rpc,value,file)),
                             "content", List.of(Map.of("type", "text", "text",
-                            new String(evidence.bytes(value), StandardCharsets.UTF_8))), "isError", false)));
+                            new String(evidence.bytes(value), StandardCharsets.UTF_8))), "isError", rejected)));
                 }
                 if(!CodingInternetAccess.NATIVE_TOOLS.contains(tool)&&!document&&!agentSkill)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Tool outside Native task capability");
                 Map<String,Object> value;

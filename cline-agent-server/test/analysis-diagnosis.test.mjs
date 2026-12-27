@@ -128,3 +128,14 @@ test('rotating references trigger a review, new values and user turns reset it',
   assert.equal(resultCycle([...messages,...ref('6','a',2)]),undefined);
   assert.equal(resultCycle([...messages,{role:'user',content:'check'},...ref('7','b')]),undefined);
 });
+
+test('confirmed validation failures retain error identity across trace IDs without modifying tool calls',()=>{
+ const rejected=id=>pair(id,{size:12},JSON.stringify({status:'ERROR',executed:false,upstreamDispatched:false,
+    errorCode:'INVALID_REQUEST',issue:{field:'size',maximum:9},_runtimeTrace:{traceId:id}}),'runtime_direct_sample');
+ const messages=[...rejected('a'),...rejected('b')];
+ const observation=recentProgress(messages);
+ assert.equal(observation.kind,'error');
+ const request={messages:structuredClone(messages)};
+ assert.equal(applyAdvice(request,observation,'REPAIR_CODE'),true);
+ assert.deepEqual(request.messages.slice(1),messages);
+});

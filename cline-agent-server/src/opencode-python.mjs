@@ -737,7 +737,11 @@ async function sdkCall(name,input={},bindingRepair){
       if(failedKeys.size>=128)failedKeys.delete(failedKeys.values().next().value);
       failedKeys.add(key);
       const scope=scopeKey||await helpers.inventoryKey().catch(()=>null);
-      if(scope)boundary.failure(failureKey||await bindingKey(scope,key,input),receipt.code,receipt.detail);
+      if(scope){
+        const failures=boundary.failure(failureKey||await bindingKey(scope,key,input),receipt.code,receipt.detail);
+        if(failures>1)receipt.review={unchangedInput:true,sameError:true,failures,
+          next:'Compare the submitted SQL with the error location and current table schema before retrying.'};
+      }
     }else if(key)failedKeys.delete(key);
     if(run.exitCode!==0){
       if(name==='analysis_query'||name==='analysis_explore'){

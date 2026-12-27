@@ -38,3 +38,20 @@ test('large diagnostic JSON retains safe parseable error fields without recovery
  assert.doesNotMatch(saved,/private|do-not-copy/);
  assert.equal(auditToolError('exit 1',redactDiagnosticText),'exit 1');
 });
+
+test('receipt states and native todo links keep failed updates and sessions separate',async()=>{
+ const {executionFacts,reviewSteps}=await import('../src/tool-outcome.mjs');
+ const facts=x=>executionFacts('runtime_python_analysis_query',JSON.stringify(x));
+ assert.equal(facts({status:'ERROR',executed:false,errorCode:'INVALID_REQUEST'}).executionState,'NOT_EXECUTED');
+ assert.equal(facts({status:'SKIPPED',executed:false}).executionState,'SKIPPED');
+ assert.equal(facts({errorCode:'RUNTIME_TOOL_OUTCOME_UNKNOWN'}).executionState,'UNKNOWN');
+ assert.equal(facts({status:'SUCCEEDED',rows:0}).rowCount,0);
+ assert.equal(facts({}).executionState,'UNVERIFIED');
+ const tracker=reviewSteps(),first={name:'todowrite'};
+ tracker.start('a',first,{todos:[{status:'in_progress'}]});
+ tracker.finish('a','1',first,null);
+ const failed={name:'todowrite'};
+ tracker.start('a',failed,{todos:[]});tracker.finish('a','2',failed,true);
+ assert.deepEqual(tracker.start('a',{},{}),{todoCallId:'1',activeItems:[0]});
+ assert.deepEqual(tracker.start('b',{},{}),{});
+});

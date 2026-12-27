@@ -1312,7 +1312,7 @@ export function analysisBoundary(config={}) {
     },
     failure(key,code,detail) {
       if(!['INVALID_REQUEST','DATASET_NOT_FOUND','SQL_EXECUTION_ERROR'].includes(code)||!detail)return;
-      record(key,JSON.stringify([code,detail]));
+      return record(key,JSON.stringify([code,detail]));
     },
     blocked(key) {
       const last=observations.get(key);

@@ -67,7 +67,7 @@ public final class CodingMarketAccess {
                 required = List.of("dataset");
             }
         }
-        fields.put("limit", Map.of("type", "integer", "minimum", 1, "maximum", 20,
+        fields.put("limit", Map.of("type", "integer", "minimum", 1, "maximum", MAX_ROWS,
             "description", "Maximum records in this page."));
         if (!tool.equals("market_resolve_security"))
             fields.put("offset", Map.of("type", "integer", "minimum", 0, "maximum", tool.equals("market_search") ? 40 : 150,
@@ -100,10 +100,7 @@ public final class CodingMarketAccess {
         boolean requested = Boolean.TRUE.equals(profile.get("explicitlyRequested"));
         if (!authorized(contract.scope(), agent, requested))
             throw new SecurityException("Financial data authorization was revoked or not requested");
-        if (args == null || !args.isObject() || args.toString().length() > 10000
-                || args.has("limit") && (!args.path("limit").isIntegralNumber()
-                    || !args.path("limit").canConvertToInt() || args.path("limit").asInt() < 1 || args.path("limit").asInt() > 20))
-            throw new IllegalArgumentException("Bounded financial data arguments required");
+        validateArguments(args);
         var response = reader.read(tool, args);
         if (!authorized(contract.scope(), agent, requested))
             throw new SecurityException("Financial data authorization changed during the read");
@@ -116,6 +113,35 @@ public final class CodingMarketAccess {
         return agent != null && !agent.isBlank()
             && scopes.resolve(scope.tenantId(), scope.userId(), agent, requested).contains(AgentResourcePolicy.MARKET);
     }
+
+    public static final class InvalidArguments extends IllegalArgumentException {
+        private final Map<String,Object> issue;
+        InvalidArguments(String reason, Map<String,Object> issue) {
+            super(reason);
+            this.issue=issue;
+        }
+        public Map<String,Object> receipt() {
+            return Map.of("status","ERROR","errorCode","INVALID_REQUEST","executed",false,
+                "upstreamDispatched",false,"detail",getMessage(),"issue",issue);
+        }
+    }
+
+    static void validateArguments(JsonNode args) {
+        if (args==null || !args.isObject() || args.toString().length()>10000)
+            throw new InvalidArguments("Expected an arguments object of at most 10000 characters",
+                Map.of("field","arguments","maxCharacters",10000));
+        var limit=args.get("limit");
+        if(limit!=null && (!limit.isIntegralNumber() || !limit.canConvertToInt()
+                || limit.intValue()<1 || limit.intValue()>MAX_ROWS)){
+            var detail=new LinkedHashMap<String,Object>();
+            detail.put("field","limit"); detail.put("expected","integer");
+            detail.put("minimum",1); detail.put("maximum",MAX_ROWS);
+            if(limit.isIntegralNumber() && limit.canConvertToInt())detail.put("actual",limit.intValue());
+            throw new InvalidArguments("limit must be an integer from 1 to "+MAX_ROWS+
+                ". Use the returned next_offset for another page.",detail);
+        }
+    }
+    private static final int MAX_ROWS=20;
 
     private static void requireTool(String tool) {
         if (!TOOLS.contains(tool)) throw new SecurityException("Unsupported financial data tool");

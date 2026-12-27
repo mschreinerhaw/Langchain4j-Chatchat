@@ -16,12 +16,15 @@ final class AnalysisDiagnostics {
     AnalysisDiagnostics(NativeS3Evidence store,ObjectMapper json){this.store=store;this.json=json;}
 
     static Map<String,Object> spec(){
-        return Map.of("name",TOOL,"description","Read-only task evidence. Inspect recent traces, check an original market page by traceId, compare processedRows, or assess repeated failures and missing definitions. Never refetches data. Caller assessments are not verified business facts.",
+        return Map.of("name",TOOL,"description","Read-only task evidence. Inspect recent traces, check an original market page by traceId, compare processedRows, or assess repeated failures and missing definitions. issue=history lists task steps. Use sequence for the archived call or result, offset for a code page and compareSequence for changed inputs. Never refetches data. Caller assessments are not verified business facts.",
             "inputSchema",Map.of("type","object","additionalProperties",false,"properties",Map.of(
+                "sequence",Map.of("type","integer","minimum",1),
+                "compareSequence",Map.of("type","integer","minimum",1),
+                "beforeSequence",Map.of("type","integer","minimum",1),
                 "traceId",Map.of("type","string","description","Opaque traceId returned by this task. Omit for recent receipts."),
                 "processedRows",Map.of("type","integer","minimum",0),
                 "offset",Map.of("type","integer","minimum",0),
-                "issue",Map.of("type","string","enum",List.of("execution","data","semantics","progress","reuse","receipt")),
+                "issue",Map.of("type","string","enum",List.of("execution","data","semantics","progress","reuse","receipt","history")),
                 "gap",Map.of("type","string","enum",List.of("unverified","ambiguous","confirmed_missing")),
                 "goal",Map.of("type","string","maxLength",160))));
     }
@@ -94,6 +97,9 @@ final class AnalysisDiagnostics {
                     try{
                         JsonNode tree=json.readTree(raw),rows=rows(tree);
                         result.put("verified",true);
+                        if("FAILED".equals(item.get("state")) && "INVALID_REQUEST".equals(item.get("code"))
+                            && tree.path("executed").isBoolean() && !tree.path("executed").asBoolean())
+                            result.put("rejection",tree);
                         if(rows.isArray()){
                             int start=Math.max(0,args.path("offset").asInt());
                             var page=json.createArrayNode();

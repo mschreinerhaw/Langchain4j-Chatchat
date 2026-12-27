@@ -273,4 +273,34 @@ class NativeRuntimeMcpControllerTest {
         mvc.perform(post("/internal/runtime/native-coding/model").header("Authorization","Bearer "+token)).andExpect(status().isConflict());
     }
 
+
+    @Test void invalidPageIsAnArchivedMcpErrorAndNeverReachesTheReader() throws Exception {
+        var evidence=mock(NativeS3Evidence.class);
+        when(evidence.bytes(any())).thenAnswer(call->json.writeValueAsBytes(call.getArgument(0)));
+        var file=mock(com.chatchat.api.assets.UserAssetService.File.class);
+        when(file.id()).thenReturn("receipt-file");
+        when(file.sha256()).thenReturn("a".repeat(64));
+        when(evidence.archive(eq(contract),anyString(),anyString(),any())).thenReturn(file);
+        var scopes=mock(com.chatchat.common.retrieval.AgentResourceScopePort.class);
+        var reader=mock(com.chatchat.api.runtime.coding.knowledge.CodingResourceReader.class);
+        var market=new com.chatchat.api.runtime.coding.knowledge.CodingMarketAccess(scopes,reader,json);
+        when(scopes.resolve("tenant","user","agent",true)).thenReturn(Set.of(com.chatchat.common.retrieval.AgentResourcePolicy.MARKET));
+        var profile=market.snapshot(contract.scope(),"agent",true);
+        when(contract.runtimeContext()).thenReturn(Map.of("model",Map.of("codingEngine","OPENCODE"),
+            com.chatchat.api.runtime.coding.knowledge.CodingMarketAccess.PROFILE,profile));
+        when(contract.authorization().allowedTools()).thenReturn(List.of("market_get_history"));
+        var controller=new NativeRuntimeMcpController(settings,json,new CodingInvocationContext(),tasks,internet,skills,evidence,enterprise,quota);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"market",market);
+        var rpc=json.valueToTree(Map.of("id",7,"jsonrpc","2.0","method","tools/call","params",
+            Map.of("name","market_get_history","arguments",Map.of("limit",30,"dataset","private_input"))));
+        var result=json.valueToTree(controller.mcp("Bearer "+token,rpc).getBody()).path("result");
+        org.junit.jupiter.api.Assertions.assertTrue(result.path("isError").asBoolean());
+        var detail=json.readTree(result.at("/content/0/text").asText());
+        org.junit.jupiter.api.Assertions.assertEquals(20,detail.at("/issue/maximum").asInt());
+        org.junit.jupiter.api.Assertions.assertEquals(30,detail.at("/issue/actual").asInt());
+        org.junit.jupiter.api.Assertions.assertEquals("INVALID_REQUEST",result.at("/_meta/analysisReceipt/code").asText());
+        org.junit.jupiter.api.Assertions.assertFalse(result.toString().contains("private_input"));
+        verifyNoInteractions(reader);
+        verify(evidence).archive(eq(contract),anyString(),anyString(),any());
+    }
 }

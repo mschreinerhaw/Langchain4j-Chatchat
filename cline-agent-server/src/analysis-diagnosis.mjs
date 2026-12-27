@@ -26,11 +26,13 @@ export function recentProgress(messages){
       if(content.startsWith('Error: {'))try{response=JSON.parse(content.slice(7).split('\n')[0]);}catch{}
     }
     const invalid=!response&&/Invalid arguments for tool|Missing key|tool.input-incomplete|output token limit/i.test(content);
-    const problem=invalid||response?.status==='FAILED'||!!response?.error;
+    const rejected=response?.status==='ERROR' && response.errorCode==='INVALID_REQUEST'
+      && response.executed===false && response.upstreamDispatched===false;
+    const problem=invalid||rejected||response?.status==='FAILED'||!!response?.error;
     const evidence=response?.resultRef?.sha256??response?.report?.sha256;
     const diagnostic=name==='runtime_analysis_diagnose';
     const next=diagnostic?'diagnostic':problem?'error':evidence?'duplicate':'stalled';
-    const stable=problem&&response?.schemaVersion==='analysis-tool-receipt.v1'&&response.detail?
+    const stable=rejected?[response.errorCode,response.issue,response.detail]:problem&&response?.schemaVersion==='analysis-tool-receipt.v1'&&response.detail?
       [response.inputSnapshotVersion,response.code,response.detail,response.recovery]:content;
     // Trace IDs identify calls, not changes to a page. Do not treat error text
     // from a successful data cell as an execution error.
@@ -54,7 +56,14 @@ export function recentProgress(messages){
 }
 
 export function applyAdvice(body,observation,action){
-  if(!['REUSE_RESULT','CHANGE_STRATEGY'].includes(action))return false;
+  if(action==='REPAIR_CODE'&&observation.kind==='error'){
+  const at=body.messages.findIndex(m=>!['system','developer'].includes(m.role));
+  body.messages.splice(at<0?0:at,0,{role:'system',content:
+   'Execution review: '+observation.tool+' returned the same error for unchanged arguments in '+observation.rounds+
+   ' consecutive rounds. Compare the last submitted input with the actual error and current schema. Check what changed before another attempt. A transport receipt alone does not prove execution.'});
+  return true;
+ }
+ if(!['REUSE_RESULT','CHANGE_STRATEGY'].includes(action))return false;
   const text=(observation.reason==='REPEATED_RESULT_SET'?
     'These operations return references, not the underlying values. Inspect registered results through the Analysis SDK if needed, or use existing verified values and finish. Repeated references: '+observation.references.join(', ')+'. ':'')+
     (observation.reason==='UNCHANGED_EMPTY_PAGES'?

@@ -11,7 +11,7 @@ import {initializePythonStudio, studioSourceDraft, writeStudioProposal} from './
 import {verifyWorkspaceAccess} from './workspace-access.mjs';
 import {initializeWorkspace} from './workspace-initialize.mjs';
 import {loadNative,startHostBridge} from './host-bridge.mjs';
-import {auditToolError,openCodePythonResult,openCodeToolFailure,toolFailed} from './tool-outcome.mjs';
+import {executionFacts,reviewSteps,auditToolError,openCodePythonResult,openCodeToolFailure,toolFailed} from './tool-outcome.mjs';
 import {validateRuntime} from './runtime-assets.mjs';
 import {nativeModelSettings} from './native-model-settings.mjs';
 import {forkNativeWorker} from './native-process.mjs';
@@ -588,7 +588,7 @@ const server=http.createServer(async(req,res)=>{
      }
      return files;
     };
-    const toolNames=new Map();
+    const toolNames=new Map(),review=reviewSteps();
     const textEvents=openCodeTextEvents((type,payload)=>emit(s,type,payload));
     s.openCode.turn(key,b.text+deliveryHint,event=>{
      if(s.status!=='running')return;
@@ -619,7 +619,7 @@ const server=http.createServer(async(req,res)=>{
       if(toolName==='runtime_python_execute'){
        invocation.path=event.data.input?.path;invocation.startedAt=Date.now();
       }
-      emit(s,'tool.started',{toolName,toolCallId:event.data.id,nativeSessionId:sessionID,input:event.data.input});
+      emit(s,'tool.started',{toolName,toolCallId:event.data.id,nativeSessionId:sessionID,input:event.data.input,...review.start(sessionID,invocation,event.data.input)});
      }
      if(toolName&&['session.tool.success','session.tool.failed'].includes(event.type)){
       const content=event.data.content;
@@ -635,6 +635,7 @@ const server=http.createServer(async(req,res)=>{
       const safeDiagnostic=value=>redactDiagnosticText(value,[openCodeLocalCredential]);
       emit(s,failure?'tool.failed':'tool.completed',{
        toolName,toolCallId:event.data.id,nativeSessionId:sessionID,
+       ...review.finish(sessionID,event.data.id,invocation,failure),...executionFacts(toolName,output,failure),
        ...(failure?{error:auditToolError(failure.error,safeDiagnostic),
         stderr:safeDiagnostic(failure.stderr)?.slice(-4096),exitCode:failure.exitCode,signal:failure.signal}
         :{output:output?.slice(0,16384)}),

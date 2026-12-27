@@ -829,7 +829,7 @@ async function broker(r,path){
         if(recent.length>96)visible.delete(recent.pop().traceId);
       }
       event(r,'runtime.tool.completed',{tool:requestBody.params.name,requestId:requestBody.id,isError:value.result?.isError??false,
-        ...(trace?.traceId?{traceId:trace.traceId,rawSha256:trace.rawSha256,parsedRows:trace.parsedRows}:{})});
+        ...(trace?.traceId?{traceId:trace.traceId,rawSha256:trace.rawSha256,parsedRows:trace.parsedRows,javaState:trace.state,errorCode:trace.code}:{})});
      }
      return send(res,status,value);
     }

@@ -64,3 +64,48 @@ export function auditToolError(raw,redact) {
   while(JSON.stringify(out).length>2048 && out.detail)out.detail=out.detail.slice(0,Math.floor(out.detail.length*0.8));
   return JSON.stringify(out);
 }
+
+// Transport completion alone cannot prove a calculation or an upstream dispatch.
+export function executionFacts(tool,output,failure){
+ const raw=failure?.error??output;
+ let value;
+ if(typeof raw==='string'&&raw.length<=768*1024){
+  try{value=JSON.parse(raw);}catch{}
+ }
+ const code=value?.errorCode??value?.code;
+ const state=value?.status;
+ const observed={receiptState:failure?'ERROR':'RECEIVED'};
+ if(typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,63}$/.test(code))observed.errorCode=code;
+ if(code==='RUNTIME_TOOL_OUTCOME_UNKNOWN'||state==='UNKNOWN')observed.executionState='UNKNOWN';
+ else if(state==='SKIPPED')observed.executionState='SKIPPED';
+ else if(value?.executed===false)observed.executionState='NOT_EXECUTED';
+ else if(failure||['FAILED','ERROR','ACCESS_DENIED'].includes(state))observed.executionState='FAILED';
+ else if(state==='SUCCEEDED'||value?.exitCode===0||value?._runtimeTrace?.state==='RETURNED'||
+   value?._runtimeTrace?.state==='EMPTY_PAGE'||tool==='todowrite')observed.executionState='SUCCEEDED';
+ else observed.executionState='UNVERIFIED';
+ if(tool==='runtime_python_analysis_query'){
+  if(Number.isSafeInteger(value?.rows)&&value.rows>=0)observed.rowCount=value.rows;
+  if(/^r_[a-f0-9]{20}$/.test(value?.resultTable))observed.resultTable=value.resultTable;
+ }
+ return observed;
+}
+
+// The reference points to the last successful native Todo update, never a shadow plan.
+export function reviewSteps(){
+ const latest=new Map();
+ return {
+  start(session,invocation,input){
+   invocation.plan=latest.get(session);
+   if(invocation.name==='todowrite'&&Array.isArray(input?.todos))
+    invocation.active=input.todos.flatMap((t,i)=>t?.status==='in_progress'?[i]:[]);
+   return invocation.plan??{};
+  },
+  finish(session,id,invocation,failure){
+   if(!failure&&invocation.name==='todowrite'&&invocation.active){
+    if(latest.size>=128&&!latest.has(session))latest.delete(latest.keys().next().value);
+    latest.set(session,{todoCallId:id,activeItems:invocation.active});
+   }
+   return invocation.plan??{};
+  }
+ };
+}

@@ -2016,11 +2016,14 @@ function renderDiagnosis(){
   const box=document.createElement('details');
   box.dataset.call=key;
   box.open=previous?.box.open||false;
-  const executionStatus=row.status==='成功'?'已返回':row.status;
+  const executionStatus=({SUCCEEDED:'执行成功',FAILED:'执行失败',SKIPPED:'跳过执行',NOT_EXECUTED:'未执行',
+   UNKNOWN:'执行结果未知',UNVERIFIED:'已返回，执行结果未核实'})[row.end?.executionState]||(row.status==='成功'?'已返回':row.status);
   box.append(text('summary',
    [...(row.tool?[row.tool]:[]),executionStatus,row.observedAt?'已在实际请求中核对':'送达未确认',row.toolCallId].join(' · ')),
    facts([['核对时间',date(row.occurredAt)],['送达时间',date(row.observedAt)],['Session ID',row.sessionId],
     ['模型请求 ID',row.requestId],['回执 SHA-256',row.receiptSha256],
+    ...(row.end?.receiptState?[['工具回执',row.end.receiptState==='ERROR'?'错误回执':'已收到']]:[]),
+    ...(row.end?.todoCallId?[['原生 Todo 调用',row.end.todoCallId],['进行中事项',row.end.activeItems?.map(i=>'#'+(i+1)).join('、')||'—']]:[]),
     ['同会话后续文件修改',later?.length?later.map(event=>'#'+event.sequence).join('、'):'—']]));
   const title=box.querySelector('summary');
   let receiptTitle;

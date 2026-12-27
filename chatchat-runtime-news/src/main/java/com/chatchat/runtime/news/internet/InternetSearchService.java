@@ -133,6 +133,11 @@ public class InternetSearchService {
     private static String redact(String value,Map<String,String> credentials){String clean=value;for(String secret:credentials.values())if(secret!=null&&!secret.isBlank())clean=clean.replace(secret,"[REDACTED]");return clean;}
     private static String encode(String value){return URLEncoder.encode(value,StandardCharsets.UTF_8);}
     static Map<String,Object> error(String code){
+        if ("TASK_SEARCH_QUOTA".equals(code)) {
+            return Map.of("status","ERROR","errorCode",code,"count",0,
+                "quotaScope","TASK_PROVIDER","retryableInScope",false,"dataAvailable","UNKNOWN",
+                "guidance","This task exhausted its provider quota. Changing keywords or paging does not renew it. Reconcile prior evidence and identify unsupported claims. This is not an empty search result.");
+        }
         String guidance=switch(code){
             case "INVALID_TOOL_ARGUMENTS"->"Use the advertised tool schema: web_search takes query and optional search filters; web_fetch takes a single url and optional max_content_length; web_download takes a single url. Batched requests and prompt arguments are not supported.";
             case "PROVIDER_LANGUAGE_UNSUPPORTED"->"This engine does not support a language filter. Omit language or select another already authorized engine; query text may still be in the requested language. No search was performed.";

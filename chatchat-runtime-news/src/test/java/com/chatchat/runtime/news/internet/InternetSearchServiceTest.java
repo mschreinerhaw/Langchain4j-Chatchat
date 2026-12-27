@@ -15,6 +15,14 @@ import static org.mockito.Mockito.*;
 
 /** Fault injection tests; these do not count as live Provider acceptance. */
 class InternetSearchServiceTest {
+    @Test void taskQuotaIsNotAnEmptySearchOrATemporaryRateLimit(){
+        assertThat(InternetSearchService.error("TASK_SEARCH_QUOTA"))
+            .containsEntry("status","ERROR").containsEntry("errorCode","TASK_SEARCH_QUOTA")
+            .containsEntry("quotaScope","TASK_PROVIDER").containsEntry("retryableInScope",false)
+            .containsEntry("dataAvailable","UNKNOWN");
+        assertThat(InternetSearchService.error("PROVIDER_RATE_LIMIT")).doesNotContainKey("retryableInScope");
+    }
+
     final ObjectMapper json=new ObjectMapper();InternetProviderStore store;InternetSearchService search;
     int status=200,calls;String contentType="application/json";String response="{\"results\":[]}";String error;
     @BeforeEach void configure(){

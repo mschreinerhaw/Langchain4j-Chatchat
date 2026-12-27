@@ -567,7 +567,7 @@ async function broker(r,path){
      if(!['initialize','notifications/initialized','tools/list','ping','tools/call'].includes(requestBody.method))throw error('Unsupported analysis request',403);
      if(requestBody.method==='tools/call'){
        if(requestBody.params?.name!=='analysis_diagnose')throw error('Diagnostic tool required',403);
-       requestBody.params._meta={recent:recent.map(x=>x.traceId),...(lastPolicy?{observed:lastPolicy}:{})};
+       requestBody.params._meta={recent:recent.slice(0,6).map(x=>x.traceId),...(lastPolicy?{observed:lastPolicy}:{})};
        event(r,'mcp.authorized',{tool:'analysis_diagnose'});
      }
     }else if(calendar){
@@ -827,7 +827,7 @@ async function broker(r,path){
           includeLookup(value.result,trace);
         }
         recent.unshift(trace);
-        if(recent.length>12)visible.delete(recent.pop().traceId);
+        if(recent.length>96)visible.delete(recent.pop().traceId);
       }
       event(r,'runtime.tool.completed',{tool:requestBody.params.name,requestId:requestBody.id,isError:value.result?.isError??false,
         ...(trace?.traceId?{traceId:trace.traceId,rawSha256:trace.rawSha256,parsedRows:trace.parsedRows}:{})});

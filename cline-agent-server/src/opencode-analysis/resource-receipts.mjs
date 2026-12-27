@@ -6,6 +6,11 @@ const channels=new Map();
 const suffix='.resource-receipts';
 const limit=65536;
 const digest=b=>createHash('sha256').update(b).digest('hex');
+function compactReceipt(item){
+  const {sequence,tool,traceId,javaState,parsedRows,state,errorCode}=item;
+  return {sequence,tool,traceId,javaState,parsedRows:parsedRows??item.page?.rows??item.rows,
+    state,errorCode,truncated:true};
+}
 export function resourceChannel(configFile,uid,names){
   const key=randomUUID(), file=configFile+suffix;
   let sequence=0, active=true, catalog;
@@ -21,7 +26,13 @@ export function resourceChannel(configFile,uid,names){
         history.set(requestKey,{sequence:sequence+1,payloadKey});
       }
       receipts.push({...visible,sequence:++sequence});
-      if(receipts.length>12)receipts.shift();
+      // Keep references after previews age out. A long batch should not lose
+      // its early Java lookups just because another page arrived.
+      if(receipts.length>12){
+        const i=receipts.length-13;
+        receipts[i]=compactReceipt(receipts[i]);
+      }
+      if(receipts.length>96)receipts.shift();
     }
     const tmp=file+'.'+randomUUID();
     try{
@@ -216,7 +227,7 @@ export function receiptProjection(read=readResourceWindow){
           emptyWrapper=entries.length>0 && entries.every(x=>Array.isArray(x)&&x.length===0);
         }catch{} // Non-JSON is still valid Code Mode output.
       }
-      const discrepancy=emptyWrapper && pending.some(item=>item.page?.rows>0 || item.rows>0 || item.state==='FAILED');
+      const discrepancy=emptyWrapper && pending.some(item=>item.page?.rows>0 || item.parsedRows>0 || item.rows>0 || item.state==='FAILED');
       const guidance=discrepancy?
         'The projection is empty but the session window contains rows or an error. Check MCP content and payload shape before drawing conclusions. Reuse existing receipts or use the direct tool to inspect the raw result.':
         emptyWrapper && pending.length && pending.every(item=>item.replay?.identicalPayload)?
@@ -233,6 +244,9 @@ export function receiptProjection(read=readResourceWindow){
           if(value!==undefined){delete item.content;item.truncated=true;}
           return value;
         });
+        for(let i=0;i<receipts.length && Buffer.byteLength(JSON.stringify(receipts))>8192;i++){
+          if(receipts[i].traceId)receipts[i]=compactReceipt(receipts[i]);
+        }
         const room=8192-Buffer.byteLength(JSON.stringify(receipts));
         const share=Math.floor(room/Math.max(1,previews.filter(Boolean).length))-16;
         if(share>2)previews.forEach((value,i)=>{

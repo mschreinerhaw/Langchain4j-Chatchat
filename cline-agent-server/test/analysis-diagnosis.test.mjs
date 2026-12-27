@@ -102,3 +102,20 @@ test('no progress across empty periods is distinct from pagination or other goal
   observe('2025-08-01',{target:'def'});log.observe({params:{}},{state:'RETURNED'});
   assert.equal(log.next(),undefined);
 });
+
+import {receiptProjection} from '../src/opencode-analysis/resource-receipts.mjs';
+test('20-call batch retains early trace lookups in the original byte budget',()=>{
+  const window={sequence:0,receipts:[]};
+  const projection=receiptProjection(()=>window);
+  projection.begin();
+  for(let i=0;i<20;i++)window.receipts.push({
+    sequence:++window.sequence,tool:'read',traceId:'id-'+i,parsedRows:1,
+    state:'RETURNED',content:'a'.repeat(2500),metadata:'b'.repeat(530)
+  });
+  const part={type:'text',text:'[]'};
+  assert.ok(projection.project({tool:'execute',result:{content:[part]}}));
+  const summary=JSON.parse(part.text.split('[runtime.resource-receipts.v1] ')[1]);
+  assert.equal(summary.omitted,0);
+  assert.equal(summary.receipts[0].traceId,'id-0');
+  assert.ok(Buffer.byteLength(JSON.stringify(summary.receipts))<=8192);
+});

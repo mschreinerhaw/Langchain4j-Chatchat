@@ -55,7 +55,9 @@ export function recentProgress(messages){
 
 export function applyAdvice(body,observation,action){
   if(!['REUSE_RESULT','CHANGE_STRATEGY'].includes(action))return false;
-  const text=(observation.reason==='UNCHANGED_EMPTY_PAGES'?
+  const text=(observation.reason==='REPEATED_RESULT_SET'?
+    'These operations return references, not the underlying values. Inspect registered results through the Analysis SDK if needed, or use existing verified values and finish. Repeated references: '+observation.references.join(', ')+'. ':'')+
+    (observation.reason==='UNCHANGED_EMPTY_PAGES'?
     'Repeated empty pages for the same scope across turns. Date changes alone do not establish coverage. Check the requested period, source availability and existing evidence. Do not extrapolate outside the requested period. Skip this unsupported comparison if needed. ':'')+
     'Runtime observation: '+observation.rounds+' unchanged '+observation.tool+
     ' results. '+action+'. Do not repeat that unchanged request. If the resource response disagrees with your projection, inspect runtime_analysis_diagnose using its traceId. Keep verified results, continue independent items. If blocked, deliver available evidence and list unresolved items, reasons and needed inputs in your reply. Technical errors are not missing business rules.';
@@ -129,4 +131,39 @@ export function emptyScope(){
         signature:last.key,newEvidence:false,reason:'UNCHANGED_EMPTY_PAGES'};
     }
   };
+}
+
+// A cycle can permute tools. Only count the suffix where *every* completed
+// input/output pair already occurred since the last boundary.
+export function repeatedEvidence(turns){
+  const known=new Set();
+  let rounds=0;
+  for(const {tool,args,evidence} of turns){
+    const key=digest([tool,args,evidence]);
+    rounds=known.has(key)?rounds+1:0;
+    known.add(key);
+  }
+  return rounds;
+}
+
+export function resultCycle(messages){
+  if(!Array.isArray(messages))return;
+  const turns=[],refs=new Set();
+  for(let i=messages.length-1;i>0&&turns.length<32;i-=2){
+    const answer=messages[i],prior=messages[i-1];
+    if(answer?.role!=='tool'||prior?.role!=='assistant'||prior.tool_calls?.length!==1)break;
+    const call=prior.tool_calls[0],name=nameOf(call);
+    if(!call?.id||call.id!==answer.tool_call_id||!['execute','runtime_python_analysis_query'].includes(name))break;
+    const content=bodyOf(answer);
+    let result;
+    try{result=JSON.parse(content);}catch{break;}
+    const table=result?.table??result?.resultTable;
+    if(!/^r_[a-f0-9]{20}$/.test(table)||!Number.isSafeInteger(result?.rows))break;
+    turns.unshift({tool:name,args:digest(call.function?.arguments??call.arguments??null),evidence:digest(content)});
+    refs.add(table);
+  }
+  const rounds=repeatedEvidence(turns);
+  if(rounds<2||refs.size<2)return;
+  return {kind:'stalled',tool:'analysis',rounds,newEvidence:false,
+    signature:digest(turns),reason:'REPEATED_RESULT_SET',references:[...refs].slice(0,12)};
 }

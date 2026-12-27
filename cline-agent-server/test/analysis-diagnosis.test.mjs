@@ -119,3 +119,12 @@ test('20-call batch retains early trace lookups in the original byte budget',()=
   assert.equal(summary.receipts[0].traceId,'id-0');
   assert.ok(Buffer.byteLength(JSON.stringify(summary.receipts))<=8192);
 });
+
+import {resultCycle} from '../src/analysis-diagnosis.mjs';
+test('rotating references trigger a review, new values and user turns reset it',()=>{
+  const ref=(id,k,n=1)=>pair(id,{code:k},JSON.stringify({table:'r_'+k.repeat(20),rows:n}),'execute');
+  const messages=[...ref('1','a'),...ref('2','b'),...ref('3','b'),...ref('4','a'),...ref('5','b')];
+  assert.equal(resultCycle(messages).rounds,3);
+  assert.equal(resultCycle([...messages,...ref('6','a',2)]),undefined);
+  assert.equal(resultCycle([...messages,{role:'user',content:'check'},...ref('7','b')]),undefined);
+});

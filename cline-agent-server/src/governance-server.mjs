@@ -1,7 +1,7 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
-import {recentProgress,applyAdvice,includeLookup,resourceHistory,emptyScope} from './analysis-diagnosis.mjs';
+import {recentProgress,applyAdvice,includeLookup,resourceHistory,emptyScope,resultCycle} from './analysis-diagnosis.mjs';
 import {emptyExecutionBudget} from './opencode-analysis/empty-results.mjs';
 import {applyReportFallback} from './report-fallback.mjs';
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
@@ -645,7 +645,7 @@ async function broker(r,path){
     if(r.contract.engineType==='OPENCODE' && isNativeAnalysis(r.contract) && !r.contract.openCodeStudio
        && !profile.routeOnly && req.headers['x-runtime-opencode-compaction']!=='1' && r.nativeSessionId){
      if(guard && req.headers['x-runtime-opencode-child']!=='1'){
-      const observed=emptyPages.next()??recentProgress(requestBody.messages);
+      const observed=emptyPages.next()??resultCycle(requestBody.messages)??recentProgress(requestBody.messages);
       lastPolicy=observed;
       if(observed && live(r)){
        try{

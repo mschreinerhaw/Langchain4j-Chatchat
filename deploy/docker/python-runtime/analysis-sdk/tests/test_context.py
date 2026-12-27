@@ -41,7 +41,8 @@ def test_query_reuse_eligibility_and_sql_repair():
     assert reusable_select("select k,sum(n) as total from t where n>7 group by k limit 2", {"t"}, facts)
     assert facts == {"grouped": True, "outerFilter": True, "limited": True, "functionsByIndex": {"1": "sum"},
                      "source": "t", "groupKeys": ["k"], "operandsByIndex": {"1": "n"}}
-    for sql in ("select random() from t", "select current_timestamp", "select uuid()",
+    assert reusable_select("WITH a AS (SELECT replace(k, ' ', '') || 'x' AS v FROM t) SELECT v FROM a UNION ALL SELECT k FROM t", {"t"})
+    for sql in ("select k || random() from t", "select k || other.key from other", "select random() from t", "select current_timestamp", "select uuid()",
                 "select * from t using sample 1 rows", "select * from other", "select 1; select 2"):
         assert not reusable_select(sql, {"t"}), sql
     for sql, hint in (("select wrong from t", "aliases"), ("select n as from t", "caret"),

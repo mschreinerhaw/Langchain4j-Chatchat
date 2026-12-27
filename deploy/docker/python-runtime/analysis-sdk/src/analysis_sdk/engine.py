@@ -27,8 +27,8 @@ def reusable_select(sql, aliases, facts=None, *, fingerprint=None, projection=No
     """Opt in only parsed SELECTs over supplied frames and known stable functions."""
     import json
     allowed = set("sum avg count count_star min max round abs floor ceil coalesce nullif "
-                  "median stddev stddev_samp stddev_pop variance length lower upper trim "
-                  "date_part date_trunc year month day + - * / % //".split())
+                  "median stddev stddev_samp stddev_pop variance length lower upper trim replace "
+                  "date_part date_trunc year month day + - * / % // ||".split())
 
     order_sensitive = False
 

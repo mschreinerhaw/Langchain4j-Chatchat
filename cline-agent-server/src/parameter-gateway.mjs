@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {StringDecoder} from 'node:string_decoder';
 import {appendFileSync,writeFileSync,readFileSync,renameSync,chownSync,mkdirSync,lstatSync,unlinkSync} from 'node:fs';
+import {projectProgress} from './analysis-reuse.mjs';
 import {partialField} from './parameter-prefix.mjs';
 
 const channels=new Map();
@@ -268,6 +269,9 @@ export function captureRequest(req,key,forward){
     const tools=new Map(body.tools.filter(t=>t.type==='function'&&t.function?.name).map(t=>[t.function.name,t.function]));
     ctx={...channel,tools,limit:Math.min(...[channel.limit,body.max_tokens,body.max_completion_tokens].filter(n=>Number.isSafeInteger(n)&&n>0))};
     advise(ctx,body);
+    const progress=projectProgress(body,tools,process.env.RUNTIME_RESULT_REUSE??'D');
+    if(progress)log(ctx,{phase:'progress',tables:progress.tablesAndRows.length,
+      unchanged:progress.sameEvidence,saved:progress.saved,samples:progress.matchingPreviews,reuses:progress.reuses,empty:progress.emptyPages});
     payload=Buffer.from(JSON.stringify(body));
    }
   }catch{}

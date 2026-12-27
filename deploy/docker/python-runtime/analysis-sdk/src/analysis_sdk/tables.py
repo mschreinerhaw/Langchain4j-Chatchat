@@ -60,7 +60,9 @@ def attach_sheets(summary, workspace, header):
             item["tableRef"] = f"{base}:{header}:{item['sheet']}"
 
 
-def receipt_bytes(key, value=None, *, limit=8192):
+# The process-local frame channel already accounts for all entries under its
+# aggregate byte ceiling. Keep wide structured previews eligible for replay.
+def receipt_bytes(key, value=None, *, limit=LIMIT // 32):
     """Private, bounded MCP channel. Only SDK-generated keys and receipts."""
     with socket.socket(fileno=os.dup(3)) as sock:
         if value is not None:

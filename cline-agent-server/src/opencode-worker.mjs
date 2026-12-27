@@ -361,7 +361,7 @@ export async function openCodeWorker(config, session) {
   const configFile = join(dirname(profile), 'opencode-worker.json');
   const { permissions, profiles, review, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   const guide=agent==='runtime-analysis' && await installAnalysisGuide(session.workspace,config,
-    {review,resources,browser,business,workflows,codeMode,directAlias,progress});
+    {review,resources,browser,business,workflows,codeMode,directAlias,progress,dashboard});
   // Project the signed minimum only. File discovery never authorizes or seals delivery.
   const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
   const reportArgs=reportRule?['--report-rule',JSON.stringify({

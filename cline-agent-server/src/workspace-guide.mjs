@@ -38,6 +38,8 @@ export function analysisGuide(manifest,config,cap){
     ...lines,
     ...(Number.isInteger(limit)&&limit>=5&&limit<=9&&cap.progress?['## Exploration Budget',budget]:[]),
     '## Available Capabilities',features.filter(Boolean).join(', ')||'See current authorized tools.',
+    ...(cap.dashboard?['## HTML Report Delivery',
+      'Prefer the built-in runtime_python_frontend_generate_report when available. It creates the offline HTML file with embedded data and charts. Reuse a verified reportBinding.draft if available, or pass sections as a JSON array. Bind tableRef to resultTable.']:[]),
     '## Workspace',
     'Read-only input: input/. Working files: work/. Deliverables: output/.',
     ...(formats.length?['Permitted formats: '+formats.join(', ')+'.']:[]),

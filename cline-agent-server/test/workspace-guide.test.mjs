@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
 import {analysisGuide} from '../src/workspace-guide.mjs';
 import {modelReceipt} from '../src/model-receipt.mjs';
 
@@ -18,6 +19,22 @@ test('only typed facts enter project rules, with bounded references and optional
  assert.equal(analysisGuide({...manifest,workspaceGuide:undefined},config,cap),undefined);
  assert.equal(analysisGuide(manifest,{...config,analysisMetadataPath:'../manifest'},cap),undefined);
 });
+test('HTML delivery guidance follows actual worker grants and appears once',()=>{
+ const html={...config,toolPermissions:['editor','read_files','python_execute','skills'],chartOutputMode:'HTML_JS',
+  deliveryRules:[{type:'REPORT',directory:'output',formats:['html']}]};
+ const tool='runtime_python_frontend_generate_report';
+ for(const patch of [{},{composableReport:true},{chartOutputMode:'JSON'},{deliveryRules:[]},
+   {toolPermissions:['read_files','skills']},{deliveryRules:[{type:'REPORT',directory:'output',formats:['md']}]}]){
+  const task={...html,...patch};
+  const allowed=openCodeWorkerPermissions(task,'runtime-analysis');
+  const enabled=allowed.permissions.some(p=>p.action===tool&&p.effect==='allow');
+  assert.equal(enabled,Object.keys(patch).length===0);
+  const text=analysisGuide(manifest,task,allowed);
+  assert.equal(text.split(tool).length-1,enabled?1:0);
+  if(enabled)assert.match(text,/Prefer the built-in .*reportBinding\.draft.*JSON array.*tableRef to resultTable/);
+ }
+});
+
 test('measure actual system content separately from quoted user text',()=>{
  const text=analysisGuide(manifest,config,cap);
  for(const n of [0,1,2]){

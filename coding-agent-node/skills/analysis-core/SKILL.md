@@ -29,7 +29,11 @@ For structured data, prefer DuckDB SQL via `runtime_python_analysis_query` using
 
 Check key uniqueness and match rates before joining tables. When both sides contain detail records, aggregate each to the intended business grain first. Compare row counts and monetary totals before and after the join to detect double counting. Verify ratio denominators, handle division by zero explicitly, and preserve missing values unless the business definition specifies zero.
 
-Use Python for work that SQL cannot readily express. Bind report values and charts to the verified `resultTable`, exact column and scope when supported. Reconcile displayed values, units and labels with the source result. For HTML, check local resource loading, rendered charts and layout before claiming browser verification. Avoid rerunning calculations for presentation changes alone.
+Use Python for work that SQL cannot readily express.
+
+When a report file is requested, prefer the available built-in report generator for the requested format. For supported layouts, send a compact specification and verified result references instead of writing the full document by hand. If validation fails, correct the cited fields or bindings. Use custom code when needed or when the generator is unavailable.
+
+Bind report values and charts to the verified `resultTable`, exact column and scope when supported. Reconcile displayed values, units and labels with the source result. For HTML, check local resource loading, rendered charts and layout before claiming browser verification. Avoid rerunning calculations for presentation changes alone.
 
 ## Review failures and deliver results
 

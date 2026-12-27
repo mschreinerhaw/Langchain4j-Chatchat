@@ -9,11 +9,18 @@ const digest=b=>createHash('sha256').update(b).digest('hex');
 export function resourceChannel(configFile,uid,names){
   const key=randomUUID(), file=configFile+suffix;
   let sequence=0, active=true, catalog;
-  const receipts=[];
+  const receipts=[],history=new Map(),pages=pageHistory();
   function publish(receipt){
     if(!active)return;
     if(receipt){
-      receipts.push({...receipt,sequence:++sequence});
+      const {requestKey,payloadKey,...visible}=receipt;
+      if(requestKey&&payloadKey){
+        const prior=history.get(requestKey);
+        if(prior)visible.replay={previousSequence:prior.sequence,identicalPayload:prior.payloadKey===payloadKey};
+        if(!prior&&history.size>=128)history.delete(history.keys().next().value);
+        history.set(requestKey,{sequence:sequence+1,payloadKey});
+      }
+      receipts.push({...visible,sequence:++sequence});
       if(receipts.length>12)receipts.shift();
     }
     const tmp=file+'.'+randomUUID();
@@ -24,7 +31,7 @@ export function resourceChannel(configFile,uid,names){
     }catch{try{unlinkSync(tmp);}catch{}}
   }
   publish();
-  channels.set(key,{names,publish,list(tools){
+  channels.set(key,{names,publish,pages,list(tools){
     if(!Array.isArray(tools))return;
     const signatures=tools.filter(t=>names.includes(t?.name)).map(({name,inputSchema:s})=>({
       name,params:Object.entries(s?.properties??{}).map(([k,v])=>
@@ -35,7 +42,60 @@ export function resourceChannel(configFile,uid,names){
   return {key,close(){active=false;channels.delete(key);try{unlinkSync(file);}catch{}}};
 }
 
-export function resourceReceipt(tool,status,raw){
+// Report the actual response page, never infer source-wide emptiness from a
+// wrapper's projection. Some MCP adapters omit the Java observation envelope.
+export function pageReceipt(data){
+  if(!data||typeof data!=='object'||Array.isArray(data))return;
+  const arrays=['items','chunks','hits'].filter(key=>Array.isArray(data[key]));
+  if(arrays.length!==1)return;
+  const field=arrays[0],rows=data[field].length;
+  const offset=Number.isSafeInteger(data.offset)&&data.offset>=0?data.offset:undefined;
+  const more=data.window_may_be_truncated===true||data.complete===false||data.hasMore===true||
+    data.next_offset!=null;
+  return {field,rows,offset,morePossible:more||undefined,
+    ...(Number.isSafeInteger(data.next_offset)&&data.next_offset>=0?{nextOffset:data.next_offset}:{}),
+    ...(Number.isSafeInteger(data.count)&&data.count>=0?{reportedCount:data.count}:{}),
+    state:rows>0?'NONEMPTY_PAGE':more||offset>0||data.count!==0?'EMPTY_PAGE':'EMPTY_RESULT'};
+}
+
+// Count exact row values (including multiplicity) in the previous completed
+// page. No inferred pagination, skipped calls or cross-filter comparisons.
+export function pageHistory(){
+  const last=new Map(),empty=new Map();
+  return function observe(tool,args,data,page=pageReceipt(data)){
+    if(!page||!args||typeof args!=='object'||Array.isArray(args))return;
+    const request=digest(JSON.stringify([tool,args]));
+    if(page.state==='EMPTY_RESULT' && !data.errorCode && !data.error && data.success!==false &&
+        (!data.status||['SUCCESS','SUCCEEDED','EMPTY_RESULT','OK'].includes(data.status)) &&
+        !data.has_more && !data.nextCursor && !data.truncated && !data.nextPage &&
+        (args.offset===undefined||args.offset===0) && (args.page===undefined||args.page===1)){
+      const count=(empty.get(request)??0)+1;
+      empty.delete(request);
+      if(empty.size>=128)empty.delete(empty.keys().next().value);
+      empty.set(request,count);
+      return {...page,emptyResponsesForInput:count,
+        next:'Zero rows for this request only. No next page reported. Reuse this observation unless refreshing or checking changed scope. This does not imply zero metric values.'};
+    }
+    empty.delete(request);
+    if(!page.rows||page.rows>512)return;
+    const {offset,...scope}=args;
+    if(!Number.isSafeInteger(offset)||offset<0||page.offset!==undefined&&offset!==page.offset)return;
+    const key=digest(JSON.stringify([tool,page.field,scope]));
+    const counts=new Map(),prior=last.get(key);
+    let overlap=0;
+    for(const row of data[page.field]){
+      const id=digest(JSON.stringify(row)),count=(counts.get(id)??0)+1;
+      counts.set(id,count);
+      if(count<=(prior?.counts.get(id)??0))overlap++;
+    }
+    if(!prior&&last.size>=32)last.delete(last.keys().next().value);
+    last.set(key,{offset,counts});
+    return {...page,requestedOffset:offset,...(prior?{previousOffset:prior.offset,
+      matchingPreviousRows:overlap,unmatchedRows:page.rows-overlap}:{})};
+  };
+}
+
+export function resourceReceipt(tool,status,raw,pages,args){
   let body;
   try{body=JSON.parse(raw);}catch{}
   const result=body?.result;
@@ -47,14 +107,20 @@ export function resourceReceipt(tool,status,raw){
   try{data=JSON.parse(payload);}catch{}
   const observation=data?.dataObservation;
   const code=data?.errorCode??error?.code;
-  const dataStatus=typeof observation?.status==='string'&&/^[A-Z_]{1,64}$/.test(observation.status)?observation.status:undefined;
-  const outcome=status===401||status===403||code==='ACCESS_DENIED'?'ACCESS_DENIED':
-    status===400||status===422||code===-32602||code==='INVALID_REQUEST'?'INVALID_ARGUMENT':
-    failed?'FAILED':dataStatus??(Array.isArray(content)?'RETURNED':'UNCONFIRMED');
+  const payloadKind=payload===undefined?'MCP_CONTENT':data===undefined?'TEXT':
+    Array.isArray(data)?'JSON_ARRAY':data===null?'JSON_NULL':'JSON_'+(typeof data).toUpperCase();
+  const shape=!failed?pageReceipt(data):undefined;
+  const page=shape&&pages?pages(tool,args,data,shape)??shape:shape;
+  const sourceStatus=observation?.status??data?.status;
+  const dataStatus=typeof sourceStatus==='string'&&/^[A-Z_]{1,64}$/.test(sourceStatus)?sourceStatus:undefined;
+  const outcome=status===401||status===403||['ACCESS_DENIED','INTERNET_NOT_AUTHORIZED','AUTHORIZATION_DENIED'].includes(code)?'ACCESS_DENIED':
+    status===422||code===-32602||['INVALID_REQUEST','INVALID_ARGUMENT','INVALID_PARAMS'].includes(code)||status===400&&!error?'INVALID_ARGUMENT':
+    failed?'FAILED':dataStatus??page?.state??(Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED');
   const text=typeof payload==='string'&&payload.length?payload:JSON.stringify(content??error??null);
-  return {tool,httpStatus:status,outcome,
+  return {tool,httpStatus:status,outcome,payloadKind,...(page?{page}:{}),
+    ...(typeof code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(code)?{errorCode:code}:{}),
     ...(Number.isSafeInteger(observation?.returnedRowCount)?{rows:observation.returnedRowCount}:{}),
-    state:failed?'FAILED':Array.isArray(content)?'RETURNED':'UNCONFIRMED',
+    state:failed?'FAILED':Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED',
     bytes:Buffer.byteLength(raw),sha256:digest(raw),
     ...(Number.isInteger(error?.code)?{rpcCode:error.code}:{}),
     ...(content!=null||error!=null?{content:text.slice(0,2600),truncated:text.length>2600}:{})};
@@ -64,19 +130,23 @@ export function resourceReceipt(tool,status,raw){
 export function observeResource(key,req,upstream){
   const channel=channels.get(key);
   if(!channel)return;
-  let input='',tool,listing=false,completed=false;
+  let input='',tool,args,requestKey,listing=false,completed=false;
   req.on('data',chunk=>{if(input.length<=limit)input+=chunk.toString('latin1');});
   req.on('end',()=>{
     try{
       const call=JSON.parse(input);
       listing=call.method==='tools/list';
-      if(call.method==='tools/call' && channel.names.includes(call.params?.name))tool=call.params.name;
+      if(call.method==='tools/call' && channel.names.includes(call.params?.name)){
+        tool=call.params.name;
+        args=call.params.arguments;
+        requestKey=digest(JSON.stringify([tool,args]));
+      }
     }catch{}
   });
   function finish(receipt){
     if(completed||!tool)return;
     completed=true;
-    channel.publish({tool,...receipt});
+    channel.publish({tool,requestKey,...receipt});
   }
   upstream.once('error',()=>finish({state:'TRANSPORT_ERROR'}));
   upstream.prependOnceListener('response',reply=>{
@@ -89,8 +159,17 @@ export function observeResource(key,req,upstream){
         try{channel.list(JSON.parse(Buffer.concat(chunks)).result.tools);}catch{}
         return;
       }
-      finish(size<=limit?resourceReceipt(tool,reply.statusCode,Buffer.concat(chunks)):
-      {state:reply.statusCode>=400?'FAILED':'UNCONFIRMED',httpStatus:reply.statusCode,bytes:size,sha256:hash.digest('hex'),truncated:true});
+      if(size<=limit){
+        const bytes=Buffer.concat(chunks);
+        let payloadKey;
+        try{
+          const body=JSON.parse(bytes);
+          if(body.result)payloadKey=digest(JSON.stringify([reply.statusCode,body.result]));
+        }catch{}
+        finish({...resourceReceipt(tool,reply.statusCode,bytes,channel.pages,args),payloadKey});
+        return;
+      }
+      finish({state:reply.statusCode>=400?'FAILED':'UNCONFIRMED',httpStatus:reply.statusCode,bytes:size,sha256:hash.digest('hex'),truncated:true});
     });
   });
 }
@@ -117,9 +196,31 @@ export function receiptProjection(read=readResourceWindow){
       const count=window.sequence-cursor;
       if(count<=0)return false;
       cursor=window.sequence;
-      const receipts=pending.map(({content,...item})=>content&&!item.truncated&&part.text.includes(content)?{...item,visible:true}:{...item,content});
+      const emptyWrapper=part.text.trim()==='[]';
+      const receipts=pending.map(({content,...item})=>{
+        if(content&&part.text.includes(content))return {...item,previewVisible:true};
+        return {...item,content};
+      });
+      // Keep every dispatch status when a batch exceeds the projection budget.
+      // Clip previews before considering eviction, measuring escaped UTF-8 bytes.
+      if(Buffer.byteLength(JSON.stringify(receipts))>8192){
+        const previews=receipts.map(item=>{
+          const value=item.content;
+          if(value!==undefined){delete item.content;item.truncated=true;}
+          return value;
+        });
+        const room=8192-Buffer.byteLength(JSON.stringify(receipts));
+        const share=Math.floor(room/Math.max(1,previews.filter(Boolean).length))-16;
+        if(share>2)previews.forEach((value,i)=>{
+          if(!value)return;
+          let clipped=value.slice(0,share);
+          while(clipped && Buffer.byteLength(JSON.stringify(clipped))>share)
+            clipped=clipped.slice(0,Math.floor(clipped.length*0.75));
+          if(clipped)receipts[i].content=clipped;
+        });
+      }
       while(receipts.length>1&&Buffer.byteLength(JSON.stringify(receipts))>8192)receipts.shift();
-      part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',count,omitted:count-receipts.length,receipts});
+      part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',emptyWrapper,count,omitted:count-receipts.length,receipts});
       return true;
     }
   };

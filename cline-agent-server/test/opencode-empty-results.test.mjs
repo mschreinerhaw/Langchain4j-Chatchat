@@ -221,3 +221,26 @@ test('resource errors distinguish unavailable replies and access failures',async
   assert.equal(denied.outcome,'ACCESS_DENIED');
   assert.equal(denied.errorCode,'INTERNET_NOT_AUTHORIZED');
 });
+
+test('caught wrapper errors expose real scoped alternatives without changing permission or normal results',()=>{
+  const grant={id:'main',resources:['web_fetch'],directAlias:true,deniedNative:['webfetch']};
+  const observe=emptyExecutionFeedback(()=>grant,()=>({catalog:[{name:'web_fetch'},{name:'outside'}]}));
+  const caught='Logs:\n'+JSON.stringify({error:'ReferenceError: Unknown identifier'});
+  for(const output of [caught,'Error: Permission denied: webfetch']){
+    const e=event('main',output);
+    observe(e);
+    const text=e.result.content[0].text;
+    assert.ok(text.startsWith(output));
+    assert.match(text,/REPORTED_ERROR/);
+    assert.match(text,/runtime_direct_web_fetch/);
+    assert.match(text,/deniedNative.*webfetch/);
+    assert.doesNotMatch(text,/outside/);
+  }
+  for(const [id,value,projected] of [['other',caught,false],['main',caught,true],['main','{"result":1}',false]]){
+    const e=event(id,value);observe(e,projected);
+    assert.equal(e.result.content[0].text,value);
+  }
+  grant.directAlias=false;
+  const e=event('main',caught);observe(e);
+  assert.doesNotMatch(e.result.content[0].text,/runtime_direct/);
+});

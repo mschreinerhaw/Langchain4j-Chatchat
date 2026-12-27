@@ -452,7 +452,8 @@ export async function openCodeWorker(config, session) {
     const id = session.resumeNativeTaskId ?? 'ses_' + createHash('sha256').update(session.id).digest('hex').slice(0, 32);
     if (progressDir || channel) {
       const marker=configFile+'.progress';
-      await writeFile(marker,JSON.stringify({id,progressDir,draftDir,resources,directAlias}),{flag:'wx',mode:0o440});
+      const deniedNative=permissions.filter(p=>p.effect==='deny'&&p.action!=='*'&&p.resource==='*').map(p=>p.action);
+      await writeFile(marker,JSON.stringify({id,progressDir,draftDir,resources,directAlias,deniedNative}),{flag:'wx',mode:0o440});
       await chown(marker,0,coreUid);
     }
     const signal = AbortSignal.timeout(15000);

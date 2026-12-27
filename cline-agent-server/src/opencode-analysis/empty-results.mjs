@@ -44,16 +44,39 @@ export function emptyExecutionBudget() {
   };
 }
 
+// A script may catch an exception and return a successful native envelope.
+// Treat its text as a report only, never as authority or proof of denial.
+function reportsError(text){
+  if(typeof text!=='string'||text.length>8192)return false;
+  if(text.startsWith('Error: '))return true;
+  try{
+    const value=JSON.parse(text.startsWith('Logs:\n')?text.slice(6):text);
+    return typeof value?.error==='string'&&value.error.length>0;
+  }catch{return false;}
+}
+
 // Report the scoped resource grant, never source, raw arguments or credentials.
 // The original empty array stays visible. No model instructions or tool choices.
 export function emptyExecutionFeedback(binding,read=readResourceWindow) {
   const counts = new Map();
-  function observe({sessionID, tool, result, status}) {
+  function observe({sessionID, tool, result, status}, projected=false) {
     if (!sessionID) return;
     const part = result?.content?.[0];
     if (tool !== 'execute' || status !== 'completed' || result?.isError ||
         result?.content?.length !== 1 || part?.type !== 'text' || part.text !== '[]') {
       counts.delete(sessionID);
+      if(!projected&&tool==='execute'&&part?.type==='text'&&typeof part.text==='string'&&
+          (result.isError||status==='failed'||reportsError(part.text))){
+        const grant=binding();
+        if(grant?.id!==sessionID||!grant.resources?.length)return;
+        const listed=read()?.catalog?.map(t=>t.name).filter(name=>grant.resources.includes(name));
+        const detail={scope:'session_window',resourceReceipt:'NOT_OBSERVED',
+          wrapperOutput:result.isError||status==='failed'?'EXECUTION_ERROR':'REPORTED_ERROR',
+          deniedNative:grant.deniedNative,namespace:'runtime_resources',listed,
+          catalogState:listed?'OBSERVED':'UNCONFIRMED',
+          directTools:grant.directAlias===false?undefined:listed?.map(name=>'runtime_direct_'+name)};
+        part.text+='\n[runtime.resource-availability.v1] '+JSON.stringify(detail);
+      }
       return;
     }
     const previous = counts.get(sessionID);
@@ -75,7 +98,7 @@ export function emptyExecutionFeedback(binding,read=readResourceWindow) {
     const signatures=catalog && JSON.stringify(catalog).length<2200?catalog:undefined;
     const summary={consecutiveEmptyResults:count,wrapperOutput:'EMPTY_ARRAY',resourceReceipt:'NOT_OBSERVED',
       namespace:'runtime_resources',grantedResources,directTools};
-    const detail={...summary,listed,catalogState:listed?'OBSERVED':'UNCONFIRMED',signatures:count===1?signatures:undefined};
+    const detail={...summary,deniedNative:grant?.id===sessionID?grant.deniedNative:undefined,listed,catalogState:listed?'OBSERVED':'UNCONFIRMED',signatures:count===1?signatures:undefined};
     const line=JSON.stringify(detail);
     part.text+=marker+(line.length<4000?line:JSON.stringify(summary));
   }

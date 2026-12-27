@@ -314,8 +314,8 @@ export default {
     }
     await tool.hook('execute.after', event=>{
       projectResult(event);
-      if(event.tool==='execute' && event.sessionID===progressBinding()?.id)receipts.project(event);
-      observeEmpty(event);
+      const projected=event.tool==='execute' && event.sessionID===progressBinding()?.id && receipts.project(event);
+      observeEmpty(event,projected);
       discovery?.after(event);
     });
   },

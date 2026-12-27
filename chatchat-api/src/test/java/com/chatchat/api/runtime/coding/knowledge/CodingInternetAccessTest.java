@@ -114,4 +114,17 @@ class CodingInternetAccessTest {
         when(models.providers()).thenThrow(new IllegalStateException("Provider control plane offline"));
         assertThat(internet.snapshot(scope,"agent","model-a",false)).isEmpty();
     }
+    @Test void quotaIsTaskScopedAcrossToolsAndDoesNotReplaceAuthorization() {
+        when(contract.taskId()).thenReturn("first");
+        when(mcp.request(eq("POST"),anyString(),any())).thenReturn(json.createObjectNode().put("errorCode","TASK_SEARCH_QUOTA"));
+        assertThat(internet.read(contract,"web_search","1",json.createObjectNode())).containsEntry("mcpDispatched",true);
+        assertThat(internet.read(contract,"web_fetch","2",json.createObjectNode())).containsEntry("mcpDispatched",false)
+            .containsEntry("analysisItemStatus","BLOCKED").containsEntry("dataAvailable","UNKNOWN");
+        when(models.active("model-a")).thenReturn(false);
+        assertThatThrownBy(()->internet.read(contract,"web_search","3",json.createObjectNode())).isInstanceOf(SecurityException.class);
+        when(models.active("model-a")).thenReturn(true);
+        when(contract.taskId()).thenReturn("second");
+        assertThat(internet.read(contract,"web_search","4",json.createObjectNode())).containsEntry("mcpDispatched",true);
+        verify(mcp,times(2)).request(eq("POST"),anyString(),any());
+    }
 }

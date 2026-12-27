@@ -806,6 +806,7 @@ export async function progressStore(directory,draftDir) {
   const insert = db.prepare('INSERT INTO receipts(value) VALUES(?)');
   const last = db.prepare('SELECT value FROM receipts ORDER BY seq DESC LIMIT 32');
   return {
+    items:itemLedger(db),
     async reviewDelivery(sha){
        const saved=last.all().map(row=>JSON.parse(row.value)).find(r=>r.report?.sha256===sha);
        const refs=saved?.resultDependencies??[];
@@ -1283,7 +1284,67 @@ export function reportSections(value,field='sections'){
       try{sections=JSON.parse(trimSectionClosers(repaired,limit));}catch{throw Error(error);}
     }
   }
+  // A single structured patch is unambiguous. Never guess missing syntax or targets.
+  if(field==='changes' && sections?.set && typeof sections.set==='object' &&
+     !Array.isArray(sections.set) && Object.keys(sections).every(k=>['set','section','chart','replace'].includes(k)))
+    sections=[sections];
   if(!Array.isArray(sections)||!sections.length||sections.length>limit||
      sections.some(s=>!s||typeof s!=='object'||Array.isArray(s)))throw Error(error);
   return sections;
+}
+
+// Per task MCP process. Only decisions about immutable, SDK-verified receipts.
+// No text similarity, mutable commands, or model-declared claims as cache keys.
+export function analysisBoundary(config={}) {
+  const limit=(n,d)=>Number.isSafeInteger(+n)&&+n>0?+n:d;
+  const duplicate=limit(config.duplicate,2), repair=limit(config.repair,3);
+  const observations=new Map();
+  function record(key,signature) {
+    const last=observations.get(key);
+    const count=last?.signature===signature?last.count+1:1;
+    observations.delete(key);
+    observations.set(key,{signature,count});
+    if(observations.size>256)observations.delete(observations.keys().next().value);
+    return count;
+  }
+  return {
+    verified(key,r) {
+      if(!r.resultRef?.sha256 || !r.resultTable || r.scratch || r.sampleScope ||
+          r.status!=='SUCCEEDED')return;
+      const count=record(key,JSON.stringify([r.resultTable,r.resultRef.sha256,r.rows,r.fields]));
+      if(count<=duplicate || r.computation!=='reused')return;
+      return {status:'SKIPPED',reason:'UNCHANGED_RESULT',observations:count,
+        evidence:{resultTable:r.resultTable,resultRef:r.resultRef,rows:r.rows,fields:r.fields},
+        missing:'No new evidence from this request. This does not imply missing data.',
+        resume:'Use the registered table directly or change the question or evidence. Finish independent items and disclose unresolved gaps.'};
+    },
+    failure(key,code,detail) {
+      if(code!=='SQL_EXECUTION_ERROR'||!detail)return;
+      record(key,JSON.stringify([code,detail]));
+    },
+    blocked(key) {
+      const last=observations.get(key);
+      if(!last||last.count<repair)return;
+      return {status:'FAILED',reason:'UNCHANGED_SQL_ERROR',observations:last.count,
+        evidence:JSON.parse(last.signature)[0],missing:'A corrected statement or new binding',
+        resume:'Change the failing input or use new evidence. Only this unchanged request is paused. Continue other items.'};
+    }
+  };
+}
+
+export function itemLedger(db){
+  db.exec('CREATE TABLE IF NOT EXISTS analysis_items(goal TEXT PRIMARY KEY, body TEXT NOT NULL)');
+  const states=['COMPLETED','SKIPPED','BLOCKED','FAILED'];
+  const fields=['goal','status','reason','missing','evidence','resume'];
+  return item=>{
+    if(item!==undefined){
+      if(!item||!states.includes(item.status)||Object.keys(item).some(k=>!fields.includes(k))||
+         fields.some(k=>typeof item[k]!=='string'||item[k].length>(k==='goal'?120:400)||
+         (!item[k].trim() && (item.status!=='COMPLETED'||!['missing','resume'].includes(k)))))
+        throw Error('Expected goal, status, reason, missing, evidence and resume as short plain text. State absence explicitly.');
+      db.prepare('INSERT OR REPLACE INTO analysis_items(goal,body) VALUES(?,?)')
+        .run(item.goal.trim(),JSON.stringify(item));
+    }
+    return db.prepare('SELECT body FROM analysis_items ORDER BY rowid DESC').all().map(row=>JSON.parse(row.body));
+  };
 }

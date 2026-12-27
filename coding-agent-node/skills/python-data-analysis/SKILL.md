@@ -2,10 +2,13 @@
 name: python-data-analysis
 description: Prefer DuckDB SQL for structured data. Use SDK tools for schema, verified results and charts. If parsing needs code, register the resulting frame in DuckDB and resume SQL.
 metadata:
-  version: 1.7.0
+  version: 1.8.0
 ---
 
 # Structured analysis and custom computation
+
+Separate independently answerable goals. Use supplied definitions, relationships and authorized evidence. Missing declarations, empty populations, conflicting meanings and access limits are distinct. Never infer private policy from public search. When a necessary rule is confirmed absent, explain what the user needs to provide. Stop that branch, retain verified work and continue independent goals. Do not retry a depleted provider. Reopen with new evidence or corrected inputs.
+For complex work, analysis_catalog(item) records goal, status (COMPLETED, SKIPPED, BLOCKED or technical FAILED), reason, missing, evidence and resume. These are notes, not facts. Reuse resultTable from unchanged results. Address every requested goal in the report with evidence or an explicit limitation and recovery condition. If none are supportable, finish with a concise gap report.
 Check time coverage per source. Separate event time from snapshot or settlement time. One day describes that day only. Verify event keys, state transitions and denominator before translating rows into unique events or rates. If unclear, report matching rows and disclose the gap. Use runtime_python_analysis_catalog({"semantics":"s1"}) for the relevant alias when declarations are unclear.
 
 Maintain derived captions with section.labels or one task-local work/catalog.json before rendering. Example {"version":1,"tables":{"r_<id>":{"fields":{"group_key":"分组","row_count":"记录行数"}}}}. Replace r_<id> with the SQL resultTable. Name derived dimensions and measures using their actual definitions. Use original column keys in bindings. Missing captions keep the raw field name. Catalog labels are presentation metadata only.

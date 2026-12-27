@@ -554,9 +554,18 @@ const outputSnapshot=()=>rule?helpers.outputSummary(progress,rule):undefined;
 // Scoped to this task MCP process. Only the isolated SDK subprocess gets fd 3.
 // A GET follows manifest resolution and byte verification inside the SDK.
 // Task-local only. Never use model-provided paths or SQL text as proof of stability.
+const boundary=progress && helpers.analysisBoundary({
+  duplicate:process.env.ANALYSIS_UNCHANGED_LIMIT,repair:process.env.ANALYSIS_REPAIR_LIMIT
+});
 const observeCycle=progress && helpers.cycleObserver();
 const pages=progress && helpers.pageCoverage();
 const deliveries=new Map();
+const failedKeys=new Set();
+async function bindingKey(scopeKey,key,input){
+  return createHash('sha256').update(JSON.stringify([scopeKey,key,
+    (await progress.recentQueries(input).catch(()=>[])).filter(r=>r.registration).map(r=>[r.resultTable,r.resultRef.sha256]).sort()
+  ])).digest('hex');
+}
 function queryKeys(input){
   const {resultPath,title,...calculation}=input;
   // Match QueryRequest defaults without treating a positional JSON file as records.
@@ -689,14 +698,30 @@ async function sdkCall(name,input={},bindingRepair){
     return resultContent({tool:'analysis.catalog',status:'SUCCEEDED',policy:semanticsPolicy,
       tables:{[row.alias]:row.datasetReference},semantics:helpers.semanticView(row,true,offset)});
   }
+  if(name==='analysis_catalog' && (Object.hasOwn(input,'items')||Object.hasOwn(input,'item'))){
+    if(Object.keys(input).length!==1||(!input.item && input.items!==true))return fileError('Use item or items:true alone.');
+    try {
+      const notes=progress.items(input.item);
+      return resultContent({status:'SUCCEEDED',source:'model notes, not validated evidence',
+        analysisItem:input.item?{status:input.item.status,reason:'ITEM_NOTE'}:undefined,
+        items:notes.slice(0,8),totalItems:notes.length,
+        guidance:'Retain completed work. Stop only unsupported goals. Give reasons, missing information and recovery conditions even if no goal can be completed.'});
+    } catch(e){return fileError(e.message);}
+  }
   let argv;
   try { argv=sdkArgs(name,input); } catch(error){return fileError('INVALID_REQUEST: '+error.message);}
   const operation=argv[0]==='--docs-stdin'?name.slice('analysis_'.length):null;
   const docKey=operation?docsKey(operation,input.engine,input.query):null;
   if(docKey&&docsCache.has(docKey))return resultContent({...docsCache.get(docKey),cached:true});
+  const key=name==='analysis_query' && tableRefs && !input.reportPath && queryKeys(input).deliveryKey;
+  const scopeKey=key && failedKeys.has(key) && await helpers.inventoryKey().catch(()=>null);
+  const failureKey=scopeKey && await bindingKey(scopeKey,key,input);
+  const paused=failureKey && boundary.blocked(failureKey);
+  if(paused)return resultContent({status:'SKIPPED',analysisItem:paused});
   const candidates=[],priorResults=[];
   const response=await execute(operation?{...input,operation}:input,false,argv,candidates,priorResults);
   const run=JSON.parse(response.content[0].text);
+  if(run.skippedAnalysis)return resultContent(run.skippedAnalysis);
   if(run.stdoutFile){
     if(run.exitCode!==0)return fileError(run.error || 'SDK failed. Diagnostic receipt: '+run.stdoutFile);
     return resultContent({status:'PARTIAL_SUCCESS',receipt:run.stdoutFile});
@@ -704,6 +729,12 @@ async function sdkCall(name,input={},bindingRepair){
   try {
     const receipt=JSON.parse(run.stdout);
     if(bindingRepair)receipt.bindingRepair=bindingRepair;
+    if(key && run.exitCode!==0 && receipt.code==='SQL_EXECUTION_ERROR'){
+      if(failedKeys.size>=128)failedKeys.delete(failedKeys.values().next().value);
+      failedKeys.add(key);
+      const scope=scopeKey||await helpers.inventoryKey().catch(()=>null);
+      if(scope)boundary.failure(failureKey||await bindingKey(scope,key,input),receipt.code,receipt.detail);
+    }else if(key)failedKeys.delete(key);
     if(run.exitCode!==0){
       if(name==='analysis_query'||name==='analysis_explore'){
         if(!bindingRepair && tableRefs && receipt.code==='DATASET_NOT_FOUND'){
@@ -873,6 +904,15 @@ async function sdkCall(name,input={},bindingRepair){
        receipt.projectionCheck=helpers.checkProjection(receipt,artifact,sources);
        if(receipt.projectionCheck.state==='MISMATCH')
          receipt.projectionCheck.next='Compare the stored result and projection before citing. Reconcile any differences or mark unverified.';
+      const item=key && boundary.verified(key,receipt);
+      if(item && receipt.projectionCheck.state!=='MISMATCH'){
+        const skipped={status:'SKIPPED',tool:receipt.tool,analysisItem:item,resultTable:receipt.resultTable,
+          resultRef:receipt.resultRef,rows:receipt.rows,computation:'reused',previewComplete:false};
+        const delivery=deliveries.get(key);
+        if(run.replayed && delivery && JSON.parse(delivery.stdout).resultRef.sha256===receipt.resultRef.sha256)
+          delivery.paused=skipped;
+        return resultContent(skipped);
+      }
        if(receipt.scratch && receipt.resultTable && !receipt.sampleScope)
         receipt.reportBinding={tableRef:receipt.resultTable,usage:sectionReport?'Reusable in FROM while registered. Only the final report belongs in output/result/.':'Temporary result. Reuse in FROM while registered. Use analysis_query for durable report inputs.'};
       if(dashboard && receipt.resultTable && !receipt.scratch && !receipt.outerSelect?.constantRows && rows>0 && rows<=2000){
@@ -1112,6 +1152,12 @@ function bindReport(input,registered){
 function reportFailure(text,{results,unresolved,input}){
   let issue;
   try{issue=JSON.parse(text);}catch{return text;}
+  if(issue?.bindingIssues?.length){
+    issue.recovery={retry:'Correct all bindingIssues together. For an unsupported measure keep an explicit limitation in the narrative. Do not requery unchanged data to resolve a missing business rule.',
+      results:results.filter(r=>issue.bindingIssues.some(i=>i.tableRef===r.resultTable)).slice(0,6)
+        .map(r=>({tableRef:r.resultTable,rows:r.rows}))};
+    return JSON.stringify(issue);
+  }
   if(!unresolved.length && /Cell outside registered result|Set tableRef on the section or report/i.test(issue?.error)){
     issue.recovery={
       retry:'Use sections as a JSON array. Fix cell refs using original SQL row positions. Display totals do not create rows. For summary use explicit {{cell:resultTable:row:field}} from the matching result. Use a separate aggregate result for totals or omit unsupported claims. Never shift rows or invent a value.',
@@ -1265,6 +1311,8 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
       r.resultRef.sha256===saved.resultRef.sha256 &&
       JSON.stringify(r.registration)===JSON.stringify(saved._registry));
     if(current && lineage.every(parent=>JSON.stringify(resultTables[parent.name])===JSON.stringify(parent))){
+      const previous=deliveries.get(keys.deliveryKey).paused;
+      if(previous)return resultContent({skippedAnalysis:previous});
       delete saved.durationMs;
       saved.computation='reused';
       delete saved.reusedExploration;
@@ -1491,7 +1539,8 @@ function advertise(t){
     key==='description' && typeof value==='string' && value.length>120 ? undefined : value));
   if(t.name==='frontend_generate_report')inputSchema.properties.metrics.description=
     'Use {{metric:id}} with {id:{tableRef,field,where:{key:"A"}}}. Use exact object filters, not SQL. Select one row. Omit where for a scalar. For multiple sources specify each tableRef. Optional label, minusWhere, percentOf, decimals.';
-  return {...t,inputSchema,description:short+hint};
+  const note=t.name==='analysis_catalog'?' Use item alone for task goal notes or items:true to recall them. Distinguish missing rules from zero rows.':'';
+  return {...t,inputSchema,description:short+note+hint};
 }
 
 const guideDir=progress?process.argv[progressIndex+1]:undefined;
@@ -1616,7 +1665,14 @@ for await (const line of input) {
             for(const field of ['sections','changes']){
               if(typeof args?.[field]==='string')args={...args,[field]:helpers.reportSections(args[field],field)};
             }
-          }catch(error){result=fileError(JSON.stringify({code:'INVALID_REPORT_ARRAY',error:error.message}));break;}
+           }catch(error){
+            const last=(await progress.status({outputsOnly:true}).catch(()=>null))?.receipts?.find(r=>r.report?.path)?.report;
+            result=fileError(JSON.stringify({code:'INVALID_REPORT_ARRAY',error:error.message,
+              previousReport:last && {path:last.path,revision:last.revision,sha256:last.sha256},
+              recovery:{retry:'Send native arrays, not escaped JSON. Only this edit failed. Inspect and validate any previous report before deciding to revise it.',
+                shape:{changes:[{section:1,set:{conclusion:'<verified text>'}}]}}}));
+            break;
+          }
           if(specTier!=='legacy')args=helpers.normalizeReportChanges(args);
           result = await execute(specTier!=='legacy' && args && !args.base ? {version:2,...args} : args,'report');
         } else if (dashboard && request.params?.name===chartTool.name) {

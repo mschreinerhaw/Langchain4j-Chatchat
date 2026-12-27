@@ -828,6 +828,9 @@ def test_preflight_across_charts_and_metrics(fixture):
                         dict(title="Table",component="table",tableRef="wrong")])
     with pytest.raises(report_spec.PreflightError) as err:
         reports.generate(spec)
+    missing, field = err.value.binding_issues
+    assert missing["code"] == "REPORT_METRIC_UNDEFINED" and missing["declared"] == ["bad"]
+    assert field["code"] == "REPORT_FIELD_MISSING" and field["tableRef"] == ref and field["available"]
     for expected in ("Unknown metric absent","not_here","unsupported statistic","Metric bad","missing_key","missing_value","set fields","registered resultTable"):
         assert expected in str(err.value)
 

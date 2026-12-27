@@ -61,7 +61,8 @@ def placeholder(name):
 
 
 class PreflightError(ValueError):
-    def __init__(self, issues):
+    def __init__(self, issues, binding_issues=()):
+        self.binding_issues = binding_issues
         self.issues = issues
         super().__init__(" | ".join(issues))
 
@@ -75,6 +76,7 @@ def preflight(spec, read, repairs):
     from .frontend_chart import TYPES, REPORT_INTENTS, THEMES, label
     sections = spec["sections"]
     issues = []
+    binding_issues = []
 
     def add(message):
         message = message[:240]
@@ -160,6 +162,10 @@ def preflight(spec, read, repairs):
         for name in re.findall(r"\{\{metric:([\w-]+)\}\}", text):
             if not isinstance(metrics,dict) or name not in metrics:
                 add(f"{path}: Unknown metric {name}")
+                if len(binding_issues) < 12:
+                    binding_issues.append(dict(code="REPORT_METRIC_UNDEFINED", location=path, metric=name[:96],
+                        declared=list(metrics)[:16] if isinstance(metrics, dict) else [],
+                        action="Use a declared metric with verified inputs or disclose the missing definition. Never invent a value."))
         if "{{stat:" in text:
             frame = source(ref, path) if valid(ref) else None
             if "{{stat:" in re.sub(STAT_PATTERN, "", text):
@@ -173,6 +179,10 @@ def preflight(spec, read, repairs):
                         continue
                     ok = (len(key)<=4 and 1<=int(key)<=frame.width) if key.isascii() and key.isdigit() else key in frame.columns
                     if not ok:
+                        if len(binding_issues) < 12:
+                            binding_issues.append(dict(code="REPORT_FIELD_MISSING", location=path, tableRef=ref,
+                                field=key, available=[c[:96] for c in frame.columns[:24]], fieldCount=frame.width,
+                                action="Check the selected result and grain. Use an existing field or an explicit cell from the correct result."))
                         add(f"{path}: statistic {op} field {key} missing from {ref}. Use an exact field or 1-based column. Bind cross-table values with explicit cell refs.")
         for m in re.finditer(r"\{\{cell:(?:(r_[a-f0-9]{20}):)?(\d{1,4}):([^:{}]{1,128})\}\}", text):
             name, row, field = m.groups()
@@ -318,7 +328,7 @@ def preflight(spec, read, repairs):
                 if not ((type(v) is int and 1<=v<=frame.width) or isinstance(v,str) and v in frame.columns):
                     add(f"{path}.{key}: check result field {str(v)[:64]}")
     if issues:
-        raise PreflightError(issues)
+        raise PreflightError(issues, binding_issues)
 
 
 def field_catalog():

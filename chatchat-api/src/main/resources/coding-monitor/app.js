@@ -1070,7 +1070,7 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
   }
   const reason=receipt.detail||receipt.error||receipt.message;
   const failed=end?.nativeEventType==='tool.failed'||receipt.resultError||failure;
-  const diagnosticCode=receipt.code||(receipt.fallbackCode?receipt.fallbackCode+'（平台兜底，上游未提供错误码）':'');
+  const diagnosticCode=receipt.code||(receipt.fallbackCode?receipt.fallbackCode+'（上游未提供错误码）':'');
   if(receipt.resultError)panel.append(text('strong','工具调用已返回，业务结果异常','error'));
   if(failed&&host.dataset.call){
    const title=host.querySelector('summary');
@@ -2051,11 +2051,33 @@ function renderRepairs(){
  const starts=new Map();
  const callKey=row=>JSON.stringify([row.taskId||selected.taskId,row.runId||selected.runId,row.sessionId||row.workbench?.nativeSessionId,row.toolCallId,row.tool]);
  for(const row of rows)if(row.nativeEventType==='tool.started'&&row.toolCallId)starts.set(callKey(row),row);
- const errors=rows.filter(row=>row.type==='ERROR_OCCURRED'||row.nativeEventType==='tool.failed'||row.type==='COMMAND_FAILED');
- const modelErrors=failedModelReceipts(selected.modelReceipts);
+ const gaps=new Map();
+ const reasons={UNCHANGED_RESULT:'结果未变，复用已有证据',NO_NEW_EVIDENCE:'当前分支没有新增证据',UNCHANGED_SQL_ERROR:'相同 SQL 修复未生效',ITEM_NOTE:'模型记录'};
+ const states={COMPLETED:'已完成',SKIPPED:'已跳过',BLOCKED:'待补充',FAILED:'技术失败'};
+ for(const row of rows){
+  if(!row.analysisItemReason)continue;
+  const key=JSON.stringify([row.taskId,row.sessionId,row.tool,row.analysisItemReason,row.analysisItemStatus]);
+  if(!gaps.has(key))gaps.set(key,{code:row.analysisItemReason,state:row.analysisItemStatus,tool:row.tool,events:[]});
+  gaps.get(key).events.push(row.sequence);
+ }
+ const errors=rows.filter(row=>row.type==='ERROR_OCCURRED'||row.nativeEventType==='tool.failed'||row.type==='COMMAND_FAILED').filter(row=>{
+  const code=String(row.workbench?.error||row.errorSummary||'').match(/\b(TASK_SEARCH_QUOTA|ANALYSIS_ITEM_BLOCKED|ANALYSIS_ITEM_SKIPPED)\b/)?.[1];
+  if(!code)return true;
+  const key=JSON.stringify([row.taskId,row.sessionId,row.tool,code]);
+  if(!gaps.has(key))gaps.set(key,{code,tool:row.tool,events:[]});
+  gaps.get(key).events.push(row.sequence);
+  return false;
+ });
+ for(const {code,state,tool,events} of gaps.values()){
+  const group=document.createElement('details');
+  const reason=reasons[code]||(code==='TASK_SEARCH_QUOTA'?'本任务搜索额度已用尽，需补充来源或在额度恢复后重新查询':'分析条件不足或已有相同证据');
+  group.append(text('summary',`分析项${states[state]||'受限'} · ${tool} · ${reason}（${events.length} 次）`),text('p',`${code} · 事件 #${events.join('、#')}`));
+  $('repairs').append(group);
+ }
+  const modelErrors=failedModelReceipts(selected.modelReceipts);
  for(const row of modelErrors){
   const box=document.createElement('article');
-  box.append(text('p',`模型调用失败 · ${row.providerModel||row.model||row.selectedModel||'未提供'} · ${modelErrorDetail(row)}`,'error'));
+  box.append(text('p',modelErrorDetail(row).includes('RUNTIME_TASK_STOPPED')?'任务已停止，模型请求随之中止':`模型调用失败 · ${row.providerModel||row.model||row.selectedModel||'未提供'} · ${modelErrorDetail(row)}`,'error'));
   box.append(facts([['发生时间',date(row.finishedAt||row.startedAt)],['请求 ID',row.requestId||row.operationId],
    ['上游请求 ID',row.providerRequestId],['Gateway 请求 ID',row.gatewayRequestId],['Agent 会话',row.sessionId]]));
   appendError(box,row,row.requestId||row.operationId,openErrors);
@@ -2071,6 +2093,7 @@ function renderRepairs(){
  const history=diagnosisHistory?.generation===detailGeneration?diagnosisHistory:null;
  const recovery=selected.engineType==='OPENCODE'&&!candidate&&history&&!history.loading&&!history.error&&
   rows.length>=Number(selected.outcome?.lastEventSequence)?openCodeDiagnosis(selected,rows):null;
+ const repeated=new Map();
  for(const error of errors){
   const box=document.createElement('article');
   const retry=recovery?.recovered.get(error.sequence);
@@ -2090,7 +2113,24 @@ function renderRepairs(){
    const start=starts.get(callKey(error));
    toolFeedback(box,start?.sequence<error.sequence?start:null,error,{failure:true});
   }
-  if(candidate&&error.detailAssetId)box.append(detailButton(error.detailAssetId,'查看完整异常与对应执行'));$('repairs').append(box);}
+  if(candidate&&error.detailAssetId)box.append(detailButton(error.detailAssetId,'查看完整异常与对应执行'));
+  const signature=error.failureDigest||reason;
+  if(!signature||!error.tool){$('repairs').append(box);continue;}
+  const key=JSON.stringify([error.taskId,error.sessionId,error.tool,signature]);
+  const prior=repeated.get(key);
+  if(!prior){
+   const group=document.createElement('details');
+   const label=text('summary','','muted');
+   group.hidden=true;
+   group.append(label);
+   repeated.set(key,{group,label,count:1});
+   $('repairs').append(box,group);
+  }else{
+   prior.group.hidden=false;
+   prior.label.textContent='相同错误另有 '+(prior.count++)+' 次，展开查看调用详情';
+   prior.group.append(box);
+  }
+ }
  const repairs=verifiedRepairs(selected);
  const reruns=!repairs.length&&recovery?recovery.reruns:[];
  for(const run of reruns)$('repairs').append(text('p',run.path+' · 源码编辑 #'+run.edit+' · 再次执行 #'+run.execution+' · 退出码 '+number(run.status)));
@@ -2103,7 +2143,7 @@ function renderRepairs(){
   $('repairs').append(box);
  }
  if(selected.engineType==='OPENCODE'&&!candidate&&(diagnosisHistory?.generation!==detailGeneration||diagnosisHistory.loading||diagnosisHistory.error||rows.length<Number(selected.outcome?.lastEventSequence)))return;
- if(!errors.length&&!repairs.length&&!reruns.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length&&errors.length)$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
+ if(!gaps.size&&!errors.length&&!repairs.length&&!reruns.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length&&errors.length)$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
 }
 async function loadFiles(){
  if(!selected)return;const key=selected.runId+'\0'+selected.taskId,result=await request(route('/artifacts'));if(!selected||key!==selected.runId+'\0'+selected.taskId)return;

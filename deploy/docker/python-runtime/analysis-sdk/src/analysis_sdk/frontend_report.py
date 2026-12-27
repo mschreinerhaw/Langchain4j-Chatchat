@@ -574,9 +574,11 @@ def generate(spec):
     values = None
     if spec.get("version") == 2:
         try:
+            binding_issues = ()
             report_spec.preflight(spec, read, repairs)
         except PreflightError as exc:
             errors.extend(exc.issues)
+            binding_issues = exc.binding_issues
         # Resolve independent metrics once, preserving their evidence for rendering.
         values = {}
         metrics = spec.get("metrics", {})
@@ -592,7 +594,7 @@ def generate(spec):
                     detail = str(error)[:180] if type(error) is ValueError else "check binding"
                     errors.append(detail if detail.startswith("Metric ") else f"Metric {name}: {detail}")
         if errors:
-            raise PreflightError(errors)
+            raise PreflightError(errors, binding_issues)
     catalog, catalog_digest = report_spec.field_catalog() if spec.get("version")==2 else ({},None)
     plan, spec = report_spec.normalize(spec, read, bindings, catalog)
     if plan and catalog_digest:
@@ -1276,10 +1278,12 @@ if __name__ == "__main__":
                     draft = dict(base=key, retry="Keep base; send changes only: [{section:1,set:{tableRef:'r_...'}}]. Use replace:true with a full section to remove invalid keys.")
                 except (OSError,ValueError):
                     pass
-        print(json.dumps(dict(error=str(exc)[:180], issues=exc.issues, **draft,
+        codes = {item["code"] for item in exc.binding_issues}
+        code = next(iter(codes)) if len(codes) == 1 else "REPORT_BINDING_ERROR" if codes else "REPORT_PREFLIGHT_FAILED"
+        print(json.dumps(dict(error=str(exc)[:180], code=code, issues=exc.issues, bindingIssues=exc.binding_issues, **draft,
                               query="frontend_generate_report"), ensure_ascii=False))
         sys.exit(1)
     except (ValueError, TypeError, OSError, AnalysisError, OverflowError) as exc:
-        print(json.dumps(dict(error=str(exc)[:180] if type(exc) in (ValueError, OutputConflict) else "Check field mappings, references and paths",
+        print(json.dumps(dict(code="REPORT_GENERATION_ERROR", error=str(exc)[:180] if type(exc) in (ValueError, OutputConflict) else "Check field mappings, references and paths",
                               query="frontend_generate_report")))
         sys.exit(1)

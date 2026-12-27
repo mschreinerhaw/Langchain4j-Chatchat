@@ -142,6 +142,7 @@ test('decode string sections without altering references or accepting partial JS
   assert.deepEqual(reportSections(JSON.stringify(two).replace('},{','}},{')),two);
   assert.throws(()=>reportSections('[{"x":"a"}},{"x":'),/sections must/);
   assert.deepEqual(reportSections('[{"section":3,"set":{"title":"T"}}}]','changes'),[{section:3,set:{title:'T'}}]);
+  assert.deepEqual(reportSections('{"set":{"title":"T"}}','changes'),[{set:{title:'T'}}]);
   assert.throws(()=>reportSections('[{"set":{"title":"T"}}','changes'),/changes must/);
   assert.deepEqual(reportSections(JSON.stringify(s)),s);
   assert.deepEqual(reportSections(JSON.stringify(s).replaceAll('\\"','"')),s);

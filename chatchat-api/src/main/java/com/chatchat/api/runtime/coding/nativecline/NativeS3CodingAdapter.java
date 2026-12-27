@@ -1650,11 +1650,19 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
                 projected.put("resultSha256",evidence.hash(p.get("output")));
                 projected.put("resultBytes",evidence.bytes(p.get("output")).length);
                 if ("tool.completed".equals(type) && Set.of("runtime_python_analysis_query",
-                        "runtime_python_analysis_explore").contains(tool) && p.path("output").isTextual()) {
+                        "runtime_python_analysis_explore","runtime_python_analysis_catalog").contains(tool) && p.path("output").isTextual()) {
                     try {
                         var receipt = json.readTree(p.path("output").asText());
+                        var item=receipt.path("analysisItem");
+                        String reason=item.path("reason").asText();
+                        if (Set.of("UNCHANGED_RESULT","UNCHANGED_SQL_ERROR","NO_NEW_EVIDENCE","ITEM_NOTE").contains(reason)
+                                && Set.of("COMPLETED","BLOCKED","FAILED","SKIPPED").contains(item.path("status").asText())) {
+                            projected.put("analysisItemStatus",item.path("status").asText());
+                            projected.put("analysisItemReason",reason);
+                            projected.put("analysisItemDigest",evidence.hash(item));
+                        }
                         String mode = receipt.path("computation").asText();
-                        if ("SUCCEEDED".equals(receipt.path("status").asText())
+                        if (!"runtime_python_analysis_catalog".equals(tool) && "SUCCEEDED".equals(receipt.path("status").asText())
                                 && Set.of("computed","reused").contains(mode)
                                 && receipt.path("resultRef").path("sha256").asText().matches("[a-f0-9]{64}")) {
                             projected.put("sqlComputation",mode);

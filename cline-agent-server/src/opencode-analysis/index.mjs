@@ -224,10 +224,12 @@ export default {
     let discovery;
     const receipts=receiptProjection();
     const queries=queryHistory();
+    const branches=branchProgress(Number(process.env.ANALYSIS_STAGNANT_LIMIT)>0 ? Number(process.env.ANALYSIS_STAGNANT_LIMIT):3);
     let pages=pageHistory();
     const observeEmpty = emptyExecutionFeedback(progressBinding);
     if(session) await session.hook('model.request',request=>{
       if(request.sessionID===progressBinding()?.id)receipts.begin();
+      if(request.kind!=='compaction')branches.request(request.sessionID);
       observeEmpty.request(request);
       if(request.kind!=='compaction') return;
       queries.reset();
@@ -333,6 +335,7 @@ export default {
       }
     }
     await tool.hook('execute.after', event=>{
+      branches.observe(event);
       projectResult(event);
       const projected=event.tool==='execute' && event.sessionID===progressBinding()?.id && receipts.project(event);
       observeEmpty(event,projected);
@@ -340,3 +343,41 @@ export default {
     });
   },
 };
+
+// Count model turns, never parallel calls within the same turn. A changed
+// observation or a different page starts a fresh evidence chain.
+export function branchProgress(limit=3) {
+  const sessions=new Map();
+  function state(id){
+    if(!sessions.has(id)){
+      if(sessions.size>=64)sessions.delete(sessions.keys().next().value);
+      sessions.set(id,{round:0,seen:new Map()});
+    }
+    return sessions.get(id);
+  }
+  return {
+    request(id){if(id)state(id).round++;},
+    observe({sessionID,tool,input,result,status}){
+      if(!sessionID || status!=='completed'||result?.content?.length!==1 ||
+        !['runtime_python_analysis_catalog','runtime_python_analysis_query','runtime_python_analysis_discover'].includes(tool))return;
+      const part=result.content[0];
+      if(typeof part.text!=='string'||part.text.length>131072)return;
+      let value;
+      try{value=JSON.parse(part.text);}catch{return;}
+      if(!value||value.analysisItem||value.status!=='SUCCEEDED'||result.isError)return;
+      const {seen,round}=state(sessionID);
+      if(!round)return;
+      const key=hash([tool,input]);
+      const evidence=hash(value.resultRef?.sha256 ?
+        [value.resultTable,value.resultRef.sha256,value.rows,value.fields,value.pagination]:part.text);
+      const prior=seen.get(key);
+      const count=prior?.evidence===evidence ? prior.count+Number(prior.round!==round):1;
+      if(!prior&&seen.size>=128)seen.delete(seen.keys().next().value);
+      seen.set(key,{evidence,count,round});
+      if(count<limit || Array.isArray(value))return;
+      const item={status:'SKIPPED',reason:'NO_NEW_EVIDENCE',observations:count,evidence,
+        missing:'No additional information in this branch',resume:'Use prior facts. Return to this question with changed evidence. Deliver other results and specify unresolved requirements.'};
+      part.text=part.text.slice(0,part.text.lastIndexOf('}'))+',"analysisItem":'+JSON.stringify(item)+'}';
+    }
+  };
+}

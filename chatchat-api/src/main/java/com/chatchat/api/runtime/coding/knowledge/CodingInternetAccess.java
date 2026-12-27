@@ -155,9 +155,37 @@ public class CodingInternetAccess implements PublicWebSearchPort {
         var request=new LinkedHashMap<String,Object>();request.put("providerId",selected);request.put("providerRevision",binding.get("revision"));
         request.put("tenantId",c.scope().tenantId());request.put("userId",c.scope().userId());request.put("agentId",profile.get("agentId"));request.put("taskId",c.taskId());
         request.put("tool",tool);request.put("requestId",com.chatchat.agents.protocol.ModelProtocolJson.sha256Hex(c.taskId()+"\0"+tool+"\0"+call));request.put("arguments",arguments);
-        var result=mcp.request("POST","/api/v1/internet-search/read",json.valueToTree(request));
-        require(c,tool); // A switch/grant revoked during IO cannot disclose a late response.
-        if(!result.isObject())throw new IllegalStateException("Invalid Internet MCP result");
-        return json.convertValue(result,new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String,Object>>(){});
+        var key = java.util.List.of(c.scope().tenantId().toString(), c.scope().userId().toString(),
+                c.taskId(), selected);
+        // Search and fetch share the same provider reservation, including calls from sibling sessions.
+        var gate = reservations.computeIfAbsent(key, ignored -> new Reservation());
+        synchronized (gate) {
+            require(c,tool);
+            if (gate.exhausted) return quota(false);
+            var result=mcp.request("POST","/api/v1/internet-search/read",json.valueToTree(request));
+            require(c,tool);
+            if(!result.isObject())throw new IllegalStateException("Invalid Internet MCP result");
+            if ("TASK_SEARCH_QUOTA".equals(result.path("errorCode").asText())) {
+                gate.exhausted=true;
+                return quota(true);
+            }
+            return json.convertValue(result,new com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String,Object>>(){});
+        }
+    }
+
+    private static final class Reservation { boolean exhausted; }
+    private final java.util.Map<java.util.List<String>,Reservation> reservations =
+        java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<>(128,.75f,true) {
+            @Override protected boolean removeEldestEntry(java.util.Map.Entry<java.util.List<String>,Reservation> e) {
+                return size()>4096;
+            }
+        });
+
+    private static java.util.Map<String,Object> quota(boolean dispatched) {
+        return java.util.Map.of("status","ERROR","errorCode","TASK_SEARCH_QUOTA","count",0,
+                "quotaScope","TASK_PROVIDER","retryableInScope",false,"dataAvailable","UNKNOWN",
+                "mcpDispatched",dispatched,"analysisItemStatus","BLOCKED",
+                "guidance","Provider quota exhausted for this task. Do not retry with different keywords or pages. "
+                + "Use existing evidence, finish independent items and disclose missing evidence. Resume with renewed quota or supplied sources.");
     }
 }

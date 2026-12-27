@@ -526,7 +526,12 @@ def mixed_results(statement, explicit, dataset_ids):
 def bindings(workspace, statement):
     names = _statement_names(statement)
     if not 1 <= len(names) <= 32 or not all(_valid_name(n) for n in names):
-        raise AnalysisError("INVALID_REQUEST", "Use tableName from analysis_catalog or supply explicit tables")
+        error = AnalysisError("INVALID_REQUEST", "Use tableName from analysis_catalog or supply explicit tables")
+        # Supply only parsed identifiers. Never resolve an arbitrary path or override a catalog name.
+        if 0 < len(names) <= 32 and all(re.fullmatch(r"[a-z][a-z0-9_]{0,63}", n)
+                                         and not _valid_name(n) for n in names):
+            error.unbound_tables = names
+        raise error
     return _resolve_names(workspace, names)
 
 

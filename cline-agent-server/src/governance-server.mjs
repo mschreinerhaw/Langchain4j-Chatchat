@@ -1,6 +1,7 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
+import {recentProgress,applyAdvice,includeLookup,resourceHistory} from './analysis-diagnosis.mjs';
 import {emptyExecutionBudget} from './opencode-analysis/empty-results.mjs';
 import {applyReportFallback} from './report-fallback.mjs';
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
@@ -231,7 +232,7 @@ function rejectPlanPreview(res,message){
 const emptyExecutions=emptyExecutionBudget();
 function event(r,type,detail={}){
  const recorded=audit.append({type,sessionId:r?.contract.sessionId,tenantId:r?.contract.tenantId,workerId:r?.workerId,...detail});
- if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type==='template.query.delivered'||type==='template.workflow.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded','runtime.phase','worker.stopping','worker.stopped'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
+ if(r&&(type.startsWith('model.request.')||type.startsWith('skills.')||type.startsWith('internet.')||type.startsWith('runtime.tool.')||type.startsWith('runtime.analysis.')||type==='template.query.delivered'||type==='template.workflow.delivered'||type.startsWith('native.execution.')||['native.node.validation','delivery.sealed','s3.delivery.uploaded','runtime.phase','worker.stopping','worker.stopped'].includes(type)))providerJournal(r).append({eventType:type,taskId:r.contract.taskId,
   sessionId:r.contract.sessionId,tenantId:r.contract.tenantId,sourceEventId:recorded.eventId,...detail});
 }
 const settlementDir=r=>join(cfg.stateRoot,'workers',r.workerId,'model-settlement');
@@ -346,10 +347,13 @@ async function authorizedPackages(r,tenant){
 async function broker(r,path){
  const acquireStudio=studioQueue();
  let validatingNode=false;
+ const recent=[],visible=new Set(),resourceLog=resourceHistory();
+ let guard=false,lastPolicy;
  const server=http.createServer(async(req,res)=>{
   let observation,requestBody,upstreamSignal,ownsValidation,releaseStudio,awaitingTool=false;
   const workflow=req.url===workflowPath;
   const calendar=req.url===calendarPath;
+  const diagnostic=req.url==='/mcp'&&['observe','guard'].includes(req.headers['x-runtime-analysis-only']);
   const mcpRequest=req.url==='/mcp'||workflow||calendar;
   const planning=isInterpretationPlanning(r.contract);
   const planSubmission=(planning||r.contract.nodeArtifactContract)&&!r.execution&&req.method==='POST'&&req.url==='/native/submit';
@@ -557,7 +561,16 @@ async function broker(r,path){
     if(tenant.mcp.authMode==='native-runtime'&&(requestBody.jsonrpc!=='2.0'||
       (requestBody.method!=='notifications/initialized'&&typeof requestBody.id!=='string'&&!Number.isSafeInteger(requestBody.id))))
      throw error('Invalid MCP request',400);
-    if(calendar){
+    if(diagnostic){
+     if(planning || r.contract.engineType!=='OPENCODE'||r.contract.openCodeStudio||tenant.mcp.authMode!=='native-runtime'||
+       !['python_execute','editor','read_files'].every(t=>r.contract.toolPermissions?.includes(t)))throw error('Analysis not granted',403);
+     if(!['initialize','notifications/initialized','tools/list','ping','tools/call'].includes(requestBody.method))throw error('Unsupported analysis request',403);
+     if(requestBody.method==='tools/call'){
+       if(requestBody.params?.name!=='analysis_diagnose')throw error('Diagnostic tool required',403);
+       requestBody.params._meta={recent:recent.map(x=>x.traceId),...(lastPolicy?{observed:lastPolicy}:{})};
+       event(r,'mcp.authorized',{tool:'analysis_diagnose'});
+     }
+    }else if(calendar){
      if(requestBody.method==='tools/call'&&!calendarTools.includes(requestBody.params?.name))throw error('Calendar tool not available',403);
      if(!['initialize','notifications/initialized','ping','tools/list','tools/call'].includes(requestBody.method))throw error('Calendar method not available',403);
     }else if(requestBody.method==='tools/call'){
@@ -631,6 +644,23 @@ async function broker(r,path){
     restrictAnalysisModelTools(r.contract,requestBody);
     if(r.contract.engineType==='OPENCODE' && isNativeAnalysis(r.contract) && !r.contract.openCodeStudio
        && !profile.routeOnly && req.headers['x-runtime-opencode-compaction']!=='1' && r.nativeSessionId){
+     if(guard && req.headers['x-runtime-opencode-child']!=='1'){
+      const observed=recentProgress(requestBody.messages);
+      lastPolicy=observed;
+      if(observed && live(r)){
+       try{
+        const response=await fetch(tenant.mcp.url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(3000),
+          headers:{Authorization:'Bearer '+runtimeGrant(r),'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id:randomUUID(),method:'tools/call',
+            params:{name:'analysis_diagnose',arguments:{issue:'progress'},_meta:{observed}}})});
+        if(!response.ok)throw Error('progress unavailable');
+        const rpc=await response.json();
+        const {action}=JSON.parse(rpc.result.content[0].text);
+        const applied=applyAdvice(requestBody,observed,action);
+        event(r,'runtime.analysis.progress',{...observed,action,applied});
+       }catch{event(r,'runtime.analysis.unavailable',{tool:observed.tool});}
+      }
+     }
      if(emptyExecutions.exhausted(r,requestBody.messages)){
       const code='OPENCODE_EMPTY_EXECUTION_LIMIT';
       const diagnostics=emptyExecutions.diagnostics(requestBody.messages);
@@ -743,6 +773,26 @@ async function broker(r,path){
     const post=resume=>fetch(url,{method:'POST',headers:resume?{...headers,'X-Workflow-Resume':resume}:headers,
       body:request,signal:upstreamSignal,redirect:'error'});
     if(mcpRequest&&tenant.mcp.authMode==='native-runtime'){
+     const prior=guard&&!diagnostic&&!workflow&&!calendar&&requestBody.method==='tools/call'
+       && requestBody.params.name.startsWith('market_') && resourceLog.candidate(requestBody);
+     if(prior && live(r)){
+      const tool=requestBody.params.name;
+      const verify={jsonrpc:'2.0',id:randomUUID(),method:'tools/call',params:{name:'analysis_diagnose',
+        arguments:{traceId:prior.traceId,issue:'reuse'},_meta:{observed:{kind:'duplicate',rounds:prior.rounds,newEvidence:false}}}};
+      const check=await exchangeMcp(verify,()=>fetch(url,{method:'POST',headers,body:JSON.stringify(verify),
+        signal:upstreamSignal,redirect:'error'}),upstreamSignal,()=>live(r),()=>{});
+      const review=JSON.parse(check.value.result.content[0].text);
+      const original=review.receipts?.[0];
+      if(review.verified===true && review.action==='REUSE_RESULT' && original?.traceId===prior.traceId &&
+         original.rawSha256===prior.sha && original.tool===tool){
+        event(r,'runtime.analysis.reuse',{tool,traceId:prior.traceId,rawSha256:prior.sha,upstreamDispatched:false});
+        const info={status:'SKIPPED',reason:'UNCHANGED_RESULT',upstreamDispatched:false,action:review.action,
+          original,verifiedSample:review.page,nextOffset:review.nextOffset,
+          next:'No fresh request. Sample only. Use runtime_analysis_diagnose with the original traceId and offset for verified rows. Change the analysis or finish independent items.'};
+        return send(res,200,{jsonrpc:'2.0',id:requestBody.id,result:{isError:false,content:[{type:'text',text:JSON.stringify(info)}]}});
+      }
+      resourceLog.invalidate(requestBody);
+     }
      const dispatch=workflow&&requestBody.method==='tools/call'&&requestBody.params.name==='execute_template'
        ?()=>executeWorkflow(post,upstreamSignal,()=>live(r)):post;
      awaitingTool=requestBody.method==='tools/call';
@@ -751,10 +801,11 @@ async function broker(r,path){
      awaitingTool=false;
      if(!value){res.writeHead(status);return res.end();}
      if(requestBody.method==='tools/list'&&r.contract.engineType==='OPENCODE'){
-      const tools=selectCatalog(value.result.tools,name=>calendar?calendarTools.includes(name)
+      const tools=selectCatalog(value.result.tools,name=>diagnostic?name==='analysis_diagnose':calendar?calendarTools.includes(name)
        :r.contract.runtimeTools?.includes(name)&&workflow===templateWorkflowTools.includes(name));
       value.result.tools=tools;
-      event(r,'runtime.tool.catalog',{name:calendar?'system_calendar':workflow?'template_workflow':'runtime_resources',
+      if(diagnostic && tools.length && req.headers['x-runtime-analysis-only']==='guard')guard=true;
+      event(r,'runtime.tool.catalog',{name:diagnostic?'runtime_analysis':calendar?'system_calendar':workflow?'template_workflow':'runtime_resources',
        requestId:requestBody.id,size:tools.length,bytes:Buffer.byteLength(JSON.stringify(tools)),sha256:jsonHash(tools)});
      }
      if(requestBody.method==='tools/call'&&(requestBody.params.name==='web_download'||workflow&&requestBody.params.name==='get_dataset')&&!value.result.isError){
@@ -766,11 +817,30 @@ async function broker(r,path){
       value.result.content[0].text=JSON.stringify(staged);
       event(r,'template.query.delivered',staged);
      }
-     if(requestBody.method==='tools/call')event(r,'runtime.tool.completed',{tool:requestBody.params.name,requestId:requestBody.id,isError:value.result?.isError??false});
+     if(requestBody.method==='tools/call'){
+      const trace=value.result?._meta?.analysisReceipt;
+      if(trace?.traceId && trace.tool===requestBody.params.name){
+        if(guard){
+          if(value.result.isError)resourceLog.invalidate(requestBody);
+          else resourceLog.observe(requestBody,trace);
+          includeLookup(value.result,trace);
+        }
+        recent.unshift(trace);
+        if(recent.length>12)visible.delete(recent.pop().traceId);
+      }
+      event(r,'runtime.tool.completed',{tool:requestBody.params.name,requestId:requestBody.id,isError:value.result?.isError??false,
+        ...(trace?.traceId?{traceId:trace.traceId,rawSha256:trace.rawSha256,parsedRows:trace.parsedRows}:{})});
+     }
      return send(res,status,value);
     }
     const upstream=managed?await requestModelGateway(url,{headers,body:request,signal:upstreamSignal}):await post();
     if(modelProfile&&upstream.ok&&r.contract.analysisMetadataPath){
+     for(const trace of recent){
+      if(!visible.has(trace.traceId)&&request.includes(trace.traceId)){
+        visible.add(trace.traceId);
+        event(r,'runtime.analysis.trace_observed',{traceId:trace.traceId,requestId,rawSha256:trace.rawSha256});
+      }
+     }
      const receipts=evidenceModelReceipts(requestBody);
      if(receipts.length)try{event(r,'model.request.evidence_observed',{requestId,requestSha256:jsonHash(requestBody),receipts});}catch{}
     }

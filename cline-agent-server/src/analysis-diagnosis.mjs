@@ -1,0 +1,102 @@
+import {createHash} from 'node:crypto';
+
+const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const stringify=x=>typeof x==='string'?x:JSON.stringify(x??'');
+const nameOf=t=>t?.function?.name??t?.name;
+const bodyOf=m=>Array.isArray(m.content)?m.content.map(p=>p.text??'').join(''):stringify(m.content);
+
+// Match tool-call IDs in the actual outgoing context. Do not group parallel work
+// into sequential failures or compare two distinct pages of a result.
+export function recentProgress(messages){
+  if(!Array.isArray(messages))return;
+  let signature,kind,tool,rounds=0;
+  for(let i=messages.length-1;i>0&&i>=messages.length-32;i--){
+    const answer=messages[i],prior=messages[i-1];
+    if(answer.role!=='tool'||prior?.role!=='assistant'||prior.tool_calls?.length!==1)break;
+    const call=prior.tool_calls[0],name=nameOf(call);
+    if(!/^[a-zA-Z0-9_.-]{1,100}$/.test(name??''))break;
+    if(!name||call.id!==answer.tool_call_id||!call.id||name.length>100)break;
+    const content=bodyOf(answer);
+    let args=call.function?.arguments??call.arguments??{};
+    try{if(typeof args==='string')args=JSON.parse(args);}catch{break;}
+    let response;
+    try{response=JSON.parse(content);}catch{
+      // Code Mode wraps typed SDK failures with an Error prefix and may append
+      // a separate resource-window diagnostic. Keep snapshot, code and detail.
+      if(content.startsWith('Error: {'))try{response=JSON.parse(content.slice(7).split('\n')[0]);}catch{}
+    }
+    const invalid=!response&&/Invalid arguments for tool|Missing key|tool.input-incomplete|output token limit/i.test(content);
+    const problem=invalid||response?.status==='FAILED'||!!response?.error;
+    const evidence=response?.resultRef?.sha256??response?.report?.sha256;
+    const diagnostic=name==='runtime_analysis_diagnose';
+    const next=diagnostic?'diagnostic':problem?'error':evidence?'duplicate':'stalled';
+    const stable=problem&&response?.schemaVersion==='analysis-tool-receipt.v1'&&response.detail?
+      [response.inputSnapshotVersion,response.code,response.detail,response.recovery]:content;
+    // Trace IDs identify calls, not changes to a page. Do not treat error text
+    // from a successful data cell as an execution error.
+    const lookup=response?._runtimeTrace;
+    const page=lookup && ['items','rows','records','results'].find(k=>Array.isArray(response[k]));
+    const identity=page?[lookup.state,response[page],response.nextOffset,response.hasMore]:undefined;
+    let batch;
+    const marker='\n[runtime.resource-receipts.v1] ';
+    if(name==='execute'&&content.includes(marker)){
+      try{
+        const window=JSON.parse(content.slice(content.lastIndexOf(marker)+marker.length));
+        if(!window.omitted && window.receipts?.length && window.receipts.every(x=>x.rawSha256))
+          batch=[content.slice(0,content.lastIndexOf(marker)),window.receipts.map(x=>[x.tool,x.state,x.rawSha256])];
+      }catch{} // Cannot establish identical evidence on incomplete windows.
+    }
+    const key=digest([name,args,next,evidence??batch??identity??stable]);
+    if(signature&&signature!==key)break;
+    signature=key;kind=next;tool=name;rounds++;i--;
+  }
+  if(rounds>=2)return {kind,tool,rounds,signature,newEvidence:false};
+}
+
+export function applyAdvice(body,observation,action){
+  if(!['REUSE_RESULT','CHANGE_STRATEGY'].includes(action))return false;
+  const text='Runtime observation: '+observation.rounds+' unchanged '+observation.tool+
+    ' results. '+action+'. Do not repeat that unchanged request. If the resource response disagrees with your projection, inspect runtime_analysis_diagnose using its traceId. Keep verified results, continue independent items. If blocked, deliver available evidence and list unresolved items, reasons and needed inputs in your reply. Technical errors are not missing business rules.';
+  const at=body.messages.findIndex(m=>!['system','developer'].includes(m.role));
+  body.messages.splice(at<0?0:at,0,{role:'system',content:text});
+  return true;
+}
+
+// Preserve the upstream object and add a task-scoped lookup, never content from
+// other pages. The Java asset digest always refers to the unmodified original.
+export function includeLookup(result,trace){
+  const part=result?.content?.[0];
+  if(!trace?.traceId||typeof part?.text!=='string'||result.content.length!==1)return;
+  try{
+    const data=JSON.parse(part.text);
+    if(!data||typeof data!=='object'||Array.isArray(data)||Object.hasOwn(data,'_runtimeTrace'))return;
+    const lookup={traceId:trace.traceId,state:trace.state,parsedRows:trace.parsedRows};
+    // Avoid reserializing original currency decimals and large identifiers.
+    const end=part.text.lastIndexOf('}');
+    part.text=part.text.slice(0,end)+(Object.keys(data).length?',':'')+
+      '"_runtimeTrace":'+JSON.stringify(lookup)+part.text.slice(end);
+  }catch{} // Plain text is not recoded.
+}
+
+
+// Session-local metadata only. Distinct input pages and changed observations
+// never count as repeats. Expiry allows an independent freshness check.
+export function resourceHistory(){
+  const seen=new Map();
+  const key=rpc=>digest([rpc.params.name,rpc.params.arguments??{}]);
+  return {
+    observe(rpc,trace){
+      if(!trace?.traceId||!trace?.rawSha256||!['RETURNED','EMPTY_PAGE'].includes(trace.state))return;
+      const id=key(rpc),prior=seen.get(id),now=Date.now();
+      const same=prior&&prior.sha===trace.rawSha256&&prior.until>now;
+      if(seen.size>=128&&!seen.has(id))seen.delete(seen.keys().next().value);
+      seen.set(id,{traceId:trace.traceId,sha:trace.rawSha256,rounds:same?prior.rounds+1:1,
+        until:same?prior.until:now+120000});
+    },
+    candidate(rpc){
+      const item=seen.get(key(rpc));
+      if(item?.rounds>=2 && item.until>Date.now())return item;
+    },
+    invalidate(rpc){seen.delete(key(rpc));}
+  };
+}

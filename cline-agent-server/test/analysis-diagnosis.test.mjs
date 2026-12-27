@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {recentProgress,applyAdvice} from '../src/analysis-diagnosis.mjs';
+import {resourceReceipt} from '../src/opencode-analysis/resource-receipts.mjs';
+
+const pair=(id,args,out,name='write')=>[
+  {role:'assistant',tool_calls:[{id,function:{name,arguments:JSON.stringify(args)}}]},
+  {role:'tool',tool_call_id:id,content:out},
+];
+test('initialization and missing response must not create a trace',()=>{
+  assert.equal(resourceReceipt(undefined,200,Buffer.from('{}')).traceId,undefined);
+  assert.equal(resourceReceipt('test',200,Buffer.from('{}')).state,'UNCONFIRMED');
+});
+test('Java trace survives empty raw page and is not reused for another tool',()=>{
+  const traceId='f4d1a6b7-93f2-4c8a-a191-3cc437fc9bdd';
+  const result={content:[{type:'text',text:'{"items":[]}'}],_meta:{analysisReceipt:{tool:'read',traceId,parsedRows:0}}};
+  const body=Buffer.from(JSON.stringify({result}));
+  assert.equal(resourceReceipt('read',200,body).traceId,traceId);
+  assert.equal(resourceReceipt('read',200,body).parsedRows,0);
+  assert.equal(resourceReceipt('other',200,body).traceId,undefined);
+});
+test('same error requires unchanged parameters and adjacent matched responses',()=>{
+  const a=pair('a',{},'Missing key'),b=pair('b',{},'Missing key');
+  const messages=[...a,...b,...pair('c',{},'Missing key')];
+  const observed=recentProgress(messages);
+  assert.equal(observed.kind,'error');
+  assert.equal(observed.rounds,3);
+  assert.equal(recentProgress([...a,...pair('b',{path:'x'},'Missing key')]),undefined);
+  assert.equal(recentProgress([...a,...pair('b',{},'changed')]),undefined);
+  assert.equal(recentProgress([...a,{role:'user',content:'new evidence'},...b]),undefined);
+  assert.equal(recentProgress([...a,b[0],a[1]]),undefined);
+  const request={messages:[...messages],tools:[{name:'write'}]};
+  assert.ok(applyAdvice(request,observed,'CHANGE_STRATEGY'));
+  assert.deepEqual(request.messages.slice(1),messages);
+  assert.equal(request.tools.length,1);
+});
+test('page offsets, output changes and concurrent batches are distinct',()=>{
+  const output=JSON.stringify({resultRef:{sha256:'a'}});
+  const a=pair('a',{offset:0},output,'query'),b=pair('b',{offset:10},output,'query');
+  assert.equal(recentProgress([...a,...b]),undefined);
+  assert.equal(recentProgress([...a,...pair('c',{offset:0},output,'query')]).kind,'duplicate');
+  assert.equal(recentProgress([...a,{...b[0],tool_calls:[...b[0].tool_calls,...a[0].tool_calls]},b[1]]),undefined);
+});
+
+import {supplyBinding} from '../src/supply-binding.mjs';
+test('only bind the complete set of unique verified supply aliases',()=>{
+  const receipt={code:'INVALID_REQUEST',unboundTables:['source_a','source_b']};
+  const sources=[{alias:'source_a',datasetReference:'a'},{alias:'source_b',datasetReference:'b'}];
+  assert.deepEqual(supplyBinding({},receipt,sources),{source_a:'a',source_b:'b'});
+  assert.equal(supplyBinding({tables:{}},receipt,sources),undefined);
+  assert.equal(supplyBinding({},receipt,sources.slice(1)),undefined);
+  assert.equal(supplyBinding({},receipt,[...sources,sources[0]]),undefined);
+  assert.equal(supplyBinding({},{...receipt,code:'SQL_EXECUTION_ERROR'},sources),undefined);
+});
+
+import {includeLookup} from '../src/analysis-diagnosis.mjs';
+test('adding a lookup preserves exact numeric text and tracks repeated pages',()=>{
+  const page=id=>{
+    const result={content:[{text:'{"items":[{"n":9007199254740993,"price":1.2300}]}'}]};
+    includeLookup(result,{traceId:id,state:'RETURNED'});
+    assert.match(result.content[0].text,/9007199254740993.*1[.]2300/);
+    return pair(id,{},result.content[0].text,'resource');
+  };
+  assert.equal(recentProgress([...page('a'),...page('b')]).rounds,2);
+});
+
+import {resourceHistory} from '../src/analysis-diagnosis.mjs';
+test('repeated upstream page must have the same request and identical Java evidence',()=>{
+  const log=resourceHistory();
+  const request={params:{name:'resource',arguments:{offset:0}}};
+  const receipt={traceId:'a',rawSha256:'first',state:'EMPTY_PAGE'};
+  log.observe(request,receipt);
+  assert.equal(log.candidate(request),undefined);
+  log.observe(request,{...receipt,traceId:'b'});
+  assert.equal(log.candidate(request).traceId,'b');
+  assert.equal(log.candidate({params:{name:'resource',arguments:{offset:2}}}),undefined);
+  log.observe(request,{...receipt,rawSha256:'next'});
+  assert.equal(log.candidate(request),undefined);
+  log.invalidate(request);
+  assert.equal(log.candidate(request),undefined);
+});
+test('SDK timing noise cannot hide the same failure; changed snapshot resets diagnosis',()=>{
+  const error=(id,version,durationMs)=>pair(id,{code:'query'},'Error: '+JSON.stringify({
+    schemaVersion:'analysis-tool-receipt.v1',status:'FAILED',code:'INVALID_REQUEST',
+    inputSnapshotVersion:version,detail:'Unknown binding',durationMs}),'execute');
+  assert.equal(recentProgress([...error('a','s1',10),...error('b','s1',30)]).kind,'error');
+  assert.equal(recentProgress([...error('a','s1',10),...error('b','s2',10)]),undefined);
+});

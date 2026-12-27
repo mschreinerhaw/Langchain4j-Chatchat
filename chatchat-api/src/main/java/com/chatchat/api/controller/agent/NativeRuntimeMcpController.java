@@ -217,6 +217,11 @@ public class NativeRuntimeMcpController {
         });
     }
 
+    private boolean canDiagnose(CodingTaskContract c) {
+        return CodingEngineType.fromContext(c.runtimeContext())==CodingEngineType.OPENCODE
+            && !NativeSiloTaskService.studio(c)
+            && c.authorization().allowedTools().containsAll(List.of("read_files","python_execute","editor"));
+    }
     @PostMapping("/mcp") public ResponseEntity<?> mcp(@RequestHeader(HttpHeaders.AUTHORIZATION)String auth,@RequestBody JsonNode rpc){
         return authorized(auth,c->{
             if(!rpc.isObject()||rpc.toString().length()>(NativeSiloTaskService.studio(c)?250000:16000)||!rpc.path("jsonrpc").asText().equals("2.0"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Bounded JSON-RPC 2.0 request required");
@@ -226,7 +231,9 @@ public class NativeRuntimeMcpController {
             if(method.equals("initialize"))result=Map.of("protocolVersion","2025-03-26","capabilities",Map.of("tools",Map.of()),"serverInfo",Map.of("name","runtime-authorized-tools","version","1.0.0"));
             else if(method.equals("ping"))result=Map.of();
             else if(method.equals("tools/list")){
-                var list=new ArrayList<Map<String,Object>>();for(String tool:List.of("web_search","web_fetch","web_download"))if(c.authorization().allowedTools().contains(tool)){
+                var list=new ArrayList<Map<String,Object>>();
+                if(canDiagnose(c))list.add(AnalysisDiagnostics.spec());
+                for(String tool:List.of("web_search","web_fetch","web_download"))if(c.authorization().allowedTools().contains(tool)){
                     String field=tool.equals("web_search")?"query":"url";
                     list.add(Map.of("name",tool,"description",tool.equals("web_download")?"Download an authorized public PDF/CSV/JSON/TXT/HTML into this task workspace; returns its local path, source and hash.":tool.equals("web_search")?"Search public Internet sources through the configured Runtime search provider.":"Read a public webpage through the Runtime SSRF-guarded fetch service.","inputSchema",schema(tool,c)));
                 }
@@ -258,6 +265,15 @@ public class NativeRuntimeMcpController {
                 result=Map.of("tools",list);
             }else if(method.equals("tools/call")){
                 String tool=rpc.path("params").path("name").asText();boolean document="document_search".equals(tool);boolean agentSkill="agent_skill_read".equals(tool);
+                if(AnalysisDiagnostics.TOOL.equals(tool)){
+                    if(!canDiagnose(c))throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+                    var params=rpc.path("params");
+                    var data=new AnalysisDiagnostics(evidence,json).inspect(c,
+                        params.has("arguments")?params.path("arguments"):json.createObjectNode(),params.path("_meta"),market);
+                    return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",rpc.path("id"),"result",
+                        Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(data),StandardCharsets.UTF_8))),
+                            "isError",data.containsKey("error"))));
+                }
                 if (com.chatchat.api.runtime.coding.nativecline.NativeBusinessResources.TOOLS.contains(tool)) {
                     var value = business.call(c, tool, rpc.path("params").path("arguments"));
                     result = Map.of("content",List.of(Map.of("type","text","text",
@@ -307,9 +323,10 @@ public class NativeRuntimeMcpController {
                     var value = market.read(c, tool, rpc.path("params").path("arguments"));
                     requireActive(c);
                     String call = evidence.hash(List.of(tool, rpc.path("id"), rpc.path("params").path("arguments")));
-                    evidence.archive(c, "market-" + call, "market-read-receipt.json", evidence.bytes(value));
+                    var file=evidence.archive(c, "market-" + call, "market-read-receipt.json", evidence.bytes(value));
                     return ResponseEntity.ok(Map.of("jsonrpc", "2.0", "id", json.convertValue(rpc.path("id"), Object.class),
-                        "result", Map.of("content", List.of(Map.of("type", "text", "text",
+                        "result", Map.of("_meta",Map.of("analysisReceipt",new AnalysisDiagnostics(evidence,json).record(c,tool,rpc,value,file)),
+                            "content", List.of(Map.of("type", "text", "text",
                             new String(evidence.bytes(value), StandardCharsets.UTF_8))), "isError", false)));
                 }
                 if(!CodingInternetAccess.NATIVE_TOOLS.contains(tool)&&!document&&!agentSkill)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Tool outside Native task capability");
@@ -330,8 +347,10 @@ public class NativeRuntimeMcpController {
                 }
                 // Binary material is removed from model context by the trusted
                 // Node broker after verifying the hash and staging local bytes.
-                var audit=new LinkedHashMap<String,Object>(value);if(tool.equals("web_download"))audit.remove("content");evidence.archive(c,(document?"document-search-":"internet-")+rpc.path("id").asText(),document?"document-search-receipt.json":"internet-receipt.json",evidence.bytes(audit));
-                result=Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),"isError","ERROR".equals(value.get("status")));
+                var audit=new LinkedHashMap<String,Object>(value);if(tool.equals("web_download"))audit.remove("content");var receiptFile=evidence.archive(c,(document?"document-search-":"internet-")+rpc.path("id").asText(),document?"document-search-receipt.json":"internet-receipt.json",evidence.bytes(audit));
+                var meta=canDiagnose(c)&&Set.of("web_search","web_fetch","document_search").contains(tool)
+                    ?Map.of("analysisReceipt",new AnalysisDiagnostics(evidence,json).record(c,tool,rpc,audit,receiptFile)):Map.of();
+                result=Map.of("_meta",meta,"content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),"isError","ERROR".equals(value.get("status")));
             }else throw new ResponseStatusException(HttpStatus.FORBIDDEN,"MCP method not authorized");
             return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",json.convertValue(rpc.path("id"),Object.class),"result",result));
         });

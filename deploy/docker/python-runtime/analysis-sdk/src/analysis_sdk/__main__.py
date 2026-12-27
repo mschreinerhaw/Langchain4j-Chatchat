@@ -706,6 +706,8 @@ def main():
             _catalog_operation(args, result)
     except AnalysisError as error:
         result.update(status="FAILED", code=error.code, detail=error.detail[:1000])
+        if getattr(error, "unbound_tables", None):
+            result["unboundTables"] = error.unbound_tables
         if args.query_stdin or args.explore_stdin:
             from .docs import sql_error_note
             if note := sql_error_note(error.detail):

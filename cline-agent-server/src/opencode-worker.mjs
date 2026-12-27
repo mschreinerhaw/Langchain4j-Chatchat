@@ -270,6 +270,7 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
     .filter(([capability]) => config.toolPermissions.includes(capability)).map(([,action]) => allow(action));
   const calendar = calendarTools.map(t=>allow('system_calendar_'+t));
   const permissions = [deny('*'), ...calendar,
+    ...(progress && resources.length ? [allow('runtime_analysis_diagnose')] : []),
     ...resources.map(tool => allow('runtime_resources_' + tool)),
     ...(workflows ? templateWorkflowTools.map(t=>allow('template_workflow_'+t)) : []),
     ...nativeReadTools,
@@ -389,6 +390,10 @@ export async function openCodeWorker(config, session) {
         type:'local', command:['/usr/local/bin/python3','-I','-B',
           fileURLToPath(new URL('./opencode-report.py',import.meta.url))],
         cwd:'/workspace',codemode:false,protocol:'legacy',
+      }} : {}),
+      ...(progress && resources.length ? {runtime:{
+        type:'remote',url:'http://127.0.0.1:18329/mcp',protocol:'legacy',codemode:false,pool:false,
+        headers:{Authorization:'Bearer '+openCodeLocalCredential,'x-runtime-analysis-only':'guard'}
       }} : {}),
       system_calendar: {
         type: 'remote', url: 'http://127.0.0.1:18329'+calendarPath, protocol: 'legacy', codemode: false, pool: false,

@@ -117,7 +117,11 @@ export function resourceReceipt(tool,status,raw,pages,args){
     status===422||code===-32602||['INVALID_REQUEST','INVALID_ARGUMENT','INVALID_PARAMS'].includes(code)||status===400&&!error?'INVALID_ARGUMENT':
     failed?'FAILED':dataStatus??page?.state??(Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED');
   const text=typeof payload==='string'&&payload.length?payload:JSON.stringify(content??error??null);
-  return {tool,httpStatus:status,outcome,payloadKind,...(page?{page}:{}),
+  const verified=result?._meta?.analysisReceipt;
+  const evidence=verified && verified.tool===tool && /^[0-9a-f-]{36}$/.test(verified.traceId??'') ?
+    {traceId:verified.traceId,rawSha256:verified.rawSha256,rawBytes:verified.rawBytes,
+      parsedRows:verified.parsedRows,reportedRows:verified.reportedRows,javaState:verified.state}:{};
+  return {tool,...evidence,httpStatus:status,outcome,payloadKind,...(page?{page}:{}),
     ...(typeof code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(code)?{errorCode:code}:{}),
     ...(Number.isSafeInteger(observation?.returnedRowCount)?{rows:observation.returnedRowCount}:{}),
     state:failed?'FAILED':Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED',
@@ -159,12 +163,16 @@ export function observeResource(key,req,upstream){
         try{channel.list(JSON.parse(Buffer.concat(chunks)).result.tools);}catch{}
         return;
       }
+      if(!tool)return;
       if(size<=limit){
         const bytes=Buffer.concat(chunks);
         let payloadKey;
         try{
           const body=JSON.parse(bytes);
-          if(body.result)payloadKey=digest(JSON.stringify([reply.statusCode,body.result]));
+          if(body.result){
+            const rawHash=body.result._meta?.analysisReceipt?.rawSha256;
+            payloadKey=digest(JSON.stringify([reply.statusCode,rawHash??body.result.content,body.result.isError]));
+          }
         }catch{}
         finish({...resourceReceipt(tool,reply.statusCode,bytes,channel.pages,args),payloadKey});
         return;
@@ -198,10 +206,12 @@ export function receiptProjection(read=readResourceWindow){
       cursor=window.sequence;
       // A transformation can discard a successful response or an error. Inspect
       // JSON shape only, never infer transport outcomes from model source code.
+      let projectedRows;
       let emptyWrapper=part.text.trim()==='[]';
       if(!emptyWrapper && part.text.length<=4096){
         try{
           const value=JSON.parse(part.text);
+          if(Array.isArray(value))projectedRows=value.length;
           const entries=value && typeof value==='object'?Object.values(value):[];
           emptyWrapper=entries.length>0 && entries.every(x=>Array.isArray(x)&&x.length===0);
         }catch{} // Non-JSON is still valid Code Mode output.
@@ -234,7 +244,7 @@ export function receiptProjection(read=readResourceWindow){
         });
       }
       while(receipts.length>1&&Buffer.byteLength(JSON.stringify(receipts))>8192)receipts.shift();
-      part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',emptyWrapper,guidance,count,omitted:count-receipts.length,receipts});
+      part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',emptyWrapper,guidance,projectedRows:emptyWrapper?0:projectedRows,count,omitted:count-receipts.length,receipts});
       return true;
     }
   };

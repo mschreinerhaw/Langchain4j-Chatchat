@@ -665,6 +665,7 @@ function warmReportDocs(receipt,engine){
     }
   }catch{/* SDK lookup remains available on a cache miss. */}
 }
+import {supplyBinding} from './supply-binding.mjs';
 let meaningCache;
 async function meanings(){
   if(!tableRefs || !formats.includes('JSONL'))return [];
@@ -730,7 +731,11 @@ async function sdkCall(name,input={},bindingRepair){
   try {
     const receipt=JSON.parse(run.stdout);
     if(bindingRepair)receipt.bindingRepair=bindingRepair;
-    if(key && run.exitCode!==0 && receipt.code==='SQL_EXECUTION_ERROR'){
+    if(!bindingRepair && name==='analysis_query' && tableRefs && run.exitCode!==0 && receipt.unboundTables){
+      const tables=supplyBinding(input,receipt,await meanings());
+      if(tables)return sdkCall(name,{...input,tables},{source:'verifiedSupply',aliases:Object.keys(tables)});
+    }
+    if(key && run.exitCode!==0 && ['INVALID_REQUEST','DATASET_NOT_FOUND','SQL_EXECUTION_ERROR'].includes(receipt.code)){
       if(failedKeys.size>=128)failedKeys.delete(failedKeys.values().next().value);
       failedKeys.add(key);
       const scope=scopeKey||await helpers.inventoryKey().catch(()=>null);
@@ -1088,7 +1093,7 @@ async function sdkCall(name,input={},bindingRepair){
         delete receipt.inputSnapshotVersion;
       }
       if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
-        return resultContent({...scope,projectionCheck:receipt.projectionCheck,pagination:receipt.pagination,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,reuseSource:run.replayed?"verifiedDelivery":receipt.reuseSource,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,bindingRepair,projectionCheck:receipt.projectionCheck,pagination:receipt.pagination,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,reuseSource:run.replayed?"verifiedDelivery":receipt.reuseSource,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,preview,previewComplete:previewComplete===true,
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -1096,7 +1101,7 @@ async function sdkCall(name,input={},bindingRepair){
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({projectionCheck:receipt.projectionCheck,pagination:receipt.pagination,sourceSemantics:receipt.sourceSemantics,semanticHint:receipt.semanticHint,status,tool,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({bindingRepair,projectionCheck:receipt.projectionCheck,pagination:receipt.pagination,sourceSemantics:receipt.sourceSemantics,semanticHint:receipt.semanticHint,status,tool,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);

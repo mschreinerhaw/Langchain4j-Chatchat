@@ -1319,7 +1319,7 @@ export function analysisBoundary(config={}) {
         resume:'Use the registered table directly or change the question or evidence. Finish independent items and disclose unresolved gaps.'};
     },
     failure(key,code,detail) {
-      if(code!=='SQL_EXECUTION_ERROR'||!detail)return;
+      if(!['INVALID_REQUEST','DATASET_NOT_FOUND','SQL_EXECUTION_ERROR'].includes(code)||!detail)return;
       record(key,JSON.stringify([code,detail]));
     },
     blocked(key) {

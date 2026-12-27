@@ -17,6 +17,10 @@ test('analysis helpers inherit signed capabilities and the HTML delivery scope',
     deliveryRules:[{directory:'output',type:'REPORT',formats:['html']}]};
   const grants = (patch={},agent='runtime-analysis') => openCodeWorkerPermissions({...config,...patch},agent)
     .permissions.filter(p=>p.effect==='allow').map(p=>p.action);
+  const files=actions=>actions.filter(a=>a.startsWith('runtime_file_')).sort();
+  assert.deepEqual(files(grants()),['append','compose','finalize','inspect','prepare'].map(n=>'runtime_file_'+n));
+  assert.deepEqual(files(grants({openCodeWritePolicy:{enableChunkWrite:false}})),[]);
+  assert.deepEqual(files(grants({},'runtime-attachments')),[]);
   assert.ok(grants().includes('runtime_python_dashboard'));
   assert.ok(grants().includes('runtime_python_status'));
   assert.ok(grants().includes('runtime_python_files'));
@@ -25,7 +29,7 @@ test('analysis helpers inherit signed capabilities and the HTML delivery scope',
     assert.ok(!grants(patch).includes('runtime_python_dashboard'));
   for(const actions of [grants({},'runtime-planning'),grants({openCodeStudio:true}),
     ...['read_files','editor','python_execute'].map(key=>grants({toolPermissions:contract.toolPermissions.filter(t=>t!==key)}))])
-    assert.ok(!actions.some(a=>['runtime_python_status','runtime_python_dashboard','runtime_python_files'].includes(a)));
+    assert.ok(!actions.some(a=>a.startsWith('runtime_file_')||['runtime_python_status','runtime_python_dashboard','runtime_python_files'].includes(a)));
 });
 
 test('task broker permits bound model discovery without exposing gateway inventory', () => {

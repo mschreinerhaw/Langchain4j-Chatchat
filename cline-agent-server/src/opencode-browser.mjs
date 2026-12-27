@@ -1,3 +1,4 @@
+import {fileTools,plan,validate} from './file-assist.mjs';
 import {createInterface} from 'node:readline';
 import {createConnection} from 'node:net';
 import {once} from 'node:events';
@@ -24,7 +25,7 @@ const tool={name:'test',description:'Offline work/ or output/ HTML; page-relativ
 // not a token count. Leave room for JSON, tool metadata and non-ASCII text.
 // Preserve the transport ceiling for already generated, complete requests.
 const sectionLimit=16*1024;
-const outputTokens=process.argv[2]==='--output-tokens'?Number(process.argv[3]):undefined;
+const outputTokens=process.argv.includes('--output-tokens')?Number(process.argv[process.argv.indexOf('--output-tokens')+1]):undefined;
 const targetIndex=process.argv.indexOf('--chunk-target');
 const target=targetIndex>0?Number(process.argv[targetIndex+1]):undefined;
 const sectionSize=Number.isSafeInteger(outputTokens)&&outputTokens>0
@@ -104,11 +105,11 @@ if(dirFlag>0){
  journal.exec('PRAGMA busy_timeout=3000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS sections(kind TEXT,path TEXT,data TEXT,checksum TEXT,PRIMARY KEY(kind,path))');
 }
 const drafts=store('draft'), published=store('published');
-async function writeChunk(args){
+async function writeChunk(args,name){
  if(!journal)return chunk(args);
  journal.exec('BEGIN IMMEDIATE');
  try{
-  const result=await chunk(args);
+  const result=await (assist?fileCall(name,args):chunk(args));
   journal.exec('COMMIT');
   return result;
  }catch(error){
@@ -132,9 +133,9 @@ function draftStatus(count){
  if(count>1)return {nextPart:count+1};
  return {nextPart:count+1,hint:'Draft only. Continue with the same path and nextPart as part. Set final=true on the last part before read, edit or execute.'};
 }
-async function section(path,content,part,final){
+async function section(path,content,part,final,composed=false){
  if(!Number.isSafeInteger(part)||part<1||part>128||typeof final!=='boolean'||typeof content!=='string'
-    ||[...content].length>acceptedSize)throw Error('Invalid numbered section');
+    ||(!composed&&[...content].length>acceptedSize))throw Error('Invalid numbered section');
  const parts=drafts.get(path)??[];
  if(!parts.length){
   const receipt=await existingSection(path,part,content,final);
@@ -162,10 +163,13 @@ async function section(path,content,part,final){
  return receipt;
 }
 
-async function chunk({path,content,sha256,part,final}){
+function checkPath(path){
  if(typeof path!=='string'||path.length>400||!/^(work|output)\//.test(path)
     ||(!/\.(html|js|mjs|css)$/.test(path) && !(analysisSections && /\.(md|json|txt|csv|svg)$/.test(path)) && !(scripts && path.startsWith('work/') && path.endsWith('.py')))
     ||!path.split('/').every(part=>/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(part)))throw Error('Invalid web section path');
+}
+async function chunk({path,content,sha256,part,final}){
+ checkPath(path);
  if(content!==undefined&&(typeof content!=='string'||!content.length||!content.isWellFormed()||[...content].length>acceptedSize))
   throw Error('Invalid web section content');
  if(part!==undefined||final!==undefined){
@@ -368,7 +372,125 @@ async function execute({input,projectSha256},capture=true){
  }finally{clearTimeout(queueTimer);clearTimeout(timer);socket.destroy();}
 }
 
-const availableTools=process.argv.includes('--sections-only')?[chunkTool]:process.argv.includes('--browser-only')?[tool]:[tool,chunkTool];
+
+const assist=process.argv.includes('--file-assist');
+const proactive=process.argv.includes('--proactive');
+if(assist&&(!journal||!scripts))throw Error('File assistance needs an analysis draft store');
+async function sourceText(path){
+ checkPath(path);
+ const draft=drafts.get(path);
+ if(draft)return draft.join('');
+ const fd=await openSection(path,constants.O_RDONLY,false);
+ try{
+  const info=await fd.stat();
+  if(!info.isFile()||info.nlink!==1||info.size>2097152||
+     await realpath('/proc/self/fd/'+fd.fd)!==resolve('/workspace',path))throw Error('Invalid source');
+  const buffer=Buffer.alloc(info.size);
+  if((await fd.read(buffer)).bytesRead!==info.size)throw Error('Source changed');
+  return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(buffer);
+ }finally{await fd.close();}
+}
+
+
+// Check only static local dependencies. Never fetch URLs or expose signed query strings.
+async function references(path,data){
+ const assets=[],issues=[];
+ for(const match of data.matchAll(/<(?:script|img|link)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"']*)["']/gi)){
+  if(assets.length+issues.length>=16){issues.push('More than 16 references; check browser bundle');break;}
+  const ref=match[1].split(/[?#]/)[0].replace(/^\.\//,'');
+  if(!ref||/^data:/i.test(ref))continue;
+  if(!/^[\p{L}\p{N}_./ -]{1,200}$/u.test(ref)||ref.startsWith('/')||ref.split('/').includes('..')){
+   issues.push('Nonlocal or unsupported offline reference');continue;
+  }
+  let fd;
+  try{
+   fd=await openSection(path.slice(0,path.lastIndexOf('/')+1)+ref,constants.O_RDONLY,false);
+   const stat=await fd.stat();
+   if(!stat.isFile()||stat.nlink!==1)throw Error();
+   assets.push(ref);
+  }catch{issues.push('Check local asset '+ref);}
+  finally{await fd?.close();}
+ }
+ return {assets,issues};
+}
+async function fileCall(name,args){
+ const {path,part,parts,sha256,replaceSha256,fragments}=args;
+ checkPath(path);
+ const definition=availableTools.find(t=>t.name===name).inputSchema;
+ if(definition.required.some(key=>args[key]===undefined)||Object.keys(args).some(k=>!Object.hasOwn(definition.properties,k)))
+  throw Error('Check required fields: '+definition.required.join(', '));
+ const draft=drafts.get(path);
+ if(name==='prepare'||name==='inspect'){
+  let state;
+  try{
+   const data=await sourceText(path);
+   state={stage:draft?'DRAFT':'EXISTING',bytes:Buffer.byteLength(data),sha256:digest(data),
+    ...(draft?{nextPart:draft.length+1}:{}),...(name==='inspect'?{tail:data.slice(-480)}:{})};
+  }catch(e){if(e.code!=='ENOENT')throw e;state={stage:'NEW',bytes:0,nextPart:1};}
+  if(name==='inspect')return {status:'PASSED',path,...state};
+  const nativeWriteAllowed=!process.argv.includes('--no-write');
+  const budget=plan(args,outputTokens,sectionSize,state.bytes);
+  if(state.stage==='EXISTING')budget.recommendedStrategy='NATIVE_EDIT';
+  else if(!nativeWriteAllowed&&budget.recommendedStrategy==='NATIVE_WRITE')budget.recommendedStrategy='CHUNKED_WRITE';
+  return {status:'PASSED',path,...state,...budget,nativeWriteAllowed,
+   availableStrategies:[...(nativeWriteAllowed?['NATIVE_WRITE']:[]),'NATIVE_EDIT','CHUNKED_WRITE','TEMPLATE_COMPOSE','PYTHON_GENERATE']};
+ }
+ if(name==='finalize'){
+  if(!Number.isSafeInteger(parts)||parts<1||parts>127)throw Error('Invalid parts');
+  if(!draft){
+   const prior=published.get(path);
+   if(prior?.receipt.sha256===sha256&&prior.part===parts+1&&prior.last===digest('')){
+    const replay=await existingSection(path,parts+1,'',true);
+    if(replay)return {...replay,alreadyApplied:true};
+   }
+   throw Error('No matching draft; inspect path');
+  }
+  const data=draft.join('');
+  if(parts!==draft.length||digest(data)!==sha256)throw Error('Stale draft; inspect before finalize');
+  let checked;
+  try{checked=validate(path,data);}
+  catch(e){return {status:'FAILED',code:'FILE_VALIDATION_FAILED',message:e.message.slice(0,360),
+   path,sha256,parts,recovery:'Draft retained. Replace affected part with replaceSha256 or append missing content.'};}
+  const resources=proactive&&path.endsWith('.html')?await references(path,data):undefined;
+  return {...await section(path,'',parts+1,true),checked,resources};
+ }
+ if(!Number.isSafeInteger(part)||part<1||part>127)throw Error('Invalid part');
+ let content=args.content;
+ if(name==='compose'){
+  if(!Array.isArray(fragments)||!fragments.length||fragments.length>32)throw Error('Invalid fragments');
+  content='';
+  for(const f of fragments){
+   let value;
+   if(typeof f?.text==='string'&&Object.keys(f).length===1)value=f.text;
+   else{
+    if(!f||f.path===path||Object.keys(f).length!==2||typeof f.sha256!=='string')throw Error('Expected text or source path and sha256');
+    value=await sourceText(f.path);
+    if(digest(value)!==f.sha256)throw Error('Source changed; inspect again');
+   }
+   if(Buffer.byteLength(content)+Buffer.byteLength(value)>2097152)throw Error('Composition exceeds 2 MiB');
+   content+=value;
+  }
+ }
+ if(typeof content!=='string'||!content.length||!content.isWellFormed()||
+    (name==='append'&&[...content].length>acceptedSize))throw Error('Expected nonempty complete content');
+ if(replaceSha256!==undefined){
+  if(!draft||part>draft.length||typeof replaceSha256!=='string'||
+    (draft[part-1]!==content&&digest(draft.join(''))!==replaceSha256))throw Error('Stale repair; inspect draft');
+  draft[part-1]=content;
+  const data=draft.join('');
+  if(Buffer.byteLength(data)>2097152)throw Error('File exceeds 2 MiB');
+  drafts.set(path,draft);
+  return {status:'PASSED',path,published:false,bytes:Buffer.byteLength(data),sha256:digest(data),nextPart:draft.length+1};
+ }
+ const receipt=await section(path,content,part,false,name==='compose');
+ if(proactive){
+  delete receipt.hint;
+  receipt.resume={nextPart:receipt.nextPart,finalize:{parts:receipt.nextPart-1,sha256:receipt.sha256}};
+ }
+ return receipt;
+}
+
+const availableTools=assist?fileTools(outputTokens,sectionSize,proactive,process.argv.includes('--html-report')):process.argv.includes('--sections-only')?[chunkTool]:process.argv.includes('--browser-only')?[tool]:[tool,chunkTool];
 if(process.getuid()!==10001)throw Error('Restricted Worker required');
 if(process.argv[2]==='--delivery-check'){
  const {deliveryCheck}=await import('./delivery-browser.mjs');
@@ -384,12 +506,12 @@ if(process.argv[2]==='--delivery-check'){
   else if(request.method==='tools/list')result={tools:availableTools};
   else if(request.method==='ping')result={};
   else if(request.method==='tools/call'&&availableTools.some(t=>t.name===request.params.name)&&line.length<=32768){
-   const receipt=await (request.params.name===tool.name?run:writeChunk)(request.params.arguments);
+   const receipt=await (request.params.name===tool.name?run:writeChunk)(request.params.arguments,request.params.name);
    if(request.params.name===chunkTool.name)receipt.nextSectionChars=sectionSize;
    result={isError:receipt.status!=='PASSED',content:[{type:'text',text:JSON.stringify(receipt)}]};
   }else throw Error('Unsupported request');
   console.log(JSON.stringify({jsonrpc:'2.0',id:request.id,result}));
  }catch(error){
-  console.log(JSON.stringify({jsonrpc:'2.0',id:request?.id??null,error:{code:-32602,message:error.code?'Preview unavailable: '+error.code:error.message.slice(0,150)}}));
+  console.log(JSON.stringify({jsonrpc:'2.0',id:request?.id??null,error:{code:-32602,message:error.code?(assist?'File unavailable: ':'Preview unavailable: ')+error.code:error.message.slice(0,150)}}));
  }
 }

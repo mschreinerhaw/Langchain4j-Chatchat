@@ -291,6 +291,8 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
       allow('runtime_python_frontend_generate_report')] : []),
     ...(browser ? [allow('runtime_browser_test')] : []),
     ...(business ? [allow('business_*')] : []),
+    ...(sections && progress && agent==='runtime-analysis'
+      ? ['prepare','inspect','append','compose','finalize'].map(name=>allow('runtime_file_'+name)) : []),
     ...(sections ? [allow('runtime_browser_chunk')] : []),
     ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
     deny('edit', 'input/*'), deny('edit', '.agents/*'), deny('edit', '.opencode/*'), deny('edit', 'opencode.json*'),
@@ -403,6 +405,14 @@ export async function openCodeWorker(config, session) {
         type:'local',command:[process.execPath,fileURLToPath(new URL('./business-worker.cjs',import.meta.url)),
           ...(process.env.RUNTIME_BROWSER_CODEGEN==='1'?['--tests']:[])],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:55000},
+      }} : {}),
+      ...(draftDir && progress && agent==='runtime-analysis' ? {runtime_file:{
+        type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
+          '--file-assist','--proactive','--output-tokens',String(maxOutputTokens),'--work-scripts','--draft-dir',draftDir,
+          ...(dashboard ? ['--html-report'] : []),
+          ...(policy?.disableNativeWrite ? ['--no-write'] : []),
+          ...(policy ? ['--chunk-target',String(policy.recommendedChunkTokens)] : [])],
+        cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
       }} : {}),
       ...(sections||browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),

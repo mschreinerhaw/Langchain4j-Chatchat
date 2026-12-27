@@ -14,7 +14,7 @@ assert(executable);
 const calls=[['runtime_python_execute',{path:'example.py',source:'print(6*7)'}],
  ['write',{path:'work/script.py',content:'n=42'}],
  ['write',{path:'work/truncated.py',content:'print(0)'}],
- ['edit',{path:'work/script.py',oldText:'n=42',newText:'n=42\nprint(n)'}],
+ ['edit',{path:'work/script.py',oldString:'n=42',newString:'n=42\nprint(n)'}],
  ['runtime_python_execute',{path:'work/script.py'}],
  ['write',{path:'page.html',content:'<html><body>42</body></html>'}],
  ['read',{path:'page.html'}],

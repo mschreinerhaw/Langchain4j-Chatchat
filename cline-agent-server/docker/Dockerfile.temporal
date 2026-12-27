@@ -8,6 +8,7 @@ USER root
 # Replace the service source tree so removed plugins cannot survive a base image upgrade.
 RUN rm -rf /opt/runtime-os/coding-node/service/src
 COPY cline-agent-server/src/ /opt/runtime-os/coding-node/service/src/
+RUN chmod 0555 /opt/runtime-os/coding-node/service/src/oci-shell-client.mjs
 COPY coding-agent-node/src/skill-distribution.js /opt/runtime-os/coding-node/coding-agent-node/src/
 COPY deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/ /usr/local/lib/python3.11/site-packages/analysis_sdk/
 USER root

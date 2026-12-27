@@ -25,7 +25,7 @@ test('compaction discovery is root-only, once, additive, and ignores failed read
   assert.deepEqual(read(),['original']);
 });
 
-test('analysis accepts only unambiguous complete Python write aliases', async () => {
+test('analysis leaves native write parameters unchanged, including malformed calls', async () => {
   let before;
   await plugin.setup({tool:{hook(name, fn) { if (name === 'execute.before') before = fn; }}});
   const run = (input,tool='write') => {
@@ -34,7 +34,7 @@ test('analysis accepts only unambiguous complete Python write aliases', async ()
     return event.input;
   };
   const ok={path:'work/alias.py',source:'print(42)'};
-  assert.deepEqual(run(ok),{path:ok.path,content:ok.source});
+  assert.equal(run(ok),ok);
   for(const patch of [{path:'../alias.py'},{path:'input/script.py'},{path:'report.html'},
     {source:' '},{source:'x'.repeat(16385)},{content:''},{extra:1},{source:'x\0'}]){
     const value={...ok,...patch};

@@ -13,6 +13,7 @@ test('verified reuse survives interleaving and respects pages, changed data and 
   assert.equal(b.verified('b',{...r,sampleScope:true}),undefined);
   for(const reason of ['first','second','second'])b.failure('key','SQL_EXECUTION_ERROR',reason);
   assert.equal(b.blocked('key').status,'FAILED');
+  assert.equal(b.blocked('key').detail,'second');
   assert.equal(b.blocked('corrected'),undefined);
   b.failure('key','SQL_EXECUTION_ERROR','new');
   assert.equal(b.blocked('key'),undefined);

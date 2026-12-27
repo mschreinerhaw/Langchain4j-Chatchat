@@ -14,6 +14,7 @@ function compactReceipt(item){
 export function resourceChannel(configFile,uid,names){
   const key=randomUUID(), file=configFile+suffix;
   let sequence=0, active=true, catalog;
+  const schemas=new Map();
   const receipts=[],history=new Map(),pages=pageHistory();
   function publish(receipt){
     if(!active)return;
@@ -42,8 +43,10 @@ export function resourceChannel(configFile,uid,names){
     }catch{try{unlinkSync(tmp);}catch{}}
   }
   publish();
-  channels.set(key,{names,publish,pages,list(tools){
+  channels.set(key,{names,publish,pages,schemas,list(tools){
     if(!Array.isArray(tools))return;
+    schemas.clear();
+    for(const t of tools)if(names.includes(t?.name))schemas.set(t.name,t.inputSchema);
     const signatures=tools.filter(t=>names.includes(t?.name)).map(({name,inputSchema:s})=>({
       name,params:Object.entries(s?.properties??{}).map(([k,v])=>
         k+(s?.required?.includes?.(k)?'':'?')+':'+(v?.type??'unknown'))
@@ -141,15 +144,37 @@ export function resourceReceipt(tool,status,raw,pages,args){
     ...(content!=null||error!=null?{content:text.slice(0,2600),truncated:text.length>2600}:{})};
 }
 
+// Only annotate a confirmed HTTP rejection with facts from this channel's Java catalog.
+// Never echo raw inputs, infer an empty dataset, or retry on the caller's behalf.
+export function argumentIssue(schema,args){
+  if(schema?.type!=='object'||!args||typeof args!=='object'||Array.isArray(args))return;
+  for(const [field,rule] of Object.entries(schema.properties??{})){
+    if(!/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(field))continue;
+    if(!Object.hasOwn(args,field)){
+      if(Array.isArray(schema.required)&&schema.required.includes(field))return {field,expected:'required'};
+      continue;
+    }
+    if(!['integer','number'].includes(rule?.type))continue;
+    const value=args[field],min=rule.minimum,max=rule.maximum;
+    const low=Number.isFinite(min),high=Number.isFinite(max);
+    if(!Number.isFinite(value)||(rule.type==='integer'&&!Number.isInteger(value))||
+       (low&&value<min)||(high&&value>max)){
+      return {field,expected:rule.type,...(low?{minimum:min}:{}),...(high?{maximum:max}:{}),
+        ...(low&&high&&Number.isSafeInteger(value)&&Math.abs(value)<10000?{actual:value}:{})};
+    }
+  }
+}
+
 // Observe bytes on the existing authenticated transport. No retry or extra request.
 export function observeResource(key,req,upstream){
   const channel=channels.get(key);
   if(!channel)return;
-  let input='',tool,args,requestKey,listing=false,completed=false;
+  let input='',tool,args,id,requestKey,listing=false,completed=false;
   req.on('data',chunk=>{if(input.length<=limit)input+=chunk.toString('latin1');});
   req.on('end',()=>{
     try{
-      const call=JSON.parse(input);
+      const call=JSON.parse(Buffer.from(input,'latin1').toString('utf8'));
+      id=call.id;
       listing=call.method==='tools/list';
       if(call.method==='tools/call' && channel.names.includes(call.params?.name)){
         tool=call.params.name;
@@ -165,6 +190,15 @@ export function observeResource(key,req,upstream){
   }
   upstream.once('error',()=>finish({state:'TRANSPORT_ERROR'}));
   upstream.prependOnceListener('response',reply=>{
+    const issue=reply.statusCode===400 && tool && (typeof id==='string'||Number.isSafeInteger(id))
+      && argumentIssue(channel.schemas.get(tool),args);
+    if(issue){
+      const detail={status:'ERROR',errorCode:'INVALID_REQUEST',httpStatus:400,issue,
+        guidance:'Correct the named argument before retrying. For page limits use a valid page size and follow the returned cursor.'};
+      const result={isError:true,content:[{type:'text',text:JSON.stringify(detail)}]};
+      reply.runtimeRejection=JSON.stringify({jsonrpc:'2.0',id,result});
+      // Keep observing the original response bytes for the execution ledger.
+    }
     const chunks=[],hash=createHash('sha256');
     let size=0;
     reply.on('data',chunk=>{size+=chunk.length;hash.update(chunk);if(size<=limit)chunks.push(chunk);});
@@ -175,6 +209,11 @@ export function observeResource(key,req,upstream){
         return;
       }
       if(!tool)return;
+      if(issue){
+        const visible=resourceReceipt(tool,400,reply.runtimeRejection);
+        finish({...visible,issue,projectedSha256:visible.sha256,bytes:size,sha256:hash.digest('hex')});
+        return;
+      }
       if(size<=limit){
         const bytes=Buffer.concat(chunks);
         let payloadKey;

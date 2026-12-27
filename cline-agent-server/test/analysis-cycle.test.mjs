@@ -210,3 +210,31 @@ test('output renaming preserves delivery and detects repeated SQL even for empty
   assert.equal(run(5),undefined);
   assert.equal(run(6,undefined,'new'),undefined);
 });
+
+test('verified skips retain cycle identity without suppressing new evidence or treating a skip as success',()=>{
+  const observe=cycleObserver();
+  function query(sql,observations,sha256=sql){
+    const evidence={resultTable:'r'+sql,resultRef:{sha256},fields:['v'],rows:2};
+    const receipt=observations===1?{status:'SUCCEEDED',...evidence}:
+      {status:'SKIPPED',computation:'reused',resultTable:evidence.resultTable,resultRef:evidence.resultRef,
+        rows:2,analysisItem:{reason:'UNCHANGED_RESULT',observations,evidence}};
+    return observe('analysis_query',{sql},{content:[{text:JSON.stringify(receipt)}]});
+  }
+  for(const sql of ['a','b','c'])assert.equal(query(sql,1),undefined);
+  let hit;
+  for(const sql of ['a','b','c'])hit=query(sql,2);
+  assert.equal(hit.period,3);
+  assert.deepEqual(hit.completed,['ra','rb','rc']);
+  assert.equal(query('a',3).partialPeriod,true);
+  assert.equal(query('b',3,'new'),undefined);
+});
+
+test('large cycles retain verified references beyond the optional draft size',()=>{
+  const completed=Array.from({length:9},(_,i)=>'r'+i);
+  const verified=completed.map(resultTable=>({kind:'DELIVERY',registration:true,resultTable,rows:1}));
+  const response=cycleReceipt({tool:'analysis.query',status:'SKIPPED',computation:'reused'},
+    {completed},{platformRule:{minimumReports:1,alternativeFormats:['html']}},true,verified);
+  assert.equal(response.cycleFeedback.completedResults.length,9);
+  assert.equal(response.cycleFeedback.draft,undefined);
+  assert.equal(response.status,'SKIPPED');
+});

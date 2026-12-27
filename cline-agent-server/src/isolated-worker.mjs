@@ -21,6 +21,12 @@ const proxy=http.createServer((req,res)=>{
  function forward(ctx,length){
  if(length!==undefined){delete headers['transfer-encoding'];headers['content-length']=String(length);}
  const upstream=http.request({socketPath:'/run/runtime-os/coding-node/bridge/broker.sock',path:req.url,method:req.method,headers},reply=>{
+  if(reply.runtimeRejection){
+   reply.resume();
+   res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
+   res.end(reply.runtimeRejection);
+   return;
+  }
   monitorReply(ctx,reply);
   res.writeHead(reply.statusCode,reply.headers);reply.pipe(res);reply.on('error',()=>res.destroy());
  });upstream.on('error',()=>{if(!res.headersSent)res.writeHead(503);res.end();});

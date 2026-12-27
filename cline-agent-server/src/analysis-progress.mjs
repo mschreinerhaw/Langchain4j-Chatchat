@@ -1082,14 +1082,20 @@ export function cycleObserver(limit=12){
     try{data=JSON.parse(receipt);}catch{data=null;}
     const query=['analysis_query','analysis_explore'].includes(name);
     const failed=body.isError===true;
-    const verified=!failed && query && data?.status==='SUCCEEDED' && data.resultTable && data.resultRef?.sha256;
+    // Only verified reuse shares identity with a successful calculation. The skip
+    // counter and delivery hints change independently of the underlying evidence.
+    const reuse=data?.status==='SKIPPED' && data.computation==='reused' &&
+      data.analysisItem?.reason==='UNCHANGED_RESULT' && data.projectionCheck?.state!=='MISMATCH' &&
+      data.analysisItem.evidence?.resultTable===data.resultTable &&
+      data.analysisItem.evidence?.resultRef?.sha256===data.resultRef?.sha256;
+    const verified=!failed && query && (data?.status==='SUCCEEDED'||reuse) && data.resultTable && data.resultRef?.sha256;
     // A new destination gets a new registration. Ignore it for loop feedback
     // only, never for execution, delivery, evidence or SQL cache identity.
     const named=verified && typeof input?.sql==='string' && typeof input.resultPath==='string'
       && !data.sampleScope && !data.scratch;
     const args=named?Object.entries(input).filter(([k])=>k!=='resultPath').sort(([a],[b])=>a.localeCompare(b)):input;
     const signature=createHash('sha256').update(JSON.stringify([name,args,failed,
-      verified?[named?null:data.resultTable,data.resultRef.sha256,data.fields,data.rows]:
+      verified?[named?null:data.resultTable,data.resultRef.sha256,reuse?data.analysisItem.evidence.fields:data.fields,data.rows]:
       failed && query && data?.code==='SQL_EXECUTION_ERROR' && typeof data.detail==='string' ?
         [data.code,data.detail]:receipt])).digest('hex');
     const step={signature,name,failed,table:verified?data.resultTable:undefined};
@@ -1140,6 +1146,11 @@ export function cycleReceipt(data,cycle,snapshot,canReport,verified=[]){
     const registered=verified.filter(r=>r.kind==='DELIVERY' && r.registration && r.resultTable &&
       !r.sampleScope && r.rows>0 && r.rows<=2000);
     const inputs=repeated.map(id=>registered.find(r=>r.resultTable===id));
+    // A long cycle can exceed the draft size. Still expose every verified
+    // binding and its coverage without expanding the report or inventing sections.
+    if(inputs.length>6 && inputs.some(Boolean)){
+      feedback.completedResults=inputs.filter(Boolean).map(r=>({tableRef:r.resultTable,rows:r.rows,allPagesReturned:r.allPagesReturned}));
+    }
     if(inputs.length<=6 && inputs.every(Boolean)){
       feedback.next='NO NEW DATA. Stop repeating the same SQL. The preview is not the row limit. Use the full registered tables below in FROM for missing measures, or edit the draft and call runtime_python_frontend_generate_report. Check scope and choose safe display fields before delivery.';
       feedback.completedResults=inputs.map(r=>({tableRef:r.resultTable,rows:r.rows,allPagesReturned:r.allPagesReturned}));
@@ -1307,7 +1318,7 @@ export function analysisBoundary(config={}) {
       const last=observations.get(key);
       if(!last||last.count<repair)return;
       return {status:'FAILED',reason:'UNCHANGED_SQL_ERROR',observations:last.count,
-        evidence:JSON.parse(last.signature)[0],missing:'A corrected statement or new binding',
+        evidence:JSON.parse(last.signature)[0],detail:String(JSON.parse(last.signature)[1]).slice(0,768),missing:'A corrected statement or new binding',
         resume:'Change the failing input or use new evidence. Only this unchanged request is paused. Continue other items.'};
     }
   };

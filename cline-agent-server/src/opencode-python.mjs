@@ -717,7 +717,7 @@ async function sdkCall(name,input={},bindingRepair){
   const scopeKey=key && failedKeys.has(key) && await helpers.inventoryKey().catch(()=>null);
   const failureKey=scopeKey && await bindingKey(scopeKey,key,input);
   const paused=failureKey && boundary.blocked(failureKey);
-  if(paused)return resultContent({status:'SKIPPED',analysisItem:paused});
+  if(paused)return {...resultContent({status:'SKIPPED',code:paused.reason,executed:false,analysisItem:paused}),isError:true};
   const candidates=[],priorResults=[];
   const response=await execute(operation?{...input,operation}:input,false,argv,candidates,priorResults);
   const run=JSON.parse(response.content[0].text);

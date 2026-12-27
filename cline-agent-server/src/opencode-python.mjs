@@ -774,6 +774,9 @@ async function sdkCall(name,input={},bindingRepair){
         const paths=recent.find(q=>q.resultTable===derived.tableName)?.registration?.inputs;
         const aliases=metadata.filter(row=>paths?.includes(row.path)).map(row=>row.alias);
         if(aliases.length)derived.sourceAliases=aliases;
+         const prior=recent.find(q=>q.resultTable===derived.tableName && q.registration);
+         if(prior)derived.reuse={tableRef:prior.resultTable,rows:prior.rows,sha256:prior.resultRef.sha256,
+           paged:prior.window?.paged,grouped:prior.outerSelect?.grouped,filtered:prior.outerSelect?.outerFilter===true};
       }
       const verified=new Set((receipt.resultTables??[]).map(t=>t.tableName));
       const evidence=[];
@@ -827,7 +830,10 @@ async function sdkCall(name,input={},bindingRepair){
       const kind=receipt.scratch?'TEMP':'DELIVERY';
       const summary={...scope,kind,resultRef,rows,resultFormat,outerSelect:receipt.outerSelect,fields:fields.slice(0,12),previewComplete:false};
       summary.window=helpers.queryWindow(input,priorResults);
-      if(summary.window?.hint)receipt.pagination=summary.window.hint;
+      if(summary.window?.hint){
+         receipt.pagination=summary.window.hint;
+         delete summary.window.hint;
+       }
       if(Array.isArray(preview) && input.sql){
         summary.previewKey=createHash('sha256').update(JSON.stringify(preview)).digest('hex');
         summary.previewRows=preview.length;
@@ -857,7 +863,12 @@ async function sdkCall(name,input={},bindingRepair){
           if(deliveries.size>128)deliveries.delete(deliveries.keys().next().value);
         }
       }else delete receipt.resultTable;
-      if(receipt.scratch && receipt.resultTable && !receipt.sampleScope)
+      const artifact=resultRef.path?.endsWith('.json') && receipt.resultBytes<=16777216
+         ?await progress.queryContent(resultRef.path,0,{startRow:0,rowCount:preview?.length||1}).catch(()=>null):null;
+       receipt.projectionCheck=helpers.checkProjection(receipt,artifact,sources);
+       if(receipt.projectionCheck.state==='MISMATCH')
+         receipt.projectionCheck.next='Compare the stored result and projection before citing. Reconcile any differences or mark unverified.';
+       if(receipt.scratch && receipt.resultTable && !receipt.sampleScope)
         receipt.reportBinding={tableRef:receipt.resultTable,usage:sectionReport?'Reusable in FROM while registered. Only the final report belongs in output/result/.':'Temporary result. Reuse in FROM while registered. Use analysis_query for durable report inputs.'};
       if(dashboard && receipt.resultTable && !receipt.scratch && !receipt.outerSelect?.constantRows && rows>0 && rows<=2000){
         receipt.reportBinding={tableRef:receipt.resultTable,tool:'runtime_python_frontend_generate_report'};
@@ -1030,7 +1041,7 @@ async function sdkCall(name,input={},bindingRepair){
         delete receipt.inputSnapshotVersion;
       }
       if(computation==='reused' && !receipt.reusedExploration && (receipt.outputs?.length??0)<=1){
-        return resultContent({...scope,pagination:receipt.pagination,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,reuseSource:run.replayed?"verifiedDelivery":receipt.reuseSource,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
+        return resultContent({...scope,projectionCheck:receipt.projectionCheck,pagination:receipt.pagination,reuseCandidates:receipt.reuseCandidates,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,status:receipt.status,tool:receipt.tool,computation,reuseSource:run.replayed?"verifiedDelivery":receipt.reuseSource,resultRef,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,rows,fields,outerSelect:receipt.outerSelect,
           resultFormat,preview,previewComplete:previewComplete===true,
           scratch:receipt.scratch,dashboardInputs:receipt.dashboardInputs});
       }
@@ -1038,7 +1049,7 @@ async function sdkCall(name,input={},bindingRepair){
     if(receipt.scratch && receipt.status==='SUCCEEDED' && receipt.resultRef){
       // Keep input evidence and the verified result locator, omit duplicated paths and runtime metadata.
       const {status,tool,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch}=receipt;
-      return resultContent({pagination:receipt.pagination,sourceSemantics:receipt.sourceSemantics,semanticHint:receipt.semanticHint,status,tool,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
+      return resultContent({projectionCheck:receipt.projectionCheck,pagination:receipt.pagination,sourceSemantics:receipt.sourceSemantics,semanticHint:receipt.semanticHint,status,tool,reuseFeedback:receipt.reuseFeedback,evidenceNote:receipt.evidenceNote,sampleScope:receipt.sampleScope,resultTable:receipt.resultTable,reportBinding:receipt.reportBinding,computation:receipt.computation,outerSelect:receipt.outerSelect,rows,fields,inputs,resultRef,resultFormat,preview,previewComplete,scratch,
         ...(name==='analysis_explore'?{outputs:receipt.outputs}:{})});
     }
     return resultContent(receipt);
@@ -1307,7 +1318,9 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
             (r.outerSelect?.constantRows || r.outerSelect?.literalDivisors || r.outerSelect?.resultLiteralPositions || r.outerSelect?.literalProjection || r.outerSelect?.numericValues || r.outerSelect?.patternJoin));
           if(reviewSources.length)receipt.report.evidence.sourceReview=reviewSources.slice(0,6).map(r=>({
             tableRef:r.resultTable,selectItems:r.outerSelect.resultLiteralPositions,check:r.outerSelect.literalDivisors?'Verify literal denominators in SELECT items '+r.outerSelect.literalDivisors.join(','):r.outerSelect.patternJoin?'Verify pattern join, exact keys and filters':'Verify literal measures against original result tables'}));
-          const repeated=progress.checks(receipt.report.sha256,true);
+          receipt.report.businessReview=helpers.deliveryReview(receipt.report,
+             registered.filter(r=>r.registration && resultDependencies.includes(r.resultTable)),await meanings());
+           const repeated=progress.checks(receipt.report.sha256,true);
           progress.save({...receipt,resultDependencies,reportKey:replay.key,reportScope:replay.scopeKey});
           if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
         }else {

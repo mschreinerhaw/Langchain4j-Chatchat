@@ -1,4 +1,4 @@
-import {snapshotMeaning,semanticView,bindRelationships,labelPage} from './opencode-analysis/snapshot-meaning.mjs';
+import {populationReader,snapshotMeaning,semanticView,bindRelationships,labelPage} from './opencode-analysis/snapshot-meaning.mjs';
 export {semanticView,labelPage};
 import {constants} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -237,6 +237,7 @@ export async function snapshotCatalog(){
   const supply=await verifiedMetadata(manifests[0]);
   if(supply?.schemaVersion!=='native-data-supply-inventory.v1' || !Array.isArray(supply.datasets))return [];
   const rows=[],seen=new Set(),ids=new Set();
+  const populations=populationReader('/workspace');
   for(const entry of supply.datasets){
     const {datasetReference:id,contextPath,path,sha256,inputStatus}=entry;
     if(ids.has(id)||seen.has(path))return [];
@@ -252,7 +253,7 @@ export async function snapshotCatalog(){
       if(!context || context.datasetReference!==id || context.sha256!==sha256)continue;
       semantic=context.semantics??semantic;
     }
-    if(semantic)rows.push({entry,semantic,row:snapshotMeaning(entry,semantic,aliases[0][0])});
+    if(semantic)rows.push({entry,semantic,row:snapshotMeaning(entry,semantic,aliases[0][0],populations(entry))});
   }
   return version===(await inventory()).version?bindRelationships(rows):[];
 }
@@ -554,19 +555,27 @@ export function queryWindow(input,prior){
   const sql=input.sql?.trim().replace(/;$/, '').trimEnd();
   if(!sql)return;
   const base=sql.replace(/(?:\s+limit\s+\d+(?:\s+offset\s+\d+)?|\s+offset\s+\d+(?:\s+limit\s+\d+)?)$/i,'');
-  const family=createHash('sha256').update(JSON.stringify([base,input.tables,input.parameters])).digest('hex');
+  const {sql:unused,resultPath,title,...context}=input;
+   const family=createHash('sha256').update(JSON.stringify([base,Object.keys(context).sort().map(k=>[k,context[k]])])).digest('hex');
   const paged=base!==sql;
   const matches=prior.filter(r=>r.window?.family===family && !r.sampleScope);
   const full=matches.findLast(r=>!r.window.paged && r.resultTable);
   const suffix=sql.slice(base.length);
   const offset=Number(suffix.match(/\boffset\s+(\d+)/i)?.[1]??0);
   const limit=Number(suffix.match(/\blimit\s+(\d+)/i)?.[1]);
-  const previous=matches.at(-1)?.window;
   const range=Number.isSafeInteger(offset+limit)?{offset,limit}:{};
-  const overlap=Number.isSafeInteger(previous?.limit) && range.limit
-    ?Math.max(0,Math.min(offset+limit,previous.offset+previous.limit)-Math.max(offset,previous.offset)):0;
-  const end=full && Number.isSafeInteger(offset) && offset>=full.rows;
-  const hint=paged && matches.length ? {
+   // Count a position only once across every retained overlapping window.
+   let overlap=0,right=offset;
+   if(range.limit)for(const {window:w} of matches.filter(r=>Number.isSafeInteger(r.window.limit))
+     .sort((a,b)=>a.window.offset-b.window.offset)){
+     const hi=Math.min(offset+limit,w.offset+w.limit);
+     overlap+=Math.max(0,hi-Math.max(w.offset,right));
+     right=Math.max(right,hi);
+   }
+   const end=full && Number.isSafeInteger(offset) && offset>=full.rows;
+  const hint=!paged && full ? {kind:'priorResult',resultTable:full.resultTable,rows:full.rows,
+     next:'Same SQL and inputs seen. Compare result hashes and scope. Use the verified table in FROM for derived calculations.'}:
+     paged && matches.length ? {
     kind:'pagination',relatedQueries:matches.length,...(overlap?{overlapPositions:overlap,offset,limit}:{}),
     ...(full?{resultTable:full.resultTable,rows:full.rows,
       ...(full.resultRef.path.endsWith('.json')?{name:full.resultRef.path}:{})}:{}),
@@ -608,7 +617,54 @@ export function resultRange(text,startRow,rowCount){
     ...(end<total?{nextStartRow:end}:{}),complete:startRow===0 && end===total};
 }
 
-async function queryPage(db,path,offset,range){
+// Check the projection against the SDK artifact, not the business interpretation.
+ export function checkProjection(receipt,page,sources){
+   const lineage=sources.map(({alias,snapshotRows,eventGrain,sourceComplete})=>({
+     alias,snapshotRows,eventGrain,sourceComplete
+   }));
+   const info={lineage,scope:receipt.sampleScope?'SAMPLE':'QUERY_OUTPUT',business:'UNVERIFIED'};
+   if(!page||page.error||page.sha256!==receipt.resultRef.sha256||!Number.isSafeInteger(page.total))
+     return {...info,state:'UNVERIFIED',reason:page?.error?'READ_CHECK_FAILED':'NO_VERIFIED_JSON_PAGE'};
+   if(page.total!==receipt.rows)return {...info,state:'MISMATCH',artifactRows:page.total};
+   const actual=JSON.parse(page.text),preview=receipt.preview;
+   if(!Array.isArray(preview)||!Array.isArray(actual))return {...info,state:'ROW_COUNT_ONLY'};
+   if(preview.length>page.total||receipt.previewComplete && preview.length!==page.total)
+     return {...info,state:'MISMATCH',previewRows:preview.length,artifactRows:page.total};
+   let checked=0;
+   for(const [i,row] of actual.entries()){
+     if(i>=preview.length)break;
+     const other=preview[i];
+     if(!row||!other||typeof row!=='object'||typeof other!=='object'||
+       Array.isArray(row)!==Array.isArray(other)||Object.keys(row).length!==Object.keys(other).length)
+       return {...info,state:'MISMATCH',rowIndex:i};
+     for(const [field,value] of Object.entries(row)){
+       if(value!==null && typeof value==='object'||typeof value==='number' &&
+           (!Number.isFinite(value)||Number.isInteger(value)&&!Number.isSafeInteger(value)))
+         return {...info,state:'ROW_COUNT_ONLY',reason:'COMPLEX_OR_UNSAFE_VALUE'};
+       if(!Object.hasOwn(other,field)||other[field]!==value)
+         return {...info,state:'MISMATCH',rowIndex:i,field};
+     }
+     checked++;
+   }
+   // Compare physical row populations only. A difference can be intentional.
+   const facts=receipt.outerSelect;
+   if(checked===page.total && lineage.length===1 && !receipt.sampleScope && facts?.source &&
+       !facts.outerFilter && !facts.joined && !facts.limited && !facts.constantRows &&
+       Number.isSafeInteger(lineage[0].snapshotRows)){
+     const field=Object.keys(facts.aggregates??{}).find(k=>facts.aggregates[k]==='count_star');
+     if(field && actual.length){
+       const counts=actual.map(r=>r[Array.isArray(r)?receipt.fields.indexOf(field):field]);
+       if(counts.every(n=>Number.isSafeInteger(n)&&n>=0)){
+         const observed=counts.reduce((sum,n)=>sum+n,0);
+         if(Number.isSafeInteger(observed))info.rowBalance={field,observed,snapshot:lineage[0].snapshotRows,
+           review:observed===lineage[0].snapshotRows?'ROW_TOTAL_ONLY':'CHECK_FILTERS_GROUPS_OR_DERIVATION'};
+       }
+     }
+   }
+   return {...info,state:checked===page.total?'OUTPUT_MATCH':checked?'PREFIX_MATCH':'ROW_COUNT_ONLY',checked};
+ }
+
+ async function queryPage(db,path,offset,range){
   if(!queryPath(path))return;
   const scope=await verifiedQueryScope();
   if(!scope)return;
@@ -643,7 +699,25 @@ async function queryPage(db,path,offset,range){
   }finally{await file.close();}
 }
 
-export async function progressStore(directory,draftDir) {
+// Reuse SDK bindings and revision evidence. A rendered page cannot prove a claim.
+ export function deliveryReview(report,queries,sources){
+   const evidence=report?.evidence??{};
+   const dependencies=new Set(queries.flatMap(r=>r.registration?.inputs??[]));
+   const used=sources.filter(r=>dependencies.has(r.path));
+   const signals=Object.keys(evidence).filter(k=>k.startsWith('possible')||
+     ['sourceReview','missingLabels','unconfirmedSharedAxes'].includes(k));
+   if(evidence.literalSummary||evidence.literalNumberSections?.length)signals.push('literalNumbers');
+   if(!queries.length)signals.push('noVerifiedTableLink');
+   if(used.some(r=>r.eventGrain!=='DECLARED'))signals.push('undeclaredEventGrain');
+   if(used.some(r=>r.sourceComplete===false))signals.push('partialInput');
+   if(queries.some(r=>r.outerSelect?.joined))signals.push('checkJoinCardinality');
+   if(queries.some(r=>r.outerSelect?.limited))signals.push('limitedResult');
+   return {business:'UNVERIFIED',signals,verifiedReferences:queries.length,
+     sources:used.map(r=>r.alias),otherInputs:sources.filter(r=>!dependencies.has(r.path)).map(r=>r.alias),
+     next:'Check requested coverage against sources (otherInputs may be irrelevant or used outside bindings). Reconcile grain, time range, units, denominators and literal claims with evidence. Correct discrepancies and recheck or label unsupported claims.'};
+ }
+
+ export async function progressStore(directory,draftDir) {
   if (!directory.startsWith('/') || directory.startsWith('/workspace/') || directory === '/workspace'
       || await realpath(directory) !== directory) throw Error('Invalid task progress directory');
   const db = new DatabaseSync(directory+'/progress.sqlite');
@@ -653,7 +727,15 @@ export async function progressStore(directory,draftDir) {
   const insert = db.prepare('INSERT INTO receipts(value) VALUES(?)');
   const last = db.prepare('SELECT value FROM receipts ORDER BY seq DESC LIMIT 32');
   return {
-    priorScript(path,digest) {
+    async reviewDelivery(sha){
+       const saved=last.all().map(row=>JSON.parse(row.value)).find(r=>r.report?.sha256===sha);
+       const refs=saved?.resultDependencies??[];
+       const linked=refs.length?(await this.recentQueries({tables:refs})).filter(r=>r.registration && refs.includes(r.resultTable)):[];
+       const review=deliveryReview(saved?.report,linked,await snapshotCatalog().catch(()=>[]));
+       if(linked.length<refs.length)review.signals.push('unresolvedPriorReferences');
+       return review;
+     },
+     priorScript(path,digest) {
       if(!digest)return;
       const prior=last.all().map(row=>JSON.parse(row.value)).find(r=>r.script===path);
       if(prior?.sourceSha256!==digest)return;
@@ -740,7 +822,14 @@ export async function progressStore(directory,draftDir) {
       const current=rows.map(row=>JSON.parse(row.value));
       const recent=new Set([...current.slice(-3),
         ...current.filter(r=>r.kind==='DELIVERY' && r.registration).slice(-12)]);
-      const parent=this.reportDependencies(request?.base);
+      // Include earlier pages of this exact query family even outside the recent
+       // delivery list. Scope, artifact and typed cache checks below still apply.
+       if(typeof request?.sql==='string'){
+         const family=queryWindow(request,[])?.family;
+         if(family)for(const r of current.filter(r=>r.window?.family===family && !r.sampleScope).slice(-12))
+           recent.add(r);
+       }
+       const parent=this.reportDependencies(request?.base);
       const requested=JSON.stringify([request,parent]);
       const valid=[];
       let verified=false;
@@ -1005,7 +1094,7 @@ export function cycleReceipt(data,cycle,snapshot,canReport,verified=[]){
       data.reuseSource!=='verifiedBytes' && data.tool==='analysis.query'){
     const {status,tool,computation,reuseSource,resultTable,resultRef,rows,resultFormat}=data;
     // Code Mode reads these fields directly. A partial preview is still data.
-    const projection={fields:data.fields,preview:data.preview,previewComplete:data.previewComplete===true,
+    const projection={projectionCheck:data.projectionCheck,fields:data.fields,preview:data.preview,previewComplete:data.previewComplete===true,
       ...(data.pagination?{pagination:data.pagination}:{})};
     if(rows===0){
       const page=data.pagination;

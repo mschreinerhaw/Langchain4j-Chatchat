@@ -244,3 +244,16 @@ test('caught wrapper errors expose real scoped alternatives without changing per
   const e=event('main',caught);observe(e);
   assert.doesNotMatch(e.result.content[0].text,/runtime_direct/);
 });
+
+test('confirmed empty history is scoped and reset on data, unknown and later pages never imply absence',async()=>{
+  const {pageHistory}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  const observe=pageHistory(),empty={items:[],count:0,offset:0};
+  const n=(args={},value=empty)=>observe('t',args,value)?.emptyResponsesForInput;
+  assert.equal(n(),1);
+  assert.equal(n(),2);
+  assert.equal(n({filter:'x'}),1);
+  assert.equal(n({}, {items:[1],count:1}),undefined);
+  assert.equal(n(),1);
+  for(const delta of [{count:1},{offset:2},{next_offset:1},{success:false},{truncated:true},{errorCode:'ACCESS_DENIED'}])
+    assert.equal(n({},{...empty,...delta}),undefined);
+});

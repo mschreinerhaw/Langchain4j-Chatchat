@@ -398,3 +398,25 @@ test('repeat feedback preserves the original numeric literals in SDK results',as
   assert.ok(next.startsWith(text.slice(0,-1)));
   assert.equal(JSON.parse(next).replay.priorIdenticalResults,1);
 });
+
+test('population metadata is digest-bound, distinguishes null and zero, and never infers event identity',async()=>{
+  const {populationReader,snapshotMeaning}=await import('../src/opencode-analysis/snapshot-meaning.mjs');
+  const fs=await import('node:fs');
+  const {join}=await import('node:path');
+  const {createHash}=await import('node:crypto');
+  const root=fs.realpathSync(fs.mkdtempSync(join((await import('node:os')).tmpdir(),'pop-')));
+  try{
+    fs.mkdirSync(join(root,'input/data/0'),{recursive:true});
+    const raw=[0,null,1,-1,'unknown'].map(k=>JSON.stringify({k})).join('\n');
+    const entry={path:'input/data/0/t.jsonl',observedFields:['k'],deliveredRowCount:5,bytes:Buffer.byteLength(raw),sha256:createHash('sha256').update(raw).digest('hex')};
+    fs.writeFileSync(join(root,entry.path),raw);
+    const read=populationReader(root);
+    assert.equal(read({...entry,sha256:'bad'}),undefined);
+    assert.equal(read({...entry,deliveredRowCount:3}),undefined);
+    assert.equal(read({...entry,path:'input/data/0/../t.jsonl'}),undefined);
+    const row=snapshotMeaning(entry,{},'s1',read(entry));
+    assert.deepEqual(row.fields.k.numericPopulation,{positive:1,zero:1,negative:1,nullOrMissing:1,other:1});
+    assert.equal(row.eventGrain,'UNDECLARED');
+    assert.equal(JSON.stringify(row).includes('unknown'),false);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

@@ -316,7 +316,11 @@ async function run(args){
   const rule=reportRule(process.argv);
   receipt.outputSnapshot=await outputSummary(progress,rule);
   if(rule?.minimumReports===1 && project.path.startsWith('output/') && project.path.endsWith('.html')){
-    receipt.deliveryHint='Desktop check passed. If the requested report is complete, finish with a short answer now. No duplicate MD or JSON is required. Only create other files if requested. Recheck after any edit.';
+    try{
+       progress ??= await (await import('./analysis-progress.mjs')).progressStore(process.argv[progressIndex+1]);
+       receipt.businessReview=await progress.reviewDelivery(project.entrySha256);
+     }catch{receipt.businessReview={business:'UNVERIFIED',signals:['reviewUnavailable']};}
+     receipt.deliveryHint='Desktop check passed. If the requested report is complete, finish with a short answer now. No duplicate MD or JSON is required. Only create other files if requested. Recheck after any edit.';
   }
  }
  if((receipt.reports??[receipt]).some(report=>report.errors?.some(error=>String(error).startsWith('Unavailable resource ')))){

@@ -61,9 +61,23 @@ export function pageReceipt(data){
 // Count exact row values (including multiplicity) in the previous completed
 // page. No inferred pagination, skipped calls or cross-filter comparisons.
 export function pageHistory(){
-  const last=new Map();
+  const last=new Map(),empty=new Map();
   return function observe(tool,args,data,page=pageReceipt(data)){
-    if(!page||!page.rows||page.rows>512||!args||typeof args!=='object'||Array.isArray(args))return;
+    if(!page||!args||typeof args!=='object'||Array.isArray(args))return;
+    const request=digest(JSON.stringify([tool,args]));
+    if(page.state==='EMPTY_RESULT' && !data.errorCode && !data.error && data.success!==false &&
+        (!data.status||['SUCCESS','SUCCEEDED','EMPTY_RESULT','OK'].includes(data.status)) &&
+        !data.has_more && !data.nextCursor && !data.truncated && !data.nextPage &&
+        (args.offset===undefined||args.offset===0) && (args.page===undefined||args.page===1)){
+      const count=(empty.get(request)??0)+1;
+      empty.delete(request);
+      if(empty.size>=128)empty.delete(empty.keys().next().value);
+      empty.set(request,count);
+      return {...page,emptyResponsesForInput:count,
+        next:'Zero rows for this request only. No next page reported. Reuse this observation unless refreshing or checking changed scope. This does not imply zero metric values.'};
+    }
+    empty.delete(request);
+    if(!page.rows||page.rows>512)return;
     const {offset,...scope}=args;
     if(!Number.isSafeInteger(offset)||offset<0||page.offset!==undefined&&offset!==page.offset)return;
     const key=digest(JSON.stringify([tool,page.field,scope]));

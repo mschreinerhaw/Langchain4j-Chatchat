@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {queryWindow,resultRange,cycleReceipt} from '../src/analysis-progress.mjs';
+import {checkProjection,deliveryReview,queryWindow,resultRange,cycleReceipt} from '../src/analysis-progress.mjs';
 
 test('pagination only suggests an unpaged, compatible result',()=>{
   const input={sql:'select k from t where k>5 order by k',tables:{t:'ref:a'}};
@@ -47,4 +47,41 @@ test('replaying an empty page retains the full result locator and never binds th
   assert.equal(out.pagination.endOfResult,true);
   assert.equal(out.reuseFeedback.unpagedResult.tableRef,'r_full');
   assert.equal(out.reportBinding,undefined);
+});
+
+test('overlap counts the union of older positions but never another binding',()=>{
+  const window=(n,prior=[])=>queryWindow({sql:'select * from t order by x limit 10 offset '+n,tables:{t:'one'}},prior);
+  const prior=[0,3,24].map(n=>({window:window(n)}));
+  assert.equal(window(5,prior).hint.overlapPositions,8);
+  assert.equal(window(13,prior).hint.overlapPositions,undefined);
+  assert.equal(queryWindow({sql:'select * from t order by x limit 10 offset 5',tables:{t:'two'}},prior).hint,undefined);
+});
+
+test('SDK projection comparison does not turn mixed scope, lost bytes or rounded integers into proof',()=>{
+  const receipt={resultRef:{sha256:'abc'},rows:1,preview:[{n:2}],previewComplete:true,outerSelect:{source:'t',aggregates:{n:'count_star'}}};
+  const page={total:1,sha256:'abc',text:'[{"n":2}]'};
+  const verify=(changes={},delta={})=>checkProjection({...receipt,...changes},{...page,...delta},[{alias:'t',snapshotRows:3}]);
+  assert.equal(verify().state,'OUTPUT_MATCH');
+  assert.equal(verify().business,'UNVERIFIED');
+  assert.equal(verify().rowBalance.review,'CHECK_FILTERS_GROUPS_OR_DERIVATION');
+  assert.equal(verify({sampleScope:{}}).rowBalance,undefined);
+  assert.equal(verify({rows:2}).state,'MISMATCH');
+  assert.equal(verify({}, {sha256:'xyz'}).state,'UNVERIFIED');
+  assert.equal(verify({}, {text:'[{"n":"2"}]'}).state,'MISMATCH');
+  assert.equal(verify({}, {text:'[{"n":9007199254740993}]'}).state,'ROW_COUNT_ONLY');
+  assert.equal(verify({rows:2,previewComplete:false},{total:2}).state,'PREFIX_MATCH');
+  assert.equal(verify({rows:0,preview:[]},{total:0,text:'[]'}).state,'OUTPUT_MATCH');
+});
+
+test('review separates SDK evidence, unused inputs and unresolved business assertions',()=>{
+  const review=deliveryReview({evidence:{literalSummary:true,possibleValueConflicts:[{}]}},
+    [{registration:{inputs:['a']},outerSelect:{joined:true}}],
+    [{path:'a',alias:'s1',sourceComplete:false},{path:'b',alias:'s2'}]);
+  assert.deepEqual(review.sources,['s1']);
+  assert.deepEqual(review.otherInputs,['s2']);
+  assert.ok(review.signals.includes('checkJoinCardinality'));
+  assert.ok(review.signals.includes('possibleValueConflicts'));
+  assert.ok(review.signals.includes('partialInput'));
+  assert.equal(review.business,'UNVERIFIED');
+  assert.ok(deliveryReview(undefined,[],[]).signals.includes('noVerifiedTableLink'));
 });

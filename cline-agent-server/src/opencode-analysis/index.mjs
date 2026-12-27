@@ -1,6 +1,6 @@
 import {pageHistory,receiptProjection} from './resource-receipts.mjs';
 import {emptyExecutionFeedback} from './empty-results.mjs';
-import {snapshotMeaning,semanticView} from './snapshot-meaning.mjs';
+import {populationReader,snapshotMeaning,semanticView} from './snapshot-meaning.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -46,12 +46,13 @@ export function inventoryPreview(root, input) {
     const manifest = JSON.parse(readFileSync(path, 'utf8'));
     if (manifest.schemaVersion !== 'native-data-supply-inventory.v1' || !Array.isArray(manifest.datasets)) return;
     const datasets = [];
+    const populations=populationReader(root);
     for (const {semantics, verifiedSnapshotFacts, ...entry} of manifest.datasets) {
       if (!entry.path || !entry.contextPath) return;
       if(semantics && entry.datasetReference && ['DELIVERED_SNAPSHOT','VERIFIED_EMPTY_SNAPSHOT'].includes(entry.inputStatus)){
         const aliases=Object.entries(manifest.queryBindings??{}).filter(([,id])=>id===entry.datasetReference);
         if(aliases.length===1){
-          const row=snapshotMeaning(entry,semantics,aliases[0][0]);
+          const row=snapshotMeaning(entry,semantics,aliases[0][0],populations(entry));
           entry.sourceSemantics=semanticView(row);
         }
       }
@@ -239,6 +240,7 @@ export default {
       discovery.request(request);
     });
     const root = process.cwd();
+    let skillContext;
     const previous = new Map();
     const repeat = snapshotHistory(root);
     const resultRepeat = resultHistory(root);
@@ -284,10 +286,28 @@ export default {
           if(part.text.length<=65536)try{
             const value=JSON.parse(part.text);
             const info=pages(name,typeof input==='string'?JSON.parse(input):input,value);
-            if(info?.matchingPreviousRows && !Object.hasOwn(value,'_runtimePage'))
+            if((info?.matchingPreviousRows || info?.emptyResponsesForInput) && !Object.hasOwn(value,'_runtimePage'))
               part.text=part.text.slice(0,part.text.lastIndexOf('}'))+',"_runtimePage":'+JSON.stringify(info)+'}';
           }catch{} // Keep non-JSON tool results intact.
         }
+      }
+      if(name==='skill' && !result.isError && sessionID===progressBinding()?.id && !skillContext){
+        const path=inventoryTarget(root,'input/data-supply-manifest.json');
+        if(path)try{
+          const inventory=JSON.parse(readFileSync(join(root,path),'utf8'));
+          const populations=populationReader(root),tables=[];
+          for(const entry of inventory.datasets){
+            const bindings=Object.entries(inventory.queryBindings??{}).filter(([,v])=>v===entry.datasetReference);
+            if(bindings.length!==1||!entry.semantics||!entry.deliveredRowCount)continue;
+            const row=snapshotMeaning(entry,entry.semantics,bindings[0][0],populations(entry));
+            tables.push(semanticView(row));
+            if(Buffer.byteLength(JSON.stringify(tables))>4096){tables.pop();break;}
+          }
+          if(tables.length){
+            skillContext={tables,scope:'Snapshot counts describe physical records only. Match the Skill definition, population, unit and period. Unspecified event identity requires qualification. Numeric signs alone do not define business events.',details:'analysis_catalog({semantics:alias})'};
+            result.content[0].text+='\n[runtime.skill-snapshot.v1] '+JSON.stringify(skillContext);
+          }
+        }catch{} // Native Skill content remains authoritative and independently usable.
       }
       if (name === 'read') {
         if (result.isError) return;

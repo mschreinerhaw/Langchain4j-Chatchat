@@ -1,3 +1,47 @@
+import {createHash} from 'node:crypto';
+import {lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {join} from 'node:path';
+
+// Descriptive populations only. Zero is a value, never an inferred event status.
+// Restrict inline profiling by total bytes, not by column position.
+export function populationReader(root){
+  let remaining=4194304;
+  return entry=>{
+    const {path,sha256,bytes,deliveredRowCount:rows}=entry;
+    if(!Number.isSafeInteger(rows)||rows<=0||!Number.isSafeInteger(bytes)||bytes<=0||bytes>remaining||
+        !/^input\/data\/\d+\/[^/\\]+\.jsonl$/.test(path)||!Array.isArray(entry.observedFields))return;
+    try{
+      const file=join(root,path),stat=lstatSync(file);
+      if(!stat.isFile()||stat.nlink!==1||stat.size!==bytes||realpathSync(file)!==file)return;
+      remaining-=bytes;
+      const raw=readFileSync(file);
+      if(createHash('sha256').update(raw).digest('hex')!==sha256)return;
+      const counts=Object.create(null),fields=new Set(entry.observedFields);
+      let n=0;
+      for(const line of raw.toString('utf8').split('\n')){
+        if(!line.trim())continue;
+        const obj=JSON.parse(line);
+        if(!obj||typeof obj!=='object'||Array.isArray(obj))return;
+        n++;
+        for(const [key,v] of Object.entries(obj)){
+          if(!fields.has(key)||v==null)continue;
+          const c=counts[key]??={positive:0,negative:0,zero:0,other:0};
+          if(!Number.isFinite(v))c.other++;
+          else if(v>0)c.positive++;
+          else if(v<0)c.negative++;
+          else c.zero++;
+        }
+      }
+      if(n!==rows)return;
+      for(const [k,c] of Object.entries(counts)){
+        if(!c.positive&&!c.negative&&!c.zero){delete counts[k];continue;}
+        c.nullOrMissing=n-c.positive-c.negative-c.zero-c.other;
+      }
+      return counts;
+    }catch{return;}
+  };
+}
+
 // Project declarations only. Keep the native index and MCP result metadata consistent.
 const label=value=>typeof value==='string' && value.length<=160 ? value.trim()||undefined : undefined;
 function declaredFields(semantic,names){
@@ -26,16 +70,20 @@ function declaredFields(semantic,names){
   return result;
 }
 
-export function snapshotMeaning(entry,semantic,alias){
+export function snapshotMeaning(entry,semantic,alias,populations){
   const names=Array.isArray(entry.observedFields)?entry.observedFields.filter(label):[];
   const declared=semantic.declarations;
+  const fields=declaredFields(semantic,names);
+  for(const name of names)if(populations?.[name])(fields[name]??={}).numericPopulation=populations[name];
   const keys=list=>Array.isArray(list)&&list.length>0&&list.every(k=>names.includes(k))?list:undefined;
   return {alias,path:entry.path,datasetReference:entry.datasetReference,contextPath:entry.contextPath,
     displayName:label(semantic.source?.displayName),recordMeaning:label(declared?.recordMeaning)||label(declared?.sourceDescription),
     grain:label(declared?.grain),timeScope:label(declared?.timeScope),
     statisticDefinition:label(declared?.statisticDefinition),primaryKeys:keys(semantic.primaryKeys),
     relationshipFields:keys(semantic.relationshipFields),
-    observedFields:names,fields:declaredFields(semantic,names),
+    observedFields:names,fields,
+    snapshotRows:entry.deliveredRowCount,sourceComplete:semantic.coverage?.sourceComplete,
+    eventGrain:label(declared?.grain)?'DECLARED':'UNDECLARED',
     fieldInventoryComplete:entry.fieldInventoryComplete===true && names.length===entry.observedFields?.length};
 }
 
@@ -79,7 +127,7 @@ export function labelPage(row,name,offset){
 export function semanticView(row,detail=false,offset=0){
   const {fields,observedFields=Object.keys(fields),...head}=row;
   const view=detail?{...head,observedFields:[],fields:Object.create(null)}:
-    {alias:row.alias,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,timeScope:row.timeScope,statisticDefinition:row.statisticDefinition,primaryKeys:row.primaryKeys,fieldLabels:Object.create(null)};
+    {alias:row.alias,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,timeScope:row.timeScope,statisticDefinition:row.statisticDefinition,primaryKeys:row.primaryKeys,snapshotRows:row.snapshotRows,eventGrain:row.eventGrain,sourceComplete:row.sourceComplete,fieldLabels:Object.create(null)};
   if(detail){
     for(const key of ['relationships','relationshipFields','primaryKeys']){
       if(bytes(view[key]??[])>900){delete view[key];view.moreInContext=true;}
@@ -92,6 +140,9 @@ export function semanticView(row,detail=false,offset=0){
     if(!detail){
       const summary=[definition.description||definition.title,definition.unit,definition.currency].filter(Boolean);
       if(valueLabels)summary.push('dictionary');
+      const pop=definition.numericPopulation;
+      if(pop && (pop.zero||pop.nullOrMissing||pop.negative) && pop.positive+pop.negative+pop.zero)
+        summary.push('rows (>0 / =0 / <0 / null / other) '+[pop.positive,pop.zero,pop.negative,pop.nullOrMissing,pop.other].join('/'));
       if(!summary.length)continue;
       target[name]=summary.join(' / ');
     }else{

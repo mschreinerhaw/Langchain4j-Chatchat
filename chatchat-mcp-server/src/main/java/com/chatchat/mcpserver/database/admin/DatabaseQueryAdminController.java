@@ -96,10 +96,18 @@ public class DatabaseQueryAdminController {
 
     private DatabaseQueryConfig content(Map<String,Object> fields) {
         var allowed = java.util.Set.of("toolName", "title", "description", "datasourceId",
-            "sqlTemplate", "sqlSteps", "inputSchema");
+            "sqlTemplate", "sqlSteps", "inputSchema", "dataDescription");
         if (fields.isEmpty() || !allowed.containsAll(fields.keySet()) || fields.values().stream().anyMatch(java.util.Objects::isNull))
             throw new IllegalArgumentException("Only query definition fields may be changed");
-        return fromRequest(objectMapper.convertValue(fields, DatabaseQueryUpsertRequest.class));
+        var content = new java.util.LinkedHashMap<>(fields);
+        Object note = content.remove("dataDescription");
+        var draft = fromRequest(objectMapper.convertValue(content, DatabaseQueryUpsertRequest.class));
+        if (note != null) {
+            if (!(note instanceof String text) || text.length() > 4096)
+                throw new IllegalArgumentException("Invalid data description");
+            draft.setGovernanceJson(writeJson(Map.of("dataDescription", text.strip())));
+        }
+        return draft;
     }
 
     /**

@@ -412,6 +412,11 @@ export default {
       }
       this.editingId = item.id || '';
       this.form = JSON.parse(JSON.stringify({ ...this.defaults, ...item }));
+      const kind = this.formFields[0]?.skillKind;
+      if (kind === 'api' || kind === 'query') {
+        const owner = kind === 'api' ? this.form.capabilitySpec : this.form.governance;
+        this.form.dataDescription = owner?.dataDescription ?? '';
+      }
       this.formTestResult = null;
       this.databasePreviewActiveTab = '';
       this.prepareJsonDraft();
@@ -499,6 +504,18 @@ export default {
     },
     formPayload() {
       const payload = { ...this.form };
+      if (this.formFields.some(field => field.key === 'dataDescription')) {
+        const note = (payload.dataDescription ?? '').trim();
+        if (note.length > 4096) throw Error('数据说明最多 4096 个字符，请将详细领域知识放入 Markdown 技能。');
+        if (this.formFields[0]?.skillKind === 'api') {
+          payload.capabilitySpec = { ...payload.capabilitySpec };
+          if (note) payload.capabilitySpec.dataDescription = note;
+          else delete payload.capabilitySpec.dataDescription;
+          delete payload.dataDescription;
+        } else if (payload.sourceKind !== 'SQL_STUDIO') {
+          payload.dataDescription = note;
+        } else delete payload.dataDescription;
+      }
       if (this.formFields[0]?.skillKind) {
         if (this.formFields.some(field => field.key === 'name')) payload.title = payload.name;
       }

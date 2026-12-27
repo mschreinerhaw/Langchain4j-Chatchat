@@ -183,6 +183,18 @@ public class DatabaseQueryConfigService {
             throw new IllegalArgumentException("Disable the template before changing its execution contract");
         if (fields.contains("toolName") && !java.util.Objects.equals(current.getToolName(), draft.getToolName()))
             throw new IllegalArgumentException("Published tool identity cannot be renamed");
+        if (fields.contains("dataDescription")) {
+            try {
+                var metadata = objectMapper.readValue(current.getGovernanceJson() == null || current.getGovernanceJson().isBlank()
+                    ? "{}" : current.getGovernanceJson(), new TypeReference<Map<String,Object>>() {});
+                String note = objectMapper.readTree(draft.getGovernanceJson()).required("dataDescription").textValue();
+                if (note.isBlank()) metadata.remove("dataDescription");
+                else metadata.put("dataDescription", note);
+                current.setGovernanceJson(ModelProtocolJson.compact(metadata));
+            } catch (java.io.IOException invalid) {
+                throw new IllegalArgumentException("Invalid governance metadata", invalid);
+            }
+        }
         if (fields.contains("title")) current.setTitle(normalizeRequired(draft.getTitle(), "title"));
         if (fields.contains("description")) current.setDescription(normalizeRequired(draft.getDescription(), "description"));
         if (fields.contains("datasourceId") && !java.util.Objects.equals(current.getDatasourceId(),draft.getDatasourceId()))

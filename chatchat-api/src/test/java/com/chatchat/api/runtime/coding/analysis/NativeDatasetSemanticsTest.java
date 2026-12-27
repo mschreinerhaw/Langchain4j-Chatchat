@@ -6,6 +6,16 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class NativeDatasetSemanticsTest {
+    @Test void authorNotesRemainSeparateFromProducerRulesAndRowValues() {
+        var note = "confirmed scope ".repeat(240).strip();
+        var result = NativeDatasetSemantics.describe(Map.of("analysisContext", Map.of("dataDescription", note)),
+            Map.of(), "b".repeat(64));
+        assertThat(result.get("declarations")).isEqualTo(Map.of("dataDescription", note));
+        assertThat(result).doesNotContainKey("producerSemanticDeclaration");
+        assertThat(NativeDatasetSemantics.describe(Map.of("rows", List.of(Map.of("dataDescription", note))),
+            Map.of(), "b".repeat(64))).doesNotContainKey("declarations");
+    }
+
     @Test void mapsOwnerScopeWithoutLeakingExtensionsOrOverwritingSchema() {
         var declaration=Map.of("schemaVersion","producer_semantic_declaration.v1",
             "capabilityId","generic","allowedOperations",List.of("OBSERVE"),

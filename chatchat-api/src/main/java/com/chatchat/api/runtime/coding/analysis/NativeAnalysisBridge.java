@@ -125,6 +125,8 @@ public final class NativeAnalysisBridge {
                     // Never promote a similarly named value from a business row.
                     var owner = envelope.path("analysisContext");
                     if (owner.isObject()) {
+                        if (owner.path("dataDescription").isTextual())
+                            sourceContext.put("dataDescription", owner.path("dataDescription").asText());
                         var declaration = owner.has("producerSemanticDeclaration")
                             ? owner.get("producerSemanticDeclaration") : owner.get("producer_semantic_declaration");
                         if (declaration != null && !declaration.isNull())
@@ -134,7 +136,6 @@ public final class NativeAnalysisBridge {
                     if (columns.isArray()) {
                         var declaredColumns = new ArrayList<String>();
                         for (var column : columns) {
-                            if (declaredColumns.size() >= 256) break;
                             if (column.isTextual() && !column.asText().isBlank() && column.asText().length() <= 256)
                                 declaredColumns.add(column.asText());
                         }

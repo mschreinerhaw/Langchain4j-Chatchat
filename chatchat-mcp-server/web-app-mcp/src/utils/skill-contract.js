@@ -21,8 +21,16 @@ export function skillFields(kind, fields) {
   const execution = Object.hasOwn(executionInputs, kind);
   const identifier = execution ? 'code' : 'toolName';
   const labels = { [title]: '中文简称', [identifier]: '英文名称', description: 'Skills 描述' };
-  return [...Object.keys(labels), ...inputs[kind]].filter(key => byKey.has(key)).map(key => {
+  const supportsNotes = kind === 'api' || kind === 'query';
+  if (supportsNotes) byKey.set('dataDescription', {
+    key: 'dataDescription', label: '数据说明（选填）', type: 'textarea', rows: 3, span: 'col-12',
+    section: 'basic', sectionTitle: '名称与用途', required: false,
+    placeholder: '可说明一行数据代表什么、统计范围和使用限制。仅填写已确认的业务知识，请勿填写账号、密码或个人信息。',
+    visible: form => form.sourceKind !== 'SQL_STUDIO',
+  });
+  return [...Object.keys(labels), ...(supportsNotes ? ['dataDescription'] : []), ...inputs[kind]].filter(key => byKey.has(key)).map(key => {
     const field = byKey.get(key);
+    if (key === 'dataDescription') return field;
     if (labels[key]) return {
       ...field, skillKind: kind, label: labels[key], required: true, section: 'basic', sectionTitle: '名称与用途',
       sectionSubtitle: '', span: key === 'description' ? 'col-12' : 'col-md-6',
@@ -70,7 +78,7 @@ export function skillBatch(text, datasourceId) {
 // the editor's defaults. Omitted fields never become empty patches.
 export function queryContent(payload, original) {
   const changes = {};
-  for (const key of ['toolName', 'title', 'description', 'datasourceId', 'sqlTemplate', 'sqlSteps', 'inputSchema']) {
+  for (const key of ['toolName', 'title', 'description', 'datasourceId', 'sqlTemplate', 'sqlSteps', 'inputSchema', 'dataDescription']) {
     if (payload[key] !== undefined && JSON.stringify(payload[key]) !== JSON.stringify(original?.[key])) {
       changes[key] = payload[key];
     }

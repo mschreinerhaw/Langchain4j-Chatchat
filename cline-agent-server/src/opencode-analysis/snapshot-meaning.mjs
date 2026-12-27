@@ -115,6 +115,8 @@ export function snapshotMeaning(entry,semantic,alias,populations){
   const owner=semantic.producerSemanticDeclaration,scope=owner?.evidenceScope;
   const grain=prose(declared?.grain)||prose(scope?.grain);
   const row={alias,path:entry.path,datasetReference:entry.datasetReference,contextPath:entry.contextPath,
+    templateNote:prose(declared?.dataDescription),
+    templateNoteTruncated:declared?.dataDescription?.length>160||undefined,
     displayName:prose(semantic.source?.displayName),recordMeaning:prose(declared?.recordMeaning)||prose(declared?.sourceDescription),
     grain,timeScope:prose(declared?.timeScope)||prose(scope?.timeScope),
     rulePreview:owner?.rules?.slice(0,2).map(r=>({ruleId:r.ruleId,operation:r.operation,basis:prose(r.basis),unit:prose(r.outputUnit)})),
@@ -172,7 +174,7 @@ export function labelPage(row,name,offset){
 export function semanticView(row,detail=false,offset=0){
   const {fields,observedFields=Object.keys(fields),...head}=row;
   const view=detail?{...head,observedFields:[],fields:Object.create(null)}:
-    {alias:row.alias,producerStatus:row.producerStatus,scopeConflict:row.scopeConflict,ruleCount:row.ruleCount,rulePreview:row.rulePreview,fullDefinition:row.fullDefinition,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,timeScope:row.timeScope,statisticDefinition:row.statisticDefinition,primaryKeys:row.primaryKeys,snapshotRows:row.snapshotRows,eventGrain:row.eventGrain,sourceComplete:row.sourceComplete,fieldLabels:Object.create(null)};
+    {alias:row.alias,templateNote:row.templateNote,templateNoteTruncated:row.templateNoteTruncated,producerStatus:row.producerStatus,scopeConflict:row.scopeConflict,ruleCount:row.ruleCount,rulePreview:row.rulePreview,fullDefinition:row.fullDefinition,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,timeScope:row.timeScope,statisticDefinition:row.statisticDefinition,primaryKeys:row.primaryKeys,snapshotRows:row.snapshotRows,eventGrain:row.eventGrain,sourceComplete:row.sourceComplete,fieldLabels:Object.create(null)};
   if(detail){
     for(const key of ['relationships','relationshipFields','primaryKeys']){
       if(bytes(view[key]??[])>900){delete view[key];view.moreInContext=true;}
@@ -218,6 +220,15 @@ export function catalogSemantics(row,budget){
   const view=semanticView(row);
   const base={alias:row.alias,fieldInventoryComplete:row.fieldInventoryComplete,observedFields:[]};
   if(bytes(view)<budget/2)Object.assign(base,view);
+  else if(row.templateNote){
+    // Keep the lookup even if a wide schema would otherwise displace the declaration.
+    base.fullDefinition=row.fullDefinition;
+    base.templateNoteTruncated=true;
+    if(bytes({...base,templateNote:row.templateNote})<=budget/2){
+      base.templateNote=row.templateNote;
+      base.templateNoteTruncated=row.templateNoteTruncated;
+    }
+  }
   for(const name of row.observedFields){
     base.observedFields.push(name);
     if(bytes(base)>budget){

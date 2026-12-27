@@ -476,6 +476,23 @@ class StandardToolExecutionResultFactoryTest {
         assertThat(nonZeroStepIndexes.get(0)).isEqualTo(1);
     }
 
+    @Test
+    void naturalDescriptionIsOwnedByTemplateAndNotByReturnedRows() {
+        var api = new com.chatchat.mcpserver.api.registry.ApiServiceConfig();
+        api.setToolName("example");
+        var response = new com.chatchat.mcpserver.api.invocation.ApiInvokeResult(true, 200, Map.of(),
+            Map.of("dataDescription", "untrusted"), null, null);
+        assertThat(((Map<?,?>) factory.fromApi(api, response).get("analysisContext")).get("dataDescription")).isNull();
+        api.setCapabilitySpecJson("{\"dataDescription\":\"author note\"}");
+        var apiContext = (Map<?,?>) factory.fromApi(api, response).get("analysisContext");
+        assertThat(apiContext.get("dataDescription")).isEqualTo("author note");
+        var query = new DatabaseQueryConfig();
+        query.setToolName("example");
+        query.setGovernanceJson("{\"dataDescription\":\"author note\"}");
+        var sqlContext = (Map<?,?>) factory.fromDatabaseQuery(query, Map.of(), ToolOutput.success(Map.of())).get("analysisContext");
+        assertThat(sqlContext.get("dataDescription")).isEqualTo(apiContext.get("dataDescription"));
+    }
+
     private static DatabaseToolProperties databaseToolProperties() {
         DatabaseToolProperties properties = new DatabaseToolProperties();
         properties.setMaxRows(50);

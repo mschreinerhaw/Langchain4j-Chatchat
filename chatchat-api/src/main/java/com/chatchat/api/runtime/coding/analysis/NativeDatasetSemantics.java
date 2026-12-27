@@ -56,6 +56,9 @@ final class NativeDatasetSemantics {
                 && !text.isBlank() && text.length() <= 2048) attributes.put("recordMeaning", text);
         strings(context, List.of("sourceDescription", "sourceTemplateId", "recordMeaning", "recordType",
             "representation", "snapshotSemantics", "statisticDefinition", "timeStart", "timeEnd", "sampledAt", "grain", "timeScope"), attributes);
+        var owner = context.get("analysisContext") instanceof Map<?,?> nested ? nested : context;
+        if (owner.get("dataDescription") instanceof String note && !note.isBlank() && note.length() <= 4096)
+            attributes.put("dataDescription", note.strip());
         if (!attributes.isEmpty()) result.put("declarations", attributes);
         var coverage = new LinkedHashMap<String, Boolean>();
         for (String key : List.of("sourceComplete", "sourceVerifiedEmpty")) {

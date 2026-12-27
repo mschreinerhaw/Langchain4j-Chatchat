@@ -87,9 +87,9 @@ test('review separates SDK evidence, unused inputs and unresolved business asser
 });
 
 test('producer rules and long dictionaries remain available without merging ambiguous field definitions',async()=>{
-  const {snapshotMeaning,semanticView,definitionPage}=await import('../src/opencode-analysis/snapshot-meaning.mjs');
+  const {snapshotMeaning,semanticView,definitionPage,catalogSemantics}=await import('../src/opencode-analysis/snapshot-meaning.mjs');
   const text='长定义🌍'.repeat(2500);
-  const row=snapshotMeaning({path:'p',observedFields:['x']},{declarations:{grain:text},
+  const row=snapshotMeaning({path:'p',observedFields:['x']},{declarations:{grain:text,dataDescription:text},
     producerSemanticDeclaration:{fields:[{name:'x',meaning:'different',unit:'m'}],
       evidenceScope:{grain:'alternative'},rules:[{ruleId:'a',basis:text}]},
     fields:{x:{semanticStatus:'DECLARED',declaration:{description:text,valueLabels:{x:text}}}}},'s1');
@@ -108,6 +108,10 @@ test('producer rules and long dictionaries remain available without merging ambi
       offset=page.nextOffset;
     }
   };
+  assert.deepEqual(catalogSemantics(row,400).fullDefinition,{semantics:'s1',definition:true});
+  assert.equal(view.templateNoteTruncated,true);
+  assert.ok(view.templateNote.length<320);
+  assert.equal(read().declarations.dataDescription,text);
   assert.equal(read().rules[0].basis,text);
   assert.equal(read('x').schema.valueLabels.x,text);
   assert.equal(read('x').producer[0].unit,'m');

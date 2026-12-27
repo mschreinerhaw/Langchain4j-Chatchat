@@ -197,6 +197,9 @@ public class ApiServiceController {
         config.setBodyTemplate(request.bodyTemplate());
         config.setInputSchemaJson(writeJson(request.inputSchema()));
         config.setOutputSchemaJson(writeJson(request.outputSchema()));
+        if (request.capabilitySpec() != null && request.capabilitySpec().containsKey("dataDescription")
+                && (!(request.capabilitySpec().get("dataDescription") instanceof String note) || note.length() > 4096))
+            throw new IllegalArgumentException("Invalid data description");
         config.setCapabilitySpecJson(writeJson(request.capabilitySpec()));
         config.setDependencySpecJson(writeJson(request.dependencySpec()));
         config.setGovernanceJson(writeJson(request.governance()));

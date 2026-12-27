@@ -991,6 +991,10 @@ public class StandardToolExecutionResultFactory {
     private Map<String, Object> applyProducerSemanticDeclaration(Map<String, Object> analysisContext,
                                                                   Map<String, Object> ownerMetadata) {
         if (ownerMetadata == null || ownerMetadata.isEmpty()) return analysisContext;
+        if (ownerMetadata.get("dataDescription") instanceof String note && !note.isBlank() && note.length() <= 4096) {
+            analysisContext = new java.util.LinkedHashMap<>(analysisContext);
+            analysisContext.put("dataDescription", note.strip());
+        }
         ProducerSemanticDeclaration declaration = ProducerSemanticDeclarationProtocol.find(ownerMetadata);
         return declaration == null ? analysisContext
             : ProducerSemanticDeclarationProtocol.mergeIntoAnalysisContext(analysisContext, declaration);

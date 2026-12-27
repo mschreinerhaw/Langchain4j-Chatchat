@@ -1,0 +1,7 @@
+[
+  {
+    "limit": 5,
+    "event": "tool.completed",
+    "count": 4
+  }
+]

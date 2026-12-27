@@ -1,0 +1,51 @@
+[
+  {
+    "visibleChars": 4689,
+    "width": 1440,
+    "height": 4696,
+    "overflow": false,
+    "brokenImages": 0,
+    "charts": 1,
+    "tables": 5,
+    "pending": false,
+    "pngBytes": 881924,
+    "pngDigest": "d82871fdcc564165a97eb5d156326aacf05217abd29d0280a5bf10c35157a51b",
+    "external": 0,
+    "errors": 0,
+    "consoleErrors": 0,
+    "html": "ab144f161858",
+    "queryArtifacts": 9,
+    "eligibleRows": 17,
+    "exactNumericSubset": 17,
+    "matchedQueryDigests": [
+      "b82e6bea9205",
+      "45792887dcc4",
+      "4cb8b02ca25e",
+      "fb0958686ccc"
+    ]
+  },
+  {
+    "visibleChars": 4145,
+    "width": 1440,
+    "height": 3454,
+    "overflow": false,
+    "brokenImages": 0,
+    "charts": 0,
+    "tables": 4,
+    "pending": false,
+    "pngBytes": 744350,
+    "pngDigest": "5191d36c0826d20b7a9ddca3c7d01c2ad252787be17a99b7938ce5d6040cf826",
+    "external": 0,
+    "errors": 0,
+    "consoleErrors": 0,
+    "html": "9144120ce71a",
+    "queryArtifacts": 9,
+    "eligibleRows": 2,
+    "exactNumericSubset": 2,
+    "matchedQueryDigests": [
+      "45792887dcc4",
+      "4cb8b02ca25e",
+      "fb0958686ccc"
+    ]
+  }
+]

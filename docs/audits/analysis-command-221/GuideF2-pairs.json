@@ -1,0 +1,32 @@
+{
+  "eligible": 66,
+  "label": 66,
+  "rounded": 66,
+  "singleField": 6,
+  "consistentColumns": [
+    {
+      "rows": 22,
+      "matchingColumns": 2,
+      "sources": [
+        "48903ef6748a",
+        "da0930319e40"
+      ]
+    },
+    {
+      "rows": 22,
+      "matchingColumns": 2,
+      "sources": [
+        "48903ef6748a",
+        "da0930319e40"
+      ]
+    },
+    {
+      "rows": 22,
+      "matchingColumns": 2,
+      "sources": [
+        "48903ef6748a",
+        "da0930319e40"
+      ]
+    }
+  ]
+}

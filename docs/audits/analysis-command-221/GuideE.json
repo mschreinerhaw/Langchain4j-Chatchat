@@ -1,0 +1,226 @@
+{
+  "group": "natPlanGuideE",
+  "task": "57d901a9",
+  "platformStatus": "NO_PRESENTABLE_RESULT",
+  "seconds": 403,
+  "budget": "3600",
+  "nodes": 4,
+  "native": "CANCELLED",
+  "snapshots": [
+    "51e1e940a014",
+    "5daee834c305",
+    "75a8a15a02a5"
+  ],
+  "html": [],
+  "stopByOwner": [
+    52
+  ],
+  "toolStarts": {},
+  "toolFailures": {},
+  "javaCompleted": {},
+  "events": [
+    {
+      "seq": 52,
+      "type": "CANCELLATION_REQUESTED",
+      "tool": null,
+      "arg": "",
+      "result": ""
+    },
+    {
+      "seq": 56,
+      "type": "TASK_FINISHED",
+      "tool": null,
+      "arg": "",
+      "result": ""
+    }
+  ],
+  "turns": [
+    {
+      "request": "2f5f7c7d",
+      "stage": "PLANNING",
+      "status": 200,
+      "inputTokens": 644,
+      "cacheReadTokens": 0,
+      "outputTokens": 9,
+      "totalTokens": 653,
+      "toolsChars": 0,
+      "toolResultChars": 0,
+      "messageCount": 2
+    },
+    {
+      "request": "9f7bd6c6",
+      "stage": "PLANNING",
+      "status": 200,
+      "inputTokens": 3912,
+      "cacheReadTokens": 0,
+      "outputTokens": 31,
+      "totalTokens": 3943,
+      "toolsChars": 10099,
+      "toolResultChars": 0,
+      "messageCount": 2
+    },
+    {
+      "request": "f326ca61",
+      "stage": "PLANNING",
+      "status": 200,
+      "inputTokens": 4063,
+      "cacheReadTokens": 3328,
+      "outputTokens": 191,
+      "totalTokens": 4254,
+      "toolsChars": 10099,
+      "toolResultChars": 281,
+      "messageCount": 4
+    },
+    {
+      "request": "71991575",
+      "stage": "PLANNING",
+      "status": 200,
+      "inputTokens": 4281,
+      "cacheReadTokens": 3328,
+      "outputTokens": 113,
+      "totalTokens": 4394,
+      "toolsChars": 10099,
+      "toolResultChars": 339,
+      "messageCount": 6
+    },
+    {
+      "request": "0c81ddab",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 652,
+      "cacheReadTokens": 0,
+      "outputTokens": 4,
+      "totalTokens": 656,
+      "toolsChars": 0,
+      "toolResultChars": 0,
+      "messageCount": 2
+    },
+    {
+      "request": "ae4f8ace",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 6167,
+      "cacheReadTokens": 0,
+      "outputTokens": 62,
+      "totalTokens": 6229,
+      "toolsChars": 10099,
+      "toolResultChars": 0,
+      "messageCount": 2
+    },
+    {
+      "request": "66ee7a07",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 7321,
+      "cacheReadTokens": 3328,
+      "outputTokens": 33,
+      "totalTokens": 7354,
+      "toolsChars": 10099,
+      "toolResultChars": 4792,
+      "messageCount": 5
+    },
+    {
+      "request": "33ca6175",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 11012,
+      "cacheReadTokens": 6656,
+      "outputTokens": 81,
+      "totalTokens": 11093,
+      "toolsChars": 10099,
+      "toolResultChars": 12621,
+      "messageCount": 7
+    },
+    {
+      "request": "602d0451",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 11118,
+      "cacheReadTokens": 3328,
+      "outputTokens": 189,
+      "totalTokens": 11307,
+      "toolsChars": 10099,
+      "toolResultChars": 12677,
+      "messageCount": 9
+    },
+    {
+      "request": "2d838b78",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 582,
+      "cacheReadTokens": 0,
+      "outputTokens": 4,
+      "totalTokens": 586,
+      "toolsChars": 0,
+      "toolResultChars": 0,
+      "messageCount": 2
+    },
+    {
+      "request": "1a12cfa1",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 6097,
+      "cacheReadTokens": 5760,
+      "outputTokens": 63,
+      "totalTokens": 6160,
+      "toolsChars": 10099,
+      "toolResultChars": 0,
+      "messageCount": 2
+    },
+    {
+      "request": "71fccc54",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 6528,
+      "cacheReadTokens": 5760,
+      "outputTokens": 31,
+      "totalTokens": 6559,
+      "toolsChars": 10099,
+      "toolResultChars": 1307,
+      "messageCount": 5
+    },
+    {
+      "request": "a3c01ad2",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 6701,
+      "cacheReadTokens": 3328,
+      "outputTokens": 127,
+      "totalTokens": 6828,
+      "toolsChars": 10099,
+      "toolResultChars": 1697,
+      "messageCount": 7
+    },
+    {
+      "request": "b6ec8b9f",
+      "stage": null,
+      "status": 200,
+      "inputTokens": 6854,
+      "cacheReadTokens": 5760,
+      "outputTokens": 108,
+      "totalTokens": 6962,
+      "toolsChars": 10099,
+      "toolResultChars": 1755,
+      "messageCount": 9
+    }
+  ],
+  "requests": 14,
+  "totals": {
+    "inputTokens": 75932,
+    "cacheReadTokens": 40576,
+    "outputTokens": 1046,
+    "totalTokens": 76978
+  },
+  "primaryToolsChars": [],
+  "models": [],
+  "evidence": [],
+  "tools": [],
+  "primary": [],
+  "repeatSQL": 0,
+  "repeatDirectMarket": 0,
+  "sameMarketResults": 0,
+  "progress": {},
+  "planUpdates": [],
+  "repeatProviderRejection": [],
+  "reuseEvents": {}
+}

@@ -244,15 +244,14 @@ export function resourceServers(codeMode,credential,channel,directAlias=true) {
 function analysisReview(config, agent, level) {
   if (agent !== 'runtime-analysis' || config.openCodeStudio ||
       !['skills','read_files','python_execute'].every(p => config.toolPermissions.includes(p))) return {};
-  const count = {plan:1, progress:2, delivery:3}[level];
-  if (!Number.isInteger(count)) return {};
-  const instructions = ['scope','progress','delivery'].slice(0,count).map(section =>
-    fileURLToPath(new URL('../../coding-agent-node/skills/python-data-analysis/references/review-' + section + '.md',import.meta.url)));
-  return count === 1 ? {instructions} : {instructions,experimental:{todo:true}};
+  if (level !== 'core') return {};
+  // Load once via native instructions. Specialty Skills remain discoverable on demand.
+  const core = new URL('../../coding-agent-node/skills/analysis-core/SKILL.md', import.meta.url);
+  return { instructions: [fileURLToPath(core)], experimental: { todo: true } };
 }
 
 export function openCodeWorkerPermissions(config, agent, directory = [], exposure=resourceExposure,
-    reviewLevel=process.env.RUNTIME_ANALYSIS_REVIEW) {
+    reviewLevel=process.env.RUNTIME_ANALYSIS_REVIEW ?? 'core') {
   const review = analysisReview(config, agent, reviewLevel);
   const allow = (action, resource = '*') => ({ action, resource, effect: 'allow' });
   const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });

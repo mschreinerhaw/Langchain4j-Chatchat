@@ -8,6 +8,7 @@ ARG EXCEL_REUSE=0
 RUN --mount=type=bind,target=/src set -eu; cd /src; \
     rm -rf /opt/runtime-os/coding-node/service/src; \
     cp -R cline-agent-server/src /opt/runtime-os/coding-node/service/src; \
+    cp -R coding-agent-node/skills/analysis-core /opt/runtime-os/coding-node/coding-agent-node/skills/; \
     chmod 0555 /opt/runtime-os/coding-node/service/src/oci-shell-client.mjs; \
     cd deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk; cp __init__.py __main__.py dashboard.py engine.py files.py catalog_discovery.py context.py excel.py sheet_cache.py tables.py /usr/local/lib/python3.11/site-packages/analysis_sdk/; \
     cp -r docs.py doc_index.py doc_examples.py doc_search.py analysis-docs /usr/local/lib/python3.11/site-packages/analysis_sdk/; \

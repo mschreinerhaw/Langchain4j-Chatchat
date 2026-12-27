@@ -1,4 +1,4 @@
-import {basename} from 'node:path';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {analysisTools} from '../src/analysis-tools.mjs';
 import test from 'node:test';
@@ -113,22 +113,24 @@ test('analysis review scopes native instructions and session todos without chang
   const profile=(level,patch={},agent='runtime-analysis')=>
     openCodeWorkerPermissions({...contract,...patch},agent,[],'dual',level);
   const base=profile('off');
-  for(const [n,level] of ['plan','progress','delivery'].entries()){
-    const {permissions,profiles,review,codeMode,directAlias}=profile(level);
-    assert.deepEqual(review.instructions.map(p=>basename(p)),
-      ['review-scope.md','review-progress.md','review-delivery.md'].slice(0,n+1));
-    assert.equal(review.experimental?.todo,n ? true : undefined);
+  {
+    const {permissions,profiles,review,codeMode,directAlias}=profile();
+    assert.equal(review.instructions.length,1);
+    const core=readFileSync(review.instructions[0],'utf8');
+    for (const term of ['name: analysis-core','todowrite','resultTable','runtime_analysis_diagnose'])
+      assert.ok(core.includes(term));
+    assert.equal(review.experimental.todo,true);
     const todo=p=>p.action==='todowrite'&&p.effect==='allow';
-    assert.equal(permissions.some(todo),n>0);
+    assert.equal(permissions.some(todo),true);
     assert.deepEqual(permissions.filter(p=>!todo(p)),base.permissions);
     assert.equal(codeMode,base.codeMode);
     assert.equal(directAlias,base.directAlias);
     for(const child of Object.values(profiles).filter(p=>p.mode==='subagent'))
       assert.equal(child.permissions.some(todo),false);
   }
-  for(const p of [base,profile('other'),profile('delivery',{openCodeStudio:true}),
-      profile('delivery',{},'runtime-planning'),profile('delivery',{},'runtime-coding'),
-      ...['skills','python_execute','read_files'].map(x=>profile('delivery',{
+  for(const p of [base,profile('other'),profile('core',{openCodeStudio:true}),
+      profile('core',{},'runtime-planning'),profile('core',{},'runtime-coding'),
+      ...['skills','python_execute','read_files'].map(x=>profile('core',{
         toolPermissions:contract.toolPermissions.filter(t=>t!==x)}))]){
     assert.deepEqual(p.review,{});
     assert.ok(!p.permissions.some(rule=>rule.action==='todowrite'));

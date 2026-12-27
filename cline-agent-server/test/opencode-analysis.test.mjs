@@ -420,3 +420,15 @@ test('population metadata is digest-bound, distinguishes null and zero, and neve
     assert.equal(JSON.stringify(row).includes('unknown'),false);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('an empty grouped projection is distinct from an empty MCP page',async()=>{
+  const {receiptProjection}=await import('../src/opencode-analysis/resource-receipts.mjs');
+  const window={sequence:0,receipts:[]};
+  const projection=receiptProjection(()=>window);
+  projection.begin();
+  window.receipts.push({sequence:++window.sequence,state:'RETURNED',page:{rows:2}});
+  const part={type:'text',text:'{"first":[],"second":[]}'};
+  assert.ok(projection.project({tool:'execute',result:{content:[part]}}));
+  assert.match(part.text,/projection is empty but the session window contains rows/);
+  assert.ok(part.text.startsWith('{"first":[],"second":[]}'));
+});

@@ -61,7 +61,7 @@ test('native direct schemas mirror only granted Code Mode resources', async()=>{
   assert.equal(resourceServers(false,'test').runtime_direct,undefined);
   const tagged=resourceServers(true,'test','trace');
   assert.equal(tagged.runtime_resources.headers['x-runtime-resource-channel'],'trace');
-  assert.equal(tagged.runtime_direct.headers['x-runtime-resource-channel'],undefined);
+  assert.equal(tagged.runtime_direct.headers['x-runtime-resource-channel'],'trace');
 });
 
 test('image exposure does not widen the grant or depend on questions',async()=>{

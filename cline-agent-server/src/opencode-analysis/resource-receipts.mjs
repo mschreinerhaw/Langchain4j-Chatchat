@@ -196,7 +196,21 @@ export function receiptProjection(read=readResourceWindow){
       const count=window.sequence-cursor;
       if(count<=0)return false;
       cursor=window.sequence;
-      const emptyWrapper=part.text.trim()==='[]';
+      // A transformation can discard a successful response or an error. Inspect
+      // JSON shape only, never infer transport outcomes from model source code.
+      let emptyWrapper=part.text.trim()==='[]';
+      if(!emptyWrapper && part.text.length<=4096){
+        try{
+          const value=JSON.parse(part.text);
+          const entries=value && typeof value==='object'?Object.values(value):[];
+          emptyWrapper=entries.length>0 && entries.every(x=>Array.isArray(x)&&x.length===0);
+        }catch{} // Non-JSON is still valid Code Mode output.
+      }
+      const discrepancy=emptyWrapper && pending.some(item=>item.page?.rows>0 || item.rows>0 || item.state==='FAILED');
+      const guidance=discrepancy?
+        'The projection is empty but the session window contains rows or an error. Check MCP content and payload shape before drawing conclusions. Reuse existing receipts or use the direct tool to inspect the raw result.':
+        emptyWrapper && pending.length && pending.every(item=>item.replay?.identicalPayload)?
+        'Repeated identical responses. No new evidence. Resolve missing definitions from authorized sources, or report the gap and finish independent work.':undefined;
       const receipts=pending.map(({content,...item})=>{
         if(content&&part.text.includes(content))return {...item,previewVisible:true};
         return {...item,content};
@@ -220,7 +234,7 @@ export function receiptProjection(read=readResourceWindow){
         });
       }
       while(receipts.length>1&&Buffer.byteLength(JSON.stringify(receipts))>8192)receipts.shift();
-      part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',emptyWrapper,count,omitted:count-receipts.length,receipts});
+      part.text+='\n[runtime.resource-receipts.v1] '+JSON.stringify({scope:'session_window',emptyWrapper,guidance,count,omitted:count-receipts.length,receipts});
       return true;
     }
   };

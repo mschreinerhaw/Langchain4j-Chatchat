@@ -233,8 +233,9 @@ async function businessAgents(config) {
 const resourceExposure='dual';
 export function resourceServers(codeMode,credential,channel,directAlias=true) {
   const server={type:'remote',url:'http://127.0.0.1:18329/mcp',protocol:'legacy',pool:false,
-    headers:{Authorization:'Bearer '+credential}};
-  return {runtime_resources:{...server,codemode:codeMode,...(channel?{headers:{...server.headers,'x-runtime-resource-channel':channel}}:{})},
+    headers:{Authorization:'Bearer '+credential,...(channel?{'x-runtime-resource-channel':channel}:{})}};
+  // Code Mode can call either alias. Observe both on the same isolated transport.
+  return {runtime_resources:{...server,codemode:codeMode},
     ...(codeMode&&directAlias?{runtime_direct:{...server,codemode:false}}:{})};
 }
 

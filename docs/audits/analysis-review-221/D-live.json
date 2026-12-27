@@ -1,0 +1,287 @@
+{
+  "level": 3,
+  "tools": [
+    {
+      "name": "read",
+      "digest": "95895ff6e5346428",
+      "status": "completed"
+    },
+    {
+      "name": "read",
+      "digest": "dfbde5663fda5445",
+      "status": "completed"
+    },
+    {
+      "name": "read",
+      "digest": "cf584b9496f1373d",
+      "status": "completed"
+    },
+    {
+      "name": "read",
+      "digest": "d9b2a67dedc9bde8",
+      "status": "completed"
+    },
+    {
+      "name": "read",
+      "digest": "95d846b6123e8af8",
+      "status": "completed"
+    },
+    {
+      "name": "read",
+      "digest": "e430e19adb61b350",
+      "status": "completed"
+    },
+    {
+      "name": "read",
+      "digest": "d9866744eeaa89a4",
+      "status": "completed"
+    },
+    {
+      "name": "todowrite",
+      "digest": "c2afde0fc0a87c31",
+      "status": "completed",
+      "states": [
+        "completed",
+        "in_progress",
+        "pending",
+        "pending",
+        "pending"
+      ]
+    },
+    {
+      "name": "shell",
+      "digest": "be8aad8b21abf42e",
+      "status": "completed"
+    },
+    {
+      "name": "skill",
+      "digest": "1bcef5e25abbbacc",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_market_search",
+      "digest": "f1819632e32d16e8",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "f701560a0a6d37f3",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_market_resolve_security",
+      "digest": "d3d88a7d967ed60a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "8404e2e1bd1404c8",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "70661b6695f79fac",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "389f97ace034c77b",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "091229f37cfb0b32",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_fetch",
+      "digest": "bac71c0fa12556a0",
+      "status": "error"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "6baa11d5dc1341b9",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_fetch",
+      "digest": "89f1adcda538984b",
+      "status": "error"
+    },
+    {
+      "name": "runtime_direct_web_fetch",
+      "digest": "717f2eb804266343",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_fetch",
+      "digest": "3e10d3838cdcbd5d",
+      "status": "error"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "85e152696e5b6d95",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "d43e1508199db401",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "379b6976c18e0ac9",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "9d10a01199f7a5d1",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "b049452ef32bde9f",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "afb0af4b1bf53a86",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "2e815bcf507e8c02",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "b17ec8e129035ddf",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "0fc08c6c9acdfd8a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "50d870c4f401b712",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "717fa736ffb7836c",
+      "status": "error"
+    },
+    {
+      "name": "runtime_direct_web_fetch",
+      "digest": "5c7fb00b058687cc",
+      "status": "error"
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "9af4dd7dc605d4b0",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "error"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "error"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "error"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "bb18181959464f0a",
+      "status": "completed"
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "12ae32cb1ec02d01",
+      "status": "streaming"
+    }
+  ]
+}

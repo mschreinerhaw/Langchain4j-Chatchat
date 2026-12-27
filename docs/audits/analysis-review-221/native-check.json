@@ -1,0 +1,79 @@
+{
+  "test": "explicit native checklist smoke, outside A-D",
+  "execution": {
+    "start": 1798365483.4374716,
+    "elapsed": 13.616414070129395,
+    "exit": 0
+  },
+  "trace": [
+    {
+      "tool": "todowrite",
+      "status": "completed",
+      "states": [
+        "in_progress",
+        "pending"
+      ]
+    },
+    {
+      "tool": "runtime_python_files",
+      "status": "completed",
+      "states": []
+    },
+    {
+      "tool": "todowrite",
+      "status": "completed",
+      "states": [
+        "completed",
+        "completed"
+      ]
+    }
+  ],
+  "usage": [
+    {
+      "at": 1798365487.7331831,
+      "n": 1,
+      "total": 507,
+      "prompt": 502,
+      "output": 5,
+      "cache": 0
+    },
+    {
+      "at": 1798365489.4210382,
+      "n": 2,
+      "total": 7193,
+      "prompt": 7132,
+      "output": 61,
+      "cache": 0
+    },
+    {
+      "at": 1798365490.2156706,
+      "n": 3,
+      "total": 7253,
+      "prompt": 7237,
+      "output": 16,
+      "cache": 6656
+    },
+    {
+      "at": 1798365492.5796528,
+      "n": 4,
+      "total": 7718,
+      "prompt": 7658,
+      "output": 60,
+      "cache": 6656
+    },
+    {
+      "at": 1798365494.0712745,
+      "n": 5,
+      "total": 7854,
+      "prompt": 7743,
+      "output": 111,
+      "cache": 7424
+    }
+  ],
+  "observed": [
+    "1 todos False guidance [False, False, False]",
+    "2 todos True guidance [True, True, True]",
+    "3 todos True guidance [True, True, True]",
+    "C 0 14"
+  ]
+}

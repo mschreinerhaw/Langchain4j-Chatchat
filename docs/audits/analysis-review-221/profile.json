@@ -1,0 +1,28 @@
+{
+  "core": 1,
+  "tools": [
+    "edit",
+    "glob",
+    "grep",
+    "opencode_worktree_remove",
+    "question",
+    "read",
+    "runtime_python_analysis_catalog",
+    "runtime_python_analysis_discover",
+    "runtime_python_analysis_explore",
+    "runtime_python_analysis_get_api",
+    "runtime_python_analysis_get_examples",
+    "runtime_python_analysis_profile",
+    "runtime_python_analysis_query",
+    "runtime_python_analysis_search_docs",
+    "runtime_python_analysis_search_error",
+    "runtime_python_execute",
+    "runtime_python_files",
+    "runtime_python_status",
+    "shell",
+    "skill",
+    "subagent",
+    "todowrite",
+    "write"
+  ]
+}

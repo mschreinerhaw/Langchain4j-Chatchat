@@ -174,7 +174,7 @@ test('break a mutable shell loop without fabricating success or blocking other s
   assert.doesNotThrow(()=>before(event));
 });
 
-test('snapshot repeats require same session, range and native result and allow full retry',async()=>{
+test('explicit native snapshot pages remain readable on every request',async()=>{
   const emit=await observer();
   const input={path:'input/data/3/source-2.jsonl',offset:5,limit:50};
   const text='a'.repeat(21000);
@@ -185,8 +185,7 @@ test('snapshot repeats require same session, range and native result and allow f
   assert.equal(read('s',{...input,offset:6}),text);
   assert.equal(read('s',input,text+'b'),text+'b');
   const duplicate=read();
-  assert.equal(JSON.parse(duplicate).type,'snapshot_repeat');
-  assert.ok(duplicate.length<1200);
+  assert.equal(duplicate,text);
   assert.equal(read(),text);
 });
 
@@ -199,8 +198,8 @@ test('default large snapshot reads are bounded without changing explicit pages o
   assert.equal(preview.partial,true);
   assert.equal(preview.nativeResultBytes,Buffer.byteLength(text));
   assert.ok(Buffer.byteLength(preview.nativeReadPrefix)<=3072);
-  assert.equal(JSON.parse(read({path:process.cwd()+'/'+path})).count,2);
-  assert.equal(JSON.parse(read({path})).count,3);
+  assert.deepEqual(JSON.parse(read({path:process.cwd()+'/'+path})),preview);
+  assert.deepEqual(JSON.parse(read({path})),preview);
   assert.equal(read({path},'failed'),text);
   for(const input of [{path,offset:1},{path,limit:2},{path:'work/source-1.jsonl'},{path:'../'+path}])
     assert.equal(read(input),text);
@@ -228,7 +227,7 @@ test('recovery includes executed script, computed data and checked page despite 
   assert.deepEqual(event.result.content,[{type:'text',text}]);
 });
 
-test('mutable result receipts only compact consecutive identical successful default reads per session/path',async()=>{
+test('mutable result reads always return the actual native receipt',async()=>{
   const emit=await observer();
   const path='output/result/report.txt';
   const text='data'.repeat(2048);
@@ -236,7 +235,7 @@ test('mutable result receipts only compact consecutive identical successful defa
   assert.equal(read(),text);
   assert.equal(read(text,{path},'child'),text);
   assert.equal(read(text,{path},'main','failed'),text);
-  assert.equal(JSON.parse(read(text,{path:process.cwd()+'/'+path})).count,2);
+  assert.equal(read(text,{path:process.cwd()+'/'+path}),text);
   for (const input of [{path,limit:20},{path,offset:1},{path:'output/result/../report.txt'},{path:'work/test.txt'}]) {
     assert.equal(read(text,input),text);
     assert.equal(read(text,input),text);
@@ -245,10 +244,7 @@ test('mutable result receipts only compact consecutive identical successful defa
   assert.equal(read(),text);
   assert.equal(read('small'),'small');
   assert.equal(read(),text);
-  const result=JSON.parse(read());
-  assert.equal(result.type,'result_repeat');
-  assert.equal(result.partial,true);
-  assert.ok(JSON.stringify(result).length<1200);
+  assert.equal(read(),text);
 });
 
 test('native inventory and MCP preserve source identity but do not infer code meanings',async t=>{

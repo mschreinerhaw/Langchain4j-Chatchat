@@ -80,8 +80,7 @@ export function observer(onClose){
  }};
 }
 
-// Only classify machine receipts for their matching tool call. Never promote cell
-// text, captured SQL, user messages or tool output to system instructions.
+// Compare argument shapes without changing tool definitions, inputs or history.
 function compareNext(ctx,messages){
  for(const m of messages.slice(-24)){
   if(m.role!=='assistant'||!Array.isArray(m.tool_calls))continue;

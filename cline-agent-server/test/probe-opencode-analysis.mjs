@@ -76,11 +76,11 @@ try {
     assert.match(receipts[9],/snapshot_preview/);
     assert.ok(receipts[9].length < 4096);
     assert.match(receipts[10],/"row":48/);
-    assert.match(receipts[11],/snapshot_repeat/);
-    assert.match(receipts[13],/snapshot_repeat/);
+    assert.equal(receipts[11],receipts[9]);
+    assert.equal(receipts[13],receipts[12]);
     assert.equal(receipts[12],receipts[14]);
     assert.ok(receipts[15].length>2048);
-    assert.match(receipts[16],/result_repeat/);
+    assert.equal(receipts[16],receipts[15]);
     assert.match(receipts[17],/1: result sample/);
     console.log('PASS: result repeat',receipts[15].length,receipts[16].length);
     console.log('PASS: duplicate page and full retry',receipts[12].length,receipts[13].length,receipts[14].length);

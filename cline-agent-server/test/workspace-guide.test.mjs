@@ -42,7 +42,7 @@ test('analyze binds the native transcript once and cannot replay on a mismatch',
  assert.ok(!useAnalyzeCommand({...input,analyze:false}));
  let calls=0;
  const api={command:async(id,body)=>{calls++;assert.deepEqual(body,{name:'analyze',text});},
-  async *history(){yield {id:'msg_id',type:'user',sessionID:'session',text:analyzeCommand.template.replace('$ARGUMENTS',()=>text)};}};
+  async *history(id){yield {id:'msg_id',type:'user',...(id==='another'?{sessionID:'session'}:{}),text:analyzeCommand.template.replace('$ARGUMENTS',()=>text)};}};
  assert.equal(await submitAnalysis(api,'session',text),'msg_id');
  await assert.rejects(submitAnalysis(api,'another',text),/could not be verified/);
  assert.equal(calls,2);

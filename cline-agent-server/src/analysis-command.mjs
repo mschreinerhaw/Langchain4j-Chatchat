@@ -26,7 +26,8 @@ export async function submitAnalysis(api,id,text,signal){
   // Only eligible on a fresh, serialized session. Recover the server-owned ID
   // from its own transcript, never from a model response or another session.
   for await(const message of api.history(id,signal,{type:'user',limit:1})){
-    if(message.sessionID===id && message.type==='user' &&
+    // v2.6.7 scopes messages by URL and omits sessionID on the user record.
+    if((message.sessionID===undefined || message.sessionID===id) && message.type==='user' &&
        /^msg_[A-Za-z0-9_-]{1,128}$/.test(message.id) && message.text===expected)
       return message.id;
     break;

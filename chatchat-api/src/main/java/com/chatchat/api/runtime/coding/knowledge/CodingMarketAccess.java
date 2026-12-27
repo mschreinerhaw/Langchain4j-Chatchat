@@ -92,18 +92,16 @@ public final class CodingMarketAccess {
     }
 
     public Map<String, Object> read(CodingTaskContract contract, String tool, JsonNode args) {
-        requireTool(tool);
-        if (!contract.authorization().allowedTools().contains(tool)
-                || !(contract.runtimeContext().get(PROFILE) instanceof Map<?, ?> profile)
-                || !VERSION.equals(profile.get("schemaVersion")) || !(profile.get("agentId") instanceof String agent))
-            throw new SecurityException("Financial data is outside this task capability");
-        boolean requested = Boolean.TRUE.equals(profile.get("explicitlyRequested"));
-        if (!authorized(contract.scope(), agent, requested))
-            throw new SecurityException("Financial data authorization was revoked or not requested");
+        return read(contract,tool,args,null);
+    }
+    public Map<String,Object> read(CodingTaskContract contract,String tool,JsonNode args,
+            com.chatchat.api.runtime.coding.nativecline.ExplorationBudget budget) {
+        requireCurrent(contract,tool);
         validateArguments(args);
+        if (budget!=null && tool.startsWith("market_get_") && !budget.reserve(tool))
+            return com.chatchat.api.runtime.coding.nativecline.ExplorationBudget.exhausted();
         var response = reader.read(tool, args);
-        if (!authorized(contract.scope(), agent, requested))
-            throw new SecurityException("Financial data authorization changed during the read");
+        requireCurrent(contract,tool);
         if (json.valueToTree(response).toString().length() > 160000)
             throw new IllegalArgumentException("Financial response exceeds the tool limit; request a narrower slice");
         return response;

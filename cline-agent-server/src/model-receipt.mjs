@@ -1,4 +1,5 @@
 // Observation of real provider bytes only. No model policy, retries or estimates.
+import {failureEvidence} from './receipt-evidence.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {evidenceToolName} from './analysis-evidence-mcp.mjs';
 import {inputHash} from './business/native-context.mjs';
@@ -153,7 +154,7 @@ function contextShape(body, request) {
       &&/"outcome"\s*:\s*"ERROR"/.test(output))failedReceiptChars=(failedReceiptChars??0)+chars;
    if(validToolCallId(callId)) {
     const payload=typeof output==='string'?output:JSON.stringify(output??null);
-    toolResults.set(callId,{callId,chars,bytes:Buffer.byteLength(payload),
+    toolResults.set(callId,{callId,chars,...failureEvidence(output),bytes:Buffer.byteLength(payload),
      sha256:createHash('sha256').update(payload).digest('hex'),encoding:typeof output==='string'?'UTF8_TEXT':'JSON'});
    }
   } else {

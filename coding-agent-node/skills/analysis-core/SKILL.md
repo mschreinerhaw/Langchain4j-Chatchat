@@ -13,7 +13,7 @@ Update the checklist when you obtain evidence, encounter a blocker, or change di
 
 Start with the authorized catalog, samples, profiles, snapshots, prior tool receipts, and existing `resultTable` references. Before each query, identify the gap, the expected result, and how it could change the conclusion. Reuse evidence. Query again only for a new requirement, a specific gap, or an independent check.
 
-External business MCP requests and market data lookups share a task budget of 7 requests by default, configurable in Java from 5 to 9. Follow the tool declaration and the latest Java receipt. If no balance is reported, do not claim a remaining count. Metadata reads, reuse of existing results, and local DuckDB or Python computations do not consume this budget.
+External business MCP requests and market data lookups share a task budget of 7 requests by default, configurable in Java from 5 to 9. The catalog describes the balance when listed. Use the latest Java explorationBudget and the highest used count for parallel calls. A successful last fetch with zero remaining still contains evidence. If no balance is reported, do not claim a remaining count. Metadata reads, reuse of existing results, and local DuckDB or Python computations do not consume this budget.
 
 Before the first fetch, list the fields, entities, and periods needed for each goal. Combine compatible requests within the authorized scope. After each fetch, check coverage and the remaining budget. Prioritize essential gaps when few requests remain. Once the budget is exhausted, stop fetching new data, avoid retrying through another route, and continue with available evidence.
 
@@ -29,7 +29,7 @@ For structured data, prefer DuckDB SQL via `runtime_python_analysis_query` using
 
 Check key uniqueness and match rates before joining tables. When both sides contain detail records, aggregate each to the intended business grain first. Compare row counts and monetary totals before and after the join to detect double counting. Verify ratio denominators, handle division by zero explicitly, and preserve missing values unless the business definition specifies zero.
 
-Use Python for work that SQL cannot readily express. Reuse `resultTable` for charts and reports. Avoid rerunning calculations for presentation changes alone.
+Use Python for work that SQL cannot readily express. Bind report values and charts to the verified `resultTable`, exact column and scope when supported. Reconcile displayed values, units and labels with the source result. For HTML, check local resource loading, rendered charts and layout before claiming browser verification. Avoid rerunning calculations for presentation changes alone.
 
 ## Review failures and deliver results
 

@@ -139,3 +139,14 @@ test('confirmed validation failures retain error identity across trace IDs witho
  assert.equal(applyAdvice(request,observation,'REPAIR_CODE'),true);
  assert.deepEqual(request.messages.slice(1),messages);
 });
+
+test('review identifies missing required arguments from current schema without echoing user values',()=>{
+ const body={tools:[{function:{name:'build',parameters:{required:['target','payload','optional.bad']}}}],
+  messages:[1,2,3].flatMap(i=>[{role:'assistant',tool_calls:[{id:'c'+i,function:{name:'build',arguments:'{"target":"private"}'}}]},
+    {role:'tool',tool_call_id:'c'+i,content:'Invalid arguments for tool build: Missing key'}])};
+ const original=structuredClone(body.messages);
+ assert.ok(applyAdvice(body,recentProgress(body.messages),'CHANGE_STRATEGY'));
+ assert.match(body.messages[0].content,/Missing required keys: payload\./);
+ assert.doesNotMatch(body.messages[0].content,/private|optional.bad|target/);
+ assert.deepEqual(body.messages.slice(1),original);
+});

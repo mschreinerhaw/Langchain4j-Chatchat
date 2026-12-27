@@ -8,7 +8,7 @@ const limit=65536;
 const digest=b=>createHash('sha256').update(b).digest('hex');
 function compactReceipt(item){
   const {sequence,tool,traceId,javaState,parsedRows,state,errorCode}=item;
-  return {sequence,tool,traceId,javaState,parsedRows:parsedRows??item.page?.rows??item.rows,
+  return {sequence,tool,traceId,javaState,explorationBudget:item.explorationBudget,parsedRows:parsedRows??item.page?.rows??item.rows,
     state,errorCode,truncated:true};
 }
 export function resourceChannel(configFile,uid,names){
@@ -129,16 +129,16 @@ export function resourceReceipt(tool,status,raw,pages,args){
   const dataStatus=typeof sourceStatus==='string'&&/^[A-Z_]{1,64}$/.test(sourceStatus)?sourceStatus:undefined;
   const outcome=status===401||status===403||['ACCESS_DENIED','INTERNET_NOT_AUTHORIZED','AUTHORIZATION_DENIED'].includes(code)?'ACCESS_DENIED':
     status===422||code===-32602||['INVALID_REQUEST','INVALID_ARGUMENT','INVALID_PARAMS'].includes(code)||status===400&&!error?'INVALID_ARGUMENT':
-    failed?'FAILED':dataStatus??page?.state??(Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED');
+    dataStatus==='BUDGET_EXHAUSTED'||code==='TASK_SEARCH_QUOTA'?'BUDGET_EXHAUSTED':failed?'FAILED':dataStatus??page?.state??(Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED');
   const text=typeof payload==='string'&&payload.length?payload:JSON.stringify(content??error??null);
   const verified=result?._meta?.analysisReceipt;
   const evidence=verified && verified.tool===tool && /^[0-9a-f-]{36}$/.test(verified.traceId??'') ?
     {traceId:verified.traceId,rawSha256:verified.rawSha256,rawBytes:verified.rawBytes,
       parsedRows:verified.parsedRows,reportedRows:verified.reportedRows,javaState:verified.state}:{};
-  return {tool,...evidence,httpStatus:status,outcome,payloadKind,...(page?{page}:{}),
+  return {tool,...evidence,...(data?.explorationBudget?.scope==='TASK_BUSINESS'?{explorationBudget:data.explorationBudget}:{}),httpStatus:status,outcome,payloadKind,...(page?{page}:{}),
     ...(typeof code==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(code)?{errorCode:code}:{}),
     ...(Number.isSafeInteger(observation?.returnedRowCount)?{rows:observation.returnedRowCount}:{}),
-    state:failed?'FAILED':Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED',
+    state:verified?.state==='SKIPPED'&&!failed?'SKIPPED':failed?'FAILED':Array.isArray(content)&&content.length?'RETURNED':'UNCONFIRMED',
     bytes:Buffer.byteLength(raw),sha256:digest(raw),
     ...(Number.isInteger(error?.code)?{rpcCode:error.code}:{}),
     ...(content!=null||error!=null?{content:text.slice(0,2600),truncated:text.length>2600}:{})};

@@ -37,7 +37,7 @@ final class AnalysisHistory {
     static Map<String,Object> summary(CodingExecutionEvent e){
         var out=new LinkedHashMap<String,Object>();
         out.put("sequence",e.sequence());
-        for(String field:List.of("tool","toolCallId","sessionId","nativeSessionId","todoCallId","activeItems","receiptState","nativeEventType","argumentSha256","resultSha256",
+        for(String field:List.of("tool","toolCallId","sessionId","nativeSessionId","todoCallId","activeItems","failureEvidenceSha256","receiptState","nativeEventType","argumentSha256","resultSha256",
                 "analysisItemStatus","analysisItemReason","sqlComputation","failureDigest","executionState","errorCode","rowCount","resultTable"))
             if(e.payload().containsKey(field))out.put(field,e.payload().get(field));
         return out;
@@ -100,7 +100,7 @@ final class AnalysisHistory {
                 case "execute","runtime_python_execute" -> List.of("code","source","path","module","timeout");
                 case "runtime_python_analysis_query" -> List.of("sql","tables","maxRows","offset","resultPath");
                 case "todowrite" -> List.of("todos");
-                default -> List.of("limit","offset","dataset","start_date","end_date","history_mode");
+                default -> List.of("limit","offset","dataset","start_date","end_date","history_mode","exchange","filters","query");
             };
             for(String k:keys)if(params.has(k))content.set(k,params.get(k));
         }else{
@@ -109,7 +109,7 @@ final class AnalysisHistory {
                 try{raw=json.readTree(raw.asText());}
                 catch(java.io.IOException ex){if("tool.failed".equals(p.get("nativeEventType")))content.put("error",raw.asText());}
             }
-            if(raw!=null && raw.isObject())for(String k:List.of("status","code","errorCode","detail","issue","executed","rows","resultTable","resultRef","computation","analysisItem","_runtimeTrace"))
+            if(raw!=null && raw.isObject())for(String k:List.of("status","code","errorCode","detail","issue","executed","explorationBudget","retryableInScope","rows","resultTable","resultRef","computation","analysisItem","_runtimeTrace"))
                 if(raw.has(k) && (!k.equals("rows")||raw.path(k).isIntegralNumber()))content.set(k,raw.get(k));
         }
         return new Step(e,safe(content).toString(),input);

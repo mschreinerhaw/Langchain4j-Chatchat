@@ -81,6 +81,9 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
     }
 
     public Map<String,Object> call(CodingTaskContract task,String tool,JsonNode args,String resume) {
+        return call(task,tool,args,resume,null);
+    }
+    public Map<String,Object> call(CodingTaskContract task,String tool,JsonNode args,String resume,ExplorationBudget budget) {
         try {
             if(!task.authorization().allowedTools().contains(tool) || CodingEngineType.fromContext(task.runtimeContext())!=CodingEngineType.OPENCODE)
                 throw new SecurityException();
@@ -142,7 +145,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                     "parameters",schema,"outputSchema",metadata.getOrDefault("outputSchema",Map.of()),
                     "assetId",e.assetId(),"assetName",e.label(),"revision",e.row().path("revision"));
             }
-            return execute(task,entries,e,schema,args.get("parameters"),resume);
+            return execute(task,entries,e,schema,args.get("parameters"),resume,budget);
         } catch(SecurityException denied) {
             LOG.warn("Workflow authorization check failed task={} tool={} resuming={}",task.taskId(),tool,resume!=null);
             return Map.of("error","AUTHORIZATION_DENIED_OR_RELEASE_CHANGED");
@@ -488,7 +491,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         return Map.of("scopeExpression",scope.value());
     }
 
-    private Map<String,Object> execute(CodingTaskContract c,Map<String,Entry> entries,Entry e,JsonNode schema,JsonNode input,String resume) {
+    private Map<String,Object> execute(CodingTaskContract c,Map<String,Entry> entries,Entry e,JsonNode schema,JsonNode input,String resume,ExplorationBudget budget) {
         if(!schema.isObject()) throw new IllegalArgumentException();
         var params=json.convertValue(input,MAP);
         for(var key:params.keySet()) if(!schema.path("properties").has(key)) throw new IllegalArgumentException();
@@ -567,6 +570,11 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                             || !e.equals(directory.live(c).get(e.id()))) throw new SecurityException();
                     result.put("approvalStatus","APPROVED");
                     invocation.getAttributes().put("mcpConfirmation",Map.of("approved",true,"token",decision.token()));
+                }
+                if(decision==null && budget!=null && !budget.reserve("execute_template")){
+                    result.putAll(ExplorationBudget.exhausted());
+                    tasks.privateState(c.scope(),c.taskId(),lease,key,pending,json.valueToTree(result));
+                    return result;
                 }
                 var run=runtime.execute(invocation);
                 if(decision==null && "confirmation_required".equalsIgnoreCase(run.outcome()) && run.audit()!=null

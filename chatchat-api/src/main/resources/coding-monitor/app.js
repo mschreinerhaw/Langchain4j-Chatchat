@@ -1774,6 +1774,10 @@ function openCodeDiagnosis(task,rows){
    const call=calls.get(id);
    if(!call||call.requestId||!/^[a-f0-9]{64}$/i.test(input.sha256||''))continue;
    Object.assign(call,{requestId:model.requestId,receiptSha256:input.sha256,observedAt:model.startedAt||model.timestamp});
+   if(call.end?.failureEvidenceSha256){
+    call.failureEvidenceMatch=!input.failureEvidenceSha256?'UNVERIFIED':
+     input.failureEvidenceSha256===call.end.failureEvidenceSha256?'MATCH':'DIFFERENT';
+   }
   }
   const output=model.observedOutput;
   if(output?.toolNames?.length===1&&output.toolNames[0]==='execute'){
@@ -1835,7 +1839,7 @@ function auditRecord(call,events,metrics){
   toolCallId:call.toolCallId,state,startSequence:start?.sequence,endSequence:end?.sequence,startedAt,endedAt,
   durationMs:end?.durationMs??output.durationMs??(elapsed>=0?elapsed:null),input,output,
   ...(call.tool==='shell'?{shell:shellEvidence(input.archive==='AVAILABLE'?start:null,output.archive==='AVAILABLE'?end:null)}:{}),
-  delivery:{confirmed:!!call.observedAt,requestId:call.requestId,observedAt:call.observedAt,sha256:call.receiptSha256},
+  delivery:{confirmed:!!call.observedAt,failureEvidenceMatch:call.failureEvidenceMatch,executionState:end?.executionState,requestId:call.requestId,observedAt:call.observedAt,sha256:call.receiptSha256},
   verifiedRetrySequence:metrics.recovered.get(end?.sequence),laterCheckSequence:metrics.rechecked.get(end?.sequence)};
 }
 async function readAuditBatch(calls,metrics,path){
@@ -2016,12 +2020,13 @@ function renderDiagnosis(){
   const box=document.createElement('details');
   box.dataset.call=key;
   box.open=previous?.box.open||false;
-  const executionStatus=({SUCCEEDED:'执行成功',FAILED:'执行失败',SKIPPED:'跳过执行',NOT_EXECUTED:'未执行',
+  const executionStatus=({BUDGET_EXHAUSTED:'预算耗尽',SUCCEEDED:'执行成功',FAILED:'执行失败',SKIPPED:'跳过执行',NOT_EXECUTED:'未执行',
    UNKNOWN:'执行结果未知',UNVERIFIED:'已返回，执行结果未核实'})[row.end?.executionState]||(row.status==='成功'?'已返回':row.status);
   box.append(text('summary',
    [...(row.tool?[row.tool]:[]),executionStatus,row.observedAt?'已在实际请求中核对':'送达未确认',row.toolCallId].join(' · ')),
    facts([['核对时间',date(row.occurredAt)],['送达时间',date(row.observedAt)],['Session ID',row.sessionId],
     ['模型请求 ID',row.requestId],['回执 SHA-256',row.receiptSha256],
+    ...(row.failureEvidenceMatch?[['错误依据核对',({MATCH:'关键错误字段一致',DIFFERENT:'关键错误字段有差异',UNVERIFIED:'模型请求中未能核实'})[row.failureEvidenceMatch]]]:[]),
     ...(row.end?.receiptState?[['工具回执',row.end.receiptState==='ERROR'?'错误回执':'已收到']]:[]),
     ...(row.end?.todoCallId?[['原生 Todo 调用',row.end.todoCallId],['进行中事项',row.end.activeItems?.map(i=>'#'+(i+1)).join('、')||'—']]:[]),
     ['同会话后续文件修改',later?.length?later.map(event=>'#'+event.sequence).join('、'):'—']]));

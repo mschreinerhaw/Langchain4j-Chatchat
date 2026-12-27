@@ -196,20 +196,26 @@ public class NativeRuntimeMcpController {
             if(!(id.isTextual()||id.isIntegralNumber())||id.asText().length()>128)
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
             Object result;
+            var budget=publicCalendar?null:budget(c);
             switch(method) {
                 case "initialize" -> result=Map.of("protocolVersion","2025-03-26","capabilities",Map.of("tools",Map.of()),
                         "serverInfo",Map.of("name",publicCalendar?SystemCalendarMcp.SERVER:TemplateWorkflowMcp.SERVER,"version","1.0.0"));
                 case "ping" -> result=Map.of();
-                case "tools/list" -> result=Map.of("tools",publicCalendar?SystemCalendarMcp.specifications():TemplateWorkflowMcp.specifications());
+                case "tools/list" -> result=Map.of("tools",publicCalendar?SystemCalendarMcp.specifications():TemplateWorkflowMcp.specifications().stream()
+                    .map(spec->budget!=null && "execute_template".equals(spec.get("name"))?budget.describe(spec):spec).toList());
                 case "tools/call" -> {
                     var params=rpc.path("params");
                     String tool=params.path("name").asText();
                     var args=params.has("arguments")?params.get("arguments"):json.createObjectNode();
-                    JsonNode value=publicCalendar?calendar.call(tool,args):json.valueToTree(workflow.call(c,tool,args,resume));
+                    JsonNode value;
+                    if(publicCalendar)value=calendar.call(tool,args);
+                    else if(budget!=null && "execute_template".equals(tool))
+                        value=json.valueToTree(budget.receipt(workflow.call(c,tool,args,resume,budget)));
+                    else value=json.valueToTree(workflow.call(c,tool,args,resume));
                     if(!publicCalendar && "execute_template".equals(tool) && "AWAITING_APPROVAL".equals(value.path("status").asText()))
                         return ResponseEntity.accepted().header("X-Workflow-Wait",value.required("executionId").asText()).build();
                     result=Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),
-                            "isError",value.has("error"));
+                            "isError",value.has("error") || ExplorationBudget.EXHAUSTED.equals(value.path("errorCode").asText()));
                 }
                 default -> {return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",id,"error",Map.of("code",-32601,"message","Method not found")));}
             }
@@ -217,6 +223,11 @@ public class NativeRuntimeMcpController {
         });
     }
 
+    @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.exploration-limit:7}")
+    private int explorationLimit=7;
+    private ExplorationBudget budget(CodingTaskContract c){
+        return canDiagnose(c)?new ExplorationBudget(tasks,evidence,c,explorationLimit):null;
+    }
     private boolean canDiagnose(CodingTaskContract c) {
         return CodingEngineType.fromContext(c.runtimeContext())==CodingEngineType.OPENCODE
             && !NativeSiloTaskService.studio(c)
@@ -262,6 +273,11 @@ public class NativeRuntimeMcpController {
                         "inputSchema",Map.of("type","object","properties",Map.of("files",Map.of("type","array","items",
                             Map.of("type","object","properties",Map.of("path",Map.of("type","string"),"content",Map.of("type","string")),
                                 "required",List.of("path","content"),"additionalProperties",false))),"required",List.of("files"),"additionalProperties",false)));
+                var budget=budget(c);
+                if(budget!=null)list.replaceAll(spec->{
+                    var name=String.valueOf(spec.get("name"));
+                    return name.startsWith("market_get_") || name.equals("execute_published_template") ? budget.describe(spec):spec;
+                });
                 result=Map.of("tools",list);
             }else if(method.equals("tools/call")){
                 String tool=rpc.path("params").path("name").asText();boolean document="document_search".equals(tool);boolean agentSkill="agent_skill_read".equals(tool);
@@ -272,6 +288,8 @@ public class NativeRuntimeMcpController {
                         ? new AnalysisHistory(tasks,evidence,json,market).inspect(c,params.path("arguments"))
                         : new AnalysisDiagnostics(evidence,json).inspect(c,
                         params.has("arguments")?params.path("arguments"):json.createObjectNode(),params.path("_meta"),market);
+                    if(budget(c)!=null && "reuse".equals(params.path("arguments").path("issue").asText()))
+                        data=budget(c).receipt(data);
                     return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",rpc.path("id"),"result",
                         Map.of("content",List.of(Map.of("type","text","text",new String(evidence.bytes(data),StandardCharsets.UTF_8))),
                             "isError",data.containsKey("error"))));
@@ -283,7 +301,9 @@ public class NativeRuntimeMcpController {
                     return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",json.convertValue(rpc.path("id"),Object.class),"result",result));
                 }
                 if("execute_published_template".equals(tool)){
-                    var value=templates.execute(c,rpc.path("params").path("arguments"));
+                    var budget=budget(c);
+                    var args=rpc.path("params").path("arguments");
+                    var value=budget==null?templates.execute(c,args):budget.receipt(templates.execute(c,args,budget));
                     result=Map.of("content",List.of(Map.of("type","text","text",
                         new String(evidence.bytes(value),StandardCharsets.UTF_8))),
                         "isError",!"OK".equals(value.get("status")));
@@ -324,17 +344,27 @@ public class NativeRuntimeMcpController {
                         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Financial data outside Native task capability");
                     Map<String,Object> value;
                     boolean rejected=false;
-                    try { value=market.read(c,tool,rpc.path("params").path("arguments")); }
+                    var budget=budget(c);
+                    var args=rpc.path("params").path("arguments");
+                    try { value=budget==null?market.read(c,tool,args):market.read(c,tool,args,budget); }
                     catch (CodingMarketAccess.InvalidArguments invalid) {
                         market.requireCurrent(c,tool);
                         value=invalid.receipt();
                         rejected=true;
                     }
                     requireActive(c);
+                    rejected |= ExplorationBudget.EXHAUSTED.equals(value.get("errorCode"));
                     String call = evidence.hash(List.of(tool, rpc.path("id"), rpc.path("params").path("arguments")));
                     var file=evidence.archive(c, "market-" + call, "market-read-receipt.json", evidence.bytes(value));
+                    var trace=new AnalysisDiagnostics(evidence,json).record(c,tool,rpc,value,file);
+                    if(budget!=null){
+                        var balance=budget.balance();
+                        value=new LinkedHashMap<>(value);
+                        value.put("explorationBudget",balance);
+                        trace.put("explorationBudget",balance);
+                    }
                     return ResponseEntity.ok(Map.of("jsonrpc", "2.0", "id", json.convertValue(rpc.path("id"), Object.class),
-                        "result", Map.of("_meta",Map.of("analysisReceipt",new AnalysisDiagnostics(evidence,json).record(c,tool,rpc,value,file)),
+                        "result", Map.of("_meta",Map.of("analysisReceipt",trace),
                             "content", List.of(Map.of("type", "text", "text",
                             new String(evidence.bytes(value), StandardCharsets.UTF_8))), "isError", rejected)));
                 }

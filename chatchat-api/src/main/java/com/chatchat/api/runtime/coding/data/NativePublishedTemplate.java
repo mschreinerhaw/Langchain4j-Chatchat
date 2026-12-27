@@ -24,6 +24,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
+import com.chatchat.api.runtime.coding.nativecline.ExplorationBudget;
 import java.util.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -39,7 +40,7 @@ public final class NativePublishedTemplate {
     public static final String OPERATION = "native-template-query";
     private static final CodingTaskOutcome.Counters QUERY_USAGE =
         new CodingTaskOutcome.Counters(0,0,1,0,0,0,0,"0");
-    private enum Admission { STARTED, EXISTING, QUOTA_DENIED, STOPPING }
+    private enum Admission { STARTED, EXISTING, QUOTA_DENIED, STOPPING, BUDGET_EXHAUSTED }
     private final CodingDataSupplyProperties policy;
     private final CodingDataSupplyService supply;
     private final DurableCodingTaskService tasks;
@@ -154,6 +155,9 @@ public final class NativePublishedTemplate {
     }
 
     public Map<String, Object> execute(CodingTaskContract task, JsonNode input) {
+        return execute(task,input,null);
+    }
+    public Map<String,Object> execute(CodingTaskContract task, JsonNode input, ExplorationBudget budget) {
         var taskContext = json.valueToTree(task.runtimeContext().get(CONTEXT));
         boolean optional = taskContext.path("optionalBindings").isObject();
         String requestedId = input.path("template_id").asText();
@@ -206,7 +210,8 @@ public final class NativePublishedTemplate {
                 optional ? List.of(task.taskId(), operation) : task.taskId()));
         var lease = tasks.ownership(task.scope(), task.taskId());
         var started = json.valueToTree(Map.of("requestHash", digest));
-        var admission = evidence.atomic(task, () -> admitQuery(task, lease, digest, started, operation, stateKey, optional));
+        var admission = evidence.atomic(task, () -> admitQuery(task, lease, digest, started, operation, stateKey, optional,budget));
+        if(admission==Admission.BUDGET_EXHAUSTED)return ExplorationBudget.exhausted();
         if (admission == Admission.EXISTING) {
             var previous = tasks.privateState(task.scope(), task.taskId(), stateKey);
             if (!digest.equals(previous.path("requestHash").asText())) return status("QUOTA_DENIED");
@@ -277,19 +282,21 @@ public final class NativePublishedTemplate {
     }
 
     private Admission admitQuery(CodingTaskContract task, CodingJournal.Lease lease, String digest, JsonNode started,
-                                 String operation, String stateKey, boolean optional) {
+                                 String operation, String stateKey, boolean optional, ExplorationBudget budget) {
         var scope = task.scope();
         String id = task.taskId();
         if (tasks.privateState(scope, id, stateKey) != null) return Admission.EXISTING;
         var state = tasks.get(scope, id);
         if (state.status().terminal() || state.executionControl().stopReason() != null) return Admission.STOPPING;
         if (optional && tasks.startedDataRounds(scope, id) >= policy.getMaxRounds()) return Admission.QUOTA_DENIED;
+        if(budget!=null && !budget.available())return Admission.BUDGET_EXHAUSTED;
         var reservation = tasks.reserve(scope, id, lease, state.revision(), operation,
             digest, CodingJournal.OperationKind.TOOL, QUERY_USAGE);
         if (!reservation.admitted()) return Admission.QUOTA_DENIED;
         var begin = tasks.startIntent(scope, id, lease, reservation.outcome().revision(),
             operation, "runtime-data:" + operation);
         if (!begin.dispatchIntentCreated()) return Admission.STOPPING;
+        if(budget!=null && !budget.reserveLocked(TOOL))throw new IllegalStateException("Admission changed inside task transaction");
         tasks.privateState(scope, id, lease, stateKey, null, started);
         return Admission.STARTED;
     }

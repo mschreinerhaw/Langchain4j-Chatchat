@@ -565,7 +565,9 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
         result.put("nativeEventId",payload.get("nativeEventId"));result.put("sessionId",payload.get("sessionId"));result.put("toolCallId",payload.get("toolCallId"));
         if(payload.get("nativeOccurredAt") instanceof String time)result.put("nativeOccurredAt",time);
         if(payload.get("phase") instanceof String phase)result.put("phase",phase);
-        if(payload.get("executionState") instanceof String execution && Set.of("UNKNOWN","NOT_EXECUTED","SKIPPED","FAILED","SUCCEEDED","UNVERIFIED").contains(execution))
+        if(payload.get("failureEvidenceSha256") instanceof String digest && digest.matches("[a-f0-9]{64}"))
+            result.put("failureEvidenceSha256",digest);
+        if(payload.get("executionState") instanceof String execution && Set.of("BUDGET_EXHAUSTED","UNKNOWN","NOT_EXECUTED","SKIPPED","FAILED","SUCCEEDED","UNVERIFIED").contains(execution))
             result.put("executionState",execution);
         if(payload.get("receiptState") instanceof String receipt && Set.of("ERROR","RECEIVED").contains(receipt))
             result.put("receiptState",receipt);

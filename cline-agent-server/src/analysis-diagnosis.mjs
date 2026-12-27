@@ -31,7 +31,7 @@ export function recentProgress(messages){
     const problem=invalid||rejected||response?.status==='FAILED'||!!response?.error;
     const evidence=response?.resultRef?.sha256??response?.report?.sha256;
     const diagnostic=name==='runtime_analysis_diagnose';
-    const next=diagnostic?'diagnostic':problem?'error':evidence?'duplicate':'stalled';
+    let next=diagnostic?'diagnostic':problem?'error':evidence?'duplicate':'stalled';
     const stable=rejected?[response.errorCode,response.issue,response.detail]:problem&&response?.schemaVersion==='analysis-tool-receipt.v1'&&response.detail?
       [response.inputSnapshotVersion,response.code,response.detail,response.recovery]:content;
     // Trace IDs identify calls, not changes to a page. Do not treat error text
@@ -44,8 +44,21 @@ export function recentProgress(messages){
     if(name==='execute'&&content.includes(marker)){
       try{
         const window=JSON.parse(content.slice(content.lastIndexOf(marker)+marker.length));
-        if(!window.omitted && window.receipts?.length && window.receipts.every(x=>x.rawSha256))
-          batch=[content.slice(0,content.lastIndexOf(marker)),window.receipts.map(x=>[x.tool,x.state,x.rawSha256])];
+        if(!window.omitted && window.receipts?.length && window.receipts.every(x=>x.rawSha256)){
+          const prefix=content.slice(0,content.lastIndexOf(marker));
+          batch=[prefix,window.receipts.map(x=>[x.tool,x.state,x.rawSha256])];
+          // A verified single replay may carry a changing trace ID, sequence or
+          // balance. Preserve changed projections and unknown or mixed batches.
+          if(window.receipts.length===1 && window.receipts[0].javaState==='SKIPPED'){
+            const replay=JSON.parse(prefix), item=window.receipts[0];
+            if(replay.status==='SKIPPED' && replay.upstreamDispatched===false &&
+               replay.original?.traceId===item.traceId && replay.original?.rawSha256===item.rawSha256 &&
+               replay.original?.tool===item.tool && replay.action==='REUSE_RESULT'){
+              next='duplicate';
+              batch=[item.tool,item.rawSha256,replay.verifiedSample,replay.nextOffset];
+            }
+          }
+        }
       }catch{} // Cannot establish identical evidence on incomplete windows.
     }
     const key=digest([name,args,next,evidence??batch??identity??stable]);
@@ -56,6 +69,26 @@ export function recentProgress(messages){
 }
 
 export function applyAdvice(body,observation,action){
+  // Use only the registered schema. Never copy model-generated values into a system message.
+  if(observation.kind==='error' && ['REPAIR_CODE','CHANGE_STRATEGY'].includes(action)){
+    const last=body.messages.at(-1),call=body.messages.at(-2)?.tool_calls?.[0];
+    if(last?.role==='tool' && call?.id && call.id===last.tool_call_id && nameOf(call)===observation.tool &&
+       /Invalid arguments for tool|Missing key/.test(bodyOf(last))){
+      const schema=body.tools?.find?.(t=>nameOf(t)===observation.tool)?.function?.parameters;
+      let args=call.function?.arguments;
+      try{if(typeof args==='string')args=JSON.parse(args);}catch{args=null;}
+      if(args && typeof args==='object' && !Array.isArray(args) && Array.isArray(schema?.required)){
+        const missing=schema.required.filter(k=>typeof k==='string' && /^[a-zA-Z_][a-zA-Z_0-9]{0,63}$/.test(k) && !Object.hasOwn(args,k)).slice(0,12);
+        if(missing.length){
+          const at=body.messages.findIndex(m=>!['system','developer'].includes(m.role));
+          body.messages.splice(at<0?0:at,0,{role:'system',content:
+            'Execution review: '+observation.tool+' failed argument validation. Missing required keys: '+missing.join(', ')+
+            '. The rejected input produced no result. Check the last successful step and actual saved state. If prior output was truncated, reuse completed work and attempt a smaller valid change or another approach. If blocked, deliver verified findings and disclose what remains.'});
+          return true;
+        }
+      }
+    }
+  }
   if(action==='REPAIR_CODE'&&observation.kind==='error'){
   const at=body.messages.findIndex(m=>!['system','developer'].includes(m.role));
   body.messages.splice(at<0?0:at,0,{role:'system',content:

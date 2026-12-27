@@ -1629,7 +1629,7 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             // A terminal tool receipt fully accounts for this invocation's single tool call.
             metered=complete;
             actual=new Counters(0,0,1,0,0,0,0,"0");projected.put("toolCallId",p.path("toolCallId").asText());
-            for(String field:List.of("nativeSessionId","todoCallId","activeItems","receiptState","executionState","errorCode","rowCount","resultTable"))
+            for(String field:List.of("nativeSessionId","todoCallId","activeItems","failureEvidenceSha256","receiptState","executionState","errorCode","rowCount","resultTable"))
                 if(p.hasNonNull(field))projected.put(field,json.convertValue(p.get(field),Object.class));
             if(p.has("input"))projected.put("argumentSha256",evidence.hash(p.get("input")));
             if ("tool.started".equals(type)) {

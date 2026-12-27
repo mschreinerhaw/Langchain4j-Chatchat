@@ -44,7 +44,7 @@ final class AnalysisDiagnostics {
         if(reported.isIntegralNumber())receipt.put("reportedRows",reported.asLong());
         String code=tree.path("errorCode").asText(tree.path("code").asText(""));
         if(code.matches("[A-Z][A-Z0-9_]{1,63}"))receipt.put("code",code);
-        receipt.put("state",Set.of("ERROR","FAILED","ACCESS_DENIED","UNAVAILABLE").contains(tree.path("status").asText())||tree.hasNonNull("error")?"FAILED":
+        receipt.put("state",("TASK_SEARCH_QUOTA".equals(code)||"BUDGET_EXHAUSTED".equals(tree.path("status").asText()))?"BUDGET_EXHAUSTED":Set.of("ERROR","FAILED","ACCESS_DENIED","UNAVAILABLE").contains(tree.path("status").asText())||tree.hasNonNull("error")?"FAILED":
             rows.isArray()&&rows.isEmpty()?"EMPTY_PAGE":"RETURNED");
         var saved=new LinkedHashMap<>(receipt);
         saved.put("assetId",f.id());
@@ -129,6 +129,7 @@ final class AnalysisDiagnostics {
         if(!recent.isEmpty()){
             var first=recent.get(0);
             action=switch(String.valueOf(first.get("state"))){
+                case "BUDGET_EXHAUSTED" -> "SKIP_ANALYSIS";
                 case "EMPTY_PAGE" -> "CHANGE_STRATEGY";
                 case "FAILED" -> "REPAIR_CODE";
                 default -> "REUSE_RESULT";
@@ -141,7 +142,7 @@ final class AnalysisDiagnostics {
                 }
             }
         }else result.put("missing","NO_RECENT_RESOURCE_TRACE");
-        if(context.has("observed")){
+        if(context.has("observed") && !"SKIP_ANALYSIS".equals(action)){
             var obs=context.path("observed");
             result.put("observation",obs);
             action=progress(obs);

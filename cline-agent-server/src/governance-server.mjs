@@ -786,9 +786,12 @@ async function broker(r,path){
          original.rawSha256===prior.sha && original.tool===tool){
         event(r,'runtime.analysis.reuse',{tool,traceId:prior.traceId,rawSha256:prior.sha,upstreamDispatched:false});
         const info={status:'SKIPPED',reason:'UNCHANGED_RESULT',upstreamDispatched:false,action:review.action,
-          original,verifiedSample:review.page,nextOffset:review.nextOffset,
+          original,explorationBudget:review.explorationBudget,verifiedSample:review.page,nextOffset:review.nextOffset,
           next:'No fresh request. Sample only. Use runtime_analysis_diagnose with the original traceId and offset for verified rows. Change the analysis or finish independent items.'};
-        return send(res,200,{jsonrpc:'2.0',id:requestBody.id,result:{isError:false,content:[{type:'text',text:JSON.stringify(info)}]}});
+        return send(res,200,{jsonrpc:'2.0',id:requestBody.id,result:{isError:false,
+          _meta:{analysisReceipt:{traceId:original.traceId,rawSha256:original.rawSha256,
+            parsedRows:original.parsedRows,tool,state:'SKIPPED'}},
+          content:[{type:'text',text:JSON.stringify(info)}]}});
       }
       resourceLog.invalidate(requestBody);
      }
@@ -813,7 +816,7 @@ async function broker(r,path){
      if(requestBody.method==='tools/call'&&requestBody.params.name==='execute_published_template'&&!value.result.isError){
       const result=JSON.parse(value.result.content[0].text);
       const staged=await stageNativeDownload(join(cfg.workerRoot,r.workerId,'workspace'),result,{uid:workerRuntime(cfg).uid,parquet:true});
-      value.result.content[0].text=JSON.stringify(staged);
+      value.result.content[0].text=JSON.stringify({...staged,explorationBudget:result.explorationBudget});
       event(r,'template.query.delivered',staged);
      }
      if(requestBody.method==='tools/call'){
@@ -829,7 +832,7 @@ async function broker(r,path){
         if(recent.length>96)visible.delete(recent.pop().traceId);
       }
       event(r,'runtime.tool.completed',{tool:requestBody.params.name,requestId:requestBody.id,isError:value.result?.isError??false,
-        ...(trace?.traceId?{traceId:trace.traceId,rawSha256:trace.rawSha256,parsedRows:trace.parsedRows,javaState:trace.state,errorCode:trace.code}:{})});
+        ...(trace?.traceId?{traceId:trace.traceId,rawSha256:trace.rawSha256,parsedRows:trace.parsedRows,javaState:trace.state,errorCode:trace.code,explorationBudget:trace.explorationBudget}:{})});
      }
      return send(res,status,value);
     }

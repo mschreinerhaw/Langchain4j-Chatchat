@@ -66,6 +66,7 @@ export function auditToolError(raw,redact) {
 }
 
 // Transport completion alone cannot prove a calculation or an upstream dispatch.
+import {failureEvidence} from './receipt-evidence.mjs';
 export function executionFacts(tool,output,failure){
  const raw=failure?.error??output;
  let value;
@@ -74,10 +75,11 @@ export function executionFacts(tool,output,failure){
  }
  const code=value?.errorCode??value?.code;
  const state=value?.status;
- const observed={receiptState:failure?'ERROR':'RECEIVED'};
+ const observed={...failureEvidence(raw),receiptState:failure?'ERROR':'RECEIVED'};
  if(typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,63}$/.test(code))observed.errorCode=code;
- if(code==='RUNTIME_TOOL_OUTCOME_UNKNOWN'||state==='UNKNOWN')observed.executionState='UNKNOWN';
- else if(state==='SKIPPED')observed.executionState='SKIPPED';
+ if(state==='BUDGET_EXHAUSTED'||code==='TASK_EXPLORATION_EXHAUSTED'||code==='TASK_SEARCH_QUOTA'||state==='TASK_SEARCH_QUOTA')observed.executionState='BUDGET_EXHAUSTED';
+ else if(code==='RUNTIME_TOOL_OUTCOME_UNKNOWN'||['OUTCOME_UNKNOWN','QUERY_OUTCOME_UNKNOWN','IN_PROGRESS_OR_UNKNOWN','UNKNOWN'].includes(state))observed.executionState='UNKNOWN';
+ else if(state==='SKIPPED'||value?.reused===true)observed.executionState='SKIPPED';
  else if(value?.executed===false)observed.executionState='NOT_EXECUTED';
  else if(failure||['FAILED','ERROR','ACCESS_DENIED'].includes(state))observed.executionState='FAILED';
  else if(state==='SUCCEEDED'||value?.exitCode===0||value?._runtimeTrace?.state==='RETURNED'||

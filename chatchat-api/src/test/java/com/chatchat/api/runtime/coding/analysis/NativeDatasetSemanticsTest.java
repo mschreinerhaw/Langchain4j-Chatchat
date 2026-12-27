@@ -6,6 +6,23 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class NativeDatasetSemanticsTest {
+    @Test void mapsOwnerScopeWithoutLeakingExtensionsOrOverwritingSchema() {
+        var declaration=Map.of("schemaVersion","producer_semantic_declaration.v1",
+            "capabilityId","generic","allowedOperations",List.of("OBSERVE"),
+            "evidenceScope",Map.of("grain","producer grain"),
+            "fields",List.of(Map.of("name","x","meaning","long ".repeat(90),"unit","units")),
+            "extensions",Map.of("hiddenKey","do-not-publish"));
+        var actual=NativeDatasetSemantics.describe(Map.of("analysisContext",
+            Map.of("producer_semantic_declaration",declaration),"grain","schema grain"),Map.of(),"a".repeat(64));
+        assertThat(actual).containsKey("producerSemanticDeclaration");
+        assertThat(actual.toString()).contains("producer grain","schema grain","long ".repeat(80))
+            .doesNotContain("hiddenKey","do-not-publish");
+        var invalid=NativeDatasetSemantics.describe(Map.of("producerSemanticDeclaration",
+            Map.of("schemaVersion","unknown")),Map.of(),"a".repeat(64));
+        assertThat(invalid).containsEntry("producerDeclarationStatus","INVALID")
+            .doesNotContainKey("producerSemanticDeclaration");
+    }
+
     @Test
     void retainsOnlyDeclaredDictionaryAndRelationshipAttributes() {
         var schema = Map.of("recordMeaning","shipment", "grain","one parcel", "primaryKeys",List.of("id"),

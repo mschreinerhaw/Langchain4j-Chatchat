@@ -121,6 +121,15 @@ public final class NativeAnalysisBridge {
                         if (business.path("description").isTextual()) declaredSource.put("description", business.path("description").asText());
                         if (!declaredSource.isEmpty()) sourceContext.put("source", declaredSource);
                     }
+                    // Only the hash-verified execution envelope owns the declaration.
+                    // Never promote a similarly named value from a business row.
+                    var owner = envelope.path("analysisContext");
+                    if (owner.isObject()) {
+                        var declaration = owner.has("producerSemanticDeclaration")
+                            ? owner.get("producerSemanticDeclaration") : owner.get("producer_semantic_declaration");
+                        if (declaration != null && !declaration.isNull())
+                            sourceContext.put("producerSemanticDeclaration", json.convertValue(declaration, Object.class));
+                    }
                     var columns = envelope.at("/data/columns");
                     if (columns.isArray()) {
                         var declaredColumns = new ArrayList<String>();

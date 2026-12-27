@@ -43,8 +43,37 @@ export function populationReader(root){
 }
 
 // Project declarations only. Keep the native index and MCP result metadata consistent.
+// Keep identifiers exact. Only prose gets a bounded summary.
+const definitions=new WeakMap();
+const prose=value=>typeof value==='string' && value.trim() ?
+  (value.length>160?Array.from(value).slice(0,150).join('')+'…':value.trim()):undefined;
+export function definitionPage(row,offset=0,field){
+  const raw=definitions.get(row);
+  if(!raw||!Number.isSafeInteger(offset)||offset<0)return;
+  if(field!==undefined&&!row.observedFields.includes(field))return;
+  const producer=raw.producerSemanticDeclaration;
+  const data=field===undefined?{source:raw.source,declarations:raw.declarations,
+    evidenceScope:producer?.evidenceScope,rules:producer?.rules,allowedOperations:producer?.allowedOperations,
+    capabilityId:producer?.capabilityId,producerFields:producer?.fields,relationships:raw.relationships}:
+    {field,schema:raw.fields?.[field]?.declaration,producer:producer?.fields?.filter(f=>f.name===field)};
+  const json=JSON.stringify(data);
+  if(offset>=json.length||offset>0 && /[\uDC00-\uDFFF]/.test(json[offset]))return;
+  let end=offset,bytes=0;
+  for(const ch of json.slice(offset)){
+    bytes+=Buffer.byteLength(JSON.stringify(ch))-2;
+    if(bytes>3600)break;
+    end+=ch.length;
+  }
+  return {alias:row.alias,field,offset,definitionJson:json.slice(offset,end),
+    ...(end<json.length?{nextOffset:end}:{}),complete:end===json.length};
+}
 const label=value=>typeof value==='string' && value.length<=160 ? value.trim()||undefined : undefined;
 function declaredFields(semantic,names){
+  const producer=new Map();
+  for(const f of semantic.producerSemanticDeclaration?.fields??[]){
+    if(!producer.has(f.name))producer.set(f.name,[]);
+    producer.get(f.name).push(f);
+  }
   const result=Object.create(null);
   for(const name of names){
     const field=semantic.fields?.[name];
@@ -58,13 +87,20 @@ function declaredFields(semantic,names){
     if(coverage && [coverage.nonNull,coverage.nullOrMissing].every(n=>Number.isSafeInteger(n)&&n>=0))
       details.valueCoverage={nonNull:coverage.nonNull,nullOrMissing:coverage.nullOrMissing};
     for(const k of ['description','title','unit','currency','type','statisticKind','statisticDefinition','timeScope','timeGrain','missingValueMeaning']){
-      if(label(d?.[k]) && d[k]!=='UNKNOWN')details[k]=label(d[k]);
+      if(prose(d?.[k]) && d[k]!=='UNKNOWN')details[k]=prose(d[k]);
     }
     // Only an explicit code -> meaning mapping is a dictionary.
     const codes=d?.valueLabels;
     if(codes && typeof codes==='object' && !Array.isArray(codes) && Object.keys(codes).length<=64 &&
         Object.entries(codes).every(([k,v])=>label(k)&&label(v)))
       details.valueLabels=codes;
+    for(const f of producer.get(name)??[]){
+      for(const [k,v] of [['description',f.meaning],['unit',f.unit],['additivity',f.additivity]]){
+        if(!prose(v))continue;
+        if(details[k] && (d?.[k]??details[k])!==v)details.reviewConflict=true;
+        else details[k]=prose(v);
+      }
+    }
     if(Object.keys(details).length)result[name]=details;
   }
   return result;
@@ -76,15 +112,24 @@ export function snapshotMeaning(entry,semantic,alias,populations){
   const fields=declaredFields(semantic,names);
   for(const name of names)if(populations?.[name])(fields[name]??={}).numericPopulation=populations[name];
   const keys=list=>Array.isArray(list)&&list.length>0&&list.every(k=>names.includes(k))?list:undefined;
-  return {alias,path:entry.path,datasetReference:entry.datasetReference,contextPath:entry.contextPath,
-    displayName:label(semantic.source?.displayName),recordMeaning:label(declared?.recordMeaning)||label(declared?.sourceDescription),
-    grain:label(declared?.grain),timeScope:label(declared?.timeScope),
-    statisticDefinition:label(declared?.statisticDefinition),primaryKeys:keys(semantic.primaryKeys),
+  const owner=semantic.producerSemanticDeclaration,scope=owner?.evidenceScope;
+  const grain=prose(declared?.grain)||prose(scope?.grain);
+  const row={alias,path:entry.path,datasetReference:entry.datasetReference,contextPath:entry.contextPath,
+    displayName:prose(semantic.source?.displayName),recordMeaning:prose(declared?.recordMeaning)||prose(declared?.sourceDescription),
+    grain,timeScope:prose(declared?.timeScope)||prose(scope?.timeScope),
+    rulePreview:owner?.rules?.slice(0,2).map(r=>({ruleId:r.ruleId,operation:r.operation,basis:prose(r.basis),unit:prose(r.outputUnit)})),
+    populationScope:prose(scope?.populationScope),ruleCount:owner?.rules?.length,
+    scopeConflict:['grain','timeScope'].some(k=>declared?.[k]&&scope?.[k]&&declared[k]!==scope[k])||undefined,
+    producerStatus:owner?'DECLARED':semantic.producerDeclarationStatus??'NOT_SUPPLIED',
+    fullDefinition:{semantics:alias,definition:true},
+    statisticDefinition:prose(declared?.statisticDefinition),primaryKeys:keys(semantic.primaryKeys),
     relationshipFields:keys(semantic.relationshipFields),
     observedFields:names,fields,
     snapshotRows:entry.deliveredRowCount,sourceComplete:semantic.coverage?.sourceComplete,
-    eventGrain:label(declared?.grain)?'DECLARED':'UNDECLARED',
+    eventGrain:grain?'DECLARED':'UNDECLARED',
     fieldInventoryComplete:entry.fieldInventoryComplete===true && names.length===entry.observedFields?.length};
+  definitions.set(row,semantic);
+  return row;
 }
 
 // Resolve only against independently verified bindings in this snapshot.
@@ -127,7 +172,7 @@ export function labelPage(row,name,offset){
 export function semanticView(row,detail=false,offset=0){
   const {fields,observedFields=Object.keys(fields),...head}=row;
   const view=detail?{...head,observedFields:[],fields:Object.create(null)}:
-    {alias:row.alias,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,timeScope:row.timeScope,statisticDefinition:row.statisticDefinition,primaryKeys:row.primaryKeys,snapshotRows:row.snapshotRows,eventGrain:row.eventGrain,sourceComplete:row.sourceComplete,fieldLabels:Object.create(null)};
+    {alias:row.alias,producerStatus:row.producerStatus,scopeConflict:row.scopeConflict,ruleCount:row.ruleCount,rulePreview:row.rulePreview,fullDefinition:row.fullDefinition,displayName:row.displayName,recordMeaning:row.recordMeaning,grain:row.grain,timeScope:row.timeScope,statisticDefinition:row.statisticDefinition,primaryKeys:row.primaryKeys,snapshotRows:row.snapshotRows,eventGrain:row.eventGrain,sourceComplete:row.sourceComplete,fieldLabels:Object.create(null)};
   if(detail){
     for(const key of ['relationships','relationshipFields','primaryKeys']){
       if(bytes(view[key]??[])>900){delete view[key];view.moreInContext=true;}
@@ -139,6 +184,7 @@ export function semanticView(row,detail=false,offset=0){
     const target=detail?view.fields:view.fieldLabels;
     if(!detail){
       const summary=[definition.description||definition.title,definition.unit,definition.currency].filter(Boolean);
+      if(definition.reviewConflict)summary.push('CONFLICT: check both definitions');
       if(valueLabels)summary.push('dictionary');
       const pop=definition.numericPopulation;
       if(pop && (pop.zero||pop.nullOrMissing||pop.negative) && pop.positive+pop.negative+pop.zero)

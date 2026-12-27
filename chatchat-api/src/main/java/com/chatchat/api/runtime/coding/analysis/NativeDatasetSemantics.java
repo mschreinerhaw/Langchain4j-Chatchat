@@ -1,6 +1,7 @@
 package com.chatchat.api.runtime.coding.analysis;
 
 import com.chatchat.api.runtime.coding.data.CodingFieldDefinitions;
+import com.chatchat.common.runtime.summary.analysis.semantic.adapter.ProducerSemanticDeclarationProtocol;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -115,9 +116,26 @@ final class NativeDatasetSemantics {
                 }
             }
         });
+        projectProducer(context, result);
         result.put("fields", fields);
         result.put("evidence", Map.of("snapshotSha256", sha256, "reference", "dataset://" + sha256 + "#snapshot"));
         return result;
+    }
+
+    // Preserve both declarations when schema and producer disagree. Only protocol
+    // properties cross this boundary, never owner extensions or raw tool inputs.
+    private static void projectProducer(Map<String,Object> context, Map<String,Object> result) {
+        try {
+            var owner = context.get("analysisContext") instanceof Map<?,?> nested ? nested : context;
+            var producer = ProducerSemanticDeclarationProtocol.find(owner);
+            if (producer == null && owner != context) producer = ProducerSemanticDeclarationProtocol.find(context);
+            if (producer == null) return;
+            var canonical = new LinkedHashMap<>(producer.toMap());
+            canonical.remove("extensions");
+            result.put(ProducerSemanticDeclarationProtocol.CONTEXT_KEY, canonical);
+        } catch (IllegalArgumentException invalid) {
+            result.put("producerDeclarationStatus", "INVALID");
+        }
     }
 
     private static void strings(Map<?, ?> source, List<String> keys, Map<String, String> target) {

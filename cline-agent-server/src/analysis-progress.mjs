@@ -81,7 +81,7 @@ function rowSets(data) {
   } catch { return []; }
 }
 
-async function inspect(path, describe=false,metadataOnly=false,recipeDigest=null) {
+async function inspect(path, describe=false,metadataOnly=false,recipeDigest=null,preserveDecimals=false) {
   const file = '/workspace/' + path;
   if (await realpath(file) !== file) return;
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -95,7 +95,8 @@ async function inspect(path, describe=false,metadataOnly=false,recipeDigest=null
     if ((await handle.read(data)).bytesRead !== data.length) return item;
     if(data.length===info.size)item.sha256 = createHash('sha256').update(data).digest('hex');
     if(recipeDigest && item.sha256===recipeDigest && data.length<=1048576)
-      item.recipe=JSON.parse(data.toString('utf8'));
+      item.recipe=JSON.parse(data.toString('utf8'),preserveDecimals?
+        (k,v,ctx)=>typeof v==='number'?ctx?.source:v:undefined);
     if (describe && path.endsWith('.json') && data.length<=1048576 && /^(work|output\/result)\//.test(path)) {
       const arrays=rowSets(data);
       if (arrays.length) item.arrays=arrays;
@@ -717,7 +718,85 @@ export function resultRange(text,startRow,rowCount){
      next:'Check requested coverage against sources (otherInputs may be irrelevant or used outside bindings). Reconcile grain, time range, units, denominators and literal claims with evidence. Correct discrepancies and recheck or label unsupported claims.'};
  }
 
- export async function progressStore(directory,draftDir) {
+ // Compare explicit SDK metric bindings only. Equal labels need not mean equal scopes.
+// Normalize decimal notation without converting significant digits through Number.
+function decimalKey(value){
+  if(typeof value!=='string'||value.length>1024)return;
+  const m=/^([+-]?)([0-9]+)(?:\.([0-9]+))?(?:[Ee]([+-]?\d{1,6}))?$/.exec(value);
+  if(!m)return;
+  const digits=(m[2]+(m[3]||'')).replace(/^0+/,'');
+  if(!digits)return '0';
+  const sig=digits.replace(/0+$/,'');
+  return (m[1]==='-'?'-':'')+sig+'e'+(Number(m[4]||0)-(m[3]?.length??0)+digits.length-sig.length);
+}
+function displayedCell(binding,rows){
+  if(!Array.isArray(rows)||typeof binding.displayed!=='string')return;
+  const simple=binding.mode==='metric'&&rows.length===1&&binding.decimals==null&&
+    !binding.minusWhere&&!binding.percentOf&&!Object.keys(binding.where??{}).length;
+  if(!simple&&binding.mode!=='cell')return;
+  const row=rows[simple?0:binding.row-1];
+  if(!row||Array.isArray(row)||!Object.hasOwn(row,binding.field))return;
+  const expected=decimalKey(row[binding.field]);
+  const actual=decimalKey(binding.displayed.replaceAll(',',''));
+  if(actual===undefined||expected===undefined)return;
+  return actual===expected?'MATCH':'MISMATCH';
+}
+export function metricReview(bindings,queries,sources,artifacts=new Map()){
+  if(!Array.isArray(bindings))return {state:'UNVERIFIED'};
+  const links=[],issues=new Set(),seen=new Map();
+  let total=0,resolved=0;
+  for(const b of bindings){
+    if(!b||!['metric','cell','lookup','stat'].includes(b.mode))continue;
+    total++;
+    const source=queries.find(q=>q.registration && q.resultTable===b.resultTable);
+    if(!source){issues.add('unresolvedResult');continue;}
+    resolved++;
+    const inputs=sources.filter(s=>source.registration.inputs?.includes(s.path));
+    const field=b.field,operand=source.outerSelect?.measureInputs?.[field];
+    const meta=inputs.length===1 && operand && Object.hasOwn(inputs[0].fields,operand)?inputs[0].fields[operand]:null;
+    if(meta?.reviewConflict||inputs.some(s=>s.scopeConflict))issues.add('conflictingDeclarations');
+    if(inputs.some(s=>!s.grain))issues.add('unspecifiedGrain');
+    if(b.mode==='metric' && typeof b.label==='string'){
+      const previous=seen.get(b.label);
+      if(previous && (previous.displayed!==b.displayed||previous.resultTable!==b.resultTable||
+          previous.field!==field||JSON.stringify(previous.where)!==JSON.stringify(b.where)))
+        issues.add('sharedLabelCheckScopeAndPrecision');
+      seen.set(b.label,b);
+    }
+    const cellCheck=displayedCell(b,artifacts.get(b.resultTable));
+    if(cellCheck==='MISMATCH')issues.add('displayedCellDiffersFromResult');
+    const link={cellCheck,metric:b.name,field,tableRef:b.resultTable,sha256:source.resultRef.sha256,
+      aliases:inputs.map(s=>s.alias),operand,inputUnit:meta?.unit||undefined,
+      displayed:b.mode==='metric'?b.displayed:undefined,decimals:b.decimals,
+      percentOf:b.percentOf?true:undefined,operation:b.operation??source.outerSelect?.aggregates?.[field]};
+    if(links.length<5 && Buffer.byteLength(JSON.stringify([...links,link]))<=1800)links.push(link);
+  }
+  return {state:total===0?'NO_NAMED_OR_CELL_BINDINGS':resolved===total?'REFERENCES_RESOLVED':'PARTIAL',
+    total,resolved,links,issues:[...issues],business:'UNVERIFIED',
+    review:'Compare definitions via analysis_catalog with semantics and definition=true. Input units do not prove output units. Confirm scope, rounding and period. Ask or disclose uncertainty if unresolved.'};
+}
+
+async function reviewBindings(report,queries,sources){
+  const src=report?.source,hash=src?.bindingsSha256;
+  if(!/^[a-f0-9]{64}$/.test(hash)||src.bindingsFile!=='work/bindings-'+hash.slice(0,20)+'.json')
+    return {state:'UNVERIFIED'};
+  const data=await inspect(src.bindingsFile,false,false,hash);
+  const artifacts=new Map();
+  if(Array.isArray(data?.recipe)){
+    const requested=new Set(data.recipe.filter(b=>['cell','metric'].includes(b?.mode)).map(b=>b.resultTable));
+    let budget=4*1024*1024;
+    for(const q of queries){
+      const {path,sha256}=q.resultRef;
+      if(!requested.has(q.resultTable)||!queryPath(path)||budget<=0||artifacts.has(q.resultTable))continue;
+      const file=await inspect(path,false,false,sha256,true);
+      budget-=file?.bytes??0;
+      if(file?.recipe)artifacts.set(q.resultTable,file.recipe);
+    }
+  }
+  return metricReview(data?.recipe,queries,sources,artifacts);
+}
+
+export async function progressStore(directory,draftDir) {
   if (!directory.startsWith('/') || directory.startsWith('/workspace/') || directory === '/workspace'
       || await realpath(directory) !== directory) throw Error('Invalid task progress directory');
   const db = new DatabaseSync(directory+'/progress.sqlite');
@@ -731,11 +810,14 @@ export function resultRange(text,startRow,rowCount){
        const saved=last.all().map(row=>JSON.parse(row.value)).find(r=>r.report?.sha256===sha);
        const refs=saved?.resultDependencies??[];
        const linked=refs.length?(await this.recentQueries({tables:refs})).filter(r=>r.registration && refs.includes(r.resultTable)):[];
-       const review=deliveryReview(saved?.report,linked,await snapshotCatalog().catch(()=>[]));
+       const sources=await snapshotCatalog().catch(()=>[]);
+      const review=deliveryReview(saved?.report,linked,sources);
+      review.metrics=await reviewBindings(saved?.report,linked,sources).catch(()=>({state:'UNVERIFIED'}));
        if(linked.length<refs.length)review.signals.push('unresolvedPriorReferences');
        return review;
      },
-     priorScript(path,digest) {
+     reviewBindings,
+    priorScript(path,digest) {
       if(!digest)return;
       const prior=last.all().map(row=>JSON.parse(row.value)).find(r=>r.script===path);
       if(prior?.sourceSha256!==digest)return;

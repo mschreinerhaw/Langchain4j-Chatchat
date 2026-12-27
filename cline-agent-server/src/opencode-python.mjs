@@ -1,5 +1,5 @@
 import {discover,overview,guideCall,draftGuide,guideIndex,runTool,groupedEvidence,continuation,keepGuideHandoff} from './analysis-guide.mjs';
-import {sqlGuidance,catalogSemantics,snapshotRecovery} from './opencode-analysis/snapshot-meaning.mjs';
+import {definitionPage,sqlGuidance,catalogSemantics,snapshotRecovery} from './opencode-analysis/snapshot-meaning.mjs';
 import {analysisTools,sdkArgs,polarsBranchHint,polarsDiagnostic} from './analysis-tools.mjs';
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -672,10 +672,15 @@ const semanticsPolicy='Check time coverage and grain. Distinguish records, statu
 async function sdkCall(name,input={},bindingRepair){
   if(name==='analysis_catalog' && input?.semantics!==undefined){
     const offset=input.offset??0;
-    if(Object.keys(input).some(k=>!['semantics','offset','field'].includes(k)) ||
+    if(Object.keys(input).some(k=>!['semantics','offset','field','definition'].includes(k)) ||
         !Number.isSafeInteger(offset)||offset<0 || input.offset===null)return fileError('Use semantics with optional field and offset.');
     const row=(await meanings()).find(m=>m.alias===input.semantics);
     if(!row)return fileError('No verified metadata for this supply alias. Check analysis_catalog({}) and the authorized inventory.');
+    if(input.definition!==undefined){
+      const page=input.definition===true && definitionPage(row,offset,input.field);
+      if(!page)return fileError('Invalid definition page. Use a verified alias, observed field and returned nextOffset.');
+      return resultContent({tool:'analysis.catalog',status:'SUCCEEDED',policy:semanticsPolicy,...page});
+    }
     if(input.field!==undefined){
       const page=typeof input.field==='string' && helpers.labelPage(row,input.field,offset);
       if(!page)return fileError('No declared metadata for this field. Check exact observed names and contextPath.');
@@ -1318,9 +1323,12 @@ async function execute(input, render=false, sdk=null, candidates=null, priorResu
             (r.outerSelect?.constantRows || r.outerSelect?.literalDivisors || r.outerSelect?.resultLiteralPositions || r.outerSelect?.literalProjection || r.outerSelect?.numericValues || r.outerSelect?.patternJoin));
           if(reviewSources.length)receipt.report.evidence.sourceReview=reviewSources.slice(0,6).map(r=>({
             tableRef:r.resultTable,selectItems:r.outerSelect.resultLiteralPositions,check:r.outerSelect.literalDivisors?'Verify literal denominators in SELECT items '+r.outerSelect.literalDivisors.join(','):r.outerSelect.patternJoin?'Verify pattern join, exact keys and filters':'Verify literal measures against original result tables'}));
-          receipt.report.businessReview=helpers.deliveryReview(receipt.report,
-             registered.filter(r=>r.registration && resultDependencies.includes(r.resultTable)),await meanings());
-           const repeated=progress.checks(receipt.report.sha256,true);
+          const linked=registered.filter(r=>r.registration && resultDependencies.includes(r.resultTable));
+          const descriptions=await meanings();
+          receipt.report.businessReview=helpers.deliveryReview(receipt.report,linked,descriptions);
+          receipt.report.businessReview.metrics=await progress.reviewBindings(receipt.report,linked,descriptions)
+            .catch(()=>({state:'UNVERIFIED'}));
+          const repeated=progress.checks(receipt.report.sha256,true);
           progress.save({...receipt,resultDependencies,reportKey:replay.key,reportScope:replay.scopeKey});
           if(repeated?.length)receipt.sameContent='Identical HTML already generated in this task. Changing only fileName does not revise the report. Check existing output and desktop validation, or use base + changes to fix a specific issue.';
         }else {

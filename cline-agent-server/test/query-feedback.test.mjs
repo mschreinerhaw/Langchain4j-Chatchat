@@ -85,3 +85,54 @@ test('review separates SDK evidence, unused inputs and unresolved business asser
   assert.equal(review.business,'UNVERIFIED');
   assert.ok(deliveryReview(undefined,[],[]).signals.includes('noVerifiedTableLink'));
 });
+
+test('producer rules and long dictionaries remain available without merging ambiguous field definitions',async()=>{
+  const {snapshotMeaning,semanticView,definitionPage}=await import('../src/opencode-analysis/snapshot-meaning.mjs');
+  const text='长定义🌍'.repeat(2500);
+  const row=snapshotMeaning({path:'p',observedFields:['x']},{declarations:{grain:text},
+    producerSemanticDeclaration:{fields:[{name:'x',meaning:'different',unit:'m'}],
+      evidenceScope:{grain:'alternative'},rules:[{ruleId:'a',basis:text}]},
+    fields:{x:{semanticStatus:'DECLARED',declaration:{description:text,valueLabels:{x:text}}}}},'s1');
+  const view=semanticView(row);
+  assert.ok(view.grain.endsWith('…'));
+  assert.equal(view.scopeConflict,true);
+  assert.equal(row.fields.x.reviewConflict,true);
+  const read=field=>{
+    let offset=0,json='';
+    for(;;){
+      const page=definitionPage(row,offset,field);
+      assert.ok(Buffer.byteLength(JSON.stringify(page))<4200);
+      json+=page.definitionJson;
+      if(page.complete)return JSON.parse(json);
+      assert.ok(page.nextOffset>offset);
+      offset=page.nextOffset;
+    }
+  };
+  assert.equal(read().rules[0].basis,text);
+  assert.equal(read('x').schema.valueLabels.x,text);
+  assert.equal(read('x').producer[0].unit,'m');
+  assert.equal(definitionPage(row,0,'absent'),undefined);
+});
+
+test('metric evidence requires verified result registrations and reports scope ambiguity',async()=>{
+  const {metricReview}=await import('../src/analysis-progress.mjs');
+  const input={mode:'metric',name:'k',label:'one',resultTable:'r1',field:'v',displayed:'1.00'};
+  const queries=[{resultTable:'r1',registration:{inputs:['p']},resultRef:{sha256:'sha'},outerSelect:{measureInputs:{v:'x'}}}];
+  const evidence=metricReview([input,{...input,displayed:'2.00'}],queries,
+    [{path:'p',alias:'s1',fields:{x:{unit:'m'}}}]);
+  assert.equal(evidence.links[0].inputUnit,'m');
+  assert.ok(evidence.issues.includes('sharedLabelCheckScopeAndPrecision'));
+  assert.equal(evidence.business,'UNVERIFIED');
+  assert.equal(metricReview([input],[],[]).resolved,0);
+  assert.equal(metricReview(undefined,[],[]).state,'UNVERIFIED');
+});
+
+test('cell comparison uses original digits, never approves unverified precision or derived values',async()=>{
+  const {metricReview}=await import('../src/analysis-progress.mjs');
+  const q={resultTable:'r',registration:{inputs:[]},resultRef:{sha256:'sha'}};
+  const check=(displayed,extra={})=>metricReview([{mode:'cell',field:'x',row:1,resultTable:'r',displayed,...extra}],
+    [q],[],new Map([['r',[{x:'9007199254740993.1000'}]]])).links[0].cellCheck;
+  assert.equal(check('9,007,199,254,740,993.10'),'MATCH');
+  assert.equal(check('9007199254740993.11'),'MISMATCH');
+  assert.equal(check('9007199254740993.1',{mode:'metric',decimals:1}),undefined);
+});

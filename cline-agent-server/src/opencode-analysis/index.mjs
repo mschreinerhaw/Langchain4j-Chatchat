@@ -304,7 +304,7 @@ export default {
             if(Buffer.byteLength(JSON.stringify(tables))>4096){tables.pop();break;}
           }
           if(tables.length){
-            skillContext={tables,scope:'Snapshot counts describe physical records only. Match the Skill definition, population, unit and period. Unspecified event identity requires qualification. Numeric signs alone do not define business events.',details:'analysis_catalog({semantics:alias})'};
+            skillContext={tables,scope:'Snapshot counts describe physical records only. Match Skills to declared grain, population, units and period. Read fullDefinition for the actual rules. Ask about material conflicts or disclose unresolved assumptions. Unspecified event identity requires qualification. Numeric signs alone do not define business events.',details:'analysis_catalog({semantics:alias})'};
             result.content[0].text+='\n[runtime.skill-snapshot.v1] '+JSON.stringify(skillContext);
           }
         }catch{} // Native Skill content remains authoritative and independently usable.

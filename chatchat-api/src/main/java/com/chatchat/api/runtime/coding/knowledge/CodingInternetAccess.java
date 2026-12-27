@@ -148,6 +148,10 @@ public class CodingInternetAccess implements PublicWebSearchPort {
         }
     }
     public Map<String,Object> read(CodingTaskContract c,String tool,String call,JsonNode args){
+        return read(c,tool,call,args,null);
+    }
+    public Map<String,Object> read(CodingTaskContract c,String tool,String call,JsonNode args,
+            com.chatchat.api.runtime.coding.nativecline.ExplorationBudget budget){
         require(c,tool);var profile=(Map<?,?>)c.runtimeContext().get("internetSearch");
         String selected=args.has("provider_id")?args.path("provider_id").asText():Objects.toString(profile.get("providerId"),"");
         var binding=bindings(profile).stream().filter(p->selected.equals(p.get("id"))).findFirst().orElseThrow(()->new SecurityException("Search Provider outside model selection"));
@@ -162,6 +166,8 @@ public class CodingInternetAccess implements PublicWebSearchPort {
         synchronized (gate) {
             require(c,tool);
             if (gate.exhausted) return quota(false);
+            if(budget!=null && !budget.reserve(tool))
+                return com.chatchat.api.runtime.coding.nativecline.ExplorationBudget.exhausted();
             var result=mcp.request("POST","/api/v1/internet-search/read",json.valueToTree(request));
             require(c,tool);
             if(!result.isObject())throw new IllegalStateException("Invalid Internet MCP result");

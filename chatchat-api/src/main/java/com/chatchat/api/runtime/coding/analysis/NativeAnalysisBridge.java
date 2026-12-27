@@ -41,6 +41,14 @@ public final class NativeAnalysisBridge {
     @org.springframework.beans.factory.annotation.Autowired private com.chatchat.api.runtime.coding.nativecline.NativeTaskCapabilities capabilities;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private NativePublishedTemplate publishedTemplates;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private AnalysisProgramLibrary programLibrary;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.workspace-instructions:true}")
+    private boolean workspaceInstructions=true;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.analyze-command:true}")
+    private boolean analyzeCommand=true;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.exploration-enabled:true}")
+    private boolean explorationEnabled=true;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.exploration-limit:7}")
+    private int explorationLimit=7;
     @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.sdk-version:0.1.0}")
     private String analysisSdkVersion = "0.1.0";
     private final NativeCodingTasks coding;private final UserAssetService assets;private final CodingInvocationContext identity;private final ObjectMapper json;private final CodingAnalysisProperties policy;
@@ -573,6 +581,13 @@ public final class NativeAnalysisBridge {
                 inventoryDocument.put("schemaVersionKind", "SCHEMA");
                 if (!frozenSchema.isEmpty()) inventoryDocument.set("resultSchema",json.valueToTree(frozenSchema));
                 inventoryDocument.put("deliveredRows",rows);
+                // Only typed facts cross the instruction boundary. Keep the request in its user role.
+                if(workspaceInstructions){
+                    var guidance=inventoryDocument.putObject("workspaceGuide");
+                    guidance.put("version",1);
+                    guidance.put("command",analyzeCommand);
+                    if(explorationEnabled)guidance.put("initialLimit",explorationLimit);
+                }
                 // Place the compact index before potentially large dictionaries and receipts.
                 var counts = inventoryDocument.putArray("datasetCounts");
                 for (var item : inventory) {

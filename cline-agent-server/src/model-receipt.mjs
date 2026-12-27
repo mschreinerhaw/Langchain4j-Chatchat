@@ -1,3 +1,5 @@
+import {analyzeCommand} from './analysis-command.mjs';
+const commandPrefix=analyzeCommand.template.split('$ARGUMENTS')[0];
 // Observation of real provider bytes only. No model policy, retries or estimates.
 import {failureEvidence} from './receipt-evidence.mjs';
 import {createHash,randomUUID} from 'node:crypto';
@@ -82,6 +84,7 @@ function contextShape(body, request) {
  const lastUser = messages.findLastIndex(message => message?.role === 'user');
  let systemChars = textChars(body.instructions), userChars = textChars(body.input), historyChars = 0, toolResultChars = 0;
  let skillsChars = null,profileResultChars = null,catalogResultChars = null,codeEditArgumentChars = null,failedReceiptChars = null;
+ let analysisCommandCount=0,analysisGuideCount=0,analysisGuideChars=0,analysisCoreCount=0;
  let runtimeInstructionChars = 0,developerChars = 0,reasoningHistoryChars=0;
  let sourceReadChars=null,inputReadChars=null,mixedReadChars=null,sourceReadReceipts=0;
  const repeatedSourceReceipts=new Set();
@@ -124,11 +127,20 @@ function contextShape(body, request) {
   const parts=typeof message.content==='string'?[message.content]
    :Array.isArray(message.content)?message.content.map(part=>part?.text):[];
   if (message.role==='user') for(const part of parts){
+   if(typeof part==='string' && part.startsWith(commandPrefix))analysisCommandCount++;
    if(typeof part==='string') for(const block of part.matchAll(/\[runtime-analysis\][\s\S]*?\[\/runtime-analysis\]/g))
     runtimeInstructionChars+=block[0].length;
   }
   if(message.role==='developer')developerChars+=content;
-  if (message.role === 'system' || message.role === 'developer') systemChars += content;
+  if (message.role === 'system' || message.role === 'developer') {
+    systemChars += content;
+    for(const part of parts)if(typeof part==='string'){
+      for(const match of part.matchAll(/# Analysis Workspace[\s\S]*?<!-- end runtime analysis brief -->/g)){
+        analysisGuideCount++;analysisGuideChars+=match[0].length;
+      }
+      analysisCoreCount+=(part.match(/^## Define the goals\s*$/gim)??[]).length;
+    }
+  }
   else if (index === lastUser) userChars += content;
   else if (message.role === 'tool' || message.type === 'function_call_output') {
    const chars=content+textChars(message.output);
@@ -178,6 +190,7 @@ function contextShape(body, request) {
   toolsChars: Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0,
   skillsChars, profileResultChars, catalogResultChars, codeEditArgumentChars, failedReceiptChars,
   sourceReadChars,inputReadChars,sourceReadReceipts,repeatedSourceReadChars,mixedReadChars,reasoningHistoryChars,
+  analysisCommandCount, analysisGuideCount, analysisGuideChars, analysisCoreCount,
   runtimeInstructionChars, developerChars, evidenceChars: null,
   streamRequested: typeof body.stream==='boolean'?body.stream:null,
   requestBytes: Buffer.byteLength(request)

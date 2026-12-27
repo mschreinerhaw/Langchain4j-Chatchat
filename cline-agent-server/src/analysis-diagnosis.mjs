@@ -97,6 +97,12 @@ export function applyAdvice(body,observation,action){
   return true;
  }
  if(!['REUSE_RESULT','CHANGE_STRATEGY'].includes(action))return false;
+  if(observation.reason==='REPEATED_VERIFIED_REUSE'){
+    const at=body.messages.findIndex(m=>!['system','developer'].includes(m.role));
+    body.messages.splice(at<0?0:at,0,{role:'system',content:
+      'The recent sequence revisits verified results without new upstream data. Use the original trace IDs and verified pages if rows are missing. Check remaining objectives against existing evidence, then address distinct gaps or deliver with limitations.'});
+    return true;
+  }
   const text=(observation.reason==='REPEATED_RESULT_SET'?
     'These operations return references, not the underlying values. Inspect registered results through the Analysis SDK if needed, or use existing verified values and finish. Repeated references: '+observation.references.join(', ')+'. ':'')+
     (observation.reason==='UNCHANGED_EMPTY_PAGES'?
@@ -190,21 +196,37 @@ export function repeatedEvidence(turns){
 
 export function resultCycle(messages){
   if(!Array.isArray(messages))return;
-  const turns=[],refs=new Set();
+  const turns=[],refs=new Set(),verified=new Map();
   for(let i=messages.length-1;i>0&&turns.length<32;i-=2){
     const answer=messages[i],prior=messages[i-1];
     if(answer?.role!=='tool'||prior?.role!=='assistant'||prior.tool_calls?.length!==1)break;
     const call=prior.tool_calls[0],name=nameOf(call);
-    if(!call?.id||call.id!==answer.tool_call_id||!['execute','runtime_python_analysis_query'].includes(name))break;
+    if(!call?.id||call.id!==answer.tool_call_id)break;
     const content=bodyOf(answer);
     let result;
     try{result=JSON.parse(content);}catch{break;}
+    if(name?.startsWith('runtime_direct_') && result?.status==='SKIPPED' &&
+       result.reason==='UNCHANGED_RESULT' && result.upstreamDispatched===false &&
+       result.action==='REUSE_RESULT' && result.original?.tool===name.slice('runtime_direct_'.length) &&
+       result.original.traceId && /^[a-f0-9]{64}$/.test(result.original.rawSha256)){
+      const args=call.function?.arguments;
+      if(refs.size||!args)break;
+      const key=digest([name,args]);
+      const evidence=digest([result.original.rawSha256,result.verifiedSample,result.nextOffset]);
+      if(verified.has(key)&&verified.get(key)!==evidence)break;
+      verified.set(key,evidence);
+      turns.unshift({tool:name,args:key,evidence});
+      continue;
+    }
+    if(verified.size||!['execute','runtime_python_analysis_query'].includes(name))break;
     const table=result?.table??result?.resultTable;
     if(!/^r_[a-f0-9]{20}$/.test(table)||!Number.isSafeInteger(result?.rows))break;
     turns.unshift({tool:name,args:digest(call.function?.arguments??call.arguments??null),evidence:digest(content)});
     refs.add(table);
   }
   const rounds=repeatedEvidence(turns);
+  if(rounds>=2&&verified.size>=2)return {kind:'stalled',tool:'analysis',rounds,newEvidence:false,
+    signature:digest(turns),reason:'REPEATED_VERIFIED_REUSE'};
   if(rounds<2||refs.size<2)return;
   return {kind:'stalled',tool:'analysis',rounds,newEvidence:false,
     signature:digest(turns),reason:'REPEATED_RESULT_SET',references:[...refs].slice(0,12)};

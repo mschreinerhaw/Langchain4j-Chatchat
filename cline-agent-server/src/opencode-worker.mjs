@@ -1,3 +1,5 @@
+import {analyzeCommand,submitAnalysis,useAnalyzeCommand} from './analysis-command.mjs';
+import {installAnalysisGuide} from './workspace-guide.mjs';
 import {bindParameters} from './parameter-gateway.mjs';
 import {resourceChannel} from './opencode-analysis/resource-receipts.mjs';
 import {analysisTools} from './analysis-tools.mjs';
@@ -139,15 +141,19 @@ export async function runOpenCodeTurn(api, id, promptId, promptInput, inScope, e
     const unavailable = '\nImage content is unavailable in this turn. State that limitation and analyze the remaining authorized data.';
     const prompt = { id: promptId, text: hasImages && imageInput !== true ? text + unavailable : text,
       ...(hasImages && imageInput === true ? { files: imageAttachments } : {}) };
-    let queued;
-    try {
-      queued = await api.prompt(id, prompt, signal);
-    } catch (error) {
-      if (!prompt.files || !error.imageAdmissionRejected) throw error;
-      queued = await api.prompt(id, { id: promptId, text: text + unavailable }, signal);
+    if(useAnalyzeCommand(promptInput)){
+      promptId=await submitAnalysis(api,id,text,signal);
+    }else{
+      let queued;
+      try {
+        queued = await api.prompt(id, prompt, signal);
+      } catch (error) {
+        if (!prompt.files || !error.imageAdmissionRejected) throw error;
+        queued = await api.prompt(id, { id: promptId, text: text + unavailable }, signal);
+      }
+      if (queued.data?.id !== promptId || queued.data?.sessionID !== id) throw Error('Unbound OpenCode message');
     }
     onQueued();
-    if (queued.data?.id !== promptId || queued.data?.sessionID !== id) throw Error('Unbound OpenCode message');
     await waitForTurn(api, id, promptId, signal);
     if (promptInput.waitForShell && await waitForShellResults(api,id,promptId,signal,emit)) {
       // Only the durable post-resumption reply can supersede a provisional answer.
@@ -354,6 +360,8 @@ export async function openCodeWorker(config, session) {
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
   const { permissions, profiles, review, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const guide=agent==='runtime-analysis' && await installAnalysisGuide(session.workspace,config,
+    {review,resources,browser,business,workflows,codeMode,directAlias,progress});
   // Project the signed minimum only. File discovery never authorizes or seals delivery.
   const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
   const reportArgs=reportRule?['--report-rule',JSON.stringify({
@@ -383,6 +391,7 @@ export async function openCodeWorker(config, session) {
     default_agent: agent,
     ...turnCompaction(agent),
     ...review,
+    ...(guide?.command?{commands:{analyze:analyzeCommand}}:{}),
     ...(config.openCodeOciShell===true?{shell:'/opt/runtime-os/coding-node/service/src/oci-shell-client.mjs'}:{}),
     permissions,
     // Keep the profile used by persisted sessions available on continuation.
@@ -516,6 +525,7 @@ export async function openCodeWorker(config, session) {
             await chown(grantPath,0,coreUid);
           }
           return await runOpenCodeTurn(api, id, promptId, {
+            analyze:guide?.command===true && !attached && !session.resumeNativeTaskId,
             text, imageAttachments: attached ? [] : imageAttachments, imageInput, collaboration,
             waitForShell: config.openCodeOciShell === true,
             waitForSubagents: Object.values(profiles).some(p => p.mode === 'subagent'),

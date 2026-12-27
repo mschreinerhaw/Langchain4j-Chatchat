@@ -13,7 +13,7 @@ Update the checklist when you obtain evidence, encounter a blocker, or change di
 
 Start with the authorized catalog, samples, profiles, snapshots, prior tool receipts, and existing `resultTable` references. Before each query, identify the gap, the expected result, and how it could change the conclusion. Reuse evidence. Query again only for a new requirement, a specific gap, or an independent check.
 
-External business MCP requests and market data lookups share a task budget of 7 requests by default, configurable in Java from 5 to 9. The catalog describes the balance when listed. Use the latest Java explorationBudget and the highest used count for parallel calls. A successful last fetch with zero remaining still contains evidence. If no balance is reported, do not claim a remaining count. Metadata reads, reuse of existing results, and local DuckDB or Python computations do not consume this budget.
+Follow the external exploration budget defined for the current task. Use the latest Java receipt for the remaining balance. Never infer an unreported balance. For parallel calls use the highest confirmed usage. A successful final fetch remains valid at zero remaining.
 
 Before the first fetch, list the fields, entities, and periods needed for each goal. Combine compatible requests within the authorized scope. After each fetch, check coverage and the remaining budget. Prioritize essential gaps when few requests remain. Once the budget is exhausted, stop fetching new data, avoid retrying through another route, and continue with available evidence.
 
@@ -33,9 +33,9 @@ Use Python for work that SQL cannot readily express. Bind report values and char
 
 ## Review failures and deliver results
 
-Check the execution status before treating a tool response as evidence of success. For empty results, verify snapshot coverage, dates, identifier formats, and filters. `SKIPPED` means this attempt did not execute. Trace the original error. If the outcome is unknown, check the receipt first and use `runtime_analysis_diagnose` as needed.
+Check the execution status before treating a tool response as evidence of success. For empty results, verify snapshot coverage, dates, identifier formats, and filters. `SKIPPED` means this attempt did not execute. For reuse, read the verified preview or result reference. For failed attempts, trace the original error. If the outcome is unknown, check the receipt first and use `runtime_analysis_diagnose` as needed.
 
-Use the SDK's existing schema and parameter checks where relevant. When the diagnostic schema offers `issue=history`, list the current task's steps and request a specific `sequence` for redacted code or receipt details. Compare two inputs with `compareSequence`. Never replay an operation with possible side effects while its outcome is unknown.
+Use the SDK's existing schema and parameter checks where relevant. When the diagnostic schema offers `issue=history`, list the current task's steps and request a specific `sequence` for redacted code or receipt details. Compare two inputs with `compareSequence`. Page only with a returned `nextOffset`. Never replay an operation with possible side effects while its outcome is unknown.
 
 Before retrying, review the submitted code, arguments, bindings, and error location. Confirm that the change addresses the cause. Without new evidence, avoid resubmitting the same failed request and move to work that can proceed.
 

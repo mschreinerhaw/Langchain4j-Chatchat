@@ -225,8 +225,10 @@ public class NativeRuntimeMcpController {
 
     @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.exploration-limit:7}")
     private int explorationLimit=7;
+    @org.springframework.beans.factory.annotation.Value("${chatchat.coding.analysis.exploration-enabled:true}")
+    private boolean explorationEnabled=true;
     private ExplorationBudget budget(CodingTaskContract c){
-        return canDiagnose(c)?new ExplorationBudget(tasks,evidence,c,explorationLimit):null;
+        return explorationEnabled && canDiagnose(c)?new ExplorationBudget(tasks,evidence,c,explorationLimit):null;
     }
     private boolean canDiagnose(CodingTaskContract c) {
         return CodingEngineType.fromContext(c.runtimeContext())==CodingEngineType.OPENCODE
@@ -276,7 +278,7 @@ public class NativeRuntimeMcpController {
                 var budget=budget(c);
                 if(budget!=null)list.replaceAll(spec->{
                     var name=String.valueOf(spec.get("name"));
-                    return name.startsWith("market_get_") || name.equals("execute_published_template") ? budget.describe(spec):spec;
+                    return CodingInternetAccess.NATIVE_TOOLS.contains(name) || name.startsWith("market_get_") || name.equals("execute_published_template") ? budget.describe(spec):spec;
                 });
                 result=Map.of("tools",list);
             }else if(method.equals("tools/call")){
@@ -376,7 +378,12 @@ public class NativeRuntimeMcpController {
                     value=skills.read(c,tasks.ownership(c.scope(),c.taskId()),args.path("skillId").asText(),args.path("path").asText(""));
                 }
                 else if(document){if(documents==null)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Document search unavailable");value=documents.read(c,"native-mcp-"+rpc.path("id").asText(),rpc.path("params").path("arguments"));}
-                else value=internet.read(c,tool,"native-mcp-"+rpc.path("id").asText(),rpc.path("params").path("arguments"));
+                else {
+                    String call="native-mcp-"+rpc.path("id").asText();
+                    var arguments=rpc.path("params").path("arguments");
+                    var shared=budget(c);
+                    value=shared==null?internet.read(c,tool,call,arguments):internet.read(c,tool,call,arguments,shared);
+                }
                 if(tool.equals("web_download") && "OK".equals(value.get("status"))){
                     byte[] data=Base64.getDecoder().decode(value.get("content").toString());
                     if(data.length!=((Number)value.get("size")).longValue()||!com.chatchat.api.assets.UserAssetService.hash(data).equals(value.get("sha256")))throw new SecurityException("Download integrity differs");
@@ -387,9 +394,14 @@ public class NativeRuntimeMcpController {
                 // Binary material is removed from model context by the trusted
                 // Node broker after verifying the hash and staging local bytes.
                 var audit=new LinkedHashMap<String,Object>(value);if(tool.equals("web_download"))audit.remove("content");var receiptFile=evidence.archive(c,(document?"document-search-":"internet-")+rpc.path("id").asText(),document?"document-search-receipt.json":"internet-receipt.json",evidence.bytes(audit));
-                var meta=canDiagnose(c)&&Set.of("web_search","web_fetch","document_search").contains(tool)
+                Map<String,Map<String,Object>> meta=canDiagnose(c)&&Set.of("web_search","web_fetch","document_search").contains(tool)
                     ?Map.of("analysisReceipt",new AnalysisDiagnostics(evidence,json).record(c,tool,rpc,audit,receiptFile)):Map.of();
-                result=Map.of("_meta",meta,"content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),"isError","ERROR".equals(value.get("status")));
+                if(CodingInternetAccess.NATIVE_TOOLS.contains(tool) && budget(c)!=null){
+                    value=budget(c).receipt(value);
+                    if(meta.containsKey("analysisReceipt"))
+                        meta.get("analysisReceipt").put("explorationBudget",value.get("explorationBudget"));
+                }
+                result=Map.of("_meta",meta,"content",List.of(Map.of("type","text","text",new String(evidence.bytes(value),StandardCharsets.UTF_8))),"isError","ERROR".equals(value.get("status"))||ExplorationBudget.EXHAUSTED.equals(value.get("errorCode")));
             }else throw new ResponseStatusException(HttpStatus.FORBIDDEN,"MCP method not authorized");
             return ResponseEntity.ok(Map.of("jsonrpc","2.0","id",json.convertValue(rpc.path("id"),Object.class),"result",result));
         });

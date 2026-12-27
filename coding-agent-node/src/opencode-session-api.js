@@ -70,6 +70,7 @@ export class OpenCodeSessionApi {
       throw new TypeError('Invalid OpenCode message ID');
     return this.call(this.sessionPath(id) + '/message/' + encodeURIComponent(messageId), { signal });
   }
+  command(id, body, signal) { return this.call(this.sessionPath(id) + '/command', { method: 'POST', body, signal }); }
   prompt(id, body, signal) { return this.call(this.sessionPath(id) + '/prompt', { method: 'POST', body, signal }); }
   wait(id, signal) {
     return this.call('/api/experimental/session/' + encodeURIComponent(id) + '/wait', { method: 'POST', signal });

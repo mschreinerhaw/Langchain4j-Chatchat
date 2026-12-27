@@ -6,6 +6,7 @@ import {bundle} from './browser-bundle.mjs';
 import {reviewReport} from './report-review.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {frames} from './oci-shell-wire.mjs';
+const digest=value=>createHash('sha256').update(value).digest('hex');
 const tool={name:'test',description:'Offline work/ or output/ HTML; page-relative assets. Fresh browser per call. CSS steps: fill input/select by value (not option click), reload, value checks persistence in same call. press Enter/Space/Escape/ArrowUp/ArrowDown, text contains, exact equals, route checks pathname+query+hash, bars checks SVG rect data-value and heights against JSON number array.',
  inputSchema:{type:'object',required:['path'],additionalProperties:false,properties:{
   path:{type:'string'},assets:{type:'array',items:{type:'string'},maxItems:16,description:'List all local dependencies (JS, CSS, images, JSON) relative to the HTML file. Omit only for self-contained pages. No automatic file discovery.'},

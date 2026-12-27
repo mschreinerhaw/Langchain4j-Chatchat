@@ -35,6 +35,10 @@ Use Python for work that SQL cannot readily express. Reuse `resultTable` for cha
 
 Check the execution status before treating a tool response as evidence of success. For empty results, verify snapshot coverage, dates, identifier formats, and filters. `SKIPPED` means this attempt did not execute. Trace the original error. If the outcome is unknown, check the receipt first and use `runtime_analysis_diagnose` as needed.
 
+Use the SDK's existing schema and parameter checks where relevant. When the diagnostic schema offers `issue=history`, list the current task's steps and request a specific `sequence` for redacted code or receipt details. Compare two inputs with `compareSequence`. Never replay an operation with possible side effects while its outcome is unknown.
+
 Before retrying, review the submitted code, arguments, bindings, and error location. Confirm that the change addresses the cause. Without new evidence, avoid resubmitting the same failed request and move to work that can proceed.
+
+Verify the corrected result against its source and update the native checklist. Only claim a failure or repair when you can identify the actual calls and outcomes. Mark unexecuted examples as unverified.
 
 Check each original requirement against the evidence, calculations, and presentation. Mark items complete only after verification. Deliver once the core questions are answered or the limits of the available evidence are clear. List verified findings and unresolved items. Optional work should not delay delivery. If all items are blocked, explain why and identify what is needed to proceed.

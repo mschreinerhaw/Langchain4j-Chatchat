@@ -1,0 +1,304 @@
+{
+  "worker": "ses_b2d46da3",
+  "tools": [
+    {
+      "name": "read",
+      "digest": "95895ff6e5346428",
+      "status": "completed",
+      "bytes": 7721,
+      "call": "9e7194cf0627156f",
+      "contentHash": "a84abb0371852d0392e2286cc454df609fd20dd64cfcb09f7c0a8de70fcf20f2",
+      "codes": []
+    },
+    {
+      "name": "todowrite",
+      "digest": "89b1881952f463e1",
+      "status": "completed",
+      "states": [
+        "in_progress",
+        "pending",
+        "pending",
+        "pending",
+        "pending",
+        "pending"
+      ],
+      "bytes": 154,
+      "call": "b1d67be26858b69e",
+      "contentHash": "7b3eafc576672555b3782e2ed3509af58a3507bce393d6001be2cf006884daee",
+      "codes": []
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "1e541eea2a9b45c3",
+      "status": "completed",
+      "bytes": 4412,
+      "call": "1ef8a721fdb39f0f",
+      "shape": {
+        "count": true,
+        "sameSource": true,
+        "oneRow": false,
+        "fieldSelected": false
+      },
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "aaf61a09be25288e6783803b2264dccac82a55806fe22b4a9740df9261cc97fd",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "8dd4e7b5238ccde3",
+      "status": "completed",
+      "bytes": 4766,
+      "call": "eb569b1b28a7fb3a",
+      "shape": {
+        "count": true,
+        "sameSource": true,
+        "oneRow": false,
+        "fieldSelected": false
+      },
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "22e46d2f7472a48495135a000e4af7e7f9854f26c0ce87fe151df7249d192ce1",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "e3fac5cce0e1f267",
+      "status": "error",
+      "bytes": 889,
+      "call": "05ac50d0e11f568a",
+      "shape": {
+        "count": false,
+        "sameSource": true,
+        "oneRow": false,
+        "fieldSelected": false
+      },
+      "position": true,
+      "columnsErrorTest": false,
+      "syntaxErrorTest": true,
+      "contentHash": "362f2b4d2a5fdb82b5309cc1dddf860deda6ebd341d6c6710af3e50ee258be49",
+      "codes": [
+        "Parser Error",
+        "SQL_EXECUTION_ERROR"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "5e42d59651b6bc0c",
+      "status": "completed",
+      "bytes": 3507,
+      "call": "d012e770d906466c",
+      "shape": {
+        "count": true,
+        "sameSource": true,
+        "oneRow": false,
+        "fieldSelected": false
+      },
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "672e959decb64262783a485cd00ec325768543adff870dbcfb03fa7181119d5b",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "087a9014a6f5bac5",
+      "status": "error",
+      "bytes": 2358,
+      "call": "ace30fa906d5409d",
+      "shape": {
+        "count": false,
+        "sameSource": true,
+        "oneRow": true,
+        "fieldSelected": true
+      },
+      "position": false,
+      "columnsErrorTest": true,
+      "syntaxErrorTest": false,
+      "contentHash": "71ac54de27577f0b26886ab3a53dfbb10118520dbd0a51fdfba64242910e3c17",
+      "codes": [
+        "Binder Error",
+        "SQL_EXECUTION_ERROR"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "60725ec92ea52da0",
+      "status": "completed",
+      "bytes": 2988,
+      "call": "7c09540c7f92c8c0",
+      "shape": {
+        "count": false,
+        "sameSource": true,
+        "oneRow": true,
+        "fieldSelected": false
+      },
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "e04337a6136fd698050e2621e52018b99852424ba702cefe6958f137d5a99d05",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "b65bd609ec886c77",
+      "status": "completed",
+      "bytes": 3173,
+      "call": "b8144c793e871de3",
+      "shape": {
+        "count": false,
+        "sameSource": true,
+        "oneRow": false,
+        "fieldSelected": false
+      },
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "b793d7df41840aa7a77e8f4ec279c6cbfa568a06c287486d2250561c555aeec1",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "30fd08302f4346eb",
+      "status": "completed",
+      "bytes": 5037,
+      "call": "6e6f9d79267e1ef0",
+      "shape": {
+        "count": true,
+        "sameSource": false,
+        "oneRow": false,
+        "fieldSelected": false
+      },
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "d6ae0b6d3d05231d9ffbb16e6303afeb2b949db1abd48406e7bb37b2c5a8d944",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "155eed9475de082e",
+      "status": "completed",
+      "bytes": 4079,
+      "call": "6bacb30c08e19f19",
+      "shape": {
+        "count": false,
+        "sameSource": false,
+        "oneRow": false,
+        "fieldSelected": false
+      },
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "49e8724c644d237b9049ff42dc65d133c647f450be4fe973a792151dacd21513",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "f13262eacc06fc5b",
+      "status": "completed",
+      "bytes": 3924,
+      "call": "4d4698f72a406e02",
+      "shape": {
+        "count": true,
+        "sameSource": false,
+        "oneRow": false,
+        "fieldSelected": false
+      },
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "eb61c658e31cc5c9bed2393bb7315a24a6ebd7bbc7a0f251e978ae1775592639",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "todowrite",
+      "digest": "9b8c629d609a2e80",
+      "status": "completed",
+      "states": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "in_progress"
+      ],
+      "bytes": 145,
+      "call": "063d8748a87dde16",
+      "contentHash": "b559512029972c681bf029d3598890145e82c2d5706f42ab88c879a72c2071bc",
+      "codes": []
+    },
+    {
+      "name": "write",
+      "digest": "92b1e8fcabad10e3",
+      "status": "completed",
+      "bytes": 57,
+      "call": "ca63fa2450b43427",
+      "contentHash": "1bf47aeeb4b07083751878f883324aa54976a552b9f8e03a780182c10306b2dd",
+      "codes": []
+    },
+    {
+      "name": "runtime_browser_test",
+      "digest": "39b12f7e72186480",
+      "status": "error",
+      "bytes": 75,
+      "call": "749f204a66f46e11",
+      "contentHash": "d583f51c90fd5ac537fd8e13dd5fdcc51750ba2d5958efe0c11dc42ce402b9da",
+      "codes": []
+    },
+    {
+      "name": "runtime_browser_test",
+      "digest": "2961a678c97dfa64",
+      "status": "error",
+      "bytes": 75,
+      "call": "620cbe539f619cb4",
+      "contentHash": "d583f51c90fd5ac537fd8e13dd5fdcc51750ba2d5958efe0c11dc42ce402b9da",
+      "codes": []
+    },
+    {
+      "name": "runtime_browser_test",
+      "digest": "16de7f6a04dd9ffd",
+      "status": "error",
+      "bytes": 75,
+      "call": "b6df7f1bb27f326d",
+      "contentHash": "d583f51c90fd5ac537fd8e13dd5fdcc51750ba2d5958efe0c11dc42ce402b9da",
+      "codes": []
+    },
+    {
+      "name": "shell",
+      "digest": "ba75deef0091e785",
+      "status": "completed",
+      "bytes": 525,
+      "call": "df1d1edc252e6719",
+      "contentHash": "32b32eba10477f476cd204aad2603e287cf73a7a2d41a7b172f17406029775f8",
+      "codes": []
+    },
+    {
+      "name": "todowrite",
+      "digest": "e2c35c71c51eb51c",
+      "status": "completed",
+      "states": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "bytes": 28,
+      "call": "ac7e19961a68c0d0",
+      "contentHash": "6881c43e95e4c5795139fcb22f6593bd895c3a36b14704c5a7b6effda7d0d0e8",
+      "codes": []
+    }
+  ]
+}

@@ -1,0 +1,392 @@
+{
+  "worker": "ses_1b65101c",
+  "tools": [
+    {
+      "name": "read",
+      "digest": "95895ff6e5346428",
+      "status": "completed",
+      "call": "c968e1122717090d",
+      "contentHash": "26b662a9ea04573daf567e940e5e37015c05bf774b89e4dc767205d507a20570",
+      "codes": []
+    },
+    {
+      "name": "todowrite",
+      "digest": "0d2557176f96d21a",
+      "status": "completed",
+      "states": [
+        "in_progress",
+        "pending",
+        "pending",
+        "pending",
+        "pending",
+        "pending"
+      ],
+      "call": "5d239693502ef6aa",
+      "contentHash": "1b528240b2570affeacffcf7bb2dbcf16e6dc2fc2ad47e8cb943ad22c7ceac82",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "fd51acb055ef8934",
+      "status": "completed",
+      "call": "80d63aabec4f2c8a",
+      "probe": [],
+      "contentHash": "cdc18c9758f5ac21a9d50de2230805cf6ecd33100a04b1e85fb848d4f258bcf3",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "0f7a58b186e4ac6a",
+      "status": "completed",
+      "call": "02beeb099d783140",
+      "probe": [],
+      "contentHash": "9c0869306ab5e7e12a45d2cb53e72fd943e0718227610de80b07ab2e1257605d",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "aa968ac8fa52d048",
+      "status": "completed",
+      "call": "1c4e0c363de03796",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "33498ef5bfe2a72e1b0105789413752eff39ee6252be16880a102a840e47248e",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "51e04448ea83d084",
+      "status": "completed",
+      "call": "482c4d484f918a3f",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "9e6b104e1221ecc4dc9bd9e2c42152225e33db29cf0fb31923c0d0bbf3e32cac",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "11803780aefa3785",
+      "status": "completed",
+      "call": "171f4588ec67118e",
+      "probe": [
+        "analysis_query",
+        "analysis_query"
+      ],
+      "contentHash": "0d76b7ffd026aeb6a3dcfcc48b1a05a58d0319d5b105810f2308fe111a90146e",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "skill",
+      "digest": "ae81689930cbb910",
+      "status": "completed",
+      "call": "f6b31bc1e23550eb",
+      "contentHash": "7d44a1ea9c99f49001bc838f09b52e6fd5da98368ebc9793f2a820a7f5608676",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "4a88e6bccb893167",
+      "status": "completed",
+      "call": "4ee83de377ad2a6d",
+      "probe": [],
+      "contentHash": "db67cafd5e238f0dff11d2cb8b2f8c1606cdc31d3edae0cb05cee33714468649",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "ef984fbff30de569",
+      "status": "completed",
+      "call": "78900253009853ec",
+      "probe": [],
+      "contentHash": "677a552574afdb8fc162bfd12bcb0bccceed6989377ce0f57af5da196ca99f54",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "44c9cfa00ced4fd2",
+      "status": "completed",
+      "call": "0bc8ab7ceed7e136",
+      "probe": [
+        "market_get_history",
+        "limit: 30"
+      ],
+      "contentHash": "89dfe48ebd406d9b36c41897ff88692c8d18752a9d71614a8a0bcd2715ae35e0",
+      "codes": [
+        "INVALID_REQUEST",
+        "maximum"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "1646805abf9f945a",
+      "status": "completed",
+      "call": "99640200bf33db13",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "7d2b26cfd79ddc2fad2acea3cabe4d268cffdbf1d975eb8cdf9cff5f4b4d5c25",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "5f40f69c54870faf",
+      "status": "completed",
+      "call": "1faf925bc4902c70",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "f7878ccf82d2c1cc2ea52f8181f00de276f13a66d2095cff0f24606e1926936b",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "893d20f3421a238f",
+      "status": "completed",
+      "call": "da7d803160fab2a6",
+      "probe": [
+        "market_get_history",
+        "limit: 20"
+      ],
+      "contentHash": "1118921ced99c3a2e7425e9086095d0f0f90190c00e24ace3915f37ecd56e9a9",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "a1be7b918157210b",
+      "status": "completed",
+      "call": "a2aa06fcc1e65f6d",
+      "probe": [
+        "market_get_history",
+        "limit: 20"
+      ],
+      "contentHash": "d58e32c518735e2802af3d47f785ba1bea76781e12477bb0d01cda408f71875f",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "ba814ac1c6442bbd",
+      "status": "completed",
+      "call": "38d4a460ac8c2b01",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "55c71417a1b736167225a9efb3f8459d41da32e02d9047aa8d861ef9f049dd43",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "83a4d9487be430bd",
+      "status": "completed",
+      "call": "5771368e9d289efc",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "4355873dfc650a0bb21590e395eca44273d7f6f55b98527f34d7ae9c1b9125f7",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "1ed0724c248d4600",
+      "status": "completed",
+      "call": "2bd967de4b6d68af",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "07a0d33e275fc64f1f1db2fa703cda9a7ed026d2e39c8e4b5d78e82574139a43",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "236ca5cc224607db",
+      "status": "completed",
+      "call": "42873acac61f342c",
+      "probe": [
+        "analysis_query",
+        "analysis_query"
+      ],
+      "contentHash": "1ef4bd97a8a5013b0a40bc7e69fb1b38e68e34e80c8c760060d44fe6af2bbd84",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "ad4e22564eafd2f5",
+      "status": "completed",
+      "call": "df04c415ed4af471",
+      "probe": [],
+      "contentHash": "97c59227465accd5f8d60bf4d2775b41654fecad8772990099fb34bd5b005554",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "d1826635c88ca30c",
+      "status": "completed",
+      "call": "20a35e77836623aa",
+      "probe": [],
+      "contentHash": "68f5aafef8030e901f25fb789989a6a4f178266a3dda6e2a01e3a8891ce9722c",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "f3f6232c5247dc8d",
+      "status": "completed",
+      "call": "c806d5dea8619b88",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "37f3996a82f38d840cc49e22df398097c0f89fb2829243c17ef60186702364f4",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "skill",
+      "digest": "2d514464595b3462",
+      "status": "completed",
+      "call": "e4c68510042ce93c",
+      "contentHash": "0fd7ef6895f36b0efa84f883f32f46678478073f96639e9f9ceb6ab26f186a38",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "b42383b7e5f4d119",
+      "status": "completed",
+      "call": "70afed11b07d5de8",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "77ce7c623d023a7d380da43e8b6280f7b74cc10267114393c5ca3fe6a22b1d63",
+      "codes": [
+        "INVALID_REQUEST"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "5d0aa73229a1af97",
+      "status": "completed",
+      "call": "87594c8ba94742df",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "86f2ae559bcb1c36439299feee64ac08e28c1aa46cd5a50ada82110009ba210e",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "5d0aa73229a1af97",
+      "status": "completed",
+      "call": "cdaacf1fb8f49231",
+      "probe": [
+        "analysis_query"
+      ],
+      "contentHash": "26271faa4fdfe3b9e16a5b8c8b9d62426fdad7714da40c0691b338631f278b18",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "execute",
+      "digest": "92725749fbbd618b",
+      "status": "completed",
+      "call": "ba9c5820d5c8ff8e",
+      "probe": [
+        "limit=30",
+        "limit=20",
+        "count( from",
+        "count( from",
+        "missing_column_check",
+        "missing_column_check",
+        "missing_column_check",
+        "limit=30",
+        "market_get_history",
+        "limit=30"
+      ],
+      "contentHash": "492723d026a0821bbef4a56ce61ce1c0481c05dfb7617995d3e173d36844212f",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "e4c9b08f9ae6b079",
+      "status": "completed",
+      "call": "13c4eedf90172a4e",
+      "probe": [],
+      "contentHash": "3a85a16af480be22a68f1460dd28547de58cc59bab83c10abee2d6bd7abbf51a",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "a2e55910398919d8",
+      "status": "completed",
+      "call": "b6f072160413468b",
+      "probe": [],
+      "contentHash": "be77a96c37fd72059159dc93e886cd3f2c78561a996d1d1753c0ac987a0221de",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "8371efeba9153db1",
+      "status": "completed",
+      "call": "c0e0c6d408cd99b9",
+      "probe": [],
+      "contentHash": "3a85a16af480be22a68f1460dd28547de58cc59bab83c10abee2d6bd7abbf51a",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "7b79f50f281c70fb",
+      "status": "completed",
+      "call": "87a392883aa28f76",
+      "probe": [],
+      "contentHash": "be77a96c37fd72059159dc93e886cd3f2c78561a996d1d1753c0ac987a0221de",
+      "codes": []
+    },
+    {
+      "name": "execute",
+      "digest": "0f5eb890477e66fc",
+      "status": "completed",
+      "call": "2b25c94b10bf40df",
+      "probe": [],
+      "contentHash": "d3c4fbf5b4187d7f2e9ae710be74003aeab039d3de993b4d9b74e254fa7429a0",
+      "codes": []
+    },
+    {
+      "name": "todowrite",
+      "digest": "6012352ceb696402",
+      "status": "completed",
+      "states": [
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "call": "ae98a57754a11343",
+      "contentHash": "6881c43e95e4c5795139fcb22f6593bd895c3a36b14704c5a7b6effda7d0d0e8",
+      "codes": []
+    }
+  ]
+}

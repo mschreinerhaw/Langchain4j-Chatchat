@@ -1,0 +1,556 @@
+{
+  "worker": "ses_44102ae1",
+  "tools": [
+    {
+      "name": "read",
+      "digest": "2995471a9a1df76f",
+      "status": "completed",
+      "bytes": 7721,
+      "call": "b3e44ecdbcea5373",
+      "contentHash": "b8048abc3feb796b916a9fae900b393f19918fc700df4477b24e5de0a45da3fa",
+      "codes": []
+    },
+    {
+      "name": "skill",
+      "digest": "1bcef5e25abbbacc",
+      "status": "completed",
+      "bytes": 5474,
+      "call": "430e802134289655",
+      "contentHash": "e7800ff94deb57c5e43c36bb67e8e9f1b7c851468288e459e3b6d8bc0dae0799",
+      "codes": []
+    },
+    {
+      "name": "runtime_python_files",
+      "digest": "aba2699f33ba1e09",
+      "status": "completed",
+      "bytes": 1534,
+      "call": "6b7d06591ab4e651",
+      "contentHash": "cccc948b32533b871a83e8d07a36a639828a8b7c8d935608c2ce495a6584dd18",
+      "codes": []
+    },
+    {
+      "name": "runtime_python_files",
+      "digest": "f93bd8d7901f4478",
+      "status": "completed",
+      "bytes": 1737,
+      "call": "32f68533511a4770",
+      "contentHash": "081d2cac7b43a076ba8784025d931bbb3cf5ad047b7c095b3c1cc68af2c0758e",
+      "codes": []
+    },
+    {
+      "name": "runtime_python_files",
+      "digest": "d76d6bf8002a5070",
+      "status": "completed",
+      "bytes": 1757,
+      "call": "385178ca01b257fb",
+      "contentHash": "8d1fd009cb4c03a34ba7c0fe96b3e5e2289bdc5b217d1583fec3354c72be83b0",
+      "codes": []
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "4bb1b1223e5f9a6e",
+      "status": "completed",
+      "bytes": 8283,
+      "call": "c6591fc91dd71bd8",
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "a193bbc1bc5edc56cc5c40cdff786c3a3abae67f491f63d29d33cbdda9399cfa",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "45a8f113a8a76335",
+      "status": "completed",
+      "bytes": 7960,
+      "call": "327b44acedbf398e",
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "46af340196c11adde11271c672753af9f606123be8b4e19f355c2bb3bce380cd",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_files",
+      "digest": "43881f2760a162f6",
+      "status": "completed",
+      "bytes": 7426,
+      "call": "f174471c297709a0",
+      "contentHash": "cebfb6a80c895d3ec9d22e91cd34b60470b586bd350387b5335d461cb0e58afb",
+      "codes": []
+    },
+    {
+      "name": "runtime_python_files",
+      "digest": "d876a77e8894bd00",
+      "status": "completed",
+      "bytes": 1567,
+      "call": "4d2833473a9dd607",
+      "contentHash": "688187282492d82a098326e0694e067bfd9da308dcb0f373b362d0b763c0ea84",
+      "codes": []
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "7f312fa259498f4b",
+      "status": "completed",
+      "bytes": 6161,
+      "call": "a518a3733c82001b",
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "930393e3c20973949ac954bafdb1543c03e65d65d00d1f6ae2d54c9f60c37ac0",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_direct_market_search",
+      "digest": "343f084a5ef9d913",
+      "status": "completed",
+      "bytes": 20672,
+      "call": "f8b3300ac35be203",
+      "contentHash": "b01910dc298a8b839ce29680817f7f22b5026a7ce076f9fb0ef6895b2302cd91",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "5d2e24976aeb9d0f",
+      "status": "completed",
+      "bytes": 6750,
+      "call": "8e1a3a848eadddda",
+      "limit": 10,
+      "contentHash": "122d15b2267cb379a0beda25009ff8949044d31bbc902f1a970e529e965d841c",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "2286aeef5c170de8",
+      "status": "completed",
+      "bytes": 4201,
+      "call": "7e43209abd104022",
+      "limit": 10,
+      "contentHash": "53e8d35ea5e8eafe3d9533f9bd1967c080487ef8f4ed8b7d67ce6ff7bc712557",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_market_resolve_security",
+      "digest": "d3d88a7d967ed60a",
+      "status": "completed",
+      "bytes": 465,
+      "call": "f2546fb22e52eb5f",
+      "contentHash": "3483a99ec62a811aa34c435a3db3a4ab4a9e34c11f88dcf6fd3997f82425f67d",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "ab63629aa0ed9975",
+      "status": "completed",
+      "bytes": 6750,
+      "call": "3457a71b05126262",
+      "limit": 10,
+      "contentHash": "1ce2bc9e40e41d5a89cac0a48d0ee399b2aba2b145146c0c4c542d2ea7c6c4e2",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "551e4395f63d7125",
+      "status": "completed",
+      "bytes": 8290,
+      "call": "d7238a25143c56bc",
+      "limit": 10,
+      "contentHash": "43a202002f73da30d43af066b5a680fb27a5e5a05cd8264d1de82037640b9499",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "daa060f61de5b46e",
+      "status": "error",
+      "bytes": 276,
+      "call": "f8515b4b199c2195",
+      "limit": 30,
+      "contentHash": "b789d23cb93ca301c388c3ade6e49a8d160177b2b432a0dadfa89e349860263a",
+      "codes": [
+        "INVALID_REQUEST",
+        "maximum"
+      ],
+      "issue": {
+        "field": "limit",
+        "expected": "integer",
+        "minimum": 1,
+        "maximum": 20,
+        "actual": 30
+      }
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "a7a9665a9d518f8e",
+      "status": "completed",
+      "bytes": 6768,
+      "call": "1188160e9dbfe225",
+      "limit": 20,
+      "contentHash": "416af67d68754c2744d6dd3aa46a257ee03ea7e448e219641b8cea6c7c3a8388",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "8dbb4528bb80f6f8",
+      "status": "completed",
+      "bytes": 6758,
+      "call": "7eb2d453fed77a24",
+      "limit": 20,
+      "contentHash": "ce2a8a784424a111a44aec4911ba3744821b1155761a9ee02b0a8b39c5be9855",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "541f21cba7777e0b",
+      "status": "completed",
+      "bytes": 7868,
+      "call": "ae5d4f4180a350ea",
+      "contentHash": "783284d67bb31c310bcb5b68b7ff7a888a2085834384acebb52ba059235d3569",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "0dccf7707c6bb18f",
+      "status": "completed",
+      "bytes": 12977,
+      "call": "b1636182924e33f4",
+      "contentHash": "cfccb624347b7a5041d38dbdc6cf31f325e705869ff86049ff9833cb6fca3c50",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "4e7ff8d118dbf46b",
+      "status": "completed",
+      "bytes": 7671,
+      "call": "f8de9c6228fd8d00",
+      "contentHash": "15282b2d0a197106236a3110f37f8153827848ab18c9be8670c36761b8702947",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "dd6deeaf17392193",
+      "status": "completed",
+      "bytes": 8476,
+      "call": "f5d94677eedb19df",
+      "contentHash": "62fee4b0ebd8339503ddd7d4ef3fb73eb20c913df78692aa9291fe31cf833a02",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "036823e8638b8d83",
+      "status": "completed",
+      "bytes": 7425,
+      "call": "7b4afb747d472b04",
+      "contentHash": "8f4c6cb350f0e47a673b3089b65203544cd856c3bab3aa7d1c9e2fa7155d62ec",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "66aeab55040abe72",
+      "status": "completed",
+      "bytes": 8143,
+      "call": "30e3bd3ae2449860",
+      "contentHash": "98f0fae50331000bb724ef5caac287701e414118f6ccec5c331f98350d805c0d",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "6bfc7b9fc6924c22",
+      "status": "completed",
+      "bytes": 7689,
+      "call": "2bf7c5243c930d9d",
+      "contentHash": "17c7574039ff829f50002e8b1193fb3924cd98dfc362b5ee748ab2b8a1566b62",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "cec803fd5e3276fb",
+      "status": "completed",
+      "bytes": 6933,
+      "call": "d42ce445006bf755",
+      "contentHash": "dfcb162800759a84a22f5b609c1a3445b3c275c7908ecb62281b33454ce3c73a",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "d7b8e3decd569784",
+      "status": "completed",
+      "bytes": 3912,
+      "call": "e892927eafee49bb",
+      "contentHash": "a8501c87e88b6d2f6b21b6d15a240c2d52a02b88dee6f2d6ea771cd1cf7cb88c",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "77804ef5e087d477",
+      "status": "completed",
+      "bytes": 8303,
+      "call": "255093d67dceb389",
+      "contentHash": "1d8d96ebd52486b0de7b38d1770c309abf6421cf3eca1b99d251d4409bd94929",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "9aa80888bc5fb94f",
+      "status": "completed",
+      "bytes": 7618,
+      "call": "8fe3b046bba5b66f",
+      "contentHash": "4ba281bf298c73e574cb5b81d0572f727f892ca0e5e7b804a1a71471792af1ab",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "151a4e37034e8b54",
+      "status": "completed",
+      "bytes": 9966,
+      "call": "33502f26cc1b27ca",
+      "contentHash": "dcc0638edeac590b5417499cc36c49e1e26f64ae4637a31d030fb9261475cde3",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "2c6ab63bf600b7f4",
+      "status": "completed",
+      "bytes": 8080,
+      "call": "4963b1ffcd2611e4",
+      "contentHash": "0e4518d224aa7690145306ac5ad7a5e6e1f45eeea2a43ea31af984ed6b1736ae",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "099d43f3ac5cd3c3",
+      "status": "completed",
+      "bytes": 9911,
+      "call": "620a360d2daabe33",
+      "contentHash": "88515713070966140ab100381a5829ca4b95207c87b2b5e6dd182cc2b7ef4e22",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "bca96b13689caba1",
+      "status": "completed",
+      "bytes": 4137,
+      "call": "30849676d28bb0d6",
+      "contentHash": "8e996ffda21714096580ba228605388d636d665e46efa87fe24256690ac0b32a",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "c3e73a02250a6b42",
+      "status": "completed",
+      "bytes": 5302,
+      "call": "68fd753223948e3b",
+      "contentHash": "82e175b790cd341805272c99e86919828e4250f658e723b4d8a3fd7f3d4afbe4",
+      "codes": []
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "ed0cd61a319715d3",
+      "status": "error",
+      "bytes": 502,
+      "call": "c85772467a612536",
+      "contentHash": "fb51150cf5b9d6e9acdd4d4deeb6faba68555c336ab7be741147daa6ae79bad1",
+      "codes": [
+        "TASK_SEARCH_QUOTA"
+      ]
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "7fbf6b74fc8e36d1",
+      "status": "error",
+      "bytes": 503,
+      "call": "610c1cf373b32479",
+      "contentHash": "5370ec816826d6f57fb998a467f19aa1023e66733a9eadd986ab12fd87168242",
+      "codes": [
+        "TASK_SEARCH_QUOTA"
+      ]
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "ad07f0990cb51f7c",
+      "status": "error",
+      "bytes": 503,
+      "call": "1e6a59eed85b860a",
+      "contentHash": "bea40bc599c921e8cb755f47e2419543e39d6bcabc3b0638f641b5dce572d7e1",
+      "codes": [
+        "TASK_SEARCH_QUOTA"
+      ]
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "90805c2d583b4a2a",
+      "status": "error",
+      "bytes": 503,
+      "call": "d05b61ea43a1ca6d",
+      "contentHash": "416439c5ea995fcdaf775930302effc39fc9f6fd0df426fa882d59a4fccf98f1",
+      "codes": [
+        "TASK_SEARCH_QUOTA"
+      ]
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "d978c27665f18479",
+      "status": "error",
+      "bytes": 503,
+      "call": "01c86e53ee9dd832",
+      "contentHash": "d3731e7e6c8b85b81842e1508323c4e8ee2cf1a0c8baa96d34a085551f646bac",
+      "codes": [
+        "TASK_SEARCH_QUOTA"
+      ]
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "fcf86d86702210e3",
+      "status": "error",
+      "bytes": 503,
+      "call": "3980f981e902a6c4",
+      "contentHash": "e0a52957af6bb7cbe01d3fffa9e1a3f63455d791cc36fd022eca7afecf575e6e",
+      "codes": [
+        "TASK_SEARCH_QUOTA"
+      ]
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "394b40eb9b43660f",
+      "status": "error",
+      "bytes": 503,
+      "call": "72bfe74b50d9e602",
+      "contentHash": "1da69539fdd25a50ba033af9d81aa3dba1912ca36eb8ff971da744387502041f",
+      "codes": [
+        "TASK_SEARCH_QUOTA"
+      ]
+    },
+    {
+      "name": "runtime_direct_web_fetch",
+      "digest": "36efe05adee2d23a",
+      "status": "error",
+      "bytes": 503,
+      "call": "de1d770a2d8bae4f",
+      "contentHash": "c7ffe52de2256ff563f7d8adc0c96504a59062ee7947971a736218e8083e996d",
+      "codes": [
+        "TASK_SEARCH_QUOTA"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "c8ab223775423460",
+      "status": "completed",
+      "bytes": 5723,
+      "call": "5a265458f98298eb",
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "e1092cb5c866fa1c270598f3e617f23cf2afaf0b3b45d54cdb68b4fef567d948",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "b4d4166eb9a7d8c9",
+      "status": "completed",
+      "bytes": 3318,
+      "call": "ff9a812d5cb46e29",
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "50a0e91c281fada6c646742fd961b023f5c79d962c174059cd90312a4ca0bda1",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "3931abdc272cf915",
+      "status": "completed",
+      "bytes": 5473,
+      "call": "53ecf34dfcf1931e",
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "5f59b82a4757352f60704891e683fef99113cac5d6cbfd5d2f1eebf70b8deba6",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "skill",
+      "digest": "2d514464595b3462",
+      "status": "completed",
+      "bytes": 9249,
+      "call": "f5eb22049413a802",
+      "contentHash": "0fd7ef6895f36b0efa84f883f32f46678478073f96639e9f9ceb6ab26f186a38",
+      "codes": []
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "632d8e41d0a619ac",
+      "status": "error",
+      "bytes": 2922,
+      "call": "a06d7b49f6e54419",
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "e03f713eaeebd14199595da32f411035825bb41aeac36d8a13186cbfde4698e8",
+      "codes": [
+        "INVALID_REQUEST"
+      ]
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "931ab3572e3d850f",
+      "status": "completed",
+      "bytes": 4323,
+      "call": "187f99048117c579",
+      "columnsErrorTest": false,
+      "syntaxErrorTest": false,
+      "contentHash": "431d5f52d997264f63df0b94d0e371b1bfaf6ecef3b16ce3b846a59d7c0f0ef1",
+      "codes": [
+        "SUCCEEDED"
+      ]
+    },
+    {
+      "name": "runtime_python_frontend_generate_report",
+      "digest": "7f55f3923f569bfa",
+      "status": "completed",
+      "bytes": 4207,
+      "call": "1ff346416aaea07e",
+      "contentHash": "1c1b6148ac0781d2a859c6063e3bec80e2f8e4788795b09f3655028d14599322",
+      "codes": []
+    },
+    {
+      "name": "runtime_browser_test",
+      "digest": "48ccb14440618fa1",
+      "status": "error",
+      "bytes": 75,
+      "call": "9f1f3bef1a37d576",
+      "contentHash": "d583f51c90fd5ac537fd8e13dd5fdcc51750ba2d5958efe0c11dc42ce402b9da",
+      "codes": []
+    },
+    {
+      "name": "runtime_browser_test",
+      "digest": "443a6bedb42d2a8f",
+      "status": "error",
+      "bytes": 73,
+      "call": "c20d38236e7294b3",
+      "contentHash": "2058ed96f26f49273330e973093ab62bf25e861ef084ca23a8fc45e4003adde5",
+      "codes": []
+    },
+    {
+      "name": "shell",
+      "digest": "25ecdb465cd434b9",
+      "status": "completed",
+      "bytes": 658,
+      "call": "12f5fd644336bd8e",
+      "contentHash": "a4fd31ef2d1b569f19751f080553475e1432e191cebd8dd6c976bb9fa4e24783",
+      "codes": []
+    },
+    {
+      "name": "shell",
+      "digest": "a87ee9c19a035d58",
+      "status": "completed",
+      "bytes": 305,
+      "call": "3b5ca16fb2010a4b",
+      "contentHash": "88e1acaed0b7e931cb5fb585c4a2d7a6b4ffca2a9e7eae930457c25593b0190f",
+      "codes": []
+    }
+  ]
+}

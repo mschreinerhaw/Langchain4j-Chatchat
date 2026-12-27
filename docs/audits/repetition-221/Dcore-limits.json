@@ -1,0 +1,17 @@
+[
+  {
+    "limit": 10,
+    "event": "tool.completed",
+    "count": 2
+  },
+  {
+    "limit": 15,
+    "event": "tool.completed",
+    "count": 1
+  },
+  {
+    "limit": 30,
+    "event": "tool.failed",
+    "count": 40
+  }
+]

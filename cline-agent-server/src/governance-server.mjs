@@ -1,6 +1,7 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
+import {reviewWriteHistory} from './write-history.mjs';
 import {recentProgress,applyAdvice,includeLookup,resourceHistory,emptyScope,resultCycle} from './analysis-diagnosis.mjs';
 import {emptyExecutionBudget} from './opencode-analysis/empty-results.mjs';
 import {applyReportFallback} from './report-fallback.mjs';
@@ -348,6 +349,7 @@ async function broker(r,path){
  const acquireStudio=studioQueue();
  let validatingNode=false;
  const recent=[],visible=new Set(),resourceLog=resourceHistory(),emptyPages=emptyScope();
+ const writeWire=new Map();
  let guard=false,lastPolicy;
  const server=http.createServer(async(req,res)=>{
   let observation,requestBody,upstreamSignal,ownsValidation,releaseStudio,awaitingTool=false;
@@ -643,8 +645,11 @@ async function broker(r,path){
     if(r.execution&&!r.execution.roundId)await recoverAcceptedExecutionRound(r);
     if(r.contract.engineType==='OPENCODE' && isNativeAnalysis(r.contract) && !r.contract.openCodeStudio
        && !profile.routeOnly && req.headers['x-runtime-opencode-compaction']!=='1' && r.nativeSessionId){
+     const originalMessages=requestBody.messages;
+     const review=reviewWriteHistory(requestBody,writeWire);
+     if(review)event(r,'runtime.write.review',review);
      if(guard && req.headers['x-runtime-opencode-child']!=='1'){
-      const observed=emptyPages.next()??resultCycle(requestBody.messages)??recentProgress(requestBody.messages);
+      const observed=emptyPages.next()??resultCycle(originalMessages)??recentProgress(originalMessages);
       lastPolicy=observed;
       if(observed && live(r)){
        try{
@@ -655,14 +660,14 @@ async function broker(r,path){
         if(!response.ok)throw Error('progress unavailable');
         const rpc=await response.json();
         const {action}=JSON.parse(rpc.result.content[0].text);
-        const applied=applyAdvice(requestBody,observed,action);
+        const applied=(review?.current && observed.tool==='write')||applyAdvice(requestBody,observed,action);
         event(r,'runtime.analysis.progress',{...observed,action,applied});
        }catch{event(r,'runtime.analysis.unavailable',{tool:observed.tool});}
       }
      }
-     if(emptyExecutions.exhausted(r,requestBody.messages)){
+     if(emptyExecutions.exhausted(r,originalMessages)){
       const code='OPENCODE_EMPTY_EXECUTION_LIMIT';
-      const diagnostics=emptyExecutions.diagnostics(requestBody.messages);
+      const diagnostics=emptyExecutions.diagnostics(originalMessages);
       event(r,'model.request.rejected',{model:profile.model,code,providerDispatched:false,diagnostics});
       // HTTP 400 follows the native non-replayable request path.
       return send(res,400,{error:{code,diagnostics,message:'Repeated empty Code Mode results without resource dispatch.'}});
@@ -739,6 +744,10 @@ async function broker(r,path){
        ...(r.nodeValidationAttempt?.response?.receipt?.valid===false?{executionStage:'NODE_STRUCTURE_REPAIR'}:{}),...reasoning},
       emit:(type,payload)=>{
        if(type==='model.request.completed'){
+        for(const item of payload.requestContext?.writeCalls??[]){
+         if(writeWire.size>=128)writeWire.delete(writeWire.keys().next().value);
+         writeWire.set(item.id,{state:item.state,finish:payload.finishReason});
+        }
         if(r.skillExposure && payload.requestContext)
          payload={...payload,requestContext:{...payload.requestContext,...r.skillExposure}};
         r.permanentModelFailure??=permanentModelFailure(payload);

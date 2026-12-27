@@ -8,6 +8,7 @@ import {startOpenCodeNative} from '../../coding-agent-node/src/opencode-native-p
 import {OpenCodeSessionApi} from '../../coding-agent-node/src/opencode-session-api.js';
 
 import {fileURLToPath} from 'node:url';
+import {reviewWriteHistory} from '../src/write-history.mjs';
 import {prepareRuntimeModelRequest} from '../src/runtime-model.mjs';
 const executable = process.argv[2];
 assert(executable);
@@ -19,7 +20,8 @@ const calls=[['runtime_python_execute',{path:'example.py',source:'print(6*7)'}],
  ['write',{path:'page.html',content:'<html><body>42</body></html>'}],
  ['read',{path:'page.html'}],
  ['write',{path:'work/alias.py',content:'print(6*8)'}],
- ['runtime_python_execute',{path:'work/alias.py'}]];
+ ['runtime_python_execute',{path:'work/alias.py'}],
+ ['write',{}],['write',{}],['write',{path:'work/recovered.txt',content:'recovered'}],['read',{path:'work/recovered.txt'}]];
 const root = await mkdtemp(join(tmpdir(),'analysis-probe-'));
 const workspace = '/workspace', profile = join(root,'profile'), configFile = join(root,'config.json');
 let receipts = [];
@@ -34,6 +36,10 @@ const server = createServer(async (req,res) => {
   }
   receipts = body.messages.filter(m=>m.role==='tool').map(m=>m.content);
   const index = receipts.length;
+  const review=reviewWriteHistory(body);
+  if(index===3)assert.equal(review?.kind,'OUTPUT_LIMIT');
+  if(index===10)assert.equal(review?.kind,'MISSING_FIELDS');
+  if(index===11)assert.equal(review?.folded,1);
   const call = calls[index];
   const interrupted=index===2;
   const delta = call ? {role:'assistant',tool_calls:[{index:0,id:'call_probe_'+index,type:'function',
@@ -75,6 +81,7 @@ try {
     assert.match(receipts[5],/work\/page.html/);
     assert.match(receipts[6],/42/);
     assert.match(receipts[8],/48/);
+    assert.match(receipts[12],/recovered/);
     console.log('Verified native file handling and Python');
   } finally { await native.close(); }
 } finally {

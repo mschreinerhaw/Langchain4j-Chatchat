@@ -246,7 +246,7 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   if ((choice.index??ordinal)===0 && ['stop','length','content_filter','tool_calls','function_call'].includes(choice.finish_reason))
    finishReason=choice.finish_reason;
   const message=choice.delta??choice.message;
-  if(evidenceExposure){
+  if(evidenceExposure||advertised.has("write")){
    if(['stop','tool_calls','function_call'].includes(choice.finish_reason))finishedChatChoice=true;
    if(['length','content_filter','function_call'].includes(choice.finish_reason))opaqueChatCalls=true;
    if(choice.finish_reason==='tool_calls'&&!chatToolCalls.size&&!message?.tool_calls?.length)opaqueChatCalls=true;
@@ -402,6 +402,22 @@ export function modelReceipt({model,request,body,reasoning={},secrets=[],emit,no
   const measured=providerUsage(usage);
   const usageStatus=measured?.totalTokens!=null?'COMPLETE'
    :[measured?.inputTokens,measured?.outputTokens,measured?.cacheReadTokens,measured?.cacheWriteTokens,measured?.reasoningTokens].some(count=>count!=null)?'PARTIAL':'UNKNOWN';
+  // Keep wire diagnostics independent of native JSON parsing. Never log file contents.
+  const writeCalls=[];
+  for(const call of chatToolCalls.values()){
+   if(call.name!=='write'||!call.id||!advertised.has('write'))continue;
+   let state=call.truncated||observationTruncated?'UNOBSERVED':!call.args?'NO_ARGUMENTS':'INVALID_JSON';
+   if(state==='INVALID_JSON'){
+    try{
+     const value=JSON.parse(call.args);
+     state=!value||typeof value!=='object'||Array.isArray(value)?'NOT_OBJECT':
+      !Object.keys(value).length?'EMPTY_OBJECT':
+      typeof value.path==='string'&&typeof value.content==='string'?'HAS_FIELDS':'MISSING_FIELDS';
+    }catch{} // A partial JSON object is never safe to replay.
+   }
+   writeCalls.push({id:call.id,state,bytes:call.truncated?null:Buffer.byteLength(call.args)});
+  }
+  if(writeCalls.length)requestContext={...requestContext,writeCalls};
   const evidenceCalls=[...chatToolCalls.values()].filter(call=>call.name===evidenceToolName).map(call=>{
    if(call.truncated||!finishedChatChoice)return {toolCallId:call.id,rawArgumentsSha256:null,argumentsSha256:null};
    let argumentsSha256=null;

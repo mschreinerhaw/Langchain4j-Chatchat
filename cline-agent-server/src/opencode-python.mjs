@@ -33,9 +33,7 @@ const progressIndex = process.argv.indexOf('--progress-dir');
 const hasProgress = createSource && datasetProfile && progressIndex>0;
 const fileInspection = hasProgress || process.argv.includes('--mounted-files');
 const helpers = fileInspection ? await import('./analysis-progress.mjs') : null;
-const draftIndex=process.argv.indexOf('--draft-dir');
-const progress = hasProgress ? await helpers.progressStore(process.argv[progressIndex+1],
-  draftIndex>0 ? process.argv[draftIndex+1] : undefined) : null;
+const progress = hasProgress ? await helpers.progressStore(process.argv[progressIndex+1]) : null;
 const dashboard = progress && process.argv.includes('--dashboard');
 // Only the signed HTML analysis profile uses this result directory.
 // Pin its parent under the runner UID; never follow a redirected output path.

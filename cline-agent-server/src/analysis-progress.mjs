@@ -458,25 +458,6 @@ export function dashboardHistory() {
 }
 
 // A numbered draft is not a workspace file until final publication.
-async function draftIndex(dir) {
-  if (!dir || !dir.startsWith('/') || dir.startsWith('/workspace/') || dir==='/workspace') return [];
-  const file=dir+'/drafts.sqlite';
-  let db;
-  try {
-    if(await realpath(file)!==file) return [];
-    db=new DatabaseSync(file,{readOnly:true});
-    const items=[];
-    for(const {path,data,checksum} of db.prepare("SELECT path,data,checksum FROM sections WHERE kind='draft' LIMIT 8").iterate()){
-      if(path.length>400 || !/^(work|output)\//.test(path) || path.split('/').includes('..') ||
-        createHash('sha256').update(JSON.stringify(['draft',path,data])).digest('hex')!==checksum) continue;
-      const parts=JSON.parse(data);
-      if(!Array.isArray(parts) || !parts.length || parts.length>=128 || !parts.every(p=>typeof p==='string')) continue;
-      items.push({path,published:false,nextPart:parts.length+1,bytes:Buffer.byteLength(parts.join('')),tool:'runtime_browser_chunk'});
-    }
-    return items;
-  } catch { return []; }
-  finally { db?.close(); }
-}
 
 // Property order is not visual order, except for named metric cards.
 // Do not normalize arrays, user text, explicit output names or numeric values.
@@ -796,7 +777,7 @@ async function reviewBindings(report,queries,sources){
   return metricReview(data?.recipe,queries,sources,artifacts);
 }
 
-export async function progressStore(directory,draftDir) {
+export async function progressStore(directory) {
   if (!directory.startsWith('/') || directory.startsWith('/workspace/') || directory === '/workspace'
       || await realpath(directory) !== directory) throw Error('Invalid task progress directory');
   const db = new DatabaseSync(directory+'/progress.sqlite');
@@ -1061,7 +1042,7 @@ export async function progressStore(directory,draftDir) {
       }
       const recent = receipts.slice(0,8).map(r=>r.report
         ? {...r,report:{path:r.report.path,sha256:r.report.sha256,revision:r.report.revision}} : r);
-      return {drafts:await draftIndex(draftDir),inputs:await mountedInputs(),directories,files,receipts:recent,dashboards,partial};
+      return {inputs:await mountedInputs(),directories,files,receipts:recent,dashboards,partial};
     }
   };
 }

@@ -239,35 +239,17 @@ test('stage limits preserve native and signed ceilings for both provider protoco
  }
 });
 
-test('analysis write contracts respect the actual dispatch ceiling without changing native calls',()=>{
- const def=(name,field='content',maxLength)=>({type:'function',function:{name,parameters:{properties:{
-  [field]:{type:'string',...(maxLength?{maxLength}:{})}}}}});
- const tools=[def('write'),def('runtime_browser_chunk','content',2048),def('runtime_python_execute','source'),def('edit')];
- Object.assign(tools[1].function.parameters.properties,{part:{type:'integer'},final:{type:'boolean'}});
- tools[0].function.parameters.properties.content.description='File content.';
- const original=structuredClone(tools);
- const body={tools,max_tokens:3000,messages:[]};
- prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{});
- assert.deepEqual(tools.map(t=>Object.values(t.function.parameters.properties)[0].maxLength),[1500,1500,1500,undefined]);
- assert.equal(body.max_tokens,3000);
- assert.deepEqual(body.messages,[]);
- const content=tools[0].function.parameters.properties.content;
- assert.match(content.description,/^File content.*runtime_browser_chunk.*repeat path.*final=true/);
- prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{});
- assert.equal(content.description.split('runtime_browser_chunk').length,2);
- for(const list of [original.slice(0,1), original]){
-  const copy=structuredClone(list);
-  prepareRuntimeModelRequest({tools:copy},{maxTokens:4096},false,'OPENCODE',list.length>1?{'x-runtime-opencode-compaction':'1'}:{});
-  assert.deepEqual(copy,list);
+test('native tool schemas, history and tool selection survive model admission unchanged',()=>{
+ for(const responses of [true,false]){
+  const functions=['write','edit','read'].map(name=>({name,description:name,parameters:{type:'object',properties:{content:{type:'string'}}}}));
+  const tools=functions.map(f=>responses?{type:'function',...f}:{type:'function',function:f});
+  const body={tools:structuredClone(tools),tool_choice:'auto',messages:[{role:'user',content:'test'}]};
+  const original=structuredClone(body);
+  prepareRuntimeModelRequest(body,{maxTokens:4096},responses,'OPENCODE',{});
+  assert.deepEqual(body.tools,original.tools);
+  assert.deepEqual(body.messages,original.messages);
+  assert.equal(body.tool_choice,original.tool_choice);
  }
-});
-
-test('a signed chunk target only lowers the generation hint and never raises output tokens',()=>{
- const content={type:'string',maxLength:16384};
- const body={tools:[{type:'function',name:'runtime_browser_chunk',parameters:{properties:{content}}}],max_output_tokens:4096};
- prepareRuntimeModelRequest(body,{maxTokens:4096},true,'OPENCODE',{}, {recommendedChunkTokens:1800});
- assert.equal(content.maxLength,1800);
- assert.equal(body.max_output_tokens,4096);
 });
 
 test('only classification omits tool definitions, including calendar tools',()=>{

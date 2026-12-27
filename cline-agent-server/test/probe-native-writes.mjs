@@ -12,14 +12,13 @@ import {prepareRuntimeModelRequest} from '../src/runtime-model.mjs';
 const executable = process.argv[2];
 assert(executable);
 const calls=[['runtime_python_execute',{path:'example.py',source:'print(6*7)'}],
- ['runtime_browser_chunk',{path:'work/script.py',part:1,final:false,content:'#'+'x'.repeat(3000)+'\nn=42\n'}],
- ['runtime_browser_chunk',{path:'work/script.py',part:2,final:true,content:'print(0)'}],
- ['runtime_browser_chunk',{path:'work/script.py'}],
- ['runtime_browser_chunk',{path:'work/script.py',part:2,final:true,content:'print(n)'}],
+ ['write',{path:'work/script.py',content:'n=42'}],
+ ['write',{path:'work/truncated.py',content:'print(0)'}],
+ ['edit',{path:'work/script.py',oldText:'n=42',newText:'n=42\nprint(n)'}],
  ['runtime_python_execute',{path:'work/script.py'}],
  ['write',{path:'page.html',content:'<html><body>42</body></html>'}],
  ['read',{path:'page.html'}],
- ['write',{path:'work/alias.py',source:'print(6*8)'}],
+ ['write',{path:'work/alias.py',content:'print(6*8)'}],
  ['runtime_python_execute',{path:'work/alias.py'}]];
 const root = await mkdtemp(join(tmpdir(),'analysis-probe-'));
 const workspace = '/workspace', profile = join(root,'profile'), configFile = join(root,'config.json');
@@ -29,12 +28,9 @@ const server = createServer(async (req,res) => {
   for await (const part of req) bytes.push(part);
   const body = JSON.parse(Buffer.concat(bytes));
   if (!receipts.length) {
-    const native=body.tools.find(t=>t.function.name==='write');
-    const chunk=body.tools.find(t=>t.function.name==='runtime_browser_chunk');
-    console.log('native and chunk schemas',native?.function.parameters.properties.content,chunk?.function.parameters.properties.content);
+    const native=structuredClone(body.tools);
     prepareRuntimeModelRequest(body,{maxTokens:4096},false,'OPENCODE',{});
-    assert.equal(chunk.function.parameters.properties.content.maxLength,2048);
-    assert.equal(native.function.parameters.properties.content.maxLength,2048);
+    assert.deepEqual(body.tools,native);
   }
   receipts = body.messages.filter(m=>m.role==='tool').map(m=>m.content);
   const index = receipts.length;
@@ -59,10 +55,9 @@ try {
       package:'@opencode/ai/providers/openai-compatible',
       settings:{baseURL:'http://127.0.0.1:'+server.address().port+'/v1'},
       models:{fixture:{limit:{context:1000000,output:4096}}}}},
-    mcp:{servers:{runtime_python:local('python','--create-source','--output-tokens','4096'),
-      runtime_browser:local('browser','--output-tokens','4096','--work-scripts')}},
+    mcp:{servers:{runtime_python:local('python','--create-source','--output-tokens','4096')}},
     plugins:[new URL('../src/opencode-analysis/',import.meta.url).href,new URL('../src/opencode-workspace/',import.meta.url).href],
-    shell:'/bin/sh',permissions:['*','edit','read','runtime_python_execute','runtime_browser_chunk'].map(action=>({action,resource:'*',effect:action==='*'?'deny':'allow'}))
+    shell:'/bin/sh',permissions:['*','edit','read','runtime_python_execute'].map(action=>({action,resource:'*',effect:action==='*'?'deny':'allow'}))
   }));
   const signal = AbortSignal.timeout(30000);
   const native = await startOpenCodeNative({executable,workspace,profile,configFile,signal,localCredential:'a'.repeat(64)});
@@ -75,15 +70,12 @@ try {
     assert.equal((await api.status(id,signal)).data.outcome,'succeeded');
     assert.equal(receipts.length,calls.length);
     assert.match(receipts[0],/42/);
-    assert.match(receipts[1],/sha256/);
     assert.match(receipts[2],/output token limit/);
-    assert.match(receipts[3],/nextPart.*2/);
-    assert.match(receipts[4],/sha256/);
-    assert.match(receipts[5],/42/);
-    assert.match(receipts[6],/work\/page.html/);
-    assert.match(receipts[7],/42/);
-    assert.match(receipts[9],/48/);
-    console.log('Verified Python and segmented source with native OpenCode');
+    assert.match(receipts[4],/42/);
+    assert.match(receipts[5],/work\/page.html/);
+    assert.match(receipts[6],/42/);
+    assert.match(receipts[8],/48/);
+    console.log('Verified native file handling and Python');
   } finally { await native.close(); }
 } finally {
   server.close();

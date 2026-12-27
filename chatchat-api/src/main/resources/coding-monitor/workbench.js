@@ -378,7 +378,7 @@ window.createAgentWorkbench = function ({request, route, toolFeedback, notice, l
     if (view.parentSessionId) card.append(el('p', '父会话 ' + view.parentSessionId, 'wb-muted'));
    } else {
     const browser = (row.tool || row.summary)==='runtime_browser_test';
-    const toolTitle = browser ? (row.toolCallId?.startsWith('delivery-browser-')?'交付前离线渲染':'浏览器验收') : row.tool==='runtime_browser_chunk' ? '分段写入' : row.tool || (row.toolCallId ? '工具' : undefined);
+    const toolTitle = browser ? (row.toolCallId?.startsWith('delivery-browser-')?'交付前离线渲染':'浏览器验收') : row.tool || (row.toolCallId ? '工具' : undefined);
     const title = ({'session.created':'Agent 会话已创建','worker.ready':'执行环境已就绪','task.accepted':'任务已接收',
       'runtime.tool.catalog':'工具目录已加载','runtime.tool.completed':'运行时工具已返回'})[label] ||
      (label === 'turn.completed' ? '原生回合完成' :
@@ -390,23 +390,15 @@ window.createAgentWorkbench = function ({request, route, toolFeedback, notice, l
     card.append(el('strong', title || '运行事件'));
     const call = starts.get(toolKey(row));
     const details = {...(call?.workbench || {}), ...view};
-    const truncatedWrite = label==='tool.failed' && ['write','runtime_browser_chunk'].includes(row.tool) &&
+    const truncatedWrite = label==='tool.failed' && row.tool==='write' &&
      /^The tool call was not executed because the output token limit/i.test(String(details.error || '').trim());
     if (truncatedWrite) {
      card.firstChild.textContent = toolTitle + ' · 输出截断，未执行';
-     card.append(el('p','模型在生成参数时达到单次输出上限，本次没有写入文件。长网页可分段写入，从上次成功的回执继续。','error'));
+     card.append(el('p','模型在生成参数时达到单次输出上限，本次没有写入文件。','error'));
      const evidence=el('details');
      evidence.append(el('summary','查看原始错误'),el('pre',details.error));
      card.append(evidence);
      delete details.error;
-    }
-    if(row.tool==='runtime_browser_chunk'&&label==='tool.completed'){
-     try{
-      const part=JSON.parse(view.result);
-      if(part.published===false&&Number.isInteger(part.nextPart))
-       card.append(el('p','草稿已暂存，下一段编号 '+part.nextPart+'，尚未生成文件','wb-muted'));
-      if(part.published===true)card.append(el('p','分段写入完成，已生成文件','wb-muted'));
-     }catch{}
     }
     if(browser){
      let receipt;

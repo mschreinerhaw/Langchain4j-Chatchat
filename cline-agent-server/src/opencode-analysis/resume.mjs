@@ -2,7 +2,7 @@ import {resumeSummary} from './summary.mjs';
 import {progressStore} from '../analysis-progress.mjs';
 
 if (process.getuid()!==10001 || process.cwd()!=='/workspace') process.exit(1);
-const progress=await progressStore(process.argv[2],process.argv[3]);
+const progress=await progressStore(process.argv[2]);
 if(process.argv[4]==='preview'){
   const matches=(await progress.recentQueries()).filter(r=>r.previewKey===process.argv[5] &&
     (!process.argv[6] || r.sqlKey===process.argv[6]));

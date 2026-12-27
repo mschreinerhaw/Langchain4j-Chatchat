@@ -262,8 +262,6 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
     && !config.openCodeStudio && ['read_files','python_execute'].every(p=>config.toolPermissions.includes(p)));
   const dashboard = progress && config.chartOutputMode==='HTML_JS' && !config.composableReport &&
     config.deliveryRules?.some(r=>r.directory==='output' && r.type==='REPORT' && r.formats.includes('html'));
-  const policy = agent==='runtime-analysis' && !config.openCodeStudio ? config.openCodeWritePolicy : undefined;
-  const sections = policy ? policy.enableChunkWrite && ['editor','read_files'].every(p=>config.toolPermissions.includes(p)) : browser;
   const canExplore = agent !== 'runtime-planning' && !config.openCodeStudio &&
     config.toolPermissions.includes('read_files') && config.toolPermissions.includes('python_execute');
   const sameScope = canExplore && config.openCodeOciShell===true && config.toolPermissions.includes('editor');
@@ -292,9 +290,6 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
       allow('runtime_python_frontend_generate_report')] : []),
     ...(browser ? [allow('runtime_browser_test')] : []),
     ...(business ? [allow('business_*')] : []),
-    ...(sections && progress && agent==='runtime-analysis'
-      ? ['prepare','inspect','append','compose','finalize'].map(name=>allow('runtime_file_'+name)) : []),
-    ...(sections ? [allow('runtime_browser_chunk')] : []),
     ...(config.toolPermissions.includes('editor') ? [allow('edit', config.openCodeStudio ? 'work/studio/*' : '*')] : []),
     deny('edit', 'input/*'), deny('edit', '.agents/*'), deny('edit', '.opencode/*'), deny('edit', 'opencode.json*'),
   ];
@@ -324,7 +319,7 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
       permissions:[deny('*'), ...nativeReadTools],
     };
   }
-  return { permissions, profiles, resources, codeMode, directAlias, browser, business, sections, policy, workflows, collaboration, progress, dashboard, fileInspection };
+  return { permissions, profiles, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection };
 }
 
 export async function openCodeWorker(config, session) {
@@ -345,7 +340,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, directAlias, browser, business, sections, policy, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   // Project the signed minimum only. File discovery never authorizes or seals delivery.
   const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
   const reportArgs=reportRule?['--report-rule',JSON.stringify({
@@ -359,13 +354,6 @@ export async function openCodeWorker(config, session) {
     await chown(progressDir,coreUid,coreUid);
   }
   const sdkProfile=agent==='runtime-analysis'||progress;
-  const draftDir=sdkProfile && sections ? join(session.dir,'section-store') : undefined;
-  if(draftDir){
-    await mkdir(draftDir,{mode:0o700,recursive:true});
-    if(!(await lstat(draftDir)).isDirectory()||await realpath(draftDir)!==draftDir)
-      throw Error('Invalid section store');
-    await chown(draftDir,coreUid,coreUid);
-  }
   const reportSections = await acceptsReportSections(config, session.workspace);
   if (reportSections) permissions.push({action:'runtime_report_section',resource:'*',effect:'allow'});
   const channel=codeMode?resourceChannel(configFile,coreUid,resources):undefined;
@@ -374,7 +362,6 @@ export async function openCodeWorker(config, session) {
     plugins: [
       new URL('./opencode-compaction/', import.meta.url).href,
       ...(collaboration ? [new URL('./opencode-collaboration/',import.meta.url).href] : []),
-      ...(policy?.disableNativeWrite ? [new URL('./opencode-analysis/write-policy/',import.meta.url).href] : []),
       ...(agent === 'runtime-analysis' && (config.analysisMetadataPath || codeMode) && !config.openCodeStudio
         ? [new URL('./opencode-analysis/', import.meta.url).href] : []),
       ...(config.toolPermissions.includes('editor') && !config.openCodeStudio && agent !== 'runtime-planning'
@@ -407,26 +394,13 @@ export async function openCodeWorker(config, session) {
           ...(process.env.RUNTIME_BROWSER_CODEGEN==='1'?['--tests']:[])],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:55000},
       }} : {}),
-      ...(draftDir && progress && agent==='runtime-analysis' ? {runtime_file:{
-        type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
-          '--file-assist','--proactive','--output-tokens',String(maxOutputTokens),'--work-scripts','--draft-dir',draftDir,
-          ...(dashboard ? ['--html-report'] : []),
-          ...(policy?.disableNativeWrite ? ['--no-write'] : []),
-          ...(policy ? ['--chunk-target',String(policy.recommendedChunkTokens)] : [])],
-        cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
-      }} : {}),
-      ...(sections||browser ? {runtime_browser:{
+      ...(browser ? {runtime_browser:{
         type:'local',command:[process.execPath,fileURLToPath(new URL('./opencode-browser.mjs',import.meta.url)),
           ...(browser && !sdkProfile && process.env.RUNTIME_BROWSER_DESKTOP_ONLY==='1'?['--desktop-only']:[]),
           ...(browser && process.env.RUNTIME_BROWSER_DIAGNOSTICS==='1'?['--diagnostics']:[]),
           ...(browser && process.env.RUNTIME_BROWSER_CODEGEN==='1'?['--codegen']:[]),
-          ...(sdkProfile ? ['--desktop-only','--output-tokens',String(maxOutputTokens),
-            ...(config.toolPermissions.includes('python_execute') ? ['--work-scripts'] : []),
-            ...(browser ? [] : ['--sections-only']),
-            ...(sections ? [] : ['--browser-only']),
-            ...(dashboard && browser ? ['--progress-dir',progressDir,...reportArgs] : []),
-            ...(draftDir ? ['--draft-dir',draftDir] : []),
-            ...(policy ? ['--chunk-target',String(policy.recommendedChunkTokens)] : [])] : [])],
+          ...(sdkProfile ? ['--desktop-only',
+            ...(dashboard ? ['--progress-dir',progressDir,...reportArgs] : [])] : [])],
         cwd:'/workspace',codemode:false,protocol:'legacy',timeout:{execution:48000},
       }} : {}),
       ...(config.toolPermissions.includes('python_execute') ? { runtime_python: {
@@ -438,7 +412,6 @@ export async function openCodeWorker(config, session) {
           ...(progressDir ? ['--progress-dir',progressDir] : []),
           ...(progressDir && config.nativeAnalysisText === true ? ['--text-analysis'] : []),
           ...(progressDir && reportSections && !dashboard ? ['--section-report'] : []),
-          ...(progressDir && draftDir ? ['--draft-dir',draftDir] : []),
           ...(dashboard ? ['--dashboard',...reportArgs] : []),
           ...(sdkProfile && !config.openCodeStudio && config.toolPermissions.includes('editor')
             ? ['--create-source','--output-tokens',String(maxOutputTokens)] : []),
@@ -470,11 +443,11 @@ export async function openCodeWorker(config, session) {
   try {
     const id = session.resumeNativeTaskId ?? 'ses_' + createHash('sha256').update(session.id).digest('hex').slice(0, 32);
     if (progressDir || channel) {
-      if(progress && draftDir && agent==='runtime-analysis' && (config.analysisMetadataPath||codeMode))
+      if(progress && agent==='runtime-analysis' && (config.analysisMetadataPath||codeMode))
         parameters=bindParameters(configFile,id,maxOutputTokens,process.env.RUNTIME_PARAMETER_MODE);
       const marker=configFile+'.progress';
       const deniedNative=permissions.filter(p=>p.effect==='deny'&&p.action!=='*'&&p.resource==='*').map(p=>p.action);
-      await writeFile(marker,JSON.stringify({id,progressDir,draftDir,resources,directAlias,deniedNative,parameterChannel:parameters?.key,parameterMode:parameters?process.env.RUNTIME_PARAMETER_MODE:undefined}),{flag:'wx',mode:0o440});
+      await writeFile(marker,JSON.stringify({id,progressDir,resources,directAlias,deniedNative,parameterChannel:parameters?.key}),{flag:'wx',mode:0o440});
       await chown(marker,0,coreUid);
     }
     const signal = AbortSignal.timeout(15000);

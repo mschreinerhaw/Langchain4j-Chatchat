@@ -23,7 +23,7 @@ def request_groups(rows):
         else:
             kinds = {"browser" if name == "runtime_browser_test" else
                      "shell" if name in ("shell", "bash") else
-                     "editor" if name in ("write", "edit", "runtime_browser_chunk") else "otherTool"
+                     "editor" if name in ("write", "edit") else "otherTool"
                      for name in names}
             key = kinds.pop() if len(kinds) == 1 else "mixed"
         group = groups.setdefault(key, dict(requests=0, inputTokens=0, outputTokens=0))

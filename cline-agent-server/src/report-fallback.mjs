@@ -58,7 +58,7 @@ export function applyReportFallback(record, journal, body, notify) {
   if (!record.nativeSessionId || !Array.isArray(body.tools) ||
       !body.tools.some(t=>toolName(t)===report)) return false;
   const available = body.tools.filter(t=>toolName(t)!==report);
-  const permitted = t=>[python,'write','edit','apply_patch','runtime_browser_chunk','shell'].includes(toolName(t));
+  const permitted = t=>[python,'write','edit','apply_patch','shell'].includes(toolName(t));
   if (!available.some(permitted)) return false;
   let state = states.get(record);
   if (state?.session !== record.nativeSessionId) {

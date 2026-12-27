@@ -80,13 +80,12 @@ export async function registerWorkspacePaths(tool, root, restore) {
   const written = new Set();
   const pending = new Map();
   await tool.hook('execute.before', event => {
-    if (!['write', 'read', 'edit', 'runtime_python_execute', 'runtime_browser_test', 'runtime_browser_chunk'].includes(event.tool)) return;
+    if (!['write', 'read', 'edit', 'runtime_python_execute', 'runtime_browser_test'].includes(event.tool)) return;
     const path = event.input?.path;
     const target = workspacePath(path);
     if (!target) return;
     if (event.tool.startsWith('runtime_browser_') && !scratchPath(path)) return;
-    const creating = event.tool === 'write' || (event.tool === 'runtime_browser_chunk'
-      && typeof event.input.content === 'string' && event.input.sha256 === undefined);
+    const creating = event.tool === 'write';
     if (restore) {
       const snapshot = restore();
       restore = undefined;

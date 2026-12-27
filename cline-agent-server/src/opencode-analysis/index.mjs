@@ -1,4 +1,3 @@
-import {resolveParameter,parameterFeedback} from '../parameter-recovery.mjs';
 import {pageHistory,receiptProjection} from './resource-receipts.mjs';
 import {emptyExecutionFeedback} from './empty-results.mjs';
 import {populationReader,snapshotMeaning,semanticView} from './snapshot-meaning.mjs';
@@ -242,11 +241,10 @@ export default {
       const binding=progressBinding();
       if(!binding) return;
       discovery ??= resumeDiscovery(binding,dir=>execFileSync('/usr/local/bin/node',
-        [fileURLToPath(new URL('./resume.mjs',import.meta.url)),dir,binding.draftDir??''],
+        [fileURLToPath(new URL('./resume.mjs',import.meta.url)),dir],
         {env:{},timeout:2000,maxBuffer:4096,encoding:'utf8',stdio:['ignore','pipe','ignore']}));
       discovery.request(request);
     });
-    const recovery=parameterFeedback();
     const root = process.cwd();
     let skillContext;
     const previous = new Map();
@@ -255,20 +253,11 @@ export default {
     // A second successful execution is an independent check. A third
     // identical query on the same immutable input cannot add evidence.
     await tool.hook('execute.before', event => {
-      resolveParameter(event,progressBinding());
-      // A complete Python payload can use the execute tool's field name.
-      // Keep the native write path, permission checks and execution unchanged.
       const input = event.input;
       if (event.tool === 'read') {
         const target = inventoryTarget(root, input?.path);
         if (target) event.input = {...input, path:target};
         return;
-      }
-      if (event.tool === 'write' && input && Object.keys(input).sort().join(',') === 'path,source'
-          && typeof input.path === 'string' && /^(?:\/workspace\/|\.\/)?(?:work\/)?[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.py$/u.test(input.path)
-          && typeof input.source === 'string' && input.source.length <= 16384
-          && input.source.trim() && input.source.isWellFormed() && !input.source.includes('\0')) {
-        event.input = {path:input.path, content:input.source};
       }
       const last = previous.get(event.sessionID);
       if (!last || event.tool !== 'shell' || !event.input ||
@@ -342,7 +331,6 @@ export default {
       }
     }
     await tool.hook('execute.after', event=>{
-      recovery(event,progressBinding());
       branches.observe(event);
       projectResult(event);
       const projected=event.tool==='execute' && event.sessionID===progressBinding()?.id && receipts.project(event);

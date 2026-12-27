@@ -98,7 +98,6 @@ test('web files and previews use only verified task-local writes', async t => {
   await writeFile(join(root,'work',page),'<html></html>');
   assert.equal(run('/workspace/'+page,'runtime_browser_test'),'work/'+page);
   assert.equal(run(page,'runtime_browser_test','other'),page);
-  assert.equal(run('./logic.js','runtime_browser_chunk'),'work/logic.js');
   assert.equal(run('style.css'),'work/style.css');
   await writeFile(join(root,'work','old.html'),'kept');
   for (const name of ['old.html','nested/page.html','input/index.html','../x.js','.config.js']) {

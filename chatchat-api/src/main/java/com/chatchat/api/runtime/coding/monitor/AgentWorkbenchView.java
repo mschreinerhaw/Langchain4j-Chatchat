@@ -12,7 +12,7 @@ public final class AgentWorkbenchView {
     private static final int LIMIT = 8192;
     private static final Set<String> LOCAL_TOOLS = Set.of(
         "read_files", "list_files", "search_files", "search_codebase", "editor", "apply_patch", "execute_command", "run_commands",
-        "runtime_python_execute", "runtime_browser_test", "runtime_browser_chunk",
+        "runtime_python_execute", "runtime_browser_test",
         "shell", "bash", "read", "write", "edit", "glob", "grep");
     static final Set<String> FILE_TOOLS = Set.of("runtime_python_files", "runtime_python_excel",
         "runtime_python_excel_inspect", "runtime_python_excel_read", "runtime_python_excel_profile", "runtime_python_excel_search");

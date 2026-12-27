@@ -89,32 +89,7 @@ export function applyPublishedReasoning(body,profile,responses=false,engine){
 }
 
 // Resolve limits once, before model admission, hashing and provider dispatch.
-// Apply field bounds to the tools remaining after task-specific filtering.
-// A schema bound guides generation, it is not permission to use a partial call.
-function boundAnalysisWrites(tools, limit, policy) {
- if(!Array.isArray(tools)||!Number.isSafeInteger(limit)||limit<1)return;
- const definitions=tools.filter(t=>t?.type==='function').map(t=>t.function??t);
- const chunk=definitions.find(t=>t.name==='runtime_browser_chunk');
- const section=chunk?.parameters?.properties?.content?.maxLength;
- if(!Number.isSafeInteger(section)||section<1)return;
- const bound=Math.min(section,policy?.recommendedChunkTokens??section,Math.max(1,Math.floor(limit/2)));
- for(const tool of definitions){
-  const field=tool.name==='runtime_python_execute'?'source':
-   ['write','runtime_browser_chunk'].includes(tool.name)?'content':null;
-  const value=field&&tool.parameters?.properties?.[field];
-  if(value?.type==='string'&&(value.maxLength===undefined||value.maxLength>bound))value.maxLength=bound;
-  if(tool.name==='write' && value?.type==='string' && chunk.parameters.properties.part && chunk.parameters.properties.final){
-   const hint='For long new files supported by runtime_browser_chunk';
-   if(!value.description?.includes(hint)){
-    value.description=[value.description,
-     hint+', repeat path on every call, one short part starting at 1, final=true only on the last. After truncation omit content to check saved progress.']
-     .filter(Boolean).join(' ');
-   }
-  }
- }
-}
-
-export function prepareRuntimeModelRequest(body,profile,responses,engine,headers,policy){
+export function prepareRuntimeModelRequest(body,profile,responses,engine,headers){
  // The classification turn returns text only. Leave tools on subsequent execution turns.
  if(engine==='OPENCODE' && profile.routeOnly===true){
   delete body.tools;
@@ -132,7 +107,6 @@ export function prepareRuntimeModelRequest(body,profile,responses,engine,headers
  },responses,engine);
  const reasoning=applyRuntimeReasoning(body,profile,responses,engine,headers);
  const limit=responses?body.max_output_tokens:body.max_tokens;
- if(engine==='OPENCODE' && reasoning.executionStage!=='COMPACTION')boundAnalysisWrites(body.tools,limit,policy);
  if(reasoning.executionStage==='COMPACTION'){
   if(nativeLimit!==undefined)reasoning.nativeMaxOutputTokens=nativeLimit;
   if(limit!==undefined)reasoning.maxOutputTokens=limit;

@@ -353,7 +353,7 @@ test('compaction records native and forwarded output caps independently',()=>{
 });
 
 test('length before a complete tool argument or Markdown reply is never proof of a completed decision',()=>{
- for(const name of ['write','edit','apply_patch','runtime_python_execute','runtime_browser_chunk',null]){
+ for(const name of ['write','edit','apply_patch','runtime_python_execute',null]){
   const events=[];
   const body={stream:true,messages:[],max_tokens:4096,tools:['analysis__analyze_evidence',name].filter(Boolean).map(name=>({type:'function',function:{name}}))};
   const receipt=modelReceipt({model:'example',body,request:JSON.stringify(body),emit:(_,payload)=>events.push(payload)});

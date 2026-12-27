@@ -1,0 +1,990 @@
+{
+  "calls": [
+    {
+      "name": "read",
+      "digest": "95895ff6e5346428",
+      "status": "completed",
+      "bytes": 7721,
+      "call": "0e0f1ec49f8871db",
+      "contentHash": "9124c774ec582c7c8fb78d9b570d4636713d880e9fd8ac7f67c32b347596cf30",
+      "codes": [],
+      "request": "8b455fd9e1dcd134",
+      "exact": true,
+      "sentBytes": 7721
+    },
+    {
+      "name": "read",
+      "digest": "dfbde5663fda5445",
+      "status": "completed",
+      "bytes": 2211,
+      "call": "97e6be2a4d5b81b0",
+      "contentHash": "40bf69d1c98b5c87fdeeac06014d760f3742ba0246d31799f8f3244f0ca597d0",
+      "codes": [],
+      "request": "8b455fd9e1dcd134",
+      "exact": true,
+      "sentBytes": 2211
+    },
+    {
+      "name": "read",
+      "digest": "cf584b9496f1373d",
+      "status": "completed",
+      "bytes": 523,
+      "call": "425be9b82e299999",
+      "contentHash": "6645302ea12a368b6a9b756c87039e6f30462bc2a3ec151b01d655e5d3a0bf62",
+      "codes": [],
+      "request": "e11b6aa87d78b596",
+      "exact": true,
+      "sentBytes": 523
+    },
+    {
+      "name": "read",
+      "digest": "d9b2a67dedc9bde8",
+      "status": "completed",
+      "bytes": 3809,
+      "call": "11332cffb8018ea7",
+      "contentHash": "40c9eb811a4ecfae020a357322476340ea98fefa61f7468ae016b3ec91ae6fdd",
+      "codes": [],
+      "request": "e11b6aa87d78b596",
+      "exact": true,
+      "sentBytes": 3809
+    },
+    {
+      "name": "read",
+      "digest": "95d846b6123e8af8",
+      "status": "completed",
+      "bytes": 5222,
+      "call": "b37ac8c639d57a5b",
+      "contentHash": "30ba741d39abaee496ff71162982c5e15f0e3dee25a79401c0f1eb0dde4f19cd",
+      "codes": [],
+      "request": "e11b6aa87d78b596",
+      "exact": true,
+      "sentBytes": 5222
+    },
+    {
+      "name": "read",
+      "digest": "d9866744eeaa89a4",
+      "status": "completed",
+      "bytes": 5031,
+      "call": "d5ae133d29d4538c",
+      "contentHash": "dc887f1c0541b7c61bad1e19ba9907fd69c7fa2e40bc08b44e7717265ef53532",
+      "codes": [],
+      "request": "82a008bac3b74057",
+      "exact": true,
+      "sentBytes": 5031
+    },
+    {
+      "name": "read",
+      "digest": "e430e19adb61b350",
+      "status": "completed",
+      "bytes": 5506,
+      "call": "7f252e3868338a98",
+      "contentHash": "7d55365fe4a77e1de96802c16510a5acf47462e97b2a569dba727b19ab52bf45",
+      "codes": [],
+      "request": "82a008bac3b74057",
+      "exact": true,
+      "sentBytes": 5506
+    },
+    {
+      "name": "read",
+      "digest": "f76703019b592b14",
+      "status": "completed",
+      "bytes": 5279,
+      "call": "c927e55084f1bc64",
+      "contentHash": "c5985cc9c91c43a389adb1ab935fa9eb285ea59270747a46e77dd48e8f3744c1",
+      "codes": [],
+      "request": "82a008bac3b74057",
+      "exact": true,
+      "sentBytes": 5279
+    },
+    {
+      "name": "skill",
+      "digest": "ae81689930cbb910",
+      "status": "completed",
+      "bytes": 6084,
+      "call": "7732d3058ccbfac4",
+      "contentHash": "7d44a1ea9c99f49001bc838f09b52e6fd5da98368ebc9793f2a820a7f5608676",
+      "codes": [],
+      "request": "b148acda03a4b2b5",
+      "exact": true,
+      "sentBytes": 6084
+    },
+    {
+      "name": "execute",
+      "digest": "9696aed0ad316bcf",
+      "status": "completed",
+      "bytes": 5179,
+      "call": "f9b5ce7032443ffb",
+      "queries": 0,
+      "contentHash": "6929c743d4914372d4617fa65003e935cf335752e29909caa88d6064982687b3",
+      "codes": [],
+      "request": "348dc9d9ba12734b",
+      "exact": true,
+      "sentBytes": 5179
+    },
+    {
+      "name": "execute",
+      "digest": "592fe32a32d67da5",
+      "status": "completed",
+      "bytes": 4239,
+      "call": "2749f5f8f0fc1806",
+      "queries": 0,
+      "contentHash": "5ff37e02cb8f3df35704b79d4cc967be63d88882dbeab9a29b7262c57ee1c83c",
+      "codes": [],
+      "request": "2da0c7153bcd6f9d",
+      "exact": true,
+      "sentBytes": 4239
+    },
+    {
+      "name": "execute",
+      "digest": "ad68a6888c78956a",
+      "status": "completed",
+      "bytes": 4063,
+      "call": "fc2ae741cfbd6433",
+      "queries": 0,
+      "contentHash": "43f3b0583d86fab55e57551afe0a10d006202a217176e86cd283d41bf28da07c",
+      "codes": [],
+      "request": "d578a7440d282dd5",
+      "exact": true,
+      "sentBytes": 4063
+    },
+    {
+      "name": "execute",
+      "digest": "6fbf53e307f2b54a",
+      "status": "completed",
+      "bytes": 4769,
+      "call": "ceabfeff2e9e4192",
+      "queries": 0,
+      "contentHash": "025efdbc6d73762d1709dbbcf4b8312295692aca18e483ce0a4b2a8a5a2f7738",
+      "codes": [],
+      "request": "34999085eeff5c86",
+      "exact": true,
+      "sentBytes": 4769
+    },
+    {
+      "name": "execute",
+      "digest": "5ab970df6f3a676a",
+      "status": "completed",
+      "bytes": 4768,
+      "call": "752acd633dbd075e",
+      "queries": 0,
+      "contentHash": "bd6a112ee32031ac162b416ce3ba7145d6c36e77a427533c19c6dc7e18de59d9",
+      "codes": [],
+      "request": "c67428a5f450131a",
+      "exact": true,
+      "sentBytes": 4768
+    },
+    {
+      "name": "execute",
+      "digest": "7e6900a0c9e0c80c",
+      "status": "completed",
+      "bytes": 4585,
+      "call": "99ef07e511b0e7d9",
+      "queries": 0,
+      "contentHash": "77f456679a84a622de5464e54ea372c7ca79a5f0e5c385fc37c21bc681a19e5c",
+      "codes": [],
+      "request": "2294eb5d9ea47fe3",
+      "exact": true,
+      "sentBytes": 4585
+    },
+    {
+      "name": "execute",
+      "digest": "896e9c2fd3660118",
+      "status": "completed",
+      "bytes": 4709,
+      "call": "ee188429c00bff0c",
+      "queries": 0,
+      "contentHash": "f1748485f06a1aaa8f642b1d5d280b3604ea7d137c09072d1d6e7c3127ef5240",
+      "codes": [],
+      "request": "fd78af3c27d83be7",
+      "exact": true,
+      "sentBytes": 4709
+    },
+    {
+      "name": "execute",
+      "digest": "1917fa0733ef0341",
+      "status": "completed",
+      "bytes": 5301,
+      "call": "bbdf20258d6226ea",
+      "queries": 0,
+      "contentHash": "4040b82bdc9c2036edff8df7d3530bdbac0d1e0e4ca340aa3bca5be4e7512e0a",
+      "codes": [],
+      "request": "199fac4f5d3b3f9d",
+      "exact": true,
+      "sentBytes": 5301
+    },
+    {
+      "name": "execute",
+      "digest": "288715c00b5b8758",
+      "status": "completed",
+      "bytes": 5179,
+      "call": "6cb1b1ea7cd066de",
+      "queries": 0,
+      "contentHash": "0116112fefd6c22de8d7c9446660eb6342eab06960dcb48f58061414c127a2b6",
+      "codes": [],
+      "request": "f882efeec37c1b66",
+      "exact": true,
+      "sentBytes": 5179
+    },
+    {
+      "name": "execute",
+      "digest": "fad8a3b5a0a700ee",
+      "status": "completed",
+      "bytes": 5110,
+      "call": "01f793e7c058fc73",
+      "queries": 0,
+      "contentHash": "910336b3c45a29013366a98fba835a89ec8d5039f8de32b1fd787bb345d18858",
+      "codes": [],
+      "request": "b6dccb9a9e393ad6",
+      "exact": true,
+      "sentBytes": 5110
+    },
+    {
+      "name": "execute",
+      "digest": "a2f0c3ed73f8bc0c",
+      "status": "completed",
+      "bytes": 5168,
+      "call": "3b2ff99a58c05fa0",
+      "queries": 0,
+      "contentHash": "5c3d42a8d09fa2361d8b64a6683861f295b3f6390a380b76f3dbff1f6344e0c7",
+      "codes": [],
+      "request": "9d3cd5a53115c404",
+      "exact": true,
+      "sentBytes": 5168
+    },
+    {
+      "name": "execute",
+      "digest": "34d06479d4309365",
+      "status": "completed",
+      "bytes": 5301,
+      "call": "1b7ef2e6f23c892e",
+      "queries": 0,
+      "contentHash": "4e5062c3e7a302b8d523c263b11593a1f151148ab8f82f104f321935d29b9689",
+      "codes": [],
+      "request": "8aa3f6d2e466d4d1",
+      "exact": true,
+      "sentBytes": 5301
+    },
+    {
+      "name": "execute",
+      "digest": "edc5b60aa3069d7a",
+      "status": "completed",
+      "bytes": 5305,
+      "call": "f334ab4d930530d8",
+      "queries": 0,
+      "contentHash": "3d7fcd847b03023543445b673c5a49590729303cd7a54df72005011fe9706770",
+      "codes": [],
+      "request": "4d2a88f34d5844a9",
+      "exact": true,
+      "sentBytes": 5305
+    },
+    {
+      "name": "execute",
+      "digest": "3f37613b08627b0f",
+      "status": "completed",
+      "bytes": 5110,
+      "call": "435542fd4e2affa1",
+      "queries": 0,
+      "contentHash": "35d22f31f2677040d8c8da017347779897d0a4c03d388d503d150c6cc6896614",
+      "codes": [],
+      "request": "ac1c2bc958d81f26",
+      "exact": true,
+      "sentBytes": 5110
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 5301,
+      "call": "ea69c003c0107e48",
+      "queries": 0,
+      "contentHash": "e6268b668abbc24499fc0cdf09122f43467b4e5ba35dca7e2f61703de159ddd5",
+      "codes": [],
+      "request": "59e87b253bc03efc",
+      "exact": true,
+      "sentBytes": 5301
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 5358,
+      "call": "66f45cdbf28b0089",
+      "queries": 0,
+      "contentHash": "c89d521c7a63d2dbd0ef112d094c2b2a416cdc7e7330a760d919be9795e97c6b",
+      "codes": [],
+      "request": "bd2dd1736429d2e2",
+      "exact": true,
+      "sentBytes": 5358
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3949,
+      "call": "7e06ac667d1b1c48",
+      "queries": 0,
+      "contentHash": "53ec2cf7bf3679a00d28c0541141934724770a6dfb91b423d4c40b7ee4c62d26",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "226bb4e6466ea916",
+      "exact": true,
+      "sentBytes": 3949
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "6c478ba567c3df13",
+      "queries": 0,
+      "contentHash": "f57acd70cc5485dd44d300c0f30e5a539391c62f54ee8b48737b4c03c1a0aa81",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "0ed192a4e97e5d3f",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "dfbac308ce48ea33",
+      "queries": 0,
+      "contentHash": "72dc37be255794ec226a1adafeef420bc013339d142d5abd38524072b514fd91",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "8895c5500f33db6f",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "24d5b1b42c0f1a0e",
+      "queries": 0,
+      "contentHash": "5c285bd0d1809b3c583619d86f74686784b3d6cfbe94023239e9e975d6bc92a2",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "865d93fdd08412a0",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "15ffc930a2138431",
+      "queries": 0,
+      "contentHash": "014a417adea5337771213161f82b60ab47035fb9ff3311832ad816398e1aa188",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "dac37c7ee051aa86",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "fb026df13f1b1720",
+      "queries": 0,
+      "contentHash": "08324db7acaa1b20dda063bab4df3363ece9b40bcf25d6632f9d92a274dec6b2",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "98ad32ff3fa81fed",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "44bfb9e44af11f64",
+      "queries": 0,
+      "contentHash": "d40bc4800b56a5ca54d53aa3567af3818974c837277218ac4ac4606b3feae6ba",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "7b01a62456c8665a",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "83d5d219dcbb7d6e",
+      "queries": 0,
+      "contentHash": "5d0cd62ec8aabcb7dab6bee9e6616684f6b9b95560ebe4f8a939d494111c8854",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "da06cd6a78e2ad18",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "cbacc8298619739a",
+      "queries": 0,
+      "contentHash": "c78d41d5986c55e977c95f65c65ab028b9f7b75c54ebb8c49047ca4794748c7a",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "de891ca4cecaef2b",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "f46af8ddd767f4de",
+      "queries": 0,
+      "contentHash": "33d127f3e2630e565f8532082765c990f6f3443e1d8d287093df7b6836af4963",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "b9d1e27f7393e96a",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "384f778495b68855",
+      "queries": 0,
+      "contentHash": "298457547e24950a7f55a3c41cb5d0bed966d2ab53f23325243a149892a3ce18",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "c3fd324e88d9ad2a",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "57748bf61e1a412f",
+      "queries": 0,
+      "contentHash": "d8f966b71431351097c9d4afdaccb92e071f6b83b2b87201ab66c867ae256e00",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "f13d1d648c107524",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "c9b54d055e41618b",
+      "queries": 0,
+      "contentHash": "73215b039c12b18c28b6bf716f88800b8d3df4a28d063a6e8b72b5030aaba175",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "2bd50b7cd0259bcb",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "b998ee68c7445207",
+      "queries": 0,
+      "contentHash": "b8d1f6f85e2dd88c366d443134b55ff50c3d1bdd41c5988a0600364080f08528",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "f6790973616b33f0",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "f7745fda46ae42b6",
+      "queries": 0,
+      "contentHash": "8b26ae598c67aa85a00db6b7d7d038bc917164e32381627a11ea929cf2ec60b3",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "ef1bfc5a8a57f1ab",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "09f9fc37e3530fc6",
+      "queries": 0,
+      "contentHash": "cabc6d0da268400fa981004a6e182441be7033b7d261dfa45fffbaa618b6449e",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "c773763ae130590b",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "1e456bd6a8815f42",
+      "queries": 0,
+      "contentHash": "c98e5bd97520294500e95d8e3871f0b4d2397fd47356a020bf526aa95cd1f2ce",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ],
+      "request": "48ef22649cb8375d",
+      "exact": true,
+      "sentBytes": 3948
+    },
+    {
+      "name": "execute",
+      "digest": "0e90e24e4ef5d875",
+      "status": "completed",
+      "bytes": 3948,
+      "call": "d9b1851dce603120",
+      "queries": 0,
+      "contentHash": "9ae58187230225e2405dd732c08e4972da6c625faa1a9d82eea6312063da64fb",
+      "codes": [
+        "REUSE_RESULT",
+        "SKIPPED"
+      ]
+    }
+  ],
+  "upstream": [
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 4,
+      "balance": null,
+      "digest": "32cec57e8736a652",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 3,
+      "balance": null,
+      "digest": "f708fbea2c2883ae",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 2,
+      "balance": null,
+      "digest": "9c9b932c4470faae",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 3,
+      "balance": null,
+      "digest": "f708fbea2c2883ae",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 2,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 1,
+      "balance": null,
+      "digest": "2d01651626533a29",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 9,
+      "balance": null,
+      "digest": "0024fc71b71c8814",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 7,
+      "balance": null,
+      "digest": "f521eca0eb07aef0",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 3,
+      "balance": null,
+      "digest": "01c355c5eafb8f45",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 1,
+      "balance": null,
+      "digest": "2d01651626533a29",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 4,
+      "balance": null,
+      "digest": "90ac4c00afba06a3",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 2,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 10,
+      "balance": null,
+      "digest": "ffeaddebacfe4c43",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 1,
+      "balance": null,
+      "digest": "2d01651626533a29",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 2,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 2,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    },
+    {
+      "event": "runtime.analysis.reuse",
+      "tool": "market_search",
+      "error": null,
+      "code": null,
+      "java": null,
+      "rows": null,
+      "balance": null,
+      "digest": "83c65d1767609988",
+      "visible": true
+    }
+  ],
+  "progress": [
+    {
+      "kind": "stalled",
+      "reason": null,
+      "rounds": 2,
+      "action": "CONTINUE",
+      "applied": false
+    }
+  ]
+}

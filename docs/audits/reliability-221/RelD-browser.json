@@ -1,0 +1,25 @@
+[
+  {
+    "visibleChars": 5385,
+    "width": 1440,
+    "height": 4983,
+    "overflow": false,
+    "brokenImages": 0,
+    "charts": 3,
+    "tables": 5,
+    "pending": false,
+    "pngBytes": 991663,
+    "pngDigest": "7718147c6039c95119a084fcb64ea87304b11bdc896dbe7237d947ccef2d5f14",
+    "external": 0,
+    "errors": 0,
+    "consoleErrors": 0,
+    "html": "e37e15242c94",
+    "queryArtifacts": 6,
+    "eligibleRows": 22,
+    "exactNumericSubset": 2,
+    "matchedQueryDigests": [
+      "a2726a7f3e16",
+      "b6ef9cdb063b"
+    ]
+  }
+]

@@ -1,0 +1,744 @@
+{
+  "calls": [
+    {
+      "name": "read",
+      "digest": "2995471a9a1df76f",
+      "status": "completed",
+      "bytes": 7721,
+      "call": "e42571451ef65c1c",
+      "contentHash": "f9d39a9044fe9712ec83b9d0e80fabd14c0f36cc80477cb7152eba4a3c459e11",
+      "codes": [],
+      "request": "6a036f4848376dad",
+      "exact": true,
+      "sentBytes": 7721
+    },
+    {
+      "name": "read",
+      "digest": "c796437fbf325271",
+      "status": "completed",
+      "bytes": 2200,
+      "call": "67d897512936303e",
+      "contentHash": "2fc41312a3607cde6c8ba300ea828692b27ccd06cb838d3bd790f9f80f559643",
+      "codes": [],
+      "request": "6a036f4848376dad",
+      "exact": true,
+      "sentBytes": 2200
+    },
+    {
+      "name": "read",
+      "digest": "ba098a87f7ae0325",
+      "status": "completed",
+      "bytes": 512,
+      "call": "a6a05a98906ad43b",
+      "contentHash": "c790dc4f2b0ec81d3c5e4e65f94a3261c7bb80adfe62152e15e2c230c567b322",
+      "codes": [],
+      "request": "bf355195921f0f97",
+      "exact": true,
+      "sentBytes": 512
+    },
+    {
+      "name": "read",
+      "digest": "3cb02ad5c8194ea5",
+      "status": "completed",
+      "bytes": 3798,
+      "call": "f1ddf227871be4bb",
+      "contentHash": "b4f01ab1376eb8a26154ce78a9ae9463837d1e2c0f6512171120994f3c8a5e0e",
+      "codes": [],
+      "request": "bf355195921f0f97",
+      "exact": true,
+      "sentBytes": 3798
+    },
+    {
+      "name": "read",
+      "digest": "4cbabee38e0b5d4a",
+      "status": "completed",
+      "bytes": 5211,
+      "call": "8aaea1b6eaa4b308",
+      "contentHash": "7703088e65c23d20591dff2a8ccbe8efa16844ae687c7f6cbac20d8f96c327fb",
+      "codes": [],
+      "request": "bf355195921f0f97",
+      "exact": true,
+      "sentBytes": 5211
+    },
+    {
+      "name": "skill",
+      "digest": "ae81689930cbb910",
+      "status": "completed",
+      "bytes": 6084,
+      "call": "12f9e4f8e0b825e7",
+      "contentHash": "7d44a1ea9c99f49001bc838f09b52e6fd5da98368ebc9793f2a820a7f5608676",
+      "codes": [],
+      "request": "83f6cc43186754ab",
+      "exact": true,
+      "sentBytes": 6084
+    },
+    {
+      "name": "runtime_python_analysis_catalog",
+      "digest": "44136fa355b3678a",
+      "status": "completed",
+      "bytes": 8019,
+      "call": "a0cfbe601d6da310",
+      "contentHash": "87e0cc145891f55e451b7a628c74cae0cfa03d8f4a4931790fdd8437237e520d",
+      "codes": [
+        "SUCCEEDED"
+      ],
+      "request": "555d3b6e692fe400",
+      "exact": true,
+      "sentBytes": 8019
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "8875af306534d1e6",
+      "status": "completed",
+      "bytes": 6532,
+      "call": "e94a9ed3331e8e67",
+      "contentHash": "d28e0be6efe940177ed0f6f32ace24e81599a0dacd30a737e91057f490caa3f8",
+      "codes": [
+        "SUCCEEDED"
+      ],
+      "request": "8ff5c8cd6e7e4ae5",
+      "exact": true,
+      "sentBytes": 6532
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "ab5d58fd1c00d368",
+      "status": "completed",
+      "bytes": 8220,
+      "call": "25c1857c8753f39d",
+      "contentHash": "5fba1243e2556a205275962c12f55ff715b350192d31b9f521ecf22f6ef14af4",
+      "codes": [
+        "SUCCEEDED"
+      ],
+      "request": "9e611888073f8651",
+      "exact": true,
+      "sentBytes": 8220
+    },
+    {
+      "name": "runtime_python_files",
+      "digest": "3e5010460be3a396",
+      "status": "completed",
+      "bytes": 2010,
+      "call": "a81f0b8e64f2b15b",
+      "contentHash": "390049d885ad1a6f7b3b88cd89be8ab5e76a9fe99093f53d1d3ac6f876897f99",
+      "codes": [],
+      "request": "2ce481dd1ca4db5a",
+      "exact": true,
+      "sentBytes": 2010
+    },
+    {
+      "name": "runtime_direct_market_search",
+      "digest": "b1c78ac3f31b6ed2",
+      "status": "completed",
+      "bytes": 20672,
+      "call": "6cd8eeaa4f95f316",
+      "contentHash": "7e05406df4f7e8d6c513a149bcc6522fb681b5477e151f0f4c42f57503adb748",
+      "codes": [],
+      "request": "a488a808af50c259",
+      "exact": true,
+      "sentBytes": 20672
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "33a2bdbcd772af8f",
+      "status": "completed",
+      "bytes": 6750,
+      "call": "4f11b3bc56b5a25b",
+      "limit": 10,
+      "contentHash": "c9b34daeb71498156e5e41bc911aa282239f0b44eaabbd518510ffef817f7c8e",
+      "codes": [],
+      "request": "87e95dbd92a25c80",
+      "exact": true,
+      "sentBytes": 6750
+    },
+    {
+      "name": "runtime_direct_market_resolve_security",
+      "digest": "8bca5e0de0077202",
+      "status": "completed",
+      "bytes": 465,
+      "call": "005e2aefb629a621",
+      "contentHash": "235785a7a93f4374e2f29e6875fa6f9d4a1f47a4b440960bc0a7fc6c20c4c3d9",
+      "codes": [],
+      "request": "897078b1188d5b94",
+      "exact": true,
+      "sentBytes": 465
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "5cd0b79294ed2a63",
+      "status": "completed",
+      "bytes": 6750,
+      "call": "0e3e36e6f044ef19",
+      "limit": 10,
+      "contentHash": "d7c9392a637cd93843931d3f59c80731625ae9621089ca112d9e0b7582dba3cf",
+      "codes": [],
+      "request": "2a30445690768ae6",
+      "exact": true,
+      "sentBytes": 6750
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "5705e85a908fff96",
+      "status": "completed",
+      "bytes": 6750,
+      "call": "9c0890d40625620f",
+      "limit": 10,
+      "contentHash": "1738057caa27f5db8d9b0fe2a2f181fbd25d287c8abd8333d40908b70b969d21",
+      "codes": [],
+      "request": "f96dd27f6c344b90",
+      "exact": true,
+      "sentBytes": 6750
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "551e4395f63d7125",
+      "status": "completed",
+      "bytes": 8290,
+      "call": "aa3cef14af4295f6",
+      "limit": 10,
+      "contentHash": "1981d255af6ba964e0864b528d30d3c894b422d037f3f6b9fa24cd0f71f2ee71",
+      "codes": [],
+      "request": "fe82a0b835c8b14d",
+      "exact": true,
+      "sentBytes": 8290
+    },
+    {
+      "name": "runtime_direct_market_get_history",
+      "digest": "4718038115a4efa3",
+      "status": "completed",
+      "bytes": 6758,
+      "call": "0e71632f47a27e81",
+      "limit": 10,
+      "contentHash": "162d756949b4adddfd674e76255997695c664a3559be069f09e3443518e4b266",
+      "codes": [],
+      "request": "8274715486064963",
+      "exact": true,
+      "sentBytes": 6758
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "91240021781410d6",
+      "status": "completed",
+      "bytes": 7241,
+      "call": "2668481589294fa8",
+      "contentHash": "7872e36658af5c43dda5a71cee80bfd1a4ba2c5a8c352c7ab92ab8175bd2c8d9",
+      "codes": [],
+      "request": "f1acbe8df6976178",
+      "exact": true,
+      "sentBytes": 7241
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "c18d75e34560fabc",
+      "status": "completed",
+      "bytes": 12629,
+      "call": "a58807867fe0aabe",
+      "contentHash": "6f615dea6f803bacc320230c90bae85e42b90aaf4611da640d8e448be6f05fa0",
+      "codes": [],
+      "request": "6a6f9bca479f354a",
+      "exact": true,
+      "sentBytes": 12629
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "232897566b2cdd72",
+      "status": "completed",
+      "bytes": 9753,
+      "call": "376e93bb9bbe0fd1",
+      "contentHash": "efcbbec5af80d5bdcbba4995c573d62e16ce1caedeb1943eb83852f7bd219ad0",
+      "codes": [],
+      "request": "e74288fac2fb33bc",
+      "exact": true,
+      "sentBytes": 9753
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "04056b0f68509105",
+      "status": "completed",
+      "bytes": 8832,
+      "call": "78e0cbb540092778",
+      "contentHash": "c7d9df159a020174f0a98387dec4e111b76fa4cd1fedfd51515b315c91d42a96",
+      "codes": [],
+      "request": "7295a47f50549408",
+      "exact": true,
+      "sentBytes": 8832
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "b3eaf14da2d3c8f1",
+      "status": "completed",
+      "bytes": 9777,
+      "call": "e90b48da57fce0a8",
+      "contentHash": "2de9dd7329c6c76c1b0f86d571f770844a20de764a9d98753547d6a6f5b9a99a",
+      "codes": [],
+      "request": "ca30a2041e9bda17",
+      "exact": true,
+      "sentBytes": 9777
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "83df284650349096",
+      "status": "completed",
+      "bytes": 10785,
+      "call": "badfae3fd65b97aa",
+      "contentHash": "ff74af71e3e924596ab06469c15d90ea40f3a599fc45f63c49b1ee4281598d96",
+      "codes": [],
+      "request": "8fb9fdca2264b84e",
+      "exact": true,
+      "sentBytes": 10785
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "a153b75563613368",
+      "status": "completed",
+      "bytes": 12608,
+      "call": "5f41962a1e791cf9",
+      "contentHash": "9a3fe3b7f0d123fa13ffdbe3c6739de858d2c60c70933bfed775ee1b349ef635",
+      "codes": [],
+      "request": "807b616ffae20ebd",
+      "exact": true,
+      "sentBytes": 12608
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "15047fd518147337",
+      "status": "completed",
+      "bytes": 13384,
+      "call": "f54fa664b78ef5fe",
+      "contentHash": "b0b4d576ce84b51dc6246cbe6ff7fa481094b2c87551727ca648915101c1a537",
+      "codes": [],
+      "request": "f85363617fb72f4b",
+      "exact": true,
+      "sentBytes": 13384
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "e8e572616118427f",
+      "status": "completed",
+      "bytes": 9303,
+      "call": "8e6bb1d35e5d49ce",
+      "contentHash": "43d1ae91f7c3e8e3d92cdab2d64da965b551313ce9c8edec0207c96574c8570d",
+      "codes": [],
+      "request": "9d9a28093bc9799c",
+      "exact": true,
+      "sentBytes": 9303
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "204e80076f5ee2ac",
+      "status": "completed",
+      "bytes": 10932,
+      "call": "d59b122c8298f69e",
+      "contentHash": "9fc41db28b168f1f1c715a0e21e3993f229c818e4a06cd20db5ebb167cf5d98b",
+      "codes": [],
+      "request": "2b981aeb653fcbf7",
+      "exact": true,
+      "sentBytes": 10932
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "29a2000c9412de37",
+      "status": "completed",
+      "bytes": 9662,
+      "call": "09d2ee9433f89da6",
+      "contentHash": "ff271eaa2d9631e380f80eade50e45da4f9b003e1b96f009a70d01ff67ef929f",
+      "codes": [],
+      "request": "7efe3b7732e8d75e",
+      "exact": true,
+      "sentBytes": 9662
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "ad62db2fa259969b",
+      "status": "completed",
+      "bytes": 9589,
+      "call": "c041a83413651aa4",
+      "contentHash": "4304ed51eb377c71e5b24cf1557c6943afc6198a29a7c8de60020dc91deb1da0",
+      "codes": [],
+      "request": "165ba57da5205f04",
+      "exact": true,
+      "sentBytes": 9589
+    },
+    {
+      "name": "runtime_direct_web_search",
+      "digest": "0f1deb6cdfeffc31",
+      "status": "completed",
+      "bytes": 8366,
+      "call": "54c12437499a929e",
+      "contentHash": "9938151a6cb64878f39d729cbe3c6134524f6fad45713ad7152bac2af0e9e46a",
+      "codes": [],
+      "request": "bbbc65e575018fb7",
+      "exact": true,
+      "sentBytes": 8366
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "e33bae65db9e1680",
+      "status": "error",
+      "bytes": 2949,
+      "call": "9f237611aaa89b9d",
+      "contentHash": "efee6bb6afdeabd8f7619ee54a811ffa1bf0087aa526e029ca23e8c063ce8740",
+      "codes": [
+        "INVALID_REQUEST"
+      ],
+      "request": "df331405bcb51ac6",
+      "exact": false,
+      "sentBytes": 3370
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "d31da4a0838947b6",
+      "status": "error",
+      "bytes": 2922,
+      "call": "44fb0428c78a5c32",
+      "contentHash": "1502a284f1b3dc3c782dae861968be3530636cf97393a2c1e7fbbc2263afecb0",
+      "codes": [
+        "INVALID_REQUEST"
+      ],
+      "request": "a1550e756f2531b3",
+      "exact": false,
+      "sentBytes": 3339
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "164d2d789eeb6903",
+      "status": "completed",
+      "bytes": 6026,
+      "call": "b205bb7d2a878ccf",
+      "contentHash": "b178d290c9111757949c1390ab9a2aae47310db63dd44d718b733d6b0e47ee0e",
+      "codes": [
+        "SUCCEEDED"
+      ],
+      "request": "d22325572d3b27fb",
+      "exact": true,
+      "sentBytes": 6026
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "0005dcb9571980f2",
+      "status": "completed",
+      "bytes": 8326,
+      "call": "34dfefc7864bb793",
+      "contentHash": "a57bfeea6f11de29381440c34e7a1e1bc8e84bf063b37dffe010b585a2eca5ff",
+      "codes": [
+        "SUCCEEDED"
+      ],
+      "request": "02c5ad16d6e4b1d8",
+      "exact": true,
+      "sentBytes": 8326
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "22f1c62163ccb954",
+      "status": "completed",
+      "bytes": 3808,
+      "call": "ef49511fd908b5fa",
+      "contentHash": "869125aa914901116d41d8e8d8710bb84e6dbe78f24b1c5f0a48b5cc16c16e7c",
+      "codes": [
+        "SUCCEEDED"
+      ],
+      "request": "d117e38c4998027c",
+      "exact": true,
+      "sentBytes": 3808
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "d478dad678ee0e68",
+      "status": "completed",
+      "bytes": 6066,
+      "call": "43a30c76ebef18fd",
+      "contentHash": "ef9753893dcfd4f21e1059bde88231a80da70140cc6cdd063517b11a3f49894c",
+      "codes": [
+        "SUCCEEDED"
+      ],
+      "request": "2f420a6136895531",
+      "exact": true,
+      "sentBytes": 6066
+    },
+    {
+      "name": "runtime_python_analysis_query",
+      "digest": "390b3f02c00fdd50",
+      "status": "completed",
+      "bytes": 3559,
+      "call": "ac52f6a582d5614c",
+      "contentHash": "5037df2fbe2bbf74541a840ca11575e583a2cc3c00fc7c52fd55ab2d9a33f70c",
+      "codes": [
+        "SUCCEEDED"
+      ],
+      "request": "9444c908ffc876ee",
+      "exact": true,
+      "sentBytes": 3559
+    },
+    {
+      "name": "runtime_python_frontend_generate_report",
+      "digest": "ab04be2796659ecb",
+      "status": "completed",
+      "bytes": 5718,
+      "call": "3455f7fb642358e9",
+      "contentHash": "9756ea8e0103640f55fa032dc18b47a3ff81688d567d95cae8c55736e1734e98",
+      "codes": [],
+      "request": "1ca340b1494801f2",
+      "exact": true,
+      "sentBytes": 5718
+    },
+    {
+      "name": "runtime_browser_test",
+      "digest": "23379a4ab7d61848",
+      "status": "error",
+      "bytes": 75,
+      "call": "198dd71f8dbb25a4",
+      "contentHash": "d583f51c90fd5ac537fd8e13dd5fdcc51750ba2d5958efe0c11dc42ce402b9da",
+      "codes": [],
+      "request": "c8a69a9a7ce9329c",
+      "exact": false,
+      "sentBytes": 140
+    },
+    {
+      "name": "runtime_browser_test",
+      "digest": "1e82ed0dc10b5aed",
+      "status": "error",
+      "bytes": 73,
+      "call": "2709fc4695a29388",
+      "contentHash": "2058ed96f26f49273330e973093ab62bf25e861ef084ca23a8fc45e4003adde5",
+      "codes": [],
+      "request": "a786b93ce24c3967",
+      "exact": false,
+      "sentBytes": 138
+    },
+    {
+      "name": "shell",
+      "digest": "45d8cb7bf9370643",
+      "status": "completed",
+      "bytes": 583,
+      "call": "b1b555fc320b7a2e",
+      "contentHash": "efe29dc7182c4b25c623df66f66a5f50df37f0ad984ab665a547791b2842f54c",
+      "codes": [],
+      "request": "d6341024bea09d85",
+      "exact": true,
+      "sentBytes": 583
+    }
+  ],
+  "upstream": [
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 4,
+      "balance": null,
+      "digest": "32cec57e8736a652",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_get_history",
+      "error": false,
+      "code": null,
+      "java": "EMPTY_PAGE",
+      "rows": 0,
+      "balance": null,
+      "digest": "1c07664888750dfa",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_resolve_security",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 1,
+      "balance": null,
+      "digest": "81bfa0f43f2a60a6",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_get_history",
+      "error": false,
+      "code": null,
+      "java": "EMPTY_PAGE",
+      "rows": 0,
+      "balance": null,
+      "digest": "1c07664888750dfa",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_get_history",
+      "error": false,
+      "code": null,
+      "java": "EMPTY_PAGE",
+      "rows": 0,
+      "balance": null,
+      "digest": "1c07664888750dfa",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_get_history",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 2,
+      "balance": null,
+      "digest": "b6ec13f159a22a57",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "market_get_history",
+      "error": false,
+      "code": null,
+      "java": "EMPTY_PAGE",
+      "rows": 0,
+      "balance": null,
+      "digest": "31a4014ea606188f",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "a178075154597270",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "951fe60d58e411d4",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "ca9bd4261914fdf4",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "dc1ff0cfda94bd5b",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "7ddcf1b82fc26d4e",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "efbc95bd54c76966",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "475f6ac9619452f7",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "a39894d646212964",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "486fecb55fec97db",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "6f0190ddf722fdd8",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "7f4c74db09192c36",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "6d4ee8febf206736",
+      "visible": true
+    },
+    {
+      "event": "runtime.tool.completed",
+      "tool": "web_search",
+      "error": false,
+      "code": null,
+      "java": "RETURNED",
+      "rows": 5,
+      "balance": null,
+      "digest": "8a4c1b8f4a03eef3",
+      "visible": true
+    }
+  ],
+  "progress": []
+}

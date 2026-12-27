@@ -1,0 +1,22 @@
+[
+  {
+    "visibleChars": 3328,
+    "width": 1440,
+    "height": 2432,
+    "overflow": false,
+    "brokenImages": 0,
+    "charts": 0,
+    "tables": 3,
+    "pending": false,
+    "pngBytes": 578017,
+    "pngDigest": "c3b720062344d7808aad60ec1417065cb314516dc1848065de3e7ff214c7443a",
+    "external": 0,
+    "errors": 0,
+    "consoleErrors": 0,
+    "html": "6725d424ef20",
+    "queryArtifacts": 2,
+    "eligibleRows": 0,
+    "exactNumericSubset": 0,
+    "matchedQueryDigests": []
+  }
+]

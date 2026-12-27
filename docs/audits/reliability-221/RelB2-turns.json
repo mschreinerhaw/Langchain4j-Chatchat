@@ -1,0 +1,392 @@
+[
+  {
+    "id": "869b1e228c1baea9",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 62,
+    "input": 20988,
+    "cache": 0,
+    "contextTools": 0,
+    "last": null
+  },
+  {
+    "id": "8b455fd9e1dcd134",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 99,
+    "input": 25323,
+    "cache": 20736,
+    "contextTools": 2,
+    "last": "97e6be2a4d5b81b0"
+  },
+  {
+    "id": "e11b6aa87d78b596",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 99,
+    "input": 31126,
+    "cache": 24960,
+    "contextTools": 5,
+    "last": "b37ac8c639d57a5b"
+  },
+  {
+    "id": "82a008bac3b74057",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 51,
+    "input": 35893,
+    "cache": 0,
+    "contextTools": 8,
+    "last": "c927e55084f1bc64"
+  },
+  {
+    "id": "b148acda03a4b2b5",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 67,
+    "input": 37524,
+    "cache": 35712,
+    "contextTools": 9,
+    "last": "7732d3058ccbfac4"
+  },
+  {
+    "id": "348dc9d9ba12734b",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 65,
+    "input": 38855,
+    "cache": 37376,
+    "contextTools": 10,
+    "last": "f9b5ce7032443ffb"
+  },
+  {
+    "id": "2da0c7153bcd6f9d",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 40025,
+    "cache": 38272,
+    "contextTools": 11,
+    "last": "2749f5f8f0fc1806"
+  },
+  {
+    "id": "d578a7440d282dd5",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 67,
+    "input": 41113,
+    "cache": 39936,
+    "contextTools": 12,
+    "last": "fc2ae741cfbd6433"
+  },
+  {
+    "id": "34999085eeff5c86",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 63,
+    "input": 42399,
+    "cache": 40704,
+    "contextTools": 13,
+    "last": "ceabfeff2e9e4192"
+  },
+  {
+    "id": "c67428a5f450131a",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 62,
+    "input": 43680,
+    "cache": 41600,
+    "contextTools": 14,
+    "last": "752acd633dbd075e"
+  },
+  {
+    "id": "2294eb5d9ea47fe3",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 64,
+    "input": 44895,
+    "cache": 43264,
+    "contextTools": 15,
+    "last": "99ef07e511b0e7d9"
+  },
+  {
+    "id": "fd78af3c27d83be7",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 62,
+    "input": 46183,
+    "cache": 44928,
+    "contextTools": 16,
+    "last": "ee188429c00bff0c"
+  },
+  {
+    "id": "199fac4f5d3b3f9d",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 63,
+    "input": 47597,
+    "cache": 45696,
+    "contextTools": 17,
+    "last": "bbdf20258d6226ea"
+  },
+  {
+    "id": "f882efeec37c1b66",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 63,
+    "input": 48934,
+    "cache": 47360,
+    "contextTools": 18,
+    "last": "6cb1b1ea7cd066de"
+  },
+  {
+    "id": "b6dccb9a9e393ad6",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 63,
+    "input": 50277,
+    "cache": 48256,
+    "contextTools": 19,
+    "last": "01f793e7c058fc73"
+  },
+  {
+    "id": "9d3cd5a53115c404",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 65,
+    "input": 51635,
+    "cache": 49920,
+    "contextTools": 20,
+    "last": "3b2ff99a58c05fa0"
+  },
+  {
+    "id": "8aa3f6d2e466d4d1",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 65,
+    "input": 53031,
+    "cache": 51584,
+    "contextTools": 21,
+    "last": "1b7ef2e6f23c892e"
+  },
+  {
+    "id": "4d2a88f34d5844a9",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 63,
+    "input": 54437,
+    "cache": 52352,
+    "contextTools": 22,
+    "last": "f334ab4d930530d8"
+  },
+  {
+    "id": "ac1c2bc958d81f26",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 55780,
+    "cache": 54016,
+    "contextTools": 23,
+    "last": "435542fd4e2affa1"
+  },
+  {
+    "id": "59e87b253bc03efc",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 57182,
+    "cache": 55680,
+    "contextTools": 24,
+    "last": "ea69c003c0107e48"
+  },
+  {
+    "id": "bd2dd1736429d2e2",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 58597,
+    "cache": 56576,
+    "contextTools": 25,
+    "last": "66f45cdbf28b0089"
+  },
+  {
+    "id": "226bb4e6466ea916",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 59770,
+    "cache": 58240,
+    "contextTools": 26,
+    "last": "7e06ac667d1b1c48"
+  },
+  {
+    "id": "0ed192a4e97e5d3f",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 60983,
+    "cache": 59008,
+    "contextTools": 27,
+    "last": "6c478ba567c3df13"
+  },
+  {
+    "id": "8895c5500f33db6f",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 62156,
+    "cache": 60672,
+    "contextTools": 28,
+    "last": "dfbac308ce48ea33"
+  },
+  {
+    "id": "865d93fdd08412a0",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 63333,
+    "cache": 61568,
+    "contextTools": 29,
+    "last": "24d5b1b42c0f1a0e"
+  },
+  {
+    "id": "dac37c7ee051aa86",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 64506,
+    "cache": 63232,
+    "contextTools": 30,
+    "last": "15ffc930a2138431"
+  },
+  {
+    "id": "98ad32ff3fa81fed",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 65682,
+    "cache": 64000,
+    "contextTools": 31,
+    "last": "fb026df13f1b1720"
+  },
+  {
+    "id": "7b01a62456c8665a",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 66855,
+    "cache": 64896,
+    "contextTools": 32,
+    "last": "44bfb9e44af11f64"
+  },
+  {
+    "id": "da06cd6a78e2ad18",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 68028,
+    "cache": 0,
+    "contextTools": 32,
+    "last": "83d5d219dcbb7d6e"
+  },
+  {
+    "id": "de891ca4cecaef2b",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 69202,
+    "cache": 66560,
+    "contextTools": 32,
+    "last": "cbacc8298619739a"
+  },
+  {
+    "id": "b9d1e27f7393e96a",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 70378,
+    "cache": 68992,
+    "contextTools": 32,
+    "last": "f46af8ddd767f4de"
+  },
+  {
+    "id": "c3fd324e88d9ad2a",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 71552,
+    "cache": 69888,
+    "contextTools": 32,
+    "last": "384f778495b68855"
+  },
+  {
+    "id": "f13d1d648c107524",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 72725,
+    "cache": 70656,
+    "contextTools": 32,
+    "last": "57748bf61e1a412f"
+  },
+  {
+    "id": "2bd50b7cd0259bcb",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 73898,
+    "cache": 72320,
+    "contextTools": 32,
+    "last": "c9b54d055e41618b"
+  },
+  {
+    "id": "f6790973616b33f0",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 75067,
+    "cache": 73216,
+    "contextTools": 32,
+    "last": "b998ee68c7445207"
+  },
+  {
+    "id": "ef1bfc5a8a57f1ab",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 76244,
+    "cache": 74880,
+    "contextTools": 32,
+    "last": "f7745fda46ae42b6"
+  },
+  {
+    "id": "c773763ae130590b",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 77421,
+    "cache": 75648,
+    "contextTools": 32,
+    "last": "09f9fc37e3530fc6"
+  },
+  {
+    "id": "48ef22649cb8375d",
+    "finish": "tool_calls",
+    "status": 200,
+    "output": 66,
+    "input": 78594,
+    "cache": 76544,
+    "contextTools": 32,
+    "last": "1e456bd6a8815f42"
+  },
+  {
+    "id": "e45e2c20e5cc2b56",
+    "finish": null,
+    "status": 400,
+    "output": null,
+    "input": null,
+    "cache": null,
+    "contextTools": 32,
+    "last": "d9b1851dce603120"
+  }
+]

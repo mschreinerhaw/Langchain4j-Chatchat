@@ -1,0 +1,68 @@
+[
+  {
+    "html": "e37e15242c94",
+    "table": 1,
+    "rows": 16,
+    "linked": 16,
+    "numericColumns": [
+      {
+        "column": 4,
+        "numeric": 16,
+        "matched": 16
+      },
+      {
+        "column": 5,
+        "numeric": 16,
+        "matched": 16
+      },
+      {
+        "column": 6,
+        "numeric": 16,
+        "matched": 1
+      },
+      {
+        "column": 7,
+        "numeric": 16,
+        "matched": 16
+      },
+      {
+        "column": 8,
+        "numeric": 16,
+        "matched": 16
+      },
+      {
+        "column": 11,
+        "numeric": 16,
+        "matched": 0
+      }
+    ]
+  },
+  {
+    "html": "e37e15242c94",
+    "table": 2,
+    "rows": 2,
+    "linked": 2,
+    "numericColumns": [
+      {
+        "column": 5,
+        "numeric": 2,
+        "matched": 2
+      },
+      {
+        "column": 6,
+        "numeric": 2,
+        "matched": 2
+      },
+      {
+        "column": 7,
+        "numeric": 2,
+        "matched": 2
+      },
+      {
+        "column": 8,
+        "numeric": 2,
+        "matched": 2
+      }
+    ]
+  }
+]

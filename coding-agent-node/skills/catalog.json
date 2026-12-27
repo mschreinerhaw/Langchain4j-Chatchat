@@ -98,6 +98,9 @@
     "category": "Python",
     "references": [
       "references/data-methods.md",
+        "references/review-scope.md",
+        "references/review-progress.md",
+        "references/review-delivery.md",
       "references/analysis-sdk.md",
       "references/financial-reporting.md",
       "scripts/static_charts.py"

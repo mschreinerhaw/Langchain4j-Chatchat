@@ -1,3 +1,4 @@
+import {basename} from 'node:path';
 import assert from 'node:assert/strict';
 import {analysisTools} from '../src/analysis-tools.mjs';
 import test from 'node:test';
@@ -105,5 +106,31 @@ test('file inspection for standalone work inherits read and Python without progr
     assert.ok(!permissions(['read_files']).includes('runtime_python_files'));
     assert.ok(!permissions(['python_execute']).includes('runtime_python_files'));
     assert.ok(!permissions(['read_files','python_execute'],true).includes('runtime_python_files'));
+  }
+});
+
+test('analysis review scopes native instructions and session todos without changing other grants',()=>{
+  const profile=(level,patch={},agent='runtime-analysis')=>
+    openCodeWorkerPermissions({...contract,...patch},agent,[],'dual',level);
+  const base=profile('off');
+  for(const [n,level] of ['plan','progress','delivery'].entries()){
+    const {permissions,profiles,review,codeMode,directAlias}=profile(level);
+    assert.deepEqual(review.instructions.map(p=>basename(p)),
+      ['review-scope.md','review-progress.md','review-delivery.md'].slice(0,n+1));
+    assert.equal(review.experimental?.todo,n ? true : undefined);
+    const todo=p=>p.action==='todowrite'&&p.effect==='allow';
+    assert.equal(permissions.some(todo),n>0);
+    assert.deepEqual(permissions.filter(p=>!todo(p)),base.permissions);
+    assert.equal(codeMode,base.codeMode);
+    assert.equal(directAlias,base.directAlias);
+    for(const child of Object.values(profiles).filter(p=>p.mode==='subagent'))
+      assert.equal(child.permissions.some(todo),false);
+  }
+  for(const p of [base,profile('other'),profile('delivery',{openCodeStudio:true}),
+      profile('delivery',{},'runtime-planning'),profile('delivery',{},'runtime-coding'),
+      ...['skills','python_execute','read_files'].map(x=>profile('delivery',{
+        toolPermissions:contract.toolPermissions.filter(t=>t!==x)}))]){
+    assert.deepEqual(p.review,{});
+    assert.ok(!p.permissions.some(rule=>rule.action==='todowrite'));
   }
 });

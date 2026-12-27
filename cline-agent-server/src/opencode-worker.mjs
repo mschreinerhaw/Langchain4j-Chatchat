@@ -240,7 +240,20 @@ export function resourceServers(codeMode,credential,channel,directAlias=true) {
     ...(codeMode&&directAlias?{runtime_direct:{...server,codemode:false}}:{})};
 }
 
-export function openCodeWorkerPermissions(config, agent, directory = [], exposure=resourceExposure) {
+// Only bundled methodology is ambient. User-maintained Skills keep their signed discovery path.
+function analysisReview(config, agent, level) {
+  if (agent !== 'runtime-analysis' || config.openCodeStudio ||
+      !['skills','read_files','python_execute'].every(p => config.toolPermissions.includes(p))) return {};
+  const count = {plan:1, progress:2, delivery:3}[level];
+  if (!Number.isInteger(count)) return {};
+  const instructions = ['scope','progress','delivery'].slice(0,count).map(section =>
+    fileURLToPath(new URL('../../coding-agent-node/skills/python-data-analysis/references/review-' + section + '.md',import.meta.url)));
+  return count === 1 ? {instructions} : {instructions,experimental:{todo:true}};
+}
+
+export function openCodeWorkerPermissions(config, agent, directory = [], exposure=resourceExposure,
+    reviewLevel=process.env.RUNTIME_ANALYSIS_REVIEW) {
+  const review = analysisReview(config, agent, reviewLevel);
   const allow = (action, resource = '*') => ({ action, resource, effect: 'allow' });
   const deny = (action, resource = '*') => ({ action, resource, effect: 'deny' });
   const resources = (config.runtimeTools ?? []).filter(tool => allowsOpenCodeRuntimeTool(config,tool) && !templateWorkflowTools.includes(tool));
@@ -273,6 +286,7 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
     ...resources.map(tool => allow('runtime_resources_' + tool)),
     ...(workflows ? templateWorkflowTools.map(t=>allow('template_workflow_'+t)) : []),
     ...nativeReadTools,
+    ...(review.experimental?.todo ? [allow('todowrite')] : []),
     ...(config.openCodeOciShell===true&&agent!=='runtime-planning'?[allow('shell')]:[]),
     ...(config.openCodeQuestions === true ? [allow('question')] : []),
     ...(scoped ? [deny('webfetch')] : []),
@@ -319,7 +333,7 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
       permissions:[deny('*'), ...nativeReadTools],
     };
   }
-  return { permissions, profiles, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection };
+  return { permissions, profiles, review, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection };
 }
 
 export async function openCodeWorker(config, session) {
@@ -340,7 +354,7 @@ export async function openCodeWorker(config, session) {
   await mkdir(profile, { mode: 0o700, recursive: !!session.resumeNativeTaskId });
   await chown(profile, coreUid, coreUid);
   const configFile = join(dirname(profile), 'opencode-worker.json');
-  const { permissions, profiles, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
+  const { permissions, profiles, review, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   // Project the signed minimum only. File discovery never authorizes or seals delivery.
   const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
   const reportArgs=reportRule?['--report-rule',JSON.stringify({
@@ -369,6 +383,7 @@ export async function openCodeWorker(config, session) {
     ],
     default_agent: agent,
     ...turnCompaction(agent),
+    ...review,
     ...(config.openCodeOciShell===true?{shell:'/opt/runtime-os/coding-node/service/src/oci-shell-client.mjs'}:{}),
     permissions,
     // Keep the profile used by persisted sessions available on continuation.

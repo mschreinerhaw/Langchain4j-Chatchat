@@ -139,7 +139,17 @@ final class AnalysisHistory {
         int start=Math.min(offset,content.length()),end=start+Math.min(4096,content.length()-start);
         if(end<content.length()&&Character.isHighSurrogate(content.charAt(end-1)))end--;
         result.put("redacted",true);result.put("offset",start);result.put("content",content.substring(start,end));
-        if(end<content.length())result.put("nextOffset",end);
+        boolean more=end<content.length();
+        result.put("hasMore",more);
+        result.put("totalChars",content.length());
+        if(more)result.put("nextOffset",end);
+        else if("{}".equals(content) || content.isEmpty()){
+            result.put("contentState","NO_PROJECTED_FIELDS");
+            result.put("guidance","No displayable fields in this event. This is not an empty dataset. Check the paired call or result by toolCallId. No more pages.");
+        }else if(start==end){
+            result.put("contentState","END_OF_CONTENT");
+            result.put("guidance","No further content for this sequence. Use the prior page or a different event.");
+        }
         return result;
     }
     static Map<String,Object> difference(String a,String b){

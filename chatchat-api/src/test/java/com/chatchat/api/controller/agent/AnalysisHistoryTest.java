@@ -16,6 +16,16 @@ class AnalysisHistoryTest {
         assertEquals(false,AnalysisHistory.difference(code,code).get("visibleInputChanged"));
         assertEquals(4095,AnalysisHistory.difference(code,code.substring(0,4095)).get("firstDifference"));
     }
+    @Test void terminalPagesAreExplicitEvenForAnEmptyProjection(){
+        for(int offset: new int[]{0,1,2,35}){
+            var page=AnalysisHistory.page("{}",offset);
+            assertEquals("NO_PROJECTED_FIELDS",page.get("contentState"));
+            assertEquals(false,page.get("hasMore"));
+            assertFalse(page.containsKey("nextOffset"));
+        }
+        assertEquals("END_OF_CONTENT",AnalysisHistory.page("abc",3).get("contentState"));
+        assertEquals(true,AnalysisHistory.page("x".repeat(4097),0).get("hasMore"));
+    }
     @Test void badCursorCannotSelectAnAsset(){
         var tasks=mock(DurableCodingTaskService.class);
         var store=mock(NativeS3Evidence.class);

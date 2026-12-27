@@ -16,7 +16,7 @@ final class AnalysisDiagnostics {
     AnalysisDiagnostics(NativeS3Evidence store,ObjectMapper json){this.store=store;this.json=json;}
 
     static Map<String,Object> spec(){
-        return Map.of("name",TOOL,"description","Read-only task evidence. Inspect recent traces, check an original market page by traceId, compare processedRows, or assess repeated failures and missing definitions. issue=history lists task steps. Use sequence for the archived call or result, offset for a code page and compareSequence for changed inputs. Never refetches data. Caller assessments are not verified business facts.",
+        return Map.of("name",TOOL,"description","Read-only task evidence. Inspect recent traces, check an original market page by traceId, compare processedRows, or assess repeated failures and missing definitions. issue=history lists task steps. Use sequence for the archived call or result, only a returned nextOffset as offset for more text in the same event (hasMore=false ends it) and compareSequence for changed inputs. Never refetches data. Caller assessments are not verified business facts.",
             "inputSchema",Map.of("type","object","additionalProperties",false,"properties",Map.of(
                 "sequence",Map.of("type","integer","minimum",1),
                 "compareSequence",Map.of("type","integer","minimum",1),

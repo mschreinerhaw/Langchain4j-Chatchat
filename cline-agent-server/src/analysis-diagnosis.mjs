@@ -55,7 +55,9 @@ export function recentProgress(messages){
 
 export function applyAdvice(body,observation,action){
   if(!['REUSE_RESULT','CHANGE_STRATEGY'].includes(action))return false;
-  const text='Runtime observation: '+observation.rounds+' unchanged '+observation.tool+
+  const text=(observation.reason==='UNCHANGED_EMPTY_PAGES'?
+    'Repeated empty pages for the same scope across turns. Date changes alone do not establish coverage. Check the requested period, source availability and existing evidence. Do not extrapolate outside the requested period. Skip this unsupported comparison if needed. ':'')+
+    'Runtime observation: '+observation.rounds+' unchanged '+observation.tool+
     ' results. '+action+'. Do not repeat that unchanged request. If the resource response disagrees with your projection, inspect runtime_analysis_diagnose using its traceId. Keep verified results, continue independent items. If blocked, deliver available evidence and list unresolved items, reasons and needed inputs in your reply. Technical errors are not missing business rules.';
   const at=body.messages.findIndex(m=>!['system','developer'].includes(m.role));
   body.messages.splice(at<0?0:at,0,{role:'system',content:text});
@@ -98,5 +100,33 @@ export function resourceHistory(){
       if(item?.rounds>=2 && item.until>Date.now())return item;
     },
     invalidate(rpc){seen.delete(key(rpc));}
+  };
+}
+
+// Count completed model rounds, not requests in a parallel batch. Ignore
+// pagination and reset on new evidence, changed target or an unrelated turn.
+export function emptyScope(){
+  let pending=[],last;
+  return {
+    observe(rpc,trace){
+      if(pending.length>=32)return;
+      const args=rpc.params.arguments??{};
+      const dimensions=Object.entries(args).sort(([a],[b])=>a.localeCompare(b));
+      if(trace.state!=='EMPTY_PAGE'||trace.parsedRows!==0||!trace.rawSha256||
+          dimensions.some(([k])=>/offset|limit|page|cursor|continuation|skip|after|before/i.test(k))){
+        pending.push(null);return;
+      }
+      const stable=dimensions.filter(([,x])=>typeof x!=='string'||!/^\d{4}[-/]?\d{2}[-/]?\d{2}(?:T.*)?$/.test(x));
+      if(!stable.length){pending.push(null);return;}
+      pending.push({tool:trace.tool,key:digest([trace.tool,stable,dimensions.map(([n])=>n),trace.rawSha256])});
+    },
+    next(){
+      const batch=pending;pending=[];
+      const first=batch[0];
+      if(!first||!batch.every(x=>x?.key===first.key)){last=undefined;return;}
+      last={...first,rounds:last?.key===first.key?last.rounds+1:1};
+      if(last.rounds>=2)return {kind:'stalled',tool:last.tool,rounds:last.rounds,
+        signature:last.key,newEvidence:false,reason:'UNCHANGED_EMPTY_PAGES'};
+    }
   };
 }

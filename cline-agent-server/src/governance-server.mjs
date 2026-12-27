@@ -1,7 +1,7 @@
 import {spoolStoppedArtifacts,readStoppedArtifact} from './partial-archive-spool.mjs';
 import {stageSiloRecovery,validateSiloRecovery} from './opencode-silo-recovery.mjs';
 import {captureStoppedOpenCodeCheckpoint,readStoppedOpenCodeCheckpointChunk,verifyStoppedCheckpoint} from './opencode-stopped-checkpoint.mjs';
-import {recentProgress,applyAdvice,includeLookup,resourceHistory} from './analysis-diagnosis.mjs';
+import {recentProgress,applyAdvice,includeLookup,resourceHistory,emptyScope} from './analysis-diagnosis.mjs';
 import {emptyExecutionBudget} from './opencode-analysis/empty-results.mjs';
 import {applyReportFallback} from './report-fallback.mjs';
 import {resolveRuntimeModel,prepareRuntimeModelRequest} from './runtime-model.mjs';
@@ -347,7 +347,7 @@ async function authorizedPackages(r,tenant){
 async function broker(r,path){
  const acquireStudio=studioQueue();
  let validatingNode=false;
- const recent=[],visible=new Set(),resourceLog=resourceHistory();
+ const recent=[],visible=new Set(),resourceLog=resourceHistory(),emptyPages=emptyScope();
  let guard=false,lastPolicy;
  const server=http.createServer(async(req,res)=>{
   let observation,requestBody,upstreamSignal,ownsValidation,releaseStudio,awaitingTool=false;
@@ -645,7 +645,7 @@ async function broker(r,path){
     if(r.contract.engineType==='OPENCODE' && isNativeAnalysis(r.contract) && !r.contract.openCodeStudio
        && !profile.routeOnly && req.headers['x-runtime-opencode-compaction']!=='1' && r.nativeSessionId){
      if(guard && req.headers['x-runtime-opencode-child']!=='1'){
-      const observed=recentProgress(requestBody.messages);
+      const observed=emptyPages.next()??recentProgress(requestBody.messages);
       lastPolicy=observed;
       if(observed && live(r)){
        try{
@@ -821,6 +821,7 @@ async function broker(r,path){
       const trace=value.result?._meta?.analysisReceipt;
       if(trace?.traceId && trace.tool===requestBody.params.name){
         if(guard){
+          emptyPages.observe(requestBody,trace);
           if(value.result.isError)resourceLog.invalidate(requestBody);
           else resourceLog.observe(requestBody,trace);
           includeLookup(value.result,trace);

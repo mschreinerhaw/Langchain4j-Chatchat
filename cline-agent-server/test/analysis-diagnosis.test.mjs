@@ -86,3 +86,19 @@ test('SDK timing noise cannot hide the same failure; changed snapshot resets dia
   assert.equal(recentProgress([...error('a','s1',10),...error('b','s1',30)]).kind,'error');
   assert.equal(recentProgress([...error('a','s1',10),...error('b','s2',10)]),undefined);
 });
+
+import {emptyScope} from '../src/analysis-diagnosis.mjs';
+test('no progress across empty periods is distinct from pagination or other goals',()=>{
+  const log=emptyScope();
+  const observe=(day,extra={})=>log.observe({params:{arguments:{target:'abc',day,...extra}}},
+    {tool:'resource',state:'EMPTY_PAGE',parsedRows:0,rawSha256:'same'});
+  observe('2025-01-01');observe('2025-02-01');
+  assert.equal(log.next(),undefined);
+  observe('2025-03-01');assert.equal(log.next().rounds,2);
+  observe('2025-04-01');assert.equal(log.next().rounds,3);
+  observe('2025-05-01',{offset:12});assert.equal(log.next(),undefined);
+  observe('2025-06-01');assert.equal(log.next(),undefined);
+  observe('2025-07-01',{target:'def'});assert.equal(log.next(),undefined);
+  observe('2025-08-01',{target:'def'});log.observe({params:{}},{state:'RETURNED'});
+  assert.equal(log.next(),undefined);
+});

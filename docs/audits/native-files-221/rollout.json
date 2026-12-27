@@ -1,0 +1,165 @@
+{
+  "appliedRevision": "a806e02b793a9b6fa1a9804e07de05ff93a11972",
+  "worker": "sha256:dea2f6d4b5ff11c8f665fb813c19329fb6867ec4fafc07cbccb53a205cca0006",
+  "previousWorker": "sha256:2e184765d15449f998260e0c3b812149c8a60f903c4abb45359aed5bdd9bb665",
+  "services": {
+    "runtime-os-app-stage-api-1": "sha256:1885efecdf255cad420d0c50a554226cd850de1218dc90fc0144e5c7a8f23278",
+    "runtime-os-native-recovery-6be-broker-1": "sha256:19154e1a3e06ab19c25690fca5ff6920583cd5c520b638832fa33fcb419e27f6",
+    "runtime-os-native-recovery-6be-executor-1": "sha256:fd23e18489ca52b95922ac143bae91f7cff2b38a6e1b3f7a9ad4ca92b66fa3b9"
+  },
+  "tests": {
+    "test.log": [
+      "ℹ tests 168",
+      "ℹ suites 0",
+      "ℹ pass 167",
+      "ℹ fail 0",
+      "ℹ cancelled 0",
+      "ℹ skipped 1",
+      "ℹ todo 0",
+      "ℹ duration_ms 1791.767189"
+    ],
+    "relay.log": [
+      "ℹ tests 1",
+      "ℹ suites 0",
+      "ℹ pass 1",
+      "ℹ fail 0",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 137.872443"
+    ],
+    "monitor.log": [
+      "ℹ tests 2",
+      "ℹ suites 0",
+      "ℹ pass 2",
+      "ℹ fail 0",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ todo 0",
+      "ℹ duration_ms 240.864644"
+    ]
+  },
+  "offlineProbe": "Verified native file handling and Python",
+  "rollout": [
+    "switch executor sha256:fd23e18489ca",
+    "ready executor",
+    "switch broker sha256:19154e1a3e06",
+    "ready broker",
+    "switch api sha256:1885efecdf25",
+    "ready api",
+    "deployed"
+  ],
+  "isolation": {
+    "model": "Qwen3.8-27B",
+    "time": {
+      "start": 1798364110.878857,
+      "elapsed": 12.565471649169922,
+      "exit": 0
+    },
+    "tools": [
+      [
+        "read",
+        "completed"
+      ],
+      [
+        "read",
+        "completed"
+      ],
+      [
+        "read",
+        "completed"
+      ],
+      [
+        "shell",
+        "completed"
+      ],
+      [
+        "shell",
+        "completed"
+      ],
+      [
+        "write",
+        "completed"
+      ],
+      [
+        "read",
+        "completed"
+      ]
+    ],
+    "usage": [
+      {
+        "at": 1798364114.277638,
+        "n": 1,
+        "total": 503,
+        "prompt": 496,
+        "output": 7,
+        "cache": 0
+      },
+      {
+        "at": 1798364114.4599748,
+        "n": 2,
+        "total": 12938,
+        "prompt": 12913,
+        "output": 25,
+        "cache": 12416
+      },
+      {
+        "at": 1798364115.2932503,
+        "n": 3,
+        "total": 12998,
+        "prompt": 12972,
+        "output": 26,
+        "cache": 12416
+      },
+      {
+        "at": 1798364116.1378417,
+        "n": 4,
+        "total": 13068,
+        "prompt": 13040,
+        "output": 28,
+        "cache": 12416
+      },
+      {
+        "at": 1798364117.4399908,
+        "n": 5,
+        "total": 13864,
+        "prompt": 13793,
+        "output": 71,
+        "cache": 12416
+      },
+      {
+        "at": 1798364118.8329387,
+        "n": 6,
+        "total": 14007,
+        "prompt": 13921,
+        "output": 86,
+        "cache": 13312
+      },
+      {
+        "at": 1798364120.718185,
+        "n": 7,
+        "total": 14192,
+        "prompt": 14062,
+        "output": 130,
+        "cache": 13312
+      },
+      {
+        "at": 1798364121.6313074,
+        "n": 8,
+        "total": 14245,
+        "prompt": 14217,
+        "output": 28,
+        "cache": 13312
+      },
+      {
+        "at": 1798364123.052809,
+        "n": 9,
+        "total": 14481,
+        "prompt": 14382,
+        "output": 99,
+        "cache": 14080
+      }
+    ],
+    "result": "# 原始数据行数核对\n\n| 文件 | 路径 | 行数 |\n| --- | --- | --- |\n| source-1.jsonl | input/data/0/source-1.jsonl | 2 |\n| source-2.jsonl | input/data/2/source-2.jsonl | 37 |\n| source-3.jsonl | input/data/4/source-3.jsonl | 20 |\n"
+  }
+}

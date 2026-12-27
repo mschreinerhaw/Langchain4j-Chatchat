@@ -1,0 +1,10 @@
+{
+  "group": "natNativeOnly",
+  "task": "096f4419",
+  "platformStatus": "NO_PRESENTABLE_RESULT",
+  "seconds": 2,
+  "budget": "3600",
+  "nodes": 0,
+  "observation": "agentCapabilityAdmissionRejected before model dispatch",
+  "requests": 0
+}

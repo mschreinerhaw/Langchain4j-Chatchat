@@ -82,3 +82,23 @@ it('only folds marked adjacent snapshots while a single chart is rendered',async
  expect(doc.querySelector('details')).toBeNull();
  expect(doc.images).toHaveLength(2);
 });
+
+it('colors signed static and asynchronous HTML values without changing code or data', async () => {
+ const html=await assembleHtmlReport(await bundle(
+  '<table><tr><td>+3.5%</td><td>−1,200元</td></tr></table><p>2026-12-28 ID-1 1e-5 10-20 33</p><code>-7</code><a>+1</a>'));
+ const doc=new DOMParser().parseFromString(html,'text/html');
+ const script=doc.querySelector('script[data-report-signs]');
+ const original=doc.body.textContent;
+ new Function('document',script.textContent)(doc);
+ expect(doc.body.textContent).toBe(original);
+ expect(doc.querySelectorAll('.report-plus')).toHaveLength(1);
+ expect(doc.querySelector('.report-plus').textContent).toBe('+3.5%');
+ expect(doc.querySelectorAll('.report-minus')).toHaveLength(1);
+ expect(doc.querySelector('.report-minus').textContent).toBe('−1,200');
+ const cell=doc.querySelector('td');
+ cell.textContent='－0.7％ 和 ＋20';
+ await Promise.resolve();
+ expect(cell.querySelector('.report-minus').textContent).toBe('－0.7％');
+ expect(cell.querySelector('.report-plus').textContent).toBe('＋20');
+ expect(doc.querySelector('[data-report-number] [data-report-number]')).toBeNull();
+});

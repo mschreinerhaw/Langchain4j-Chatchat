@@ -1,3 +1,6 @@
+import { signed } from './reportNumbers.js';
+import signStyles from '../../styles/report-signs.css?raw';
+import colorReportText from './colorReportText.js?raw';
 import reportSnapshots from './reportSnapshots.js?raw';
 import {getStoredAuthSession} from '../../services/api';
 import {workspaceHeaders} from './workspaceContext';
@@ -122,6 +125,14 @@ export async function assembleHtmlReport(bundle,onImages){
   const sizing=doc.createElement('script');
   sizing.textContent=`(()=>{let last=0,pending=false;const measure=()=>{pending=false;const body=document.body;if(!body)return;const style=getComputedStyle(body);const height=Math.ceil(Math.max(body.scrollHeight,body.getBoundingClientRect().height)+(parseFloat(style.marginTop)||0)+(parseFloat(style.marginBottom)||0));if(height>0&&height!==last){last=height;parent.postMessage({type:'runtime-html-report-size',height},'*');}};const queue=()=>{if(!pending){pending=true;requestAnimationFrame(measure);}};const start=()=>{if(typeof ResizeObserver!=='undefined')new ResizeObserver(queue).observe(document.body);queue();document.fonts?.ready.then(queue);};if(document.readyState==='loading')addEventListener('DOMContentLoaded',start,{once:true});else start();addEventListener('load',queue);addEventListener('resize',queue);})();`;
   doc.body.append(sizing);
+  // The sandbox cannot inherit the host stylesheet. Only inject trusted build assets.
+  const colors=doc.createElement('style');
+  colors.textContent=signStyles;
+  doc.head.append(colors);
+  const decorate=doc.createElement('script');
+  decorate.dataset.reportSigns='';
+  decorate.textContent=`(${colorReportText})(${signed})`;
+  doc.body.append(decorate);
   const snapshots=doc.createElement("script");
   snapshots.textContent=reportSnapshots;
   doc.body.append(snapshots);

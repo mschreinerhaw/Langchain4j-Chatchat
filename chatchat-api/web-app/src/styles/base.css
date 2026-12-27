@@ -1,3 +1,4 @@
+@import './report-signs.css';
 :root {
   color-scheme: light;
   --page: #f5f7fb;
@@ -65,7 +66,3 @@ p {
     overflow: auto;
   }
 }
-
-/* Report direction follows the displayed sign, independent of success/error colors. */
-span.report-plus { color: #c62828; }
-span.report-minus { color: #087443; }

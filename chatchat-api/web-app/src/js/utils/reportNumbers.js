@@ -1,5 +1,5 @@
 // Match display text only. Never parse or reformat the underlying decimal.
-const signed = /(?<![\w.+＋−－/\-])([+＋−－-])(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?[%％‰]?(?!\d|[.\-/:]\d)/gu;
+export const signed = /(?<![\w.+＋−－/\-])([+＋−－-])(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?[%％‰]?(?!\d|[.\-/:]\d)/gu;
 
 export function reportParts(value, decorate) {
   const text = String(value);

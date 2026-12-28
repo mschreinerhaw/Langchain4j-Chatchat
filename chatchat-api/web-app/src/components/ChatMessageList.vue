@@ -372,7 +372,7 @@
           class="script-download" :title="'SHA-256 ' + file.sha256" @click="downloadScript(message, file)">
           <span class="script-format">{{ file.fileName.split('.').pop().toUpperCase() }}</span>
           <span class="script-detail"><strong>{{ file.fileName }}</strong>
-            <small>{{ file.sourceRef === 'browser-export:selection' ? '编辑器正文导出' : '原站下载' }} · {{ file.size }} 字节</small>
+            <small>{{ file.sourceRef === 'browser-export:selection' ? '编辑器正文导出' : file.fileName.endsWith('.xlsx') ? '浏览器导出 · 请核对数据范围' : '原站下载' }} · {{ file.size }} 字节</small>
           </span>
           <span class="script-action">↓ 下载</span>
         </button>

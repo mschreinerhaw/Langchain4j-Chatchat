@@ -16,6 +16,23 @@ class BusinessBrowserRouteTest {
         assertFalse(BusinessBrowser.safeWorkbook("UEsDBA=="));
     }
 
+    @Test void visibleCellsAreTextAndScopeIsExplicit() throws Exception {
+        var receipt=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+        var table=receipt.putObject("table").put("page","2");
+        table.putArray("headers").addArray().add("A").add("B");
+        table.putArray("rows").addArray().add("0001").add("=1+1");
+        BusinessBrowser.visibleWorkbook(receipt);
+        assertFalse(receipt.has("table"));
+        assertTrue(BusinessBrowser.safeWorkbook(receipt.path("data").asText()));
+        try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(
+                java.util.Base64.getDecoder().decode(receipt.path("data").asText())))){
+            var row=book.getSheetAt(0).getRow(1);
+            assertEquals("0001",row.getCell(0).getStringCellValue());
+            assertEquals("=1+1",row.getCell(1).getStringCellValue());
+            assertTrue(book.getSheetAt(1).getRow(1).getCell(0).getStringCellValue().contains("2"));
+        }
+    }
+
     @Test void checksPngContentInsideWorkbook() throws Exception {
         for(boolean valid:new boolean[]{true,false})try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook();
                 var out=new java.io.ByteArrayOutputStream();var bytes=new java.io.ByteArrayOutputStream()){

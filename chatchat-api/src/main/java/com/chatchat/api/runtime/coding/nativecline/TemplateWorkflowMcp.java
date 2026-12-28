@@ -282,7 +282,8 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         聚焦目标代码区后用 copy_text 获取选区 id。只有 export_text 返回 attached 才代表附件已生成。
         If a page query is blocked, report the missing permission and stop retrying that blocked item.
         Do not use unrelated menus as connectivity tests. Respect disabled controls.
-        For requested Excel exports use the site's enabled download, then exports. For an authorized XLSX,
+        For editable spreadsheet data use snapshot or exports visibleTables, then export_xlsx with the chosen visibleTables id.
+        Only current rendered rows are included. Report page and row count. For original site files use the enabled download then exports.
         export_xlsx takes input.id from exports and input.fileName ending in .xlsx. Only attached confirms delivery.
         exports lists downloaded files. copy_text captures a focused text editor as a selection.
         export_text takes input.id from copy_text or exports and input.fileName (safe .sql or .txt).
@@ -468,7 +469,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         if ("export_xlsx".equals(action)) {
             if (!"OK".equals(data.path("status").asText()))
                 return Map.of("status",data.path("status").asText("FAILED"),"reason",data.path("reason").asText("WORKBOOK_UNAVAILABLE"));
-            if (!"download".equals(data.path("origin").asText()) || !"xlsx".equals(data.path("ext").asText())
+            if (!Set.of("download","visible_table").contains(data.path("origin").asText()) || !"xlsx".equals(data.path("ext").asText())
                 || data.path("data").asText().length()>5333336) throw new SecurityException();
             byte[] bytes=Base64.getDecoder().decode(data.path("data").asText());
             if (bytes.length<4 || bytes.length>4000000 || !UserAssetService.hash(bytes).equals(data.path("sha256").asText()))
@@ -477,6 +478,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                 c.taskId(),c.scope().runId(),"browser-export:xlsx:"+e.id(),params.path("input").path("fileName").asText(),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",bytes);
             return Map.of("status","OK","attached",file.fileName(),"bytes",file.size(),"sha256",file.sha256(),
+                "origin",data.path("origin").asText(),"page",data.path("page").asText("unknown"),"rows",data.path("rows").asInt(-1),
                 "workbookContent",data.path("workbookContent").asText("UNKNOWN"),
                 "guidance","IMAGE_ONLY is a page screenshot, not editable data. State this limitation. Never claim all pages without coverage evidence.");
         }

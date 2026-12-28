@@ -182,6 +182,63 @@ async function start(asset,tests,storageState){
  }
  // Keep the native accessibility refs. Surface code regions separately from
  // editor accessibility textboxes, which may be hidden behind the rendered text.
+ // Re-read before export. IDs bind the visible cells and page, not a caller-supplied selector.
+ const tableIds=new Map();
+ async function visibleTables(credentials,requested){
+  if(policy.allowXlsxExport!==true||!await ready())return [];
+  const tables=await page.evaluate(()=>{
+   const shown=el=>el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&
+    !el.closest('[hidden],[aria-hidden="true"]')&&el.getBoundingClientRect().height>0&&el.getBoundingClientRect().width>0;
+   const pages=[...document.querySelectorAll('[aria-current="page"]')].filter(shown).map(el=>el.innerText.trim()).filter(t=>/^\d{1,7}$/.test(t));
+   const result=[];
+   let budget=200000;
+   for(const table of document.querySelectorAll('table')){
+    if(!shown(table)||table.closest('[aria-busy="true"]')||table.rows.length>2001)continue;
+    const rows=[],headers=[];
+    let invalid=false;
+    for(const row of table.rows){
+     if(!shown(row))continue;
+     const cells=[...row.cells].filter(shown);
+     if(!cells.length)continue;
+     if(cells.length>100||cells.some(c=>c.colSpan!==1||c.rowSpan!==1||c.querySelector('table,input[type=password]'))){invalid=true;break;}
+     const values=cells.map(c=>c.innerText.trim());
+     if(values.some(v=>v.length>8192)) {invalid=true;break;}
+     if((budget-=values.join('').length+values.length*4)<0)return result;
+     if(values.every(v=>!v))continue;
+     (cells.every(c=>c.tagName==='TH')?headers:rows).push(values);
+    }
+    // Some grids render the fixed heading as a separate, adjacent table. Only join an unambiguous match.
+    if(!invalid&&rows.length&&!headers.length){
+     const container=table.parentElement?.parentElement;
+     const pair=container?[...container.querySelectorAll('table')].filter(shown):[];
+     if(pair.length===2&&pair[1]===table&&pair[0].rows.length===1){
+      const cells=[...pair[0].rows[0].cells].filter(shown);
+      if(cells.length===rows[0].length&&cells.every(c=>c.tagName==='TH'&&c.colSpan===1&&c.rowSpan===1))
+       headers.push(cells.map(c=>c.innerText.trim()));
+     }
+    }
+    if(!invalid&&rows.length&&headers.length<=1&&[...headers,...rows].every(r=>r.length===rows[0].length))
+     result.push({headers,rows,page:pages.length===1?pages[0]:''});
+    if(result.length>=10)break;
+   }
+   return result;
+  });
+  if(!await ready())return [];
+  const visible=[];
+  for(const [index,t] of tables.entries()){
+   const serialized=JSON.stringify(t);
+   if(Object.values(credentials).some(v=>v&&[...t.headers,...t.rows].some(row=>row.some(cell=>cell.includes(v)))))continue;
+   const hash=createHash('sha256').update(index+':'+serialized).digest('hex');
+   const id=tableIds.get(hash)||randomUUID();
+   if(!requested){
+    if(tableIds.size>=100&&!tableIds.has(hash))tableIds.delete(tableIds.keys().next().value);
+    tableIds.set(hash,id);
+   }
+   if(requested===id)return {status:'OK',origin:'visible_table',ext:'xlsx',table:t};
+   visible.push({id,position:index+1,rows:t.rows.length,columns:t.rows[0].length,page:t.page||'unknown',scope:'CURRENT_RENDERED_ROWS'});
+  }
+  return visible;
+ }
  async function observe(credentials,offset=0,summary=false){
   const raw=await native.call('browser_snapshot');
   const match=raw.match(/\x60\x60\x60yaml\r?\n([\s\S]*?)\r?\n\x60\x60\x60/);
@@ -228,6 +285,10 @@ async function start(asset,tests,storageState){
    view.guidance='Partial controls only. snapshot reads the current page. Use input.ref for click/double_click, ref and text for type, key for press. open resets the session.';
    return view;
   }
+  if(policy.allowXlsxExport===true){
+   view.visibleTables=await visibleTables(credentials);
+   if(view.visibleTables.length)view.exportHelp='For requested editable XLSX call export_xlsx with input.id from visibleTables and input.fileName. Current rendered rows only. Confirm page coverage.';
+  }
   view.total=text.length;
   view.snapshot=text.slice(offset,offset+10000);
   if(offset+10000<text.length)view.nextOffset=offset+10000;
@@ -252,7 +313,7 @@ async function start(asset,tests,storageState){
   if(fresh.challenge)fresh.reason=reason;
   return fresh;
  }
- async function run({action,input,credentials}){
+ async function run({action,input,credentials,workbook}){
   input=input||{};
   if(action==='open'){
    const home=storageState?.home;
@@ -322,7 +383,7 @@ async function start(asset,tests,storageState){
   if(action==='answer'&&captcha&&typeof input.answer==='string')return sign(credentials,input.answer);
   if(action==='diagnostics')return {status:'OK',counts,...pageEvidence()};
   if(!await ready())return inactive();
-  if(action==='exports')return {status:'OK',...pageEvidence(),allowXlsxExport:policy.allowXlsxExport===true,files:[...files.values()].map(({id,size,ext,origin})=>({id,size,ext,origin:origin||'download'}))};
+  if(action==='exports')return {status:'OK',visibleTables:await visibleTables(credentials),...pageEvidence(),allowXlsxExport:policy.allowXlsxExport===true,files:[...files.values()].map(({id,size,ext,origin})=>({id,size,ext,origin:origin||'download'}))};
   if(action==='copy_text'){
    // Clipboard belongs to this session's private Chromium process. Never return
    // clipboard data as a tool message, or present a selection as a download.
@@ -349,6 +410,10 @@ async function start(asset,tests,storageState){
    return {status:'TEXT_CAPTURED',id,bytes:Buffer.byteLength(text),origin:'selection'};
   }
   if(action==='download'){
+   if(workbook===true&&[...tableIds.values()].includes(input.id)){
+    const value=await visibleTables(credentials,input.id);
+    return Array.isArray(value)?{status:'TABLE_CHANGED',reason:'Refresh exports to verify current rows'}:value;
+   }
    const f=files.get(input.id);
    if(!f)return {status:'DENIED'};
    const data=await fs.readFile(f.path);

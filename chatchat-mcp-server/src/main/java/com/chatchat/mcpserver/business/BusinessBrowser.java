@@ -80,6 +80,43 @@ public class BusinessBrowser {
         return invoke("caller/"+List.of(caller.tenantId(),caller.userId(),String.valueOf(ctx.workspaceId()),
             String.valueOf(ctx.clientId())),id,request,false);
     }
+    // Table data is accepted only from this task's isolated browser. Never evaluate cell strings.
+    static void visibleWorkbook(ObjectNode result) throws Exception {
+        var table=result.remove("table");
+        var rows=table.path("rows");
+        var headers=table.path("headers");
+        int columns=rows.path(0).size();
+        if(!rows.isArray()||!headers.isArray()||headers.size()>1||rows.size()<1||rows.size()>2001
+                ||columns<1||columns>100||table.toString().length()>1000000)throw new IOException();
+        String page=table.path("page").asText("");
+        if(!page.matches("[0-9]{1,7}"))page="";
+        try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook();var bytes=new ByteArrayOutputStream()){
+            var sheet=book.createSheet("可见数据");
+            for(int i=0;i<columns;i++)sheet.setColumnWidth(i,20*256);
+            int index=0;
+            for(var group:List.of(headers,rows))for(var values:group){
+                if(!values.isArray()||values.size()!=columns)throw new IOException();
+                var row=sheet.createRow(index++);
+                for(int i=0;i<columns;i++){
+                    var value=values.get(i);
+                    if(!value.isTextual()||value.asText().length()>8192)throw new IOException();
+                    row.createCell(i).setCellValue(value.asText());
+                }
+            }
+            if(headers.size()==1)sheet.createFreezePane(0,1);
+            var scope=book.createSheet("导出范围");
+            scope.setColumnWidth(0,90*256);
+            scope.createRow(0).createCell(0).setCellValue("仅包含当前页面已显示的表格行，不代表全量数据。");
+            scope.createRow(1).createCell(0).setCellValue("页码："+(page.isEmpty()?"未确认":page)+"，数据行数："+rows.size());
+            scope.createRow(2).createCell(0).setCellValue(headers.isEmpty()?"未识别到同表表头，保留原列顺序。":"已保留表头。");
+            book.write(bytes);
+            byte[] content=bytes.toByteArray();
+            result.put("data",Base64.getEncoder().encodeToString(content))
+                .put("sha256",HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content)))
+                .put("rows",rows.size()).put("page",page.isEmpty()?"unknown":page);
+        }
+    }
+
     // Accept only bounded, passive workbooks. Keep the original bytes and reject active content.
     static boolean safeWorkbook(String encoded) {
         return safeWorkbook(encoded,null);
@@ -155,7 +192,7 @@ public class BusinessBrowser {
                         com.fasterxml.jackson.databind.node.BooleanNode.TRUE))
                     return json.createObjectNode().put("status","DENIED").put("reason","WORKBOOK_NOT_AUTHORIZED");
             } catch(IOException invalid) { throw new SecurityException(); }
-            request.put("action","download");
+            request.put("action","download").put("workbook",true);
         }
         boolean script = !management && action.equals("export_text");
         if (script) request.put("action","download");
@@ -239,7 +276,9 @@ public class BusinessBrowser {
                 }catch(Exception e){throw new IllegalStateException("Browser unavailable");}
             }).get(45,TimeUnit.SECONDS);
             if (workbook && "OK".equals(result.path("status").asText())) {
-                if (!"download".equals(result.path("origin").asText()) || !"xlsx".equals(result.path("ext").asText())
+                boolean visible="visible_table".equals(result.path("origin").asText());
+                if(visible)visibleWorkbook(result);
+                if ((!visible && !"download".equals(result.path("origin").asText())) || !"xlsx".equals(result.path("ext").asText())
                     || !safeWorkbook(result.path("data").asText(),result))
                     result.removeAll().put("status","UNSAFE_OR_TOO_LARGE");
             }

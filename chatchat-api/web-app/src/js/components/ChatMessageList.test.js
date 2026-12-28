@@ -20,6 +20,9 @@ it('keeps live browser feedback scoped to its task and run', () => {
   expect(read()[0].history[0].status).toBe('需要先打开系统');
   browserView.history[0]={action:'login',status:'LOGIN_FAILED',reason:'LOGIN_POLICY_BLOCKED',at:1};
   expect(read()[0].history[0].status).toContain('访问策略拦截');
+  browserView.history[0]={action:'click',target:'导出表格',status:'RUNNING',at:1};
+  expect(read()[0].history[0]).toMatchObject({action:'点击控件「导出表格」',status:'进行中'});
+  browserView.history[0]={action:'login',status:'LOGIN_FAILED',at:1};
   browserView.history[0].reason='unsafe upstream detail';
   expect(read()[0].history[0].status).toBe('登录失败');
   result.runId='second';

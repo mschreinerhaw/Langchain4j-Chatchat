@@ -651,7 +651,7 @@ export default {
         copy_text:'读取文本', close:'关闭浏览器', diagnostics:'检查运行状态', answer:'提交验证', captcha:'请求验证' };
       actions.hover = '悬停查看';
       actions.context_menu = '查看快捷菜单';
-      const statuses = { LOGIN_REQUIRED:'需要登录', LOGIN_FAILED:'登录失败', LOGIN_UNAVAILABLE:'无法登录',
+      const statuses = { RUNNING:'进行中', LOGIN_REQUIRED:'需要登录', LOGIN_FAILED:'登录失败', LOGIN_UNAVAILABLE:'无法登录',
         OPEN_REQUIRED:'需要先打开系统', CLOSED:'已关闭', ACTION_FAILED:'未完成', BUSY:'浏览器忙', LIMIT:'已达上限',
         FOCUS_EDITOR_REQUIRED:'需要定位编辑器', NO_SAFE_TEXT:'没有可安全导出的文本', UNAVAILABLE:'浏览器暂不可用',
         UNSAFE_OR_TOO_LARGE:'文件不符合导出要求', PASSED:'验证通过',
@@ -671,7 +671,7 @@ export default {
       };
       const view = result.browserView;
       return [{ ...view, terminal:result.terminal, history:view.history.map(item => ({
-        action:actions[item.action] || '浏览操作', status:(statuses[item.status] || item.status) +
+        action:(actions[item.action] || '浏览操作') + (item.target ? '「' + item.target + '」' : ''), status:(statuses[item.status] || item.status) +
           (Object.hasOwn(reasons,item.reason) ? ' · ' + reasons[item.reason] : ''),
         time:new Date(item.at).toLocaleTimeString()
       })) }];

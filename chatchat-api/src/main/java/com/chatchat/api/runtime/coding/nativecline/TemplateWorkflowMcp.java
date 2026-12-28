@@ -365,7 +365,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         return allowed?null:Map.of("error","BROWSER_ACCESS_DECLINED","guidance","Stop browsing. Do not retry.");
     }
 
-    private void publishBrowser(CodingTaskContract c,Entry e,String action,JsonNode data) {
+    private void publishBrowser(CodingTaskContract c,Entry e,String action,JsonNode data,String operation,String ref) {
         if("skill".equals(action)) return;
         var previous=tasks.privateState(c.scope(),c.taskId(),BROWSER_VIEW);
         var view=json.createObjectNode().put("system",e.label()).put("entry",e.id());
@@ -373,6 +373,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         String status=data.path("status").asText("FAILED");
         var itemView=history.addObject().put("action",action).put("status",status.matches("[A-Z_]{2,40}")?status:"FAILED")
             .put("at",System.currentTimeMillis());
+        itemView.put("operation",operation);
         String pageReason=data.path("pageIssue").asText();
         if (Set.of("PAGE_POLICY_BLOCKED","PAGE_NETWORK_ERROR","PAGE_HTTP_ERROR").contains(pageReason))
             itemView.put("reason",pageReason);
@@ -385,13 +386,23 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                 itemView.put("reason",reason);
         }
         if(previous!=null && e.id().equals(previous.path("entry").asText())) {
-            for(var item:previous.path("history")) if(history.size()<6) history.add(item);
+            var target=previous.path("targets").path(ref);
+            if(target.isTextual() && target.asText().length()<=48)itemView.put("target",target.asText());
+            if(previous.has("targets") && !Set.of("open","close","login").contains(action))
+                view.set("targets",previous.get("targets"));
+            for(var item:previous.path("history")) {
+                if(operation.equals(item.path("operation").asText()))continue;
+                if(history.size()<6)history.add(item);
+            }
             if(previous.has("page") && !Set.of("close","open","login").contains(action)
-                && Set.of("OK","PASSED","TEXT_CAPTURED").contains(status)) view.set("page",previous.get("page"));
+                && Set.of("OK","PASSED","TEXT_CAPTURED","RUNNING").contains(status)) view.set("page",previous.get("page"));
         }
         var page=data.path("pageView");
         if(page.isObject() && Set.of("OK","AUTHENTICATED","READY").contains(status)) {
+            if(data.path("navigationTargets").isObject())view.set("targets",data.get("navigationTargets"));
             var out=view.putObject("page");
+            String section=page.path("section").asText("");
+            if(section.length()<=48)out.put("section",section);
             String title=page.path("title").asText("");
             if(title.length()<=80) out.put("title",title);
             var labels=out.putArray("labels");
@@ -436,6 +447,8 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         attrs.put("toolRetryAttempts",0);
         attrs.put("toolRegistryRevisions",Map.of(e.executor(),e.revision()));
         String id=UUID.randomUUID().toString();
+        String ref=params.path("input").path("ref").asText("");
+        publishBrowser(c,e,action,json.createObjectNode().put("status","RUNNING"),id,ref);
         var run=runtime.execute(ToolRuntimeRequest.builder().toolName(e.executor()).requestId(id)
             .runtimeMode("analysis").allowedTools(List.of(e.executor())).tenantId(c.scope().tenantId()).userId(c.scope().userId())
             .toolInput(ToolInput.builder().requestId(id).userId(c.scope().userId()).parameters(args)
@@ -443,13 +456,14 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         if(run.output()==null || !run.output().isSuccess()) {
             LOG.warn("Browser action rejected task={} action={} outcome={} type={}",c.taskId(),args.get("action"),
                 run.outcome(),run.output()==null?null:run.output().getExceptionType());
-            publishBrowser(c,e,action,json.createObjectNode());
+            publishBrowser(c,e,action,json.createObjectNode(),id,ref);
             return Map.of("error","BROWSER_ACTION_FAILED","outcome",Objects.toString(run.outcome(),"unknown"));
         }
         if(lease.fencingToken()!=tasks.ownership(c.scope(),c.taskId()).fencingToken()
             || !e.equals(directory.live(c).get(e.id()))) throw new SecurityException();
         JsonNode data=json.valueToTree(McpAnalysisPayload.canonicalData(run.output().getData()));
-        publishBrowser(c,e,action,data);
+        publishBrowser(c,e,action,data,id,ref);
+        if(data.isObject())((com.fasterxml.jackson.databind.node.ObjectNode)data).remove("navigationTargets");
         if(!data.isObject()) return Map.of("error","BROWSER_RESULT_UNAVAILABLE");
         if ("export_xlsx".equals(action)) {
             if (!"OK".equals(data.path("status").asText()))

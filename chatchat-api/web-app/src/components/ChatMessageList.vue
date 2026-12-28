@@ -264,11 +264,12 @@
         </template>
         <section v-for="view in browserViews(message)" :key="'browser-' + message.id" class="chat-browser-view" aria-live="polite">
           <header><strong>{{ view.system }}</strong><small>{{ view.terminal ? '本轮已结束' : '只读浏览' }}</small></header>
-          <p v-if="view.page?.title">最近查看 · {{ view.page.title }}</p>
+          <p v-if="view.page?.title || view.page?.section">浏览页面 · {{ view.page.title }}<b v-if="view.page.section && view.page.section !== view.page.title"> / {{ view.page.section }}</b></p>
+          <p class="browser-current"><strong>{{ view.terminal ? '最后操作' : view.history[0].status === '进行中' ? '正在操作' : '最近操作' }}</strong>　{{ view.history[0].action }} · {{ view.history[0].status }}</p>
           <div v-if="view.page?.labels?.length">页面可见项<span v-for="item in view.page.labels" :key="item">{{ item }}</span></div>
           <details>
-            <summary>{{ view.history[0].time }}　{{ view.history[0].action }} · {{ view.history[0].status }}</summary>
-            <p v-for="(step,i) in view.history.slice(1)" :key="i">{{ step.time }}　{{ step.action }} · {{ step.status }}</p>
+            <summary>操作记录（{{ view.history.length }}） · {{ view.history[0].time }}</summary>
+            <p v-for="(step,i) in view.history" :key="i">{{ step.time }}　{{ step.action }} · {{ step.status }}</p>
             <small>仅显示最近 6 次操作。{{ view.terminal ? '可继续提问，新任务将重新请求授权。' : '可随时停止本轮任务。' }}</small>
           </details>
         </section>
@@ -904,6 +905,7 @@
 .chat-browser-view header { display:flex; justify-content:space-between; gap:8px; }
 .chat-browser-view small,.chat-browser-view div { color:#65748a; font-size:12px; }
 .chat-browser-view span { display:inline-block; margin:4px; padding:2px 7px; border-radius:6px; background:#edf4ff; color:#284d88; }
+.browser-current { margin:8px 0; color:#2459ac; }
 .chat-browser-view details { margin-top:8px; font-size:13px; }
 .chat-browser-view summary { cursor:pointer; color:#306ac2; }
 .script-download {

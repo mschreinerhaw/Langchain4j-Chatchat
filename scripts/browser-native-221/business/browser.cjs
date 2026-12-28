@@ -197,13 +197,23 @@ async function start(asset,tests,storageState){
      ||Object.values(credentials).some(v=>v&&name.toLowerCase().includes(v.toLowerCase())))return '';
    return name;
   };
+  // Only navigation roles from the same redacted snapshot can label an action.
+  const targets={};
+  let section='';
+  for(const m of text.matchAll(/^\s*- (heading|tab|menuitem|navigation|link|button|treeitem) "([^"\n]{1,48})"([^\n]*)/gm)){
+   const name=safeName(m[2]);
+   if(!name)continue;
+   if(!section&&m[1]==='heading')section=name;
+   const ref=m[3].match(/\[ref=(e\d+)\]/)?.[1];
+   if(ref&&Object.keys(targets).length<64)targets[ref]=name;
+  }
   const labels=new Set();
   for(const m of text.matchAll(/^\s*- (?:heading|tab|menuitem|navigation|link|button|treeitem) "([^"\n]{1,48})"/gm)){
    const name=safeName(m[1]);
    if(name)labels.add(name);
    if(labels.size>=10)break;
   }
-  const view={...pageEvidence(),pageView:{title:safeName(await page.title().catch(()=>'')),labels:[...labels]}};
+  const view={...pageEvidence(),navigationTargets:targets,pageView:{section,title:safeName(await page.title().catch(()=>'')),labels:[...labels]}};
   if(regions.length){
    view.codeRegions=regions;
    view.editorHelp='Code regions above are click targets. Accessibility textboxes may be hidden. To focus a code region, click with input.ref from codeRegions. copy_text takes no input and captures the focused editor; export_text takes input.id and input.fileName.';

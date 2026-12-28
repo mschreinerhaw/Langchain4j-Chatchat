@@ -448,7 +448,7 @@ public final class NativeCodingTasks {
                     var entry=workflowDirectories.getObject().live(contract).get(view.path("entry").asText());
                     if(entry!=null && "business-template-workflow.v1".equals(entry.plugin())
                             && "read".equals(entry.row().path("operationLevel").asText()))
-                        result.put("browserView",((com.fasterxml.jackson.databind.node.ObjectNode)view).deepCopy().without("entry"));
+                        result.put("browserView",((com.fasterxml.jackson.databind.node.ObjectNode)view).deepCopy().without(List.of("entry","targets")));
                 } catch (RuntimeException unavailable) {
                     // Failed or revoked live authorization hides the view without breaking the task controls.
                 }

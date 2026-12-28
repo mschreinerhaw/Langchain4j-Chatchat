@@ -1,0 +1,1 @@
+{"engine":"tool-parser","source":"synthetic","results":[{"format":"qwen","exact":101,"attempts":101},{"format":"qwen","exact":101,"attempts":101,"reasoningExact":0},{"format":"deepseek","exact":101,"attempts":101},{"format":"glm","exact":24,"attempts":101,"error":[]}],"p50ms":0.7267870000000016,"p95ms":1.2968689999999867,"cpuUs":{"user":356923,"system":6740},"maxRSSKiB":55564}

@@ -1,0 +1,1 @@
+{"engine":"symphony","source":"synthetic","results":[{"format":"qwen","exact":101,"attempts":101},{"format":"qwen","exact":101,"attempts":101,"reasoningExact":101},{"format":"deepseek","exact":101,"attempts":101},{"format":"glm","exact":101,"attempts":101}],"p50ms":0.4468209999999999,"p95ms":0.976444000000015,"cpuUs":{"user":247531,"system":8930},"maxRSSKiB":58304}

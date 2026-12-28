@@ -340,7 +340,10 @@ function Edit({ editor, config, close, save }: {
   const [busy, setBusy] = useState(false);
   const service = editor.kind === 'service';
   const initial = { ...editor.value, apiKey: undefined };
-  const initialForm = { ...initial, protocolText: initial.protocol ? json(initial.protocol) : '',
+  const protocolFields = { ...initial.protocol };
+  if (!service) delete protocolFields.tools;
+  const initialForm = { ...initial, parser: initial.protocol?.tools,
+    protocolText: Object.keys(protocolFields).length ? json(protocolFields) : '',
     ...(service ? {} : { requestTimeoutMinutes: initial.requestTimeoutMinutes ?? (editor.key ? -1 : 5) }) };
   const used = new Set(config.models.filter(model => model.alias !== editor.key).map(model => model.alias));
   const modelOptions = clineCatalog.modelIds.filter(id => !used.has(id)).map(id => ({ value: id, label: id }));
@@ -352,11 +355,12 @@ function Edit({ editor, config, close, save }: {
   return <Modal open title={(editor.key ? '编辑' : '新增') + (service ? '上游服务' : '模型映射')} width={700} onCancel={close}
     onOk={() => form.submit()} okText="验证并发布" cancelText="取消" confirmLoading={busy}>
     {error && <Alert type="error" message={error} showIcon />}
-    <Form form={form} layout="vertical" initialValues={initialForm} onFinish={async ({ protocolText, ...values }) => {
+    <Form form={form} layout="vertical" initialValues={initialForm} onFinish={async ({ protocolText, parser, ...values }) => {
       setBusy(true); setError('');
       try {
         const key = values.clearKey ? '' : values.apiKey || undefined;
-        const protocol = protocolText?.trim() ? JSON.parse(protocolText) : undefined;
+        let protocol = protocolText?.trim() ? JSON.parse(protocolText) : undefined;
+        if (!service && parser) protocol = { ...protocol, tools: parser };
         await save(service ? { ...initial, ...values, protocol, origin: normalizeUpstreamUrl(values.origin), apiKey: key }
           : { ...initial, ...values, protocol, displayName: values.displayName?.trim() || undefined });
       } catch (error) { setError((error as Error).message); }
@@ -408,6 +412,17 @@ function Edit({ editor, config, close, save }: {
             { value:'DIRECT', label:'DIRECT · 标准透传' },
             { value:'FRAMEWORK', label:'FRAMEWORK · LiteLLM 供应商适配' },
             { value:'CUSTOM', label:'CUSTOM · 既有协议兼容规则' },
+          ]} />
+        </Form.Item>
+        <Form.Item name="parser" label="工具解析器" extra="留空继承服务配置。选择 OpenAI 可关闭原生解析，也可在配置与审计中回滚版本。">
+          <Select allowClear placeholder="继承服务配置" onChange={value => {
+            if (['qwen','deepseek','glm'].includes(value)) form.setFieldValue('processingMode', 'CUSTOM');
+          }} options={[
+            {value:'openai', label:'OpenAI · 标准工具调用'},
+            {value:'legacy-functions', label:'Legacy · function_call'},
+            {value:'qwen', label:'Qwen · XML'},
+            {value:'deepseek', label:'DeepSeek V3.2 · DSML'},
+            {value:'glm', label:'GLM · arg_key / arg_value'},
           ]} />
         </Form.Item>
         <Row gutter={16}><Col span={12}>{count('contextWindow', '上下文窗口')}</Col><Col span={12}>{count('maxOutput', '最大输出 Token')}</Col></Row>

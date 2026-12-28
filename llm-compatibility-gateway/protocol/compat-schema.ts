@@ -4,7 +4,7 @@ const eventName = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/).refine(valu
 const usagePath = z.string().max(128).refine(value =>
   value.split('.').every(key => /^[A-Za-z][A-Za-z0-9_]*$/.test(key) && !['prototype', 'constructor'].includes(key)));
 export const protocolSchema = z.object({
-  tools: z.enum(['openai', 'legacy-functions']).optional(),
+  tools: z.enum(['openai', 'legacy-functions', 'qwen', 'deepseek', 'glm']).optional(),
   reasoning: z.enum(['openai', 'reasoning-field', 'thinking-field', 'think-tags']).optional(),
   images: z.enum(['openai', 'flat-image-url']).optional(),
   doneEvent: eventName.nullable().optional(),

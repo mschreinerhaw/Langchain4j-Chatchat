@@ -1,5 +1,6 @@
 import { GatewayError } from '../server/config.js';
 import type { Protocol } from './compat-schema.js';
+import { NativeTools } from './native-tools.js';
 import { LegacyToolResponse, legacyRequest } from './legacy-tools.js';
 import { isObject, type JsonObject } from './rules.js';
 import { protocolError } from './sse.js';
@@ -81,11 +82,13 @@ function mapUsage(data: JsonObject, mapping: NonNullable<Protocol['usage']>) {
 }
 
 export class ResponseProtocol {
+  private readonly native?: NativeTools;
   private readonly legacy?: LegacyToolResponse;
   private readonly thinking = new Map<number, Think>();
 
   constructor(private readonly config: Protocol, payload: JsonObject) {
     if (config.tools === 'legacy-functions') this.legacy = new LegacyToolResponse(payload);
+    else if (config.tools && config.tools !== 'openai') this.native = new NativeTools(config.tools, payload);
   }
 
   normalize(data: JsonObject, stream: boolean, eventName?: string) {
@@ -101,6 +104,7 @@ export class ResponseProtocol {
       if (!isObject(item)) continue;
       this.legacy?.convert(choice, item);
       this.normalizeReasoning(choice, item, stream);
+      this.native?.convert(choice, item, stream);
     }
     return data;
   }
@@ -136,6 +140,7 @@ export class ResponseProtocol {
 
   assertFinished() {
     this.legacy?.assertFinished();
+    this.native?.assertFinished();
     for (const state of this.thinking.values()) {
       if (state.pending || state.mode === 'thinking') throw protocolError('上游在推理分片结束前断开');
     }

@@ -1,0 +1,18 @@
+/* Auxiliary chart controls in the sandboxed HTML report. */
+body main figure > footer:has(> output[data-binding-verified]),
+body main figure > footer > output[data-binding-verified],
+body main figure > details[id^="values-"] > summary {
+  color: var(--chart-note-color, #6b7280);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+body:is(.dashboard, .dashboard-dark) main figure {
+  --chart-note-color: #adb6c4;
+}
+body main figure > details[id^="values-"] > summary {
+  cursor: pointer;
+}
+body main figure > details[id^="values-"] > summary:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}

@@ -121,3 +121,19 @@ it('keeps signed summary amounts outside the embedded header text reset', async 
   expect(amounts.some(n=>resets.some(rule=>n.matches(rule.selectorText)))).toBe(false);
  } finally { style.remove(); }
 });
+
+it('mutes verified chart captions but leaves failures and table content alone', async () => {
+ const html=await assembleHtmlReport(await bundle(
+  '<main><figure><footer><output id="validation-2">正在绘制</output> · 16 个观测</footer><details id="values-2"><summary>查看原始数值</summary><table><tr><td>16</td></tr></table></details></figure></main>'));
+ const doc=new DOMParser().parseFromString(html,'text/html');
+ new Function('document',doc.querySelector('script[data-report-signs]').textContent)(doc);
+ const output=doc.querySelector('output');
+ expect(output.hasAttribute('data-binding-verified')).toBe(false);
+ output.textContent='数据绑定已核对';
+ await Promise.resolve();
+ expect(output.hasAttribute('data-binding-verified')).toBe(true);
+ expect(doc.querySelector('td').textContent).toBe('16');
+ output.textContent='图表绑定异常';
+ await Promise.resolve();
+ expect(output.hasAttribute('data-binding-verified')).toBe(false);
+});

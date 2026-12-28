@@ -1,4 +1,5 @@
 import { signed } from './reportNumbers.js';
+import chartNotes from '../../styles/components/report-chart-notes.css?raw';
 import signStyles from '../../styles/report-signs.css?raw';
 import colorReportText from './colorReportText.js?raw';
 import reportSnapshots from './reportSnapshots.js?raw';
@@ -127,7 +128,7 @@ export async function assembleHtmlReport(bundle,onImages){
   doc.body.append(sizing);
   // The sandbox cannot inherit the host stylesheet. Only inject trusted build assets.
   const colors=doc.createElement('style');
-  colors.textContent=signStyles;
+  colors.textContent=signStyles + "\n" + chartNotes;
   doc.head.append(colors);
   const decorate=doc.createElement('script');
   decorate.dataset.reportSigns='';

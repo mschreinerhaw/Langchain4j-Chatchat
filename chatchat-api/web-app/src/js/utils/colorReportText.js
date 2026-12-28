@@ -5,6 +5,11 @@ function colorReportText(pattern) {
     const parent = node.parentElement;
     if (!parent || parent.closest(skip)) return;
     const text = node.data;
+    // Chart verification is asynchronous. Only dim the confirmed success state.
+    if (parent.matches('figure > footer > output[id^="validation-"]')) {
+      parent.toggleAttribute('data-binding-verified', text.trim() === '数据绑定已核对');
+      return;
+    }
     let start = 0;
     const fragment = document.createDocumentFragment();
     for (const match of text.matchAll(pattern)) {

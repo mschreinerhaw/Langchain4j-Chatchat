@@ -10,9 +10,33 @@ const toolName = /^[A-Za-z0-9_-]{1,64}$/;
 const legacyLimit = 65_536;
 const requestError = (message: string) => new GatewayError(422, 'unsupported_tool_protocol', message);
 const schemaOptions = { strict:false, addUsedSchema:false, validateFormats:false };
-const schemaEngine = new Ajv(schemaOptions);
-const schema2019 = new Ajv2019(schemaOptions);
-const schema2020 = new Ajv2020(schemaOptions);
+// Ajv retains generated functions in the compiler scope even after removeSchema.
+// Bound each dialect's whole compiler generation, including unsuccessful builds.
+function validators(create:()=>Ajv) {
+  let engine:Ajv|undefined, attempts=0, bytes=0;
+  const compiled=new Map<string,ValidateFunction>();
+  return (key:string,size:number)=>{
+    const hit=compiled.get(key);
+    if(hit)return hit;
+    if(!engine||attempts>=64||bytes+size>524288){
+      compiled.clear();
+      engine=create();
+      attempts=bytes=0;
+    }
+    attempts++;
+    bytes+=size;
+    // Compile a private copy of the exact JSON key. Never cache a request or its arguments.
+    const schema=JSON.parse(key);
+    try{
+      const validate=engine.compile(schema);
+      compiled.set(key,validate);
+      return validate;
+    }finally{engine.removeSchema(schema);}
+  };
+}
+const schemaEngine=validators(()=>new Ajv(schemaOptions));
+const schema2019=validators(()=>new Ajv2019(schemaOptions));
+const schema2020=validators(()=>new Ajv2020(schemaOptions));
 
 export function legacyRequest(body: JsonObject): JsonObject {
   const requested = Array.isArray(body.tools) ? body.tools : [];
@@ -78,11 +102,16 @@ export function compileTool(entry: JsonObject) {
   const engine = dialect === 'https://json-schema.org/draft/2020-12/schema' ? schema2020
     : dialect === 'https://json-schema.org/draft/2019-09/schema' ? schema2019 : schemaEngine;
   try {
-    if (Buffer.byteLength(JSON.stringify(schema)) > legacyLimit) throw requestError('工具 JSON Schema 超过适配上限');
-    return engine.compile(schema);
+    const key=JSON.stringify(schema,(_key,value)=>{
+      if(typeof value==='number'&&!Number.isFinite(value))throw Error();
+      return value;
+    });
+    const size=Buffer.byteLength(key);
+    if(size>legacyLimit)throw requestError('工具 JSON Schema 超过适配上限');
+    return engine(key,size);
   } catch {
     throw requestError('无法校验工具 JSON Schema');
-  } finally { engine.removeSchema(schema); }
+  }
 }
 
 export function validateTool(validate: ValidateFunction | undefined, text: string) {

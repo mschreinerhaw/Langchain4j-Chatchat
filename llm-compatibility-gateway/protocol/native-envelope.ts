@@ -5,7 +5,7 @@ import {protocolError} from './sse.js';
 export type Format = Exclude<Protocol['tools'], undefined|'openai'|'legacy-functions'>;
 export type Call = [string,string,boolean];
 const fail = () => protocolError('原生调用的边界、参数或上下文不安全');
-const outer:Record<Format,string> = {
+export const outer:Record<Format,string> = {
   qwen:'tool_call', qwen25:'tool_call', 'qwen-json':'tool_call', glm:'tool_call',
   deepseek:'｜DSML｜function_calls', 'deepseek-v4':'｜DSML｜tool_calls', 'deepseek-v41':'｜DSML｜ calls',
   'deepseek-v3':'｜tool▁calls▁begin｜', 'deepseek-v31':'｜tool▁calls▁begin｜',

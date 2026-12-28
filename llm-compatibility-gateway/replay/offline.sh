@@ -10,6 +10,8 @@ cp native/target/release/libgateway_native.so native/gateway.node
 node replay/matrix.mjs
 node replay/check.mjs
 node replay/http.mjs
+node --test tests/field.test.mjs
+node replay/field.mjs
 if [ -d excel-once ]; then
   node replay/audit.mjs excel-once
   node replay/derived.mjs excel-once

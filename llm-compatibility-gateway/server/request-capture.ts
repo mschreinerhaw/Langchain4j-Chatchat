@@ -1,3 +1,5 @@
+import {FieldCapture,replayField} from './field-replay.js';
+import type {Protocol} from '../protocol/compat-schema.js';
 import { isObject, type JsonObject } from '../protocol/rules.js';
 
 const masked = '[已遮蔽]';
@@ -59,7 +61,7 @@ function preview(body: JsonObject, knownModel: string, secrets: string[]) {
 }
 
 export class RequestCapture {
-  private current?: { owner: string; alias: string; clientId?: string; expiresAt: number; evidence?: JsonObject };
+  private current?: { owner: string; alias: string; clientId?: string; expiresAt: number; evidence?: JsonObject; fixture?:ReturnType<FieldCapture['finish']> };
   private timer?: ReturnType<typeof setTimeout>;
 
   private expireAfter(ms: number) {
@@ -77,8 +79,14 @@ export class RequestCapture {
 
   status(owner: string) {
     if (this.current?.owner !== owner) return { state: 'idle' };
-    const { owner: _owner, evidence, ...scope } = this.current;
-    return { state: evidence ? 'captured' : 'armed', ...scope, evidence };
+    const { owner: _owner, evidence, fixture, ...scope } = this.current;
+    return { state: evidence ? 'captured' : 'armed', ...scope, evidence, exportable:!!fixture };
+  }
+
+  export(owner:string) {
+    if(this.current?.owner!==owner||this.current.expiresAt<=Date.now())return;
+    const data=this.current.fixture;
+    if(data)return {data,expected:replayField(data)};
   }
 
   clear(owner: string) {
@@ -93,11 +101,21 @@ export class RequestCapture {
     const evidence: JsonObject = { ...details, capturedAt: new Date().toISOString(), inbound: preview(body, alias, secrets) };
     this.current.evidence = evidence;
     this.expireAfter(300_000);
+    let buffer:FieldCapture|undefined;
     return {
-      forwarded: (body: JsonObject, upstreamModel: string, origin: string, path: string) => {
+      forwarded: (body: JsonObject, upstreamModel: string, origin: string, path: string, protocol:Protocol={}) => {
+        buffer=new FieldCapture(body,protocol);
         evidence.forwarded = { origin, path, ...preview(body, upstreamModel, secrets) };
       },
-      finished: (details: JsonObject) => { evidence.result = details; },
+      frame:(frame:JsonObject,stream:boolean)=>{
+        if(this.current?.evidence===evidence)buffer?.add(frame,stream);
+        else buffer=undefined;
+      },
+      finished: (details: JsonObject) => {
+        evidence.result=details;
+        if(this.current?.evidence===evidence)this.current.fixture=buffer?.finish(!details.error&&details.status===200);
+        buffer=undefined;
+      },
     };
   }
 }

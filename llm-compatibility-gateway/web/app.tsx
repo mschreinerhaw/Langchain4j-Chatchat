@@ -16,7 +16,8 @@ import type { TrafficRange, TrafficTrend } from '../server/traffic.js';
 import clineCatalog from './cline-models.json' with { type: 'json' };
 
 type Revision = { version: number; config: Config; allowedOrigins?: string[]; apiBaseUrl?: string };
-type Overview = { overview: Record<string, string | number | null>; metrics: Record<string, unknown>[]; checks: Check[]; traffic: TrafficTrend };
+type ProbeResult = Awaited<ReturnType<typeof import('../server/protocol-probe.js').protocolProbe>>;
+type Overview = { protocol:ReturnType<typeof import('../server/protocol-observation.js').protocolSummary>; overview: Record<string, string | number | null>; metrics: Record<string, unknown>[]; checks: Check[]; traffic: TrafficTrend };
 type Check = { model: string; time: string; version: number; profile?: Profile; findings: Finding[] };
 type Finding = { test: string; status: string; reason: string; httpStatus?: number; suggestion?: string; clineImpact?: string; evidence?: unknown[] };
 type Trace = { stage: string; ms: number; value: any };
@@ -136,6 +137,7 @@ function App() {
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<{ kind: 'model' | 'service'; key?: string; value: any }>();
   const [deletion, setDeletion] = useState<{ kind: 'model' | 'service'; key: string }>();
+  const [modal,dialogs]=Modal.useModal();
   const [toast, context] = message.useMessage();
   const refresh = async () => {
     const id = ++refreshId.current;
@@ -174,6 +176,28 @@ function App() {
   if (!revision) return <Login onLogin={load} />;
   const { config, version } = revision;
   const trustFile = tls?.certificate?.hasCa ? tls.certificate.selfSigned ? 'gateway-server.crt' : 'gateway-ca.crt' : undefined;
+  function detect(row:Model){
+    modal.confirm({title:'协议兼容性检测 · '+row.alias,
+      content:'将通过通用配置向主上游发送一次流式请求，可能产生费用。不会执行工具、重试或发布配置。',
+      okText:'发送一次',cancelText:'取消',
+      onOk:()=>attempt(async()=>{
+        const r=await api<ProbeResult>('protocol-probe','POST',{alias:row.alias,version});
+        const content=<Space direction="vertical">
+          <span>上游协议　{r.detected}　结束原因　{r.finish??'未收到'}</span>
+          <span>推理分离　{{separated:'已分离',unobserved:'未观察到推理',unseparated:'未确认分离'}[r.reasoning as 'separated'|'unobserved'|'unseparated']}</span>
+          <span>当前配置　{r.current?'已恢复唯一预期调用':'未验证通过'}</span>
+          {r.error&&<Alert type="warning" message={r.error}/>}
+          <span>{r.limited?'响应超出检测上限':r.framework?'由 LiteLLM 处理':r.suggested?
+            '本次响应回放建议 '+JSON.stringify(r.suggested):'证据不足，保留原配置'}</span>
+          <span>仅代表本次响应。预填后仍须核对规则并发布。</span>
+        </Space>;
+        const title='协议检测结果 · '+row.alias;
+        if(!r.suggested||r.current&&r.reasoning!=='unseparated')modal.info({title,content});
+        else modal.confirm({title,content,okText:'预填配置',cancelText:'保留原配置',
+          onOk:()=>setEditor({kind:'model',key:row.alias,value:{...row,processingMode:'CUSTOM',
+            protocol:{...row.protocol,...r.suggested}}})});
+      })});
+  }
   const publish = async (next: Config) => {
     const saved = await api<Revision>('config', 'PUT', { version, config: next });
     setRevision(saved); setEditor(undefined);
@@ -245,6 +269,7 @@ function App() {
         { title: '状态', render: (_, row) => <Tag color={row.enabled ? 'green' : 'default'}>{row.enabled ? '启用' : '停用'}</Tag> },
         { title: '操作', render: (_, row) => <Space>
           <Button size="small" onClick={() => setEditor({ kind: 'model', key: row.alias, value: row })}>编辑</Button>
+          <Button size="small" disabled={!row.enabled} onClick={()=>detect(row)}>协议兼容性检测</Button>
           <Button size="small" danger onClick={() => remove('model', row.alias)}>删除</Button>
         </Space> },
       ]} />
@@ -257,6 +282,13 @@ function App() {
     content = <Checks config={config} previous={status?.checks ?? []} refresh={refresh} />;
   } else if (page === 'logs') {
     content = <Space direction="vertical" size={16} className="full">
+      <Card title="协议监控 · 最近 1000 条请求">
+        <Table size="small" rowKey="model" scroll={{x:1050}} dataSource={status?.protocol}
+          columns={Object.entries({model:'模型',requests:'观测请求',attempts:'原生解析请求',calls:'恢复调用',rate:'请求成功率',
+            unknown:'未识别',invalid:'参数失败',truncated:'截断拒绝',p95:'P95 毫秒',leaked:'正文标记'})
+            .map(([dataIndex,title])=>({dataIndex,title,render:(value:unknown)=>value==null?'—':String(value)+(dataIndex==='rate'?'%':'')}))}/>
+        <Typography.Text type="secondary">按最终路由统计。耗时为每次原生解析请求累计的协议处理时间。正文标记包含代码示例等线索。</Typography.Text>
+      </Card>
       <RequestCapturePanel config={config} clients={tls?.clients ?? []} />
       <Card extra={<Button onClick={() => attempt(refresh)}>刷新</Button>}><Metrics rows={status?.metrics} /></Card>
     </Space>;
@@ -268,7 +300,7 @@ function App() {
     content = <History key={version} revision={revision} attempt={attempt} restored={async () => { await load(); void toast.success('配置已恢复'); }} />;
   }
   return <Layout className="shell">
-    {context}
+    {context}{dialogs}
     <Layout.Sider width={220} breakpoint="lg" collapsedWidth={60} className="sidebar">
       <div className="brand"><div className="brand-mark">G</div><strong>LLM 兼容网关</strong></div>
       <Menu theme="dark" mode="inline" selectedKeys={[page]} onClick={({ key }) => go(key as Page)}
@@ -692,6 +724,7 @@ function Checks({ config, previous, refresh }: { config: Config; previous: Check
   </Space>;
 }
 type CaptureStatus = {
+  exportable?:boolean;
   state: 'idle' | 'armed' | 'captured';
   alias?: string;
   clientId?: string;
@@ -748,6 +781,13 @@ function RequestCapturePanel({ config, clients }: { config: Config; clients: Tls
           style={{ minWidth: 170 }} options={clients.filter(client => client.models.includes('*') || client.models.includes(alias))
             .map(client => ({ value: client.id, label: client.id }))} />
         <Button type="primary" disabled={!alias || busy} onClick={() => void change('POST')}>捕获下一条</Button>
+        <Button disabled={!status.exportable||busy} onClick={async()=>{
+          try{
+            const data=await api('request-capture/export');
+            download('protocol-'+Date.now()+'.json',data);
+          }catch(e){setError((e as Error).message);}
+        }}>导出脱敏协议结构</Button>
+        {status.evidence?.result&&!status.exportable&&<span>无可导出响应、格式不支持或超过采集上限</span>}
         <Button disabled={status.state === 'idle' || busy} onClick={() => void change('DELETE')}>清除</Button>
       </Space>
       {error && <Alert type="warning" message={error} showIcon />}
@@ -941,11 +981,12 @@ function Integration({ config, tls, trustFile }: { config: Config; tls?: TlsStat
   </Card></Card>;
 }
 function History({ revision, attempt, restored }: { revision: Revision; attempt: (fn: () => Promise<void>) => Promise<void>; restored: () => Promise<void> }) {
+  const [modal,dialogs]=Modal.useModal();
   const [rows, setRows] = useState<{ version: number; time: string; action: string }[]>([]);
   useEffect(() => { void attempt(async () => setRows(await api('history'))); }, [revision.version]);
   const restore = async (file: File) => {
     const backup = JSON.parse(await file.text());
-    Modal.confirm({ title: '发布导入的配置', onOk: () => attempt(async () => {
+    modal.confirm({ title: '发布导入的配置', onOk: () => attempt(async () => {
       await api('restore', 'POST', { version: revision.version, config: backup.config }); await restored();
     }) });
   };
@@ -953,14 +994,14 @@ function History({ revision, attempt, restored }: { revision: Revision; attempt:
     <label className="file"><span>导入配置</span><input type="file" aria-label="导入配置" accept=".json,application/json" onChange={event => {
       const file = event.target.files?.[0]; if (file) void attempt(() => restore(file)); event.target.value = '';
     }} /></label></Space>}>
-    <Table rowKey="version" dataSource={rows} columns={[
+    {dialogs}<Table rowKey="version" dataSource={rows} columns={[
       { title: '版本', dataIndex: 'version' }, { title: '时间', dataIndex: 'time' }, { title: '操作', dataIndex: 'action' },
       { title: '管理', render: (_, row) => <Space>
         <Button size="small" onClick={() => attempt(async () => {
           const before = await api<Revision>('history/' + row.version);
-          Modal.info({ title: '与当前配置的字段差异', width: 850, content: <Diff before={before.config} after={revision.config} /> });
+          modal.info({ title: '与当前配置的字段差异', width: 850, content: <Diff before={before.config} after={revision.config} /> });
         })}>差异</Button>
-        <Button size="small" disabled={row.version === revision.version} onClick={() => Modal.confirm({
+        <Button size="small" disabled={row.version === revision.version} onClick={() => modal.confirm({
           title: '将配置 v' + row.version + ' 作为新版本发布',
           onOk: () => attempt(async () => { await api('rollback', 'POST', { version: revision.version, target: row.version }); await restored(); }),
         })}>回滚</Button>

@@ -2,11 +2,12 @@ import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {samples,tools,wire} from './fixtures.mjs';
+import {replayField} from '../dist/server/field-replay.js';
 import {parse} from './check.mjs';
 import {formats,render} from './business.mjs';
 function fixture(seed){
@@ -22,11 +23,22 @@ async function listen(server){
   await once(server,'listening');
   return 'http://127.0.0.1:'+server.address().port;
 }
-let count=0;
+let count=0, probes=0, responseMode='native';
 const upstream=createServer(async(req,res)=>{
   let text='';
   for await(const buf of req)text+=buf;
   const body=JSON.parse(text);
+  if(body.tools?.[0]?.function?.name==='gateway_echo'){
+    probes++;
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    const raw=render('qwen',[['gateway_echo',{value:'OK'}]]);
+    if(responseMode==='native')return res.end(wire({raw},31));
+    const call={index:0,id:'call_echo',type:'function',function:{name:'gateway_echo',arguments:'{"value":"OK"}'}};
+    const delta=responseMode==='cut'?{content:raw.slice(0,-1)}:
+      {tool_calls:[call],reasoning_content:'internal',content:responseMode==='mixed'?raw:''};
+    const choice={index:0,delta,finish_reason:responseMode==='cut'?'length':'tool_calls'};
+    return res.end('data: '+JSON.stringify({choices:[choice]})+'\n\ndata: [DONE]\n\n');
+  }
   assert.deepEqual(body.tools,tools);
   if(body.messages.length>1){
     const [,assistant,tool]=body.messages;
@@ -88,6 +100,21 @@ try{
   const config={services:[{id:'mock',name:'mock',origin,concurrency:96}],
     models:[...formats,'glm'].map(alias=>({alias,service:'mock',upstream:'fixture',protocol:{tools:alias}}))};
   await configure('config',{version:1,config},'PUT');
+  const probe=await configure('protocol-probe',{alias:'qwen',version:2});
+  assert.equal(probes,1);
+  assert.equal(probe.detected,'qwen');
+  assert.equal(probe.current,true,JSON.stringify(probe));
+  assert.equal(probe.suggested.tools,'qwen');
+  await configure('request-capture',{alias:'qwen'});
+  await request(1);
+  const fixtureFile=await configure('request-capture/export',undefined,'GET');
+  assert.doesNotMatch(JSON.stringify(fixtureFile),/lookup|python|print|中文|北京|分析|city|code|options|fixture/);
+  assert.equal(replayField(fixtureFile.data),'calls/t2,t1/reasoning',JSON.stringify(fixtureFile));
+  assert.equal(fixtureFile.expected,replayField(fixtureFile.data));
+  assert.equal(count,1);
+  const overview=await configure('overview',undefined,'GET');
+  assert.equal(overview.protocol[0].calls,2);
+  assert.equal(overview.protocol[0].rate,100);
   const results=[];
   let seed=4;
   for(const concurrency of [16,32,80]){
@@ -126,13 +153,56 @@ try{
     assert.equal(reasoning,sample.reasoning??'');
   }));
   const ms=performance.now()-start;
+  const soakSeconds=Number(process.env.REPLAY_SECONDS??0);
+  const memory=[];
+  let repeated=0;
+  if(soakSeconds>0){
+    assert.ok(global.gc);
+    const started=performance.now();
+    let next=0;
+    do{
+      await Promise.all(Array.from({length:8},async(_,i)=>{
+        const n=i%4;
+        assert.deepEqual((await request(n)).calls,fixture(n).expected);
+        repeated++;
+      }));
+      await delay(Number(process.env.REPLAY_PAUSE_MS??200));
+      if(performance.now()-started>=next){
+        global.gc();
+        const {rss,heapUsed}=process.memoryUsage();
+        const gateway=readFileSync('/proc/'+child.pid+'/status','utf8');
+        memory.push({seconds:Math.round((performance.now()-started)/1000),driverRss:rss,driverHeap:heapUsed,
+          gatewayRssKiB:Number(gateway.match(/VmRSS:\s+(\d+)/)[1])});
+        next+=10000;
+      }
+    }while(performance.now()-started<soakSeconds*1000);
+  }
   config.models.find(m=>m.alias==='qwen').protocol.tools='openai';
   await configure('config',{version:2,config},'PUT');
+  const recommendation=await configure('protocol-probe',{alias:'qwen',version:3});
+  assert.equal(recommendation.current,false);
+  assert.equal(recommendation.suggested.tools,'qwen');
+  const stale=await fetch(admin+'/admin/protocol-probe',{method:'POST',headers,
+    body:JSON.stringify({alias:'qwen',version:2})});
+  assert.equal(stale.status,409);
+  assert.equal(probes,2);
+  for(responseMode of ['standard','mixed','cut']){
+    const result=await configure('protocol-probe',{alias:'qwen',version:3});
+    assert.equal(result.current,responseMode==='standard');
+    if(responseMode==='standard'){
+      assert.equal(result.detected,'openai');
+      assert.equal(result.reasoning,'separated');
+    }else assert.equal(result.suggested,undefined);
+  }
+  responseMode='native';
   assert.deepEqual((await request(0)).calls,[]);
   await configure('rollback',{version:3,target:2});
   assert.deepEqual((await request(0)).calls,samples[0].expected);
-  assert.equal(count,262);
-  console.log(JSON.stringify({barrier:results,steady:{concurrency:16,passed:128,ms},aborted,multiTurn:true,upstreamRequests:count,rollback:true}));
+  assert.equal(count,263+repeated);
+  const wrong=await configure('protocol-probe',{alias:'glm',version:4});
+  assert.equal(wrong.current,false);
+  assert.equal(probes,6);
+  console.log(JSON.stringify({probes,repeated,memory,field:fixtureFile.expected,barrier:results,steady:{concurrency:16,passed:128,ms},aborted,multiTurn:true,upstreamRequests:count,rollback:true}));
 }finally{
   if(child.exitCode===null)child.kill();
   await exit;

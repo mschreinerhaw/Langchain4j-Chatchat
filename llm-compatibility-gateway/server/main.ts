@@ -23,6 +23,8 @@ import { checkIntegrationResponse, integrationBody } from './integration.js';
 import { trafficRanges, type TrafficRange } from './traffic.js';
 import { runtimeRequest } from '../protocol/runtime.js';
 import { litellmRequest } from '../protocol/litellm.js';
+import {protocolSummary} from './protocol-observation.js';
+import {protocolProbe} from './protocol-probe.js';
 import { RequestCapture } from './request-capture.js';
 import { UpstreamErrorLog } from './upstream-error-log.js';
 import { ModelFailover, modelRoutes } from './model-failover.js';
@@ -223,7 +225,7 @@ api.post('/v1/chat/completions', async (req, reply) => {
       metrics.upstreamOrigin = route.service.origin;
       return proxy({ body, model: withProfile({...route.model, alias:model.alias}, profile), service:route.service,
       signal, mode, metrics, probe: lab?.probe,
-      onForward: capture?.forwarded,
+      onForward: capture?.forwarded, onFrame: capture?.frame,
       onUpstreamError: details => upstreamErrorLog.write({ gatewayRequestId: req.id, ...details }),
       trace: lab ? async (stage, value) => { if (stage !== 'client') await lab.trace(stage, value); } : undefined,
       headers: lab?.headers, secrets: suppliedSecrets,
@@ -316,6 +318,12 @@ function publishConfig(...args: Parameters<Store['publish']>) {
   return result;
 }
 admin.get('/admin/config', async () => publishedConfig());
+admin.get('/admin/request-capture/export', async (req,reply) => {
+  reply.header('Cache-Control','no-store');
+  const data=requestCapture.export(session(req));
+  if (!data) throw new GatewayError(404,'capture_unavailable','没有可导出的响应');
+  return data;
+});
 admin.get('/admin/request-capture', async req => requestCapture.status(session(req)));
 admin.post('/admin/request-capture', async req => {
   const { alias, clientId } = z.object({ alias: z.string().min(1).max(240), clientId: z.string().min(1).max(240).optional() }).parse(req.body);
@@ -458,7 +466,7 @@ admin.get('/admin/overview', async req => {
   const latest = new Map<string, number>();
   for (const row of metrics) if (row.revision === store.snapshot.version && row.upstreamOrigin && !latest.has(row.upstreamOrigin)
     && !row.cancelled && row.error !== 'concurrency_limit') latest.set(row.upstreamOrigin, row.upstreamStatus ?? 502);
-  return { metrics, checks, traffic: store.traffic(range), overview: {
+  return { metrics, protocol: protocolSummary(metrics), checks, traffic: store.traffic(range), overview: {
     configured: config.services.length, published: config.models.filter(model => model.enabled && enabled.some(service => service.id === model.service)).length,
     online: enabled.filter(service => (latest.get(service.origin) ?? 0) >= 200 && (latest.get(service.origin) ?? 0) < 300).length,
     unhealthy: enabled.filter(service => (latest.get(service.origin) ?? 0) >= 400).length,
@@ -550,6 +558,22 @@ admin.post('/admin/lab', async (req, reply) => {
       await trace('result', { status: failure.status, ...errorBody(failure) });
     }
   } finally { client.end(); }
+});
+admin.post('/admin/protocol-probe', async (req,reply) => {
+  if(checking) throw new GatewayError(429,'check_in_progress','已有检测任务正在运行');
+  const {alias,version}=z.object({alias:z.string(),version:z.number().int()}).strict().parse(req.body);
+  const snapshot=store.snapshot;
+  if(version!==snapshot.version) throw new GatewayError(409,'stale_version','请刷新配置后再检测');
+  const model=snapshot.config.models.find(m=>m.alias===alias&&m.enabled);
+  const service=snapshot.config.services.find(s=>s.id===model?.service&&s.enabled);
+  if(!model||!service) throw invalid('模型或上游服务不可用');
+  const controller=new AbortController();
+  reply.raw.once('close',()=>controller.abort());
+  checking=true;
+  try {
+    return await protocolProbe(withProfile(model,'generic'),service,
+      AbortSignal.any([controller.signal,AbortSignal.timeout(90000)]));
+  } finally { checking=false; }
 });
 admin.post('/admin/check', async (req, reply) => {
   if (checking) throw new GatewayError(429, 'check_in_progress', '已有体检任务正在运行');

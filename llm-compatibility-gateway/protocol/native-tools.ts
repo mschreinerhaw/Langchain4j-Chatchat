@@ -5,11 +5,13 @@ import { compileTool, validateTool } from './legacy-tools.js';
 import { isObject, type JsonObject } from './rules.js';
 import { protocolError } from './sse.js';
 
-import {verifyEnvelope, type Format, type Call} from './native-envelope.js';
+import {outer,verifyEnvelope, type Format, type Call} from './native-envelope.js';
 type Decoder = { feed(text: string, end: boolean): string };
 type Output = {content:string; reasoning:string; calls:Call[]};
 type State = { decoder: Decoder; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
 const require = createRequire(import.meta.url);
+export const incompleteEnvelopes=new WeakSet<object>();
+export const parameterFailures = new WeakSet<object>();
 const fail = () => protocolError('原生工具调用不完整、重复或与请求冲突');
 
 // Symphony treats a literal tool delimiter as a terminal even inside JSON strings.
@@ -91,6 +93,19 @@ export class NativeTools {
       state.literal=true;
       return;
     }
+    try {
+      this.decode(choice,item,stream,state,safe,ending);
+    } catch(error) {
+      if(ending&&isObject(error)){
+        const tag=outer[this.format];
+        const close=tag.startsWith('｜tool')?'<｜tool▁calls▁end｜>':'</'+tag+'>';
+        if(state.raw.lastIndexOf('<'+tag+'>')>state.raw.lastIndexOf(close))incompleteEnvelopes.add(error);
+      }
+      throw error;
+    }
+  }
+
+  private decode(choice:JsonObject,item:JsonObject,stream:boolean,state:State,safe:string,ending:boolean){
     let output: Output;
     try { output = JSON.parse(state.decoder.feed(safe,ending)); }
     catch { throw fail(); }
@@ -119,7 +134,11 @@ export class NativeTools {
       const entry = this.declarations.get(name);
       if (!entry || (selection != null && selection !== 'auto' && selection !== 'required' &&
           !(isObject(selection) && selection.type === 'function' && isObject(selection.function) && selection.function.name === name))) throw fail();
-      validateTool(compileTool(entry),args);
+      try { validateTool(compileTool(entry),args); }
+      catch (error) {
+        if (isObject(error)) parameterFailures.add(error);
+        throw error;
+      }
       const signature = [name,JSON.parse(args)];
       if (previous.some(other=>isDeepStrictEqual(other,signature))) throw fail();
       previous.push(signature);

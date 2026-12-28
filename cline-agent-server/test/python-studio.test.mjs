@@ -33,9 +33,10 @@ test('SQL Studio creates a notes-only proposal from a native metadata answer', {
  await mkdir(join(workspace,'work','studio'),{recursive:true});
  await mkdir(join(workspace,'output'));
  const files=await studioSourceDraft(workspace,new Map(),'.sql');
- await writeStudioProposal(workspace,files,'Metadata was collected for the authorized instance.','sql');
+ const notes='Metadata was collected for the authorized instance.\n'+'字段与来源核对\n'.repeat(700)+'未确认的来源表。';
+ await writeStudioProposal(workspace,files,notes,'sql');
  const output=JSON.parse(await readFile(join(workspace,'output/studio-proposal.json'),'utf8'));
  assert.equal(output.schemaVersion,'sql-studio.output.v1');
  assert.deepEqual(output.files,[]);
- assert.match(output.notes,/authorized instance/);
+ assert.equal(output.notes,notes);
 });

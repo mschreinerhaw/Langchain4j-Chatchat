@@ -85,7 +85,9 @@ export async function writeStudioProposal(workspace, files, text, language) {
   const directory = '/proc/self/fd/' + output.fd;
   const temporary = join(directory, '.studio-' + randomUUID());
   try {
-    const proposal = {schemaVersion:language+'-studio.output.v1', files, notes:text.slice(0, 4000)};
+    // The delivery contract checks the serialized artifact size. Keep the complete
+    // answer so evidence and caveats at the end of a review survive delivery.
+    const proposal = {schemaVersion:language+'-studio.output.v1', files, notes:text};
     await writeFile(temporary, JSON.stringify(proposal), {flag:'wx', mode:0o640});
     await rename(temporary, join(directory,'studio-proposal.json'));
   } finally {

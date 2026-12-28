@@ -560,6 +560,14 @@ public final class NativeAnalysisBridge {
             var queryBindings = snapshotBindings(inventory);
             boolean flatAttachment = attachments.stream().anyMatch(file -> "USER_ATTACHMENT".equals(file.get("source"))
                 && file.get("fileName") instanceof String name && name.toLowerCase(java.util.Locale.ROOT).matches(".*[.](csv|tsv)"));
+            String model=Objects.toString(context.metadata().get("modelName"),null);
+            var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
+                context.metadata(), sources.size(), rows));
+            boolean workflowsAvailable = programs.execution() == null
+                && !Boolean.TRUE.equals(context.runtimeAttributes().get("plannerEnhancementInputOnly"))
+                && com.chatchat.api.runtime.coding.nativecline.TemplateWorkflowDirectory.hasCatalog(capabilitySnapshot);
+            boolean useSnapshotGuidance = !workflowsAvailable || inventory.stream().anyMatch(item ->
+                !Objects.toString(item.get("datasetReference"),"").startsWith("runtime-context:"));
             String metadataPath;
             try {
                 if(!programs.reusable().isEmpty()){
@@ -581,6 +589,13 @@ public final class NativeAnalysisBridge {
                 inventoryDocument.put("schemaVersionKind", "SCHEMA");
                 if (!frozenSchema.isEmpty()) inventoryDocument.set("resultSchema",json.valueToTree(frozenSchema));
                 inventoryDocument.put("deliveredRows",rows);
+                if (workflowsAvailable) {
+                    inventoryDocument.putObject("authorizedTemplateCatalog")
+                        .put("list", "template_workflow_list_templates")
+                        .put("describe", "template_workflow_describe_template")
+                        .put("execute", "template_workflow_execute_template")
+                        .put("scope", "Live task grants, independent of published analysis programs and local files");
+                }
                 // Only typed facts cross the instruction boundary. Keep the request in its user role.
                 if(workspaceInstructions){
                     var guidance=inventoryDocument.putObject("workspaceGuide");
@@ -592,6 +607,8 @@ public final class NativeAnalysisBridge {
                 var counts = inventoryDocument.putArray("datasetCounts");
                 for (var item : inventory) {
                     var count = counts.addObject();
+                    if (Objects.toString(item.get("datasetReference"),"").startsWith("runtime-context:"))
+                        count.put("role","REQUEST_CONTEXT");
                     if (item.containsKey("acquisitionStatus"))
                         count.put("acquisitionStatus", item.get("acquisitionStatus").toString());
                     for (String key : List.of("datasetReference", "path", "deliveredRowCount", "inputStatus", "skipDataRead"))
@@ -658,7 +675,6 @@ public final class NativeAnalysisBridge {
             } catch (IOException invalid) {
                 throw new IllegalStateException("Supply inventory cannot be frozen", invalid);
             }
-            String model=Objects.toString(context.metadata().get("modelName"),null);
             boolean openCode = programBinding == null || suppliedFiles > 0 || coding.usesOpenCode(model);
             var successfulTools = context.result() == null ? List.<StepExecution>of()
                 : context.result().steps().stream().filter(step -> step.success() && step.toolExecution() != null).toList();
@@ -673,7 +689,7 @@ public final class NativeAnalysisBridge {
             boolean nativeText = workflowText || openCode && !visual && !directAnalysis && programBinding == null
                 && (documentAnswer || Boolean.TRUE.equals(context.runtimeAttributes().get("contextOnlyAnswer")));
             String instruction=objective;
-            if (!documentAnswer && !sources.isEmpty()) {
+            if (!documentAnswer && !sources.isEmpty() && useSnapshotGuidance) {
                 instruction += "\nFor scoped requests verify target membership before aggregation. Filter mixed rows; exclude unrelated or unverified targets from metrics, charts and conclusions. Separate requested comparisons and report missing evidence.";
             }
             if(discovery.containsKey("workspaceSourcePath"))
@@ -710,6 +726,12 @@ public final class NativeAnalysisBridge {
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
             if (openCode) {
                 instruction += contextLocation(scope.runId(), inventory);
+                if (workflowsAvailable) instruction += "\nLive business access is separate from local inputs. "
+                    + "REQUEST_CONTEXT contains instructions and context, not retrieved business rows. "
+                    + "analysisPrograms only describes reusable analysis code. NO_BINDING says nothing about system access. "
+                    + "For a requested system or export, verify availability with template_workflow_list_templates ({} lists assigned entries, follow nextCursor). "
+                    + "Use template_workflow_describe_template for the matching contract and template_workflow_execute_template for authorized actions. "
+                    + "Base access limitations on actual catalog or action receipts. Only report an export delivered after attachment confirmation.";
                 if (inventory.stream().anyMatch(item -> Boolean.TRUE.equals(item.get("skipDataRead")))) {
                     instruction += "\nCatalog datasetCounts lists delivered rows. Skip data scans for skipDataRead=true. "
                         + "Only VERIFIED_EMPTY_SNAPSHOT confirms zero matching records. Other zero deliveries have unknown totals. "
@@ -744,8 +766,6 @@ public final class NativeAnalysisBridge {
             var types=nativeText ? List.of("TEXT") : !visual ? List.of("RESULT")
                 : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
             if(!visual&&!nativeText)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";
-            var capabilitySnapshot = new LinkedHashMap<>(capabilities.capture(scope, model, context.runtimeAttributes(),
-                context.metadata(), sources.size(), rows));
             if (openCode && !inventory.isEmpty()) org.slf4j.LoggerFactory.getLogger(NativeAnalysisBridge.class)
                 .info("Workflow input task={} sources={} reusable={}",snapshotTask,inventory.size(),workflowSnapshots.size());
             if(openCode && programBinding==null && capabilitySnapshot.containsKey("businessResources")
@@ -757,7 +777,8 @@ public final class NativeAnalysisBridge {
                     captured.forEach((key, value) -> executionModel.put(key.toString(), value));
                 executionModel.put("codingEngine", com.chatchat.common.runtime.coding.CodingEngineType.OPENCODE.name());
                 capabilitySnapshot.put("model", executionModel);
-                instruction += "\nUse the authorized snapshots and document excerpts already frozen by Runtime. "
+                if (useSnapshotGuidance)
+                    instruction += "\nUse the authorized snapshots and document excerpts already frozen by Runtime. "
                     + "Inspect image originals referenced in the inventory with OpenCode. "
                     + "If an image cannot be viewed by the selected model, state that limitation. Report any evidence gaps.";
             }

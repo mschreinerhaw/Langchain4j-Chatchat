@@ -60,7 +60,7 @@ it('opens historical and failed platform tasks from the monitor and reads author
     expect($('platform-task-empty').hidden).toBe(false);
     expect($('platform-task-rows').children).toHaveLength(0);
     stat('all').click();
-    expect($('platform-task-rows').querySelector('.state-success').textContent).toBe('已完成');
+    expect($('platform-task-rows').querySelector('.state-success').textContent).toBe('执行已结束');
     $('platform-task-rows').querySelector('button').click();
     await vi.waitFor(() => expect($('platform-task-overview').textContent).toContain('直接调用模型'));
     expect($('platform-task-overview').textContent).toContain('actual-model');

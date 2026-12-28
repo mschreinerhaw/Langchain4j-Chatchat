@@ -33,6 +33,14 @@ import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
     @org.junit.jupiter.api.Test
+    void liveWorkflowCatalogDependsOnTheTaskGrantOnly() {
+        var unrelated = Map.of("businessResources",Map.of("resources",Map.of("python_programs:x","pin")));
+        assertThat(com.chatchat.api.runtime.coding.nativecline.TemplateWorkflowDirectory.hasCatalog(unrelated)).isFalse();
+        var catalog = Map.of("businessResources",Map.of("resources",Map.of("template_workflow:catalog","pin")));
+        assertThat(com.chatchat.api.runtime.coding.nativecline.TemplateWorkflowDirectory.hasCatalog(catalog)).isTrue();
+    }
+
+    @org.junit.jupiter.api.Test
     void numericCoverageAndDefinitionsIncludeLateColumns() {
         var stats = new NativeSnapshotStatistics();
         var definitions = new LinkedHashMap<String,Object>();

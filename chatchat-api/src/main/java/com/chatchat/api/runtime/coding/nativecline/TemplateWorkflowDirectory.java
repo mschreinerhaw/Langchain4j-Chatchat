@@ -26,6 +26,11 @@ public record TemplateWorkflowDirectory(NativeBusinessResources business, McpToo
         AgentTemplateToolPolicy direct, ToolRegistry registry, McpToolCatalogQueryPort catalog, WorkflowCatalogIndex index) {
     static final String POLICY = "template_workflow:policy";
     static final String PIN = "template_workflow:catalog";
+
+    public static boolean hasCatalog(Map<String,?> capabilities) {
+        return capabilities.get("businessResources") instanceof Map<?,?> grant
+            && grant.get("resources") instanceof Map<?,?> pins && pins.containsKey(PIN);
+    }
     private static final TemplateWorkflowPluginRegistry PLUGINS = TemplateWorkflowPluginRegistry.load();
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(TemplateWorkflowDirectory.class);
 

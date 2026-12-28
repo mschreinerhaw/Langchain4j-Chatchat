@@ -538,7 +538,7 @@ async function loadList(){
 }
 const platformStates={SUBMITTED:'排队中',AUTHORIZING:'权限检查',PLANNING:'规划中',PLAN_VALIDATING:'计划校验',
  WAITING_APPROVAL:'等待确认',EXECUTING:'执行中',EVALUATING:'结果检查',REPAIRING:'修复中',DELIVERING:'交付中',
- SUCCEEDED:'已完成',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',REJECTED:'已拒绝'};
+ SUCCEEDED:'执行已结束',PARTIAL:'部分成功',FAILED:'失败',CANCELLED:'已停止',REJECTED:'已拒绝'};
 const platformTerminal=new Set(['SUCCEEDED','PARTIAL','FAILED','CANCELLED','REJECTED']);
 const platformModes={CHAT:'普通问答',FILE_ANALYSIS:'附件分析',MCP_ANALYSIS:'业务数据分析',CODING:'独立代码任务'};
 const routingReasons={AGENT_MCP_BINDING_REQUIRES_INTERPRETATION:'需要解析助手绑定的业务工具',DIRECT_MODEL:'直接回答',ANSWERED_WITHOUT_TOOLS:'文本即可回答',EXPLICIT_TOOL:'已选择工具',ACCEPTED_PLAN:'已确认计划'};

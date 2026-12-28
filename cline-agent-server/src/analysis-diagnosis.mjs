@@ -97,6 +97,31 @@ export function applyAdvice(body,observation,action){
   return true;
  }
  if(!['REUSE_RESULT','CHANGE_STRATEGY'].includes(action))return false;
+  // Only reference a table from the latest matched SDK receipt. Never promote
+  // user text, SQL or arbitrary file paths into the instruction.
+  if(action==='REUSE_RESULT' && observation.tool==='runtime_python_analysis_query' &&
+     observation.kind==='duplicate' && observation.rounds>=2){
+    const last=body.messages.at(-1),call=body.messages.at(-2)?.tool_calls?.[0];
+    let result;
+    try{result=JSON.parse(bodyOf(last));}catch{}
+    const ref=result?.resultTable;
+    if(last?.role==='tool' && call?.id && call.id===last.tool_call_id && nameOf(call)===observation.tool &&
+       typeof ref==='string' && /^r_[a-f0-9]{20}$/.test(ref) &&
+       typeof result.resultRef?.sha256==='string' && /^[a-f0-9]{64}$/.test(result.resultRef.sha256) &&
+       !result.error && result.projectionCheck?.state!=='MISMATCH' && !result.sampleScope &&
+       (result.status==='SUCCEEDED'||(result.status==='SKIPPED' && result.computation==='reused' &&
+         result.analysisItem?.reason==='UNCHANGED_RESULT' && result.analysisItem.evidence?.resultTable===ref &&
+         result.analysisItem.evidence.resultRef?.sha256===result.resultRef.sha256))){
+      const available=name=>body.tools?.some(t=>nameOf(t)===name);
+      const at=body.messages.findIndex(m=>!['system','developer'].includes(m.role));
+      body.messages.splice(at<0?0:at,0,{role:'system',content:
+        'SQL review: '+observation.rounds+' matching calls returned unchanged evidence. Reuse '+ref+'. '+
+        (available('runtime_python_files')&&result.resultRef.path?'For clipped rows use runtime_python_files with name=resultRef.path, startRow and rowCount. ':'')+
+        (available('runtime_python_frontend_generate_report')?'For a report bind tableRef to '+ref+'. ':'')+
+        'Check the next open goal. If a comparison is missing, identify the missing input or change the calculation before querying again.'});
+      return true;
+    }
+  }
   if(observation.reason==='REPEATED_VERIFIED_REUSE'){
     const at=body.messages.findIndex(m=>!['system','developer'].includes(m.role));
     body.messages.splice(at<0?0:at,0,{role:'system',content:

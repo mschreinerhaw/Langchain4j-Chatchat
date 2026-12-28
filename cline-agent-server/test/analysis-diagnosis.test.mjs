@@ -150,3 +150,25 @@ test('review identifies missing required arguments from current schema without e
  assert.doesNotMatch(body.messages[0].content,/private|optional.bad|target/);
  assert.deepEqual(body.messages.slice(1),original);
 });
+
+test('unchanged SQL gives an actionable authorized reference without copying raw parameters',()=>{
+  const ref='r_'+'f'.repeat(20);
+  const make=(id,page=0,patch={})=>pair(id,{sql:'private query',page},JSON.stringify({
+    status:'SKIPPED',computation:'reused',resultTable:ref,resultRef:{sha256:'a'.repeat(64),path:'private path'},
+    analysisItem:{reason:'UNCHANGED_RESULT',evidence:{resultTable:ref,resultRef:{sha256:'a'.repeat(64)}}},...patch
+  }),'runtime_python_analysis_query');
+  assert.equal(recentProgress([...make('1'),...make('2',1)]),undefined);
+  assert.equal(recentProgress([...make('1'),...make('2',0,{resultRef:{sha256:'b'.repeat(64)}})]),undefined);
+  for(const [patch,enabled,expected] of [[{},true,true],[{status:'SUCCEEDED'},true,true],[{},false,true],[{resultTable:'untrusted'},true,false],
+     [{projectionCheck:{state:'MISMATCH'}},true,false],[{sampleScope:true},true,false],[{analysisItem:null},true,false]]){
+    const messages=[...make('1'),...make('2',0,patch)];
+    const original=structuredClone(messages);
+    const tools=enabled?['runtime_python_files','runtime_python_frontend_generate_report'].map(name=>({function:{name}})):[];
+    assert.ok(applyAdvice({messages,tools},recentProgress(messages),'REUSE_RESULT'));
+    assert.equal(messages[0].content.includes(ref),expected);
+    assert.equal(messages[0].content.includes('tableRef'),enabled&&expected);
+    assert.equal(messages[0].content.includes('startRow'),enabled&&expected);
+    assert.doesNotMatch(messages[0].content,/private|untrusted/);
+    assert.deepEqual(messages.slice(1),original);
+  }
+});

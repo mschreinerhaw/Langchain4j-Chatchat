@@ -13,6 +13,8 @@ Update the checklist when you obtain evidence, encounter a blocker, or change di
 
 Start with the authorized catalog, samples, profiles, snapshots, prior tool receipts, and existing `resultTable` references. Before each query, identify the gap, the expected result, and how it could change the conclusion. Reuse evidence. Query again only for a new requirement, a specific gap, or an independent check.
 
+Use the second identical query with unchanged evidence as a review point, even across intervening steps. Reuse the verified result and move to the next open goal. If a preview is incomplete, page through the saved result. Repeat only when you can identify what may have changed or what independent check is needed. New pages, changed inputs and corrected code are distinct work. This is not a cap on local analysis.
+
 Follow the external exploration budget defined for the current task. Use the latest Java receipt for the remaining balance. Never infer an unreported balance. For parallel calls use the highest confirmed usage. A successful final fetch remains valid at zero remaining.
 
 Before the first fetch, list the fields, entities, and periods needed for each goal. Combine compatible requests within the authorized scope. After each fetch, check coverage and the remaining budget. Prioritize essential gaps when few requests remain. Once the budget is exhausted, stop fetching new data, avoid retrying through another route, and continue with available evidence.

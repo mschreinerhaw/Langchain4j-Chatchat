@@ -60,47 +60,68 @@ function preview(body: JsonObject, knownModel: string, secrets: string[]) {
   return { body: result, truncated };
 }
 
-export class RequestCapture {
-  private current?: { owner: string; alias: string; clientId?: string; expiresAt: number; evidence?: JsonObject; fixture?:ReturnType<FieldCapture['finish']> };
-  private timer?: ReturnType<typeof setTimeout>;
+type Preview={owner:string;alias:string;clientId?:string;expiresAt:number;evidence?:JsonObject;fixture?:ReturnType<FieldCapture['finish']>};
 
-  private expireAfter(ms: number) {
+export class RequestCapture {
+  private current?:Preview;
+  private recent:Preview[]=[];
+  private timer?:ReturnType<typeof setTimeout>;
+
+  private prune(){
+    const now=Date.now();
+    if(this.current&&this.current.expiresAt<=now)this.current=undefined;
+    this.recent=this.recent.filter(item=>item.expiresAt>now);
     clearTimeout(this.timer);
-    this.current!.expiresAt = Date.now() + ms;
-    this.timer = setTimeout(() => { this.current = undefined; }, ms).unref();
+    const deadline=Math.min(this.current?.expiresAt??Infinity,...this.recent.map(item=>item.expiresAt));
+    if(Number.isFinite(deadline))this.timer=setTimeout(()=>this.prune(),Math.max(1,deadline-now)).unref();
   }
 
-  arm(owner: string, alias: string, clientId?: string) {
-    if (this.current && this.current.owner !== owner) return false;
-    this.current = { owner, alias, clientId, expiresAt: 0 };
-    this.expireAfter(120_000);
+  arm(owner:string,alias:string,clientId?:string){
+    this.prune();
+    const active=this.current??this.recent[0];
+    if(active&&active.owner!==owner)return false;
+    this.current={owner,alias,clientId,expiresAt:Date.now()+120000};
+    this.prune();
     return true;
   }
 
-  status(owner: string) {
-    if (this.current?.owner !== owner) return { state: 'idle' };
-    const { owner: _owner, evidence, fixture, ...scope } = this.current;
-    return { state: evidence ? 'captured' : 'armed', ...scope, evidence, exportable:!!fixture };
+  status(owner:string,id?:string){
+    this.prune();
+    const active=this.current??this.recent[0];
+    if(active?.owner!==owner)return {state:'idle'};
+    const selected=id?this.recent.find(r=>r.evidence?.gatewayRequestId===id):active;
+    const rows=this.recent.map(r=>({
+      id:r.evidence!.gatewayRequestId,alias:r.alias,clientId:r.evidence!.clientId,
+      capturedAt:r.evidence!.capturedAt,expiresAt:r.expiresAt,result:r.evidence!.result,exportable:!!r.fixture
+    }));
+    return {state:active.evidence?'captured':'armed',alias:active.alias,clientId:active.clientId,
+      expiresAt:active.expiresAt,rows,evidence:selected?.evidence,exportable:!!selected?.fixture};
   }
 
-  export(owner:string) {
-    if(this.current?.owner!==owner||this.current.expiresAt<=Date.now())return;
-    const data=this.current.fixture;
+  export(owner:string,id?:string){
+    this.prune();
+    const item=id?this.recent.find(r=>r.evidence?.gatewayRequestId===id):this.current??this.recent[0];
+    if(item?.owner!==owner)return;
+    const data=item.fixture;
     if(data)return {data,expected:replayField(data)};
   }
 
-  clear(owner: string) {
-    if (this.current?.owner !== owner) return;
-    clearTimeout(this.timer);
-    this.current = undefined;
+  clear(owner:string){
+    if(this.current?.owner===owner)this.current=undefined;
+    this.recent=this.recent.filter(r=>r.owner!==owner);
+    this.prune();
   }
 
   claim(alias: string, clientId: string, details: JsonObject, body: JsonObject, secrets: string[]) {
     if (!this.current || this.current.expiresAt <= Date.now() || this.current.evidence || this.current.alias !== alias
         || (this.current.clientId && this.current.clientId !== clientId)) return;
     const evidence: JsonObject = { ...details, capturedAt: new Date().toISOString(), inbound: preview(body, alias, secrets) };
-    this.current.evidence = evidence;
-    this.expireAfter(300_000);
+    const item=this.current;
+    item.evidence=evidence;
+    item.expiresAt=Date.now()+300000;
+    this.recent.unshift(item);
+    this.recent.length=Math.min(this.recent.length,50);
+    this.prune();
     let buffer:FieldCapture|undefined;
     return {
       forwarded: (body: JsonObject, upstreamModel: string, origin: string, path: string, protocol:Protocol={}) => {
@@ -108,12 +129,12 @@ export class RequestCapture {
         evidence.forwarded = { origin, path, ...preview(body, upstreamModel, secrets) };
       },
       frame:(frame:JsonObject,stream:boolean)=>{
-        if(this.current?.evidence===evidence)buffer?.add(frame,stream);
+        if(this.recent.includes(item))buffer?.add(frame,stream);
         else buffer=undefined;
       },
       finished: (details: JsonObject) => {
         evidence.result=details;
-        if(this.current?.evidence===evidence)this.current.fixture=buffer?.finish(!details.error&&details.status===200);
+        if(this.recent.includes(item))item.fixture=buffer?.finish(!details.error&&details.status===200);
         buffer=undefined;
       },
     };

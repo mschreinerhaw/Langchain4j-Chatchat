@@ -1,3 +1,4 @@
+import zhCN from 'antd/es/locale/zh_CN.js';
 import {CaptureHistory} from './capture-history.js';
 import { RequestParameters } from './request-parameters.js';
 import React, { useEffect, useRef, useState } from 'react';
@@ -288,6 +289,7 @@ function App() {
     content = <Checks config={config} previous={status?.checks ?? []} refresh={refresh} />;
   } else if (page === 'logs') {
     content = <Space direction="vertical" size={16} className="full">
+      <RequestCapturePanel apply={applySuggestion} config={config} clients={tls?.clients ?? []} />
       <Card title="协议监控 · 最近 1000 条请求">
         <Table size="small" rowKey="model" scroll={{x:1050}} dataSource={status?.protocol}
           columns={Object.entries({model:'模型',requests:'观测请求',attempts:'原生解析请求',calls:'恢复调用',rate:'请求成功率',
@@ -295,7 +297,6 @@ function App() {
             .map(([dataIndex,title])=>({dataIndex,title,render:(value:unknown)=>value==null?'—':String(value)+(dataIndex==='rate'?'%':'')}))}/>
         <Typography.Text type="secondary">按最终路由统计。耗时为每次原生解析请求累计的协议处理时间。正文标记包含代码示例等线索。</Typography.Text>
       </Card>
-      <RequestCapturePanel apply={applySuggestion} config={config} clients={tls?.clients ?? []} />
       <Card extra={<Button onClick={() => attempt(refresh)}>刷新</Button>}><Metrics rows={status?.metrics} /></Card>
     </Space>;
   } else if (page === 'tls') {
@@ -734,6 +735,7 @@ function Checks({ config, previous, refresh }: { config: Config; previous: Check
   </Space>;
 }
 type CaptureStatus = {
+  rows?:{id:string;alias:string;clientId:string;capturedAt:string;expiresAt:number;result?:{status?:number;elapsedMs?:number};exportable:boolean}[];
   exportable?:boolean;
   state: 'idle' | 'armed' | 'captured';
   alias?: string;
@@ -748,6 +750,10 @@ type CaptureStatus = {
 };
 
 function RequestCapturePanel({ config, clients,apply }: {apply:React.ComponentProps<typeof CaptureHistory>['apply']; config: Config; clients: TlsStatus['clients'] }) {
+  const [tab,setTab]=useState('history');
+  const [selected,setSelected]=useState<string>();
+  const [page,setPage]=useState(1);
+  const [size,setSize]=useState(5);
   const [alias, setAlias] = useState('');
   const [clientId, setClientId] = useState<string>();
   const [status, setStatus] = useState<CaptureStatus>({ state: 'idle' });
@@ -756,54 +762,80 @@ function RequestCapturePanel({ config, clients,apply }: {apply:React.ComponentPr
   const operation = useRef(0);
   const pending = useRef(false);
   useEffect(() => {
+    if(tab!=='preview'){
+      setStatus({state:'idle'});
+      return;
+    }
     let visible = true;
+    let loading=false;
     const load = async () => {
-      if (pending.current) return;
+      if (pending.current||loading) return;
+      loading=true;
       const sequence = operation.current;
       try {
-        const value = await api<CaptureStatus>('request-capture');
-        if (visible && sequence === operation.current) setStatus(value);
+        const value = await api<CaptureStatus>('request-capture'+(selected?'?id='+selected:''));
+        if(visible&&sequence===operation.current){
+          setStatus(value);
+          if(selected&&!value.evidence)setSelected(undefined);
+          setPage(p=>Math.min(p,Math.max(1,Math.ceil((value.rows?.length??0)/size))));
+        }
       } catch (error) {
         if (visible && sequence === operation.current) setError((error as Error).message);
-      }
+      } finally {loading=false;}
     };
     void load();
     const timer = setInterval(load, 2000);
     return () => { visible = false; clearInterval(timer); };
-  }, []);
+  }, [tab,selected,size]);
   async function change(method: 'POST' | 'DELETE') {
     operation.current++;
     pending.current = true;
     setError('');
     setBusy(true);
     try {
+      setSelected(undefined);setPage(1);
       setStatus(await api<CaptureStatus>('request-capture', method, method === 'POST' ? { alias, clientId } : undefined));
     } catch (error) { setError((error as Error).message); }
     finally { pending.current = false; setBusy(false); }
   }
-  const evidence = status.evidence;
-  return <Card title="捕获请求">
-    <Space direction="vertical" className="full">
-      <CaptureHistory config={config} apply={apply}/>
-      <Typography.Title level={5}>临时请求预览</Typography.Title>
-      <Typography.Text type="secondary">捕获两分钟内下一条匹配的真实模型请求。正文、图片、工具实参和密钥已遮蔽，结果仅在本会话保留五分钟。</Typography.Text>
+  const evidence = selected&&status.evidence?.gatewayRequestId!==selected?undefined:status.evidence;
+  const preview=<Space direction="vertical" className="full" size={14}>
+      <Typography.Text type="secondary">每次捕获两分钟内下一条匹配请求。正文、图片、工具实参和密钥已遮蔽。每条仅在本会话保留五分钟，最多 50 条。</Typography.Text>
       <Space wrap>
         <ModelSelect config={config} value={alias} change={value => { setAlias(value); setClientId(undefined); }} disabled={busy} />
         <Select aria-label="客户端" value={clientId} allowClear placeholder="全部客户端" onChange={setClientId} disabled={busy}
           style={{ minWidth: 170 }} options={clients.filter(client => client.models.includes('*') || client.models.includes(alias))
             .map(client => ({ value: client.id, label: client.id }))} />
         <Button type="primary" disabled={!alias || busy} onClick={() => void change('POST')}>捕获下一条</Button>
-        <Button disabled={!status.exportable||busy} onClick={async()=>{
+        <Button disabled={!evidence||!status.exportable||busy} onClick={async()=>{
           try{
-            const data=await api('request-capture/export');
+            const data=await api('request-capture/export?id='+evidence!.gatewayRequestId);
             download('protocol-'+Date.now()+'.json',data);
           }catch(e){setError((e as Error).message);}
         }}>导出脱敏协议结构</Button>
-        {status.evidence?.result&&!status.exportable&&<span>无可导出响应、格式不支持或超过采集上限</span>}
-        <Button disabled={status.state === 'idle' || busy} onClick={() => void change('DELETE')}>清除</Button>
+        {evidence?.result&&!status.exportable&&<span>无可导出响应、格式不支持或超过采集上限</span>}
+        <Button disabled={status.state === 'idle' || busy} onClick={() => void change('DELETE')}>清除全部预览</Button>
       </Space>
       {error && <Alert type="warning" message={error} showIcon />}
       {status.state === 'armed' && <Alert type="info" showIcon message={`等待 ${status.alias}${status.clientId ? ' · ' + status.clientId : ''} 的请求`} />}
+      <Table size="small" rowKey="id" dataSource={status.rows??[]} scroll={{x:900}}
+        locale={{emptyText:'暂无临时预览，请选择模型后点击「捕获下一条」'}}
+        pagination={{current:page,pageSize:size,showSizeChanger:true,pageSizeOptions:[5,10,20,50],
+          showQuickJumper:true,showTotal:(n,[a,b])=>a+'–'+b+' / 共 '+n+' 条',
+          onChange:(p,s)=>{
+            const next=s===size?p:1;
+            setPage(next);setSize(s);setSelected(status.rows?.[(next-1)*s]?.id);
+          }}}
+        columns={[
+          {title:'捕获时间',render:(_,r)=>new Date(r.capturedAt).toLocaleString()},
+          {title:'模型',dataIndex:'alias'},{title:'客户端',dataIndex:'clientId'},
+          {title:'请求 ID',render:(_,r)=><Typography.Text copyable={{text:r.id}}>{r.id.slice(0,8)}</Typography.Text>},
+          {title:'状态',render:(_,r)=>r.result?.status??'处理中'},
+          {title:'耗时 ms',render:(_,r)=>r.result?.elapsedMs??'—'},
+          {title:'过期时间',render:(_,r)=>new Date(r.expiresAt).toLocaleTimeString()},
+          {title:'操作',render:(_,r)=><Button size="small" type={evidence?.gatewayRequestId===r.id?'primary':'default'}
+            onClick={()=>setSelected(r.id)}>查看预览</Button>}
+        ]}/>
       {evidence && <>
         <Descriptions size="small" items={[
           { key: 'gateway', label: 'Gateway 请求 ID', children: evidence.gatewayRequestId },
@@ -814,7 +846,7 @@ function RequestCapturePanel({ config, clients,apply }: {apply:React.ComponentPr
           { key: 'result', label: '结果', children: evidence.result ? [evidence.result.status, evidence.result.error].filter(Boolean).join(' · ') : '处理中' },
         ]} />
         <Tabs items={[
-          { key: 'inbound', label: '收到的 Cline 请求', children: <Code value={json(evidence.inbound.body)} /> },
+          { key: 'inbound', label: '收到的客户端请求', children: <Code value={json(evidence.inbound.body)} /> },
           { key: 'forwarded', label: '转发给模型', children: evidence.forwarded
             ? <><Typography.Text type="secondary">{evidence.forwarded.origin + evidence.forwarded.path}</Typography.Text>
               <Code value={json(evidence.forwarded.body)} /></> : <Typography.Text type="secondary">等待转发或已在网关校验阶段结束。</Typography.Text> },
@@ -823,7 +855,12 @@ function RequestCapturePanel({ config, clients,apply }: {apply:React.ComponentPr
         ]} />
         {(evidence.inbound.truncated || evidence.forwarded?.truncated) && <Typography.Text type="secondary">请求结构过长，部分字段已截断。</Typography.Text>}
       </>}
-    </Space>
+    </Space>;
+  return <Card styles={{body:{paddingTop:6}}}>
+    <ConfigProvider locale={'default' in zhCN?zhCN.default:zhCN}><Tabs activeKey={tab} onChange={setTab} items={[
+      {key:'history',label:'捕获请求',children:<CaptureHistory config={config} apply={apply}/>},
+      {key:'preview',label:'临时请求预览',children:preview}
+    ]}/></ConfigProvider>
   </Card>;
 }
 

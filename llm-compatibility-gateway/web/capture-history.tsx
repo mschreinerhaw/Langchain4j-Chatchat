@@ -6,7 +6,7 @@ import type {Protocol} from '../protocol/compat-schema.js';
 
 type Report=ReturnType<typeof diagnoseRecord>;
 type Entry={principal?:string;task?:string;attempt?:string;requestId?:string;id:string;time:number;model:string;status:number;session?:string;outcome:string;limited:number};
-type Listing={rows:Entry[];principals:{value:string;label:string}[];policy:Policy;audit:unknown[]};
+type Listing={rows:Entry[];page:number;total:number;principals:{value:string;label:string}[];policy:Policy;audit:unknown[]};
 type Filters={principal?:string;task?:string;model?:string;status?:string;request?:string;session?:string;from?:number;to?:number};
 type Apply=(model:Model,config:Protocol)=>void;
 const path='/admin/request-capture/history';
@@ -89,6 +89,8 @@ function CaptureSettings({listing,config,refresh}:{listing:Listing;config:Config
 }
 export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;only?:Model}){
   const [filter,setFilter]=useState<Filters>({model:only?.alias});
+  const [pageSize,setPageSize]=useState(10);
+  const [applied,setApplied]=useState<Filters>({model:only?.alias});
   const [listing,setListing]=useState<Listing>();
   const [ids,setIds]=useState<React.Key[]>([]);
   const [parser,setParser]=useState<string>();
@@ -112,9 +114,14 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
   }
   const load=()=>work(async()=>{
     setReports(undefined);setSource(undefined);
-    const result=await post<Listing>('',filter);
+    const result=await post<Listing>('',{...filter,page:1,size:pageSize});
+    setApplied(filter);
     setListing(result);setIds([]);
     if(only&&result.rows.length)await review(result.rows[0]);
+  });
+  const turn=(page:number,size:number)=>work(async()=>{
+    const result=await post<Listing>('',{...applied,page:size===pageSize?page:1,size});
+    setListing(result);setPageSize(size);
   });
   useEffect(()=>{void load();},[]);
   const save=(body:unknown)=>work(async()=>{
@@ -159,8 +166,11 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
     </Space>
     {error&&<Alert type="error" message={error} showIcon/>}
     {listing&&!listing.rows.length&&only&&<Alert type="info" message="暂无历史记录。可返回模型映射，手动确认发送一次轻量检测。"/>}
-    <Table size="small" rowKey="id" scroll={{x:1310}} dataSource={listing?.rows} pagination={{defaultPageSize:5,showTotal:n=>'共 '+n+' 条'}}
-      rowSelection={{selectedRowKeys:ids,onChange:setIds}} columns={[
+    <Table size="small" rowKey="id" scroll={{x:1310}} dataSource={listing?.rows} pagination={{
+        current:listing?.page??1,total:listing?.total??0,pageSize,onChange:turn,disabled:busy,
+        pageSizeOptions:[5,10,20,50,100],showSizeChanger:true,showQuickJumper:true,
+        showTotal:(n,[start,end])=>start+'–'+end+' / 共 '+n+' 条'}}
+      rowSelection={{preserveSelectedRowKeys:true,selectedRowKeys:ids,onChange:setIds}} columns={[
         {title:'时间',render:(_,r)=>new Date(r.time).toLocaleString()},
         {title:'模型',dataIndex:'model'},
         {title:'客户端',render:(_,r)=>listing?.principals.find(c=>c.value===r.principal)?.label??'未绑定'},

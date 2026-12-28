@@ -199,8 +199,15 @@ export class History {
       this.audit(owner(req),'timeline',true,rows.length,id);
       return {rows};
     });
-    admin.post(root,async req=>({principals:this.choices,rows:this.list(filter.parse(req.body)),policy:this.policy,
-      audit:this.db.prepare('SELECT * FROM operations ORDER BY rowid DESC LIMIT 20').all()}));
+    const query=filter.extend({page:z.number().int().positive().optional(),size:z.number().int().min(1).max(100).optional()});
+    admin.post(root,async req=>{
+      const {page=1,size,...criteria}=query.parse(req.body);
+      const all=this.list(criteria);
+      const current=size?Math.min(page,Math.max(1,Math.ceil(all.length/size))):1;
+      return {principals:this.choices,rows:size?all.slice((current-1)*size,current*size):all,
+        page:current,total:all.length,policy:this.policy,
+        audit:this.db.prepare('SELECT * FROM operations ORDER BY rowid DESC LIMIT 20').all()};
+    });
     for(const action of ['detail','diagnose','export','import']){
       admin.post(root+'/'+action,{bodyLimit:action==='import'?limit+256:250000},async(req,reply)=>{
         let count=0,ok=false,digest='';

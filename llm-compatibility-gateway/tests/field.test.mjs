@@ -42,6 +42,32 @@ test('capture ownership, limits, expiry by clear and split identifiers',()=>{
   }
   assert.throws(()=>replayField({...fixture.data,tools}));
 });
+test('preview list is bounded, expires per record and is isolated by owner',t=>{
+  t.mock.timers.enable({apis:['Date'],now:10000});
+  const c=new RequestCapture();
+  function take(id){
+    assert.ok(c.arm('owner','a'));
+    const r=c.claim('a','client',{gatewayRequestId:id},{tools},[]);
+    r.forwarded({tools},'alias','private','path',{tools:'openai'});
+    r.frame(event('masked','stop'),true);
+    r.finished({status:200});
+  }
+  take('first');
+  t.mock.timers.tick(30000);
+  take('second');
+  assert.equal(c.status('owner','first').evidence.gatewayRequestId,'first');
+  assert.ok(c.export('owner','first'));
+  assert.equal(c.export('other','first'),undefined);
+  assert.equal(c.status('other','first').rows,undefined);
+  t.mock.timers.tick(270001);
+  assert.equal(c.export('owner','first'),undefined);
+  assert.equal(c.status('owner').rows.length,1);
+  for(let i=0;i<50;i++)take('next'+i);
+  assert.equal(c.status('owner').rows.length,50);
+  assert.equal(c.export('owner','second'),undefined);
+  c.clear('owner');
+  assert.equal(c.status('owner').state,'idle');
+});
 test('JSON and SSE projection, missing end and invalid schema',()=>{
   const buf=new FieldCapture({tools},{tools:'openai'});
   buf.add({choices:[{index:0,message:{reasoning_content:'sensitive',tool_calls:[

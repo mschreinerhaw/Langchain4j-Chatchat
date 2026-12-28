@@ -332,12 +332,13 @@ admin.get('/admin/config', async () => publishedConfig());
 history.register(admin,session);
 admin.get('/admin/request-capture/export', async (req,reply) => {
   reply.header('Cache-Control','no-store');
-  const data=requestCapture.export(session(req));
+  const data=requestCapture.export(session(req),previewQuery.parse(req.query).id);
   history.audit(session(req),'preview-export',!!data,data?1:0,data?createHash('sha256').update(JSON.stringify(data)).digest('hex'):'');
   if (!data) throw new GatewayError(404,'capture_unavailable','没有可导出的响应');
   return data;
 });
-admin.get('/admin/request-capture', async req => requestCapture.status(session(req)));
+const previewQuery=z.object({id:z.string().uuid().optional()});
+admin.get('/admin/request-capture', async req => requestCapture.status(session(req),previewQuery.parse(req.query).id));
 admin.post('/admin/request-capture', async req => {
   const { alias, clientId } = z.object({ alias: z.string().min(1).max(240), clientId: z.string().min(1).max(240).optional() }).parse(req.body);
   const clients = clientId === undefined ? settingsValue.clients : settingsValue.clients.filter(client => client.id === clientId);

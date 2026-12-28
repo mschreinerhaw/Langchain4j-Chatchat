@@ -84,6 +84,12 @@ test('filters, anonymous links, session isolation, quota and time-based deletion
   const rows=[capture(),capture(),capture('two'),capture('one','sensitive-session','http')];
   for(const [i,row] of rows.entries()){row.time=now+i;db.save(row,'local');}
   assert.equal((await call('',{})).json().rows.length,3);
+  const second=(await call('',{page:2,size:2})).json();
+  assert.equal(second.total,3);
+  assert.equal(second.page,2);
+  assert.deepEqual(second.rows.map(row=>row.id),[rows[1].id]);
+  assert.equal((await call('',{page:9,size:2,status:'error'})).json().page,1);
+  assert.equal((await call('',{page:1,size:2})).json().rows.length,2);
   assert.equal((await call('',{status:'error',from:now+2,to:now+4,model:'local',session:'sensitive-session'})).json().rows.length,1);
   assert.equal((await call('',{request:rows[0].id})).json().rows.length,0);
   const file=await call('/export',{scope:'session',id:rows[1].id});

@@ -32,6 +32,24 @@ function render(args,name='dashboard'){
  const r=JSON.parse(execFileSync(process.execPath,[root+'opencode-python.mjs','--engine-limits','1,1,96,24','--create-source','--dataset-profile','--progress-dir','/tmp/state','--dashboard'],{input})).result;
  return JSON.parse(r.content[0].text);
 }
+{
+  const reportTool='frontend_generate_report';
+  const sections=[{title:'Totals',component:'table',tableRef:query.resultTable,fields:['period','count']},
+   ...Array.from({length:7},(_,i)=>({title:'Note '+i,component:'text',rows:['Evidence '+i]}))];
+  const bad=render({title:'Review',sections:'[{"title":"unfinished"}'},reportTool);
+  assert.equal(bad.code,'INVALID_REPORT_ARRAY');
+  assert.ok(bad.recovery.shape.sections);
+  const receipt=render({title:'Review',fileName:'review.html',sections:JSON.stringify(sections)+'}'},reportTool);
+  assert.ok(receipt.report,JSON.stringify(receipt).slice(0,550));
+  const report=receipt.report;
+  const html=readFileSync(report.path,'utf8');
+  assert.ok(html.includes('Evidence 6'));
+  const steps=[{action:'text',selector:'body',value:'Evidence 6'}];
+  const input=JSON.stringify({path:report.path,files:{[report.path]:html},viewport:['desktop'],steps});
+  const result=JSON.parse(execFileSync(process.execPath,[root+'browser-preview.mjs'],{input,timeout:30000}));
+  assert.equal(result.status,'PASSED',JSON.stringify(result).slice(-500));
+  console.log(JSON.stringify({bytes:report.bytes,views:result.reports.map(r=>r.viewport)}));
+}
 const receipt=render(spec);
 assert.ok(receipt.report,JSON.stringify(receipt));
 const report=receipt.report;

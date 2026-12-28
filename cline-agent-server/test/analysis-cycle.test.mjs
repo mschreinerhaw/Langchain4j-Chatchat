@@ -238,3 +238,16 @@ test('large cycles retain verified references beyond the optional draft size',()
   assert.equal(response.cycleFeedback.draft,undefined);
   assert.equal(response.status,'SKIPPED');
 });
+
+test('decode exactly one redundant outer closer after a complete report array',()=>{
+  const sections=Array.from({length:8},(_,i)=>({title:'Group '+i,conclusion:'"x" }]} {{cell:1:n}}',
+    rows:[{item:'key',detail:'?? \\ "nested"'}],options:{labels:['A','B']}}));
+  const raw=JSON.stringify(sections);
+  for(const suffix of ['}',']',' \n}\t'])assert.deepEqual(reportSections(raw+suffix),sections);
+  assert.deepEqual(reportSections('[{"section":1,"set":{"title":"T"}}]}','changes'),[{section:1,set:{title:'T'}}]);
+  for(const suffix of ['}}','}{"extra":1}',',',' trailing','[]'])
+    assert.throws(()=>reportSections(raw+suffix),e=>e.field==='sections' && e.position===raw.length+suffix.search(/\S/));
+  assert.throws(()=>reportSections('[{"title":"secret"}'),e=>e.field==='sections'&&!e.message.includes('secret'));
+  assert.throws(()=>reportSections(JSON.stringify(Array(21).fill({}))+'}'),/Received 21 items/);
+  assert.throws(()=>reportSections('[{},null]}'),/Item 2/);
+});

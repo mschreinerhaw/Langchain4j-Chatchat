@@ -1690,10 +1690,13 @@ for await (const line of input) {
             }
            }catch(error){
             const last=(await progress.status({outputsOnly:true}).catch(()=>null))?.receipts?.find(r=>r.report?.path)?.report;
-            result=fileError(JSON.stringify({code:'INVALID_REPORT_ARRAY',error:error.message,
+            result=fileError(JSON.stringify({code:'INVALID_REPORT_ARRAY',field:error.field,offset:error.position,error:error.message,
               previousReport:last && {path:last.path,revision:last.revision,sha256:last.sha256},
-              recovery:{retry:'Send native arrays, not escaped JSON. Only this edit failed. Inspect and validate any previous report before deciding to revise it.',
-                shape:{changes:[{section:1,set:{conclusion:'<verified text>'}}]}}}));
+              recovery:error.field==='changes'
+                ?{retry:'Keep the base revision. Send changes as a native array of patches.',
+                  shape:{changes:[{section:1,set:{conclusion:'<verified text>'}}]}}
+                :{retry:'Keep the verified bindings. Send sections as a native array of objects, without quoting the array or adding extra delimiters.',
+                  shape:{sections:[{title:'<heading>',conclusion:'<verified text>'}]}}}));
             break;
           }
           if(specTier!=='legacy')args=helpers.normalizeReportChanges(args);

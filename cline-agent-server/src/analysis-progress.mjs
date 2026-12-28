@@ -1264,24 +1264,45 @@ function trimSectionClosers(text,limit){
 export function reportSections(value,field='sections'){
   if(typeof value!=='string')return value;
   const limit=field==='changes'?32:20;
-  const error=field+' must be a JSON array of 1-'+limit+' objects. Pass an array directly, escape quotes inside text.';
-  if(value.length>131072)throw Error(error);
+  const invalid=(reason,position)=>{
+    const location=Number.isInteger(position)?' at offset '+position:'';
+    return Object.assign(Error(field+' must be a JSON array of 1-'+limit+' objects. '+reason+location+'.'),
+      {field,position});
+  };
+  if(value.length>131072)throw invalid('Encoded input exceeds 131072 characters');
   let sections;
   try{sections=JSON.parse(value);}
-  catch{
-    // Do not cross a property boundary or repair truncated output.
-    const repaired=value.replace(/("conclusion"\s*:\s*")((?:[^"\\]|\\.|(?<=[\p{L}\p{N}])"[\p{L}\p{N}][^"\\{}\[\]\r\n:]{0,127}"(?=[\p{L}\p{N}]))*)("(?=\s*[,}]))/gu,
-      (_,start,text,end)=>start+text.replace(/\\.|"/gu,x=>x==='"'?'\\"':x)+end);
-    try{sections=JSON.parse(repaired);}catch{
-      try{sections=JSON.parse(trimSectionClosers(repaired,limit));}catch{throw Error(error);}
+  catch(original){
+    // A serialized array may include the outer tool object's closing delimiter inside
+    // the field. Require an independently valid array before discarding it.
+    const text=value.trimEnd();
+    if(/[\]}]$/.test(text) && text.trimStart().startsWith('[')){
+      try{
+        const candidate=JSON.parse(text.slice(0,-1));
+        if(Array.isArray(candidate))sections=candidate;
+      }catch{} // Continue with the existing bounded repairs.
+    }
+    if(sections===undefined){
+      // Do not cross a property boundary or repair truncated output.
+      const repaired=value.replace(/("conclusion"\s*:\s*")((?:[^"\\]|\\.|(?<=[\p{L}\p{N}])"[\p{L}\p{N}][^"\\{}\[\]\r\n:]{0,127}"(?=[\p{L}\p{N}]))*)("(?=\s*[,}]))/gu,
+        (_,start,text,end)=>start+text.replace(/\\.|"/gu,x=>x==='"'?'\\"':x)+end);
+      try{sections=JSON.parse(repaired);}catch{
+        try{sections=JSON.parse(trimSectionClosers(repaired,limit));}catch{
+          const offset=/position (\d+)/.exec(original.message);
+          const incomplete=/unexpected end|unterminated/i.test(original.message);
+          throw invalid(incomplete?'Incomplete JSON':'Invalid JSON syntax',offset?Number(offset[1]):incomplete?value.length:undefined);
+        }
+      }
     }
   }
   // A single structured patch is unambiguous. Never guess missing syntax or targets.
   if(field==='changes' && sections?.set && typeof sections.set==='object' &&
      !Array.isArray(sections.set) && Object.keys(sections).every(k=>['set','section','chart','replace'].includes(k)))
     sections=[sections];
-  if(!Array.isArray(sections)||!sections.length||sections.length>limit||
-     sections.some(s=>!s||typeof s!=='object'||Array.isArray(s)))throw Error(error);
+  if(!Array.isArray(sections))throw invalid('Expected an array');
+  if(!sections.length||sections.length>limit)throw invalid('Received '+sections.length+' items');
+  const bad=sections.findIndex(s=>!s||typeof s!=='object'||Array.isArray(s));
+  if(bad>=0)throw invalid('Item '+(bad+1)+' is not an object');
   return sections;
 }
 

@@ -44,3 +44,8 @@ body{margin:0;background:#f3f6fa}
 .integration-example>.ant-typography{justify-self:end}
 @media(max-width:980px){.traffic-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:750px){.main{padding:14px}.top{padding:0 12px!important}.rule-row{grid-template-columns:1fr 1fr}.diff>div{grid-template-columns:1fr}.main h2.ant-typography{font-size:24px}}
+
+.capture-stats{display:grid;width:100%;gap:12px;grid-template-columns:repeat(auto-fit,minmax(117px,1fr));padding-top:12px;border-top:1px solid #d9ebe8}
+.capture-stats span,.capture-stats strong{display:block;font-variant-numeric:tabular-nums}
+.capture-stats span{color:#546978;font-size:12px;margin-bottom:4px}
+.capture-stats strong{color:#1d3842;font-size:14px}

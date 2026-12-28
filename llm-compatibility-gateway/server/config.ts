@@ -133,6 +133,7 @@ export class Store {
     `);
     // Keep the base schema version compatible with builds that only read environment-approved origins.
     this.db.exec('CREATE TABLE IF NOT EXISTS upstream_origins (origin TEXT PRIMARY KEY)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS metrics_time ON metrics(time)');
     this.approvedOrigins = new Set(this.db.prepare('SELECT origin FROM upstream_origins').all().map(row => String(row.origin)));
     this.current = this.getRevision();
     this.validate(this.current.config, false);
@@ -243,24 +244,13 @@ export class Store {
   history() { return this.db.prepare('SELECT version,time,action FROM revisions ORDER BY version DESC LIMIT 100').all(); }
   record(id: string, metadata: object) {
     this.db.prepare('INSERT INTO metrics VALUES (?,?,?)').run(id, new Date().toISOString(), JSON.stringify(metadata));
-    this.db.prepare('DELETE FROM metrics WHERE rowid <= (SELECT rowid FROM metrics ORDER BY rowid DESC LIMIT 1 OFFSET 4999) - 1').run();
   }
   metrics() {
     return this.db.prepare('SELECT id,time,metadata FROM metrics ORDER BY rowid DESC LIMIT 1000').all()
       .map(row => ({ id: row.id, time: row.time, ...JSON.parse(String(row.metadata)) }));
   }
   traffic(range: TrafficRange, now = Date.now()) {
-    const samples = this.db.prepare(`
-      SELECT time, json_extract(metadata, '$.status') AS status,
-        json_extract(metadata, '$.elapsedMs') AS elapsedMs,
-        json_extract(metadata, '$.firstTokenMs') AS firstTokenMs
-      FROM metrics WHERE time BETWEEN ? AND ?
-    `).all(new Date(trafficStart(range, now)).toISOString(), new Date(now).toISOString());
-    return summarizeTraffic(samples.map(row => ({
-      time: String(row.time), status: Number(row.status),
-      elapsedMs: typeof row.elapsedMs === 'number' ? row.elapsedMs : null,
-      firstTokenMs: typeof row.firstTokenMs === 'number' ? row.firstTokenMs : null,
-    })), range, now);
+    return readTraffic(this.db,range,now);
   }
   saveCheck(model: string, version: number, findings: object[], profile: Profile) {
     // Old releases continue to read the findings array after an image rollback.
@@ -274,4 +264,21 @@ export class Store {
         return { ...row, profile: findings[0]?.profile ?? 'generic', findings };
       });
   }
+}
+
+export function readTraffic(db:DatabaseSync,range:TrafficRange,now=Date.now()){
+  const samples = db.prepare(`
+    SELECT time, json_extract(metadata, '$.status') AS status,
+      json_extract(metadata, '$.elapsedMs') AS elapsedMs,
+      json_extract(metadata, '$.firstTokenMs') AS firstTokenMs
+    FROM metrics WHERE time BETWEEN ? AND ?
+  `).iterate(new Date(trafficStart(range, now)).toISOString(), new Date(now).toISOString());
+  function* records(){
+    for(const row of samples)yield {
+      time: String(row.time), status: Number(row.status),
+      elapsedMs: typeof row.elapsedMs === 'number' ? row.elapsedMs : null,
+      firstTokenMs: typeof row.firstTokenMs === 'number' ? row.firstTokenMs : null,
+    };
+  }
+  return summarizeTraffic(records(),range,now);
 }

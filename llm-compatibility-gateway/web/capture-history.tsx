@@ -1,12 +1,15 @@
 import React,{useEffect,useState} from 'react';
-import {Alert,Button,Card,DatePicker,Form,Radio,InputNumber,Input,Modal,Select,Space,Table,Tabs,Tag,Typography} from 'antd';
+import {Alert,Button,Card,DatePicker,Form,Radio,InputNumber,Input,Modal,Popconfirm,Switch,Select,Space,Table,Tabs,Tag,Typography} from 'antd';
+import type {Policy as StoredPolicy} from '../server/history.js';
 import type {Config,Model} from '../server/config.js';
 import type {RecordView,diagnoseRecord} from '../server/replay-package.js';
 import type {Protocol} from '../protocol/compat-schema.js';
 
 type Report=ReturnType<typeof diagnoseRecord>;
-type Entry={principal?:string;task?:string;attempt?:string;requestId?:string;id:string;time:number;model:string;status:number;session?:string;outcome:string;limited:number};
-type Listing={rows:Entry[];page:number;total:number;principals:{value:string;label:string}[];policy:Policy;audit:unknown[]};
+type Entry={pin:number;reason?:string;debug:number;principal?:string;task?:string;attempt?:string;requestId?:string;id:string;time:number;model:string;status:number;session?:string;outcome:string;limited:number};
+type Storage={partial:number;compressed:number;paused:boolean;used:number;count:number;oldest:number;free:number;reserve:number;sessions:number;errors:number;
+  lastClean:number;lost:number;queued:number;peak:number;failures:{time:number;id:string;reason:string}[]};
+type Listing={storage:Storage;rows:Entry[];page:number;total:number;principals:{value:string;label:string}[];policy:Policy;audit:unknown[]};
 type Filters={principal?:string;task?:string;model?:string;status?:string;request?:string;session?:string;from?:number;to?:number};
 type Apply=(model:Model,config:Protocol)=>void;
 const path='/admin/request-capture/history';
@@ -40,8 +43,14 @@ function Reports({rows}:{rows:Report[]}){
       {title:'建议',render:(_,r)=>r.results.map(v=>v.suggested?.tools??'保留配置').join(', ')}
     ]}/>;
 }
-const modes={continuous:'连续捕获',once:'单次捕获',task:'按任务捕获',session:'按会话捕获',off:'已关闭'};
-type Policy={mode:keyof typeof modes;principal?:string;target?:string;model?:string;hours:number;count:number;mib:number;version:number};
+const modes={continuous:'连续捕获',once:'单次捕获',task:'按任务捕获',session:'按会话捕获',off:'仅元数据'};
+type Policy=StoredPolicy & {deep?:boolean};
+function bytes(n:number){
+  if(n<1024)return n+' B';
+  if(n<1048576)return (n/1024).toFixed(1)+' KiB';
+  if(n<1073741824)return (n/1048576).toFixed(1)+' MiB';
+  return (n/1073741824).toFixed(2)+' GiB';
+}
 function CaptureSettings({listing,config,refresh}:{listing:Listing;config:Config;refresh:()=>Promise<void>}){
   const [open,setOpen]=useState(false);
   const [err,setErr]=useState('');
@@ -49,25 +58,62 @@ function CaptureSettings({listing,config,refresh}:{listing:Listing;config:Config
   const mode=Form.useWatch('mode',form);
   const targeted=mode==='task'||mode==='session';
   const p=listing.policy;
-  return <div className="capture-bar">
+  const [stats,setStats]=useState(listing.storage);
+  const [warning,setWarning]=useState('');
+  const [changed,setChanged]=useState(false);
+  useEffect(()=>{
+    setStats(listing.storage);setChanged(false);
+    let active=true;
+    const timer=setInterval(async()=>{
+      if(document.hidden)return;
+      try{
+        const next=await post<{storage:Storage;version:number}>('/stats',{});
+        if(active){setStats(next.storage);setChanged(next.version!==p.version);setWarning('');}
+      }catch{if(active)setWarning('捕获服务暂不可用，统计可能过期');}
+    },15000);
+    return ()=>{active=false;clearInterval(timer);};
+  },[listing]);
+  const cleanup=async(purge:boolean)=>{
+    try{await post('/clean',{purge});setWarning('');await refresh();}
+    catch(e){setWarning((e as Error).message);}
+  };
+  return <>
+  <div className="capture-bar">
     <Space wrap>
-      <Tag color={p.mode==='off'?'default':'green'}>{modes[p.mode]}</Tag>
-      <strong>历史捕获</strong>
+      <strong>报文存储</strong>
+      <Tag color={stats.paused?'orange':p.mode==='off'?'default':'green'}>{stats.paused?'磁盘保护 · 暂停写入':p.deepUntil?'深度诊断':modes[p.mode]}</Tag>
+      {p.deepUntil&&<span>截至 {new Date(p.deepUntil).toLocaleString()}</span>}
       {p.principal&&<Tag>{listing.principals.find(c=>c.value===p.principal)?.label??'绑定已变更'}</Tag>}
       {p.model&&<Tag>{p.model}</Tag>}
       {p.target&&<Tag>目标 · {p.target.slice(0,10)}</Tag>}
-      <Typography.Text type="secondary">保留 {p.hours} 小时 · {p.count} 条 · {p.mib} MiB，达到任一上限自动清理</Typography.Text>
+      <Typography.Text type="secondary">正常 {p.hours} 小时 · 异常 {p.errorHours} 小时 · SSE {p.sseHours} 小时</Typography.Text>
     </Space>
-    <Button onClick={()=>{setErr('');setOpen(true);}}>捕获设置</Button>
-    <Modal open={open} title="历史捕获设置" destroyOnHidden onCancel={()=>setOpen(false)} footer={null}>
-      <Form form={form} layout="vertical" initialValues={{...p,target:undefined}} clearOnDestroy
+    <Space wrap>
+      <Button onClick={()=>cleanup(false)}>清理过期报文</Button>
+      <Popconfirm title="永久清除所有未保留的历史报文？" description="所有客户端都会受到影响。监控元数据不受影响。" okText="确认清除" cancelText="取消" onConfirm={()=>cleanup(true)}>
+        <Button danger>清除未保留报文</Button>
+      </Popconfirm>
+      <Button onClick={()=>{setErr('');setOpen(true);}}>捕获设置</Button>
+    </Space>
+    <div className="capture-stats">
+      {Object.entries({'存储占用':bytes(stats.used)+' / '+bytes(p.mib*1048576),'磁盘剩余':bytes(stats.free),
+        '最早记录':stats.oldest?new Date(stats.oldest).toLocaleString():'—','已捕获请求':stats.count,
+        '绑定会话':stats.sessions,'异常请求':stats.errors,'部分报文':stats.partial,'待写入':stats.queued,'本次运行丢失':stats.lost,
+        '最近清理':new Date(stats.lastClean).toLocaleTimeString()}).map(([k,v])=>
+        <div key={k}><span>{k}</span><strong style={{color:k==='本次运行丢失'&&v?'#b54708':undefined}}>{v}</strong></div>)}
+    </div>
+    <Typography.Text type="secondary">压缩文件 {bytes(stats.compressed)} · 磁盘保护线 {bytes(stats.reserve)} · 队列峰值 {bytes(stats.peak)} · 每 15 秒刷新统计</Typography.Text>
+    {!!stats.failures.length&&<details className="full"><summary>最近丢失的请求</summary>
+      {stats.failures.map(f=><div key={f.id}>{new Date(f.time).toLocaleString()}　{f.id}　{f.reason}</div>)}</details>}
+    <Modal width={760} open={open} title="历史捕获设置" destroyOnHidden onCancel={()=>setOpen(false)} footer={null}>
+      <Form form={form} layout="vertical" initialValues={{...p,deep:!!p.deepUntil,target:undefined}} clearOnDestroy
         onFinish={async values=>{
           try{
             await post('/policy',{...values,version:p.version,target:targeted?values.target:undefined});
             setOpen(false);await refresh();
           }catch(e){setErr((e as Error).message);}
         }}>
-        <Form.Item name="mode" label="捕获方式"><Radio.Group options={Object.entries(modes).map(([value,label])=>({value,label:value==='off'?'关闭':label}))}/></Form.Item>
+        <Form.Item name="mode" label="捕获方式"><Radio.Group options={Object.entries(modes).map(([value,label])=>({value,label:label}))}/></Form.Item>
         <Form.Item name="principal" label="绑定客户端" rules={[{required:targeted,message:'请选择可信客户端'}]}>
           <Select allowClear placeholder="全部客户端" options={listing.principals}/>
         </Form.Item>
@@ -75,17 +121,25 @@ function CaptureSettings({listing,config,refresh}:{listing:Listing;config:Config
           rules={[{required:true,pattern:/^[A-Za-z0-9_-]{1,128}$/,message:'请输入原始 Runtime ID'}]}>
           <Input autoComplete="off" placeholder="输入原始标识，保存后仅保留匿名值"/>
         </Form.Item>}
-        <Form.Item name="model" label="限定模型"><Select allowClear placeholder="全部模型" options={config.models.map(m=>({value:m.alias,label:m.alias}))}/></Form.Item>
-        <Space wrap>{([['hours','保留小时',8760],['count','记录上限',2000],['mib','容量 MiB',15]] as const).map(([name,label,max])=>
+        {mode==='session'&&<Form.Item name="deep" valuePropName="checked" preserve={false} label="深度诊断（仅当前指定会话，额外记录耗时和请求大小，到期后切换为仅元数据）"><Switch/></Form.Item>}
+        <Form.Item name="model"  label="限定模型"><Select allowClear placeholder="全部模型" options={config.models.map(m=>({value:m.alias,label:m.alias}))}/></Form.Item>
+        <Space wrap>{([
+          ['hours','正常报文（小时）',8760],['errorHours','异常报文（小时）',8760],['sseHours','SSE 分片（小时）',8760],['pinHours','保留会话（小时）',8760],
+          ['metadataHours','监控索引（小时）',8760],['debugHours','深度诊断（小时）',24],['requestKiB','单请求上限 KiB',4096],['count','记录上限',5000000],
+          ['mib','存储上限 MiB',1048576],['freeMiB','最低剩余 MiB',10485760],['freePercent','最低剩余 %',95]
+        ] as const).map(([name,label,max])=>
           <Form.Item key={name} name={name} label={label} rules={[{required:true,type:'number',min:1,max}]}>
-            <InputNumber min={1} max={max} precision={0} style={{width:133}}/>
+            <InputNumber min={1} max={max} precision={0} style={{width:159}}/>
           </Form.Item>)}</Space>
-        <Alert showIcon type="warning" message="全局设置对后续请求生效。缩小上限会立即清理超出范围的历史，无法恢复。临时预览独立控制。"/>
+        <Alert showIcon type="warning" message="空间保护取两项最低剩余中的较大值。容量到 90% 时清理至 80%，优先淘汰未保留的报文。缩小上限可能立即删除历史。仅元数据会暂停新报文留存，临时预览独立控制。"/>
         {err&&<Alert type="error" message={err}/>}
         <Button type="primary" htmlType="submit" style={{marginTop:16}}>保存捕获设置</Button>
       </Form>
     </Modal>
-  </div>;
+  </div>
+  {warning&&<Alert type="warning" message={warning}/>}
+  {changed&&<Alert type="info" message="捕获设置已变化，请点击查询历史刷新"/>}
+  </>;
 }
 export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;only?:Model}){
   const [filter,setFilter]=useState<Filters>({model:only?.alias});
@@ -98,6 +152,12 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
   const [timeline,setTimeline]=useState<Entry[]>();
   const short=(v?:string)=>v?<Typography.Text title={v} copyable={{text:v}}>{v.slice(0,8)}</Typography.Text>:'—';
   const view=(r:Entry)=>work(async()=>setDetail(await post<RecordView>('/detail',{id:r.id})));
+  const pin=(r:Entry)=>work(async()=>{
+    await post('/pin',{id:r.id,keep:!(r.pin>Date.now())});
+    setListing(await post<Listing>('',{...applied,page:listing?.page??1,size:pageSize}));
+    const current=(await post<{rows:Entry[]}>('/timeline',{id:r.id})).rows;
+    setTimeline(previous=>previous?.[0].id===r.id?current:previous);
+  });
   const [detail,setDetail]=useState<RecordView>();
   const [reports,setReports]=useState<Report[]>();
   const [source,setSource]=useState<Entry>();
@@ -177,7 +237,7 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
         {title:'请求 ID',render:(_,r)=>short(r.id)},
         {title:'任务 ID',render:(_,r)=>short(r.task)},
         {title:'会话 ID',render:(_,r)=>short(r.session)},
-        {title:'状态',render:(_,r)=><Tag color={r.outcome==='normal'?'green':'red'}>{r.status}{r.limited?' 部分':''}</Tag>},
+        {title:'状态',render:(_,r)=><><Tag color={r.outcome==='normal'?'green':'red'}>{r.status}{r.limited?' 部分':''}</Tag>{r.pin>Date.now()&&<Tag color="blue">已保留</Tag>}</>},
         {title:'操作',fixed:'right',width:450,render:(_,r)=><Space size={4}>
           <Button size="small" onClick={()=>view(r)}>详情</Button>
           <Button size="small" disabled={busy} onClick={()=>work(()=>review(r))}>离线诊断</Button>
@@ -193,7 +253,10 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
       {source&&model&&suggestion&&!framework&&<Button onClick={()=>apply(model,suggestion)}>预填建议配置</Button>}
     </Card>}
     <Modal title="会话详情 · 按请求开始时间排列" open={!!timeline} width={1030} onCancel={()=>setTimeline(undefined)}
-      footer={timeline?.length?<Button type="primary" onClick={()=>save({scope:'session',id:timeline[0].id})}>导出完整会话 ZIP</Button>:null}>
+      footer={timeline?.length?<Space>
+        {timeline[0].pin>Date.now()&&<span>保留到 {new Date(timeline[0].pin).toLocaleString()}</span>}
+        <Button disabled={busy} onClick={()=>pin(timeline[0])}>{timeline[0].pin>Date.now()?'取消保留':'保留当前会话'}</Button>
+        <Button type="primary" onClick={()=>save({scope:'session',id:timeline[0].id})}>导出完整会话 ZIP</Button></Space>:null}>
       {timeline?.length&&<>
         <Typography.Paragraph>客户端 {listing?.principals.find(c=>c.value===timeline[0].principal)?.label}　会话 {timeline[0].session}　共 {timeline.length} 条</Typography.Paragraph>
         <Table size="small" rowKey="id" dataSource={timeline} pagination={{pageSize:8}} columns={[
@@ -210,6 +273,7 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
       </>}
     </Modal>
     <Modal open={!!detail} width={920} title="请求详情 · 脱敏结构" onCancel={()=>setDetail(undefined)} footer={null} destroyOnHidden>
+      {detail?.fragmentsExpired&&<Alert type="warning" message="SSE 分片已过期，当前仅保留合并结果"/>}
       {detail&&<Tabs items={Object.entries({'原始请求':detail.inbound,'转发请求':detail.forwarded,'上游响应':detail.upstream,
         '网关结果':detail.gateway,'协议与关联':{...detail,inbound:undefined,forwarded:undefined,upstream:undefined,gateway:undefined}})
         .map(([key,value])=>({key,label:key,children:<Json value={value}/>}))}/>}

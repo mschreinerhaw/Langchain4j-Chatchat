@@ -101,6 +101,9 @@ try{
   await settings.getByText('按任务捕获',{exact:true}).click();
   await shot(a,'settings',settings);
   await a.keyboard.press('Escape');
+  // A migrated instance can also have unbound legacy rows with these demo IDs.
+  const scope=a.getByRole('combobox',{name:'筛选客户端'});
+  await scope.focus();await scope.press('ArrowDown');await scope.press('Enter');
   const taskRows=await filter('任务 ID 或匿名标识','stand-task');
   assert.equal(taskRows.length,7);
   await transfer('task',button(rows.first(),'导出任务'),7);
@@ -112,8 +115,16 @@ try{
   const timeline=a.getByRole('dialog');
   await button(timeline,'导出完整会话 ZIP').waitFor();
   assert.equal(await timeline.locator('tbody tr.ant-table-row').count(),2);
+  await button(timeline,'保留当前会话').click();
+  await button(timeline,'取消保留').waitFor();
+  const pinned=await (await a.request.post(path,{data:{session:'demo-session-private',principal:sessions[0].principal}})).json();
+  assert.ok(pinned.rows.every(r=>r.pin>Date.now()));
   await shot(a,'session',timeline);
-  await a.keyboard.press('Escape');
+  await button(timeline,'取消保留').click();
+  await button(timeline,'保留当前会话').waitFor();
+  data.pin=true;
+  await timeline.locator('.ant-modal-close').click();
+  await timeline.waitFor({state:'hidden'});
   await button(rows.first(),'详情').click();
   await a.getByRole('tab',{name:'上游响应'}).click();
   await shot(a,'frames',a.getByRole('dialog'));
@@ -136,7 +147,7 @@ try{
   const modal=a.getByRole('dialog');
   await button(modal,'预填建议配置').waitFor();
   await shot(a,'diagnosis',modal);
-  await transfer('repair',button(modal,'导出 ZIP'),1);
+  await transfer('repair',button(modal,'导出 ZIP').first(),1);
   await button(modal,'预填建议配置').click();
   await a.getByText('编辑模型映射',{exact:true}).waitFor();
   const parser=b.getByRole('combobox',{name:'离线解析器'});
@@ -163,7 +174,7 @@ try{
   assert.equal(audit.rows.length,0);
   assert.equal(audit.audit[0].ok,0);
   assert.ok(audit.audit.filter(x=>x.action==='import'&&x.ok).length>=7);
-  for(const mode of ['按任务捕获','连续捕获']){
+  for(const mode of ['仅元数据','按任务捕获','连续捕获']){
     await button(b,'捕获设置').click();
     const dialog=b.getByRole('dialog');
     await dialog.getByText(mode,{exact:true}).click();

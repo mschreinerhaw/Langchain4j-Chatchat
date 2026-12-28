@@ -60,7 +60,7 @@ if(import.meta.main){
       let body='';
       for await(const chunk of req){
         body+=chunk;
-        if(body.length>32000)throw Error();
+        if(body.length>(process.env.ROLLING_BENCH==='disposable'?600000:32000))throw Error();
       }
       const {model,tools,stream}=JSON.parse(body);
       if(!models.includes(model)||!stream||tools?.length!==1||tools[0].function.name!=='gateway_echo')throw Error();

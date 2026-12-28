@@ -18,12 +18,16 @@ export const compactProtocol=protocolSchema.pick({tools:true,reasoning:true,allo
 export const parserName=protocolSchema.shape.tools;
 const side=z.object({parts:z.array(z.object({index:z.number().int().nonnegative(),data:sample}).strict()).max(16),
   events:z.array(z.enum(['data','usage','done','error','invalid','metadata'])).max(8192),
+  ms:z.array(z.number().int().nonnegative()).max(8192).optional(),
   links:z.array(ref).max(4096),limited:z.boolean(),fallback:z.string().max(65536).optional()}).strict();
 export const record=z.object({
   id:z.string().uuid(),model:ref,session:ref.optional(),task:ref.optional(),attempt:ref.optional(),principal:ref.optional(),client:ref,requestId:ref.optional(),
   time:z.number().int().nonnegative(),revision:z.number().int().nonnegative(),
   status:z.number().int().min(100).max(599),upstreamStatus:z.number().int().min(100).max(599).optional(),
   finding:z.enum(['parameters','truncated','unknown','marker']).optional(),
+  fragmentsExpired:z.boolean().optional(),
+  diagnostic:z.object({elapsedMs:z.number().nonnegative(),firstTokenMs:z.number().nonnegative().optional(),
+    requestBytes:z.number().nonnegative().optional(),upstreamHeadersMs:z.number().nonnegative().optional()}).strict().optional(),
   outcome:z.enum(['normal','error']),error:z.enum(['http','protocol','cancelled','other']).optional(),
   protocol:compactProtocol,inbound:requestView,forwarded:requestView.optional(),upstream:side,gateway:side
 }).strict();

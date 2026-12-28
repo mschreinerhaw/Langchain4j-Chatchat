@@ -139,7 +139,10 @@ function hasEffectiveOutput(delta: JsonObject) {
 export async function proxy(options: {
   body: JsonObject; model: Model; service: Service; signal: AbortSignal;
   writer: StreamWriter; trace?: Trace; direct?: boolean; headers?: JsonObject; secrets?: string[];
-  history?:import('./history-capture.js').HistoryCapture;
+  history?:Pick<import('./history-capture.js').HistoryCapture,'start'|'event'>&{
+    raw:(frame:JsonObject,stream:boolean,encoded:string)=>void;
+    output:(frame:JsonObject,stream:boolean,encoded?:string)=>void;
+  };
   onFrame?: (frame: JsonObject, stream: boolean) => void;
   onForward?: (body: JsonObject, upstreamModel: string, origin: string, path: string, protocol: Protocol) => void;
   onUpstreamError?: (record: JsonObject) => Promise<void>;
@@ -223,7 +226,7 @@ export async function proxy(options: {
       if (trace) await report('upstream_response', { status, body: rawText });
       let raw:JsonObject;
       try{raw=parseObject(rawText);}catch(e){options.history?.event('invalid',rawText);throw e;}
-      options.history?.raw(raw,false);
+      options.history?.raw(raw,false,rawText);
       if (raw.error != null) failureBody = raw;
       options.onFrame?.(raw,false);
       const data = adapt(raw, activeModel, 'response', direct, response,observation);
@@ -283,7 +286,7 @@ export async function proxy(options: {
       }
       let raw:JsonObject;
       try{raw=parseObject(event.data!);}catch(e){options.history?.event('invalid',event.data);throw e;}
-      options.history?.raw(raw,true);
+      options.history?.raw(raw,true,event.data!);
       if (raw.error != null) failureBody = raw;
       options.onFrame?.(raw,true);
       const data = adapt(raw, activeModel, 'sse', direct, response,observation,eventName);
@@ -311,10 +314,11 @@ export async function proxy(options: {
         if (fingerprint === lastUsageFrame) continue;
         lastUsageFrame = fingerprint;
       }
-      options.history?.output(data,true);
+      const encoded=JSON.stringify(data);
+      options.history?.output(data,true,encoded);
       await report('gateway', { status, event: data, fields: event.other });
       const other = eventName && eventName === protocol.usageEvent ? event.other.filter(line => !line.startsWith('event:')) : event.other;
-      await send(eventText({ other, data: JSON.stringify(data) }));
+      await send(eventText({ other, data: encoded }));
     }
     if (!done) throw protocolError('上游在 SSE 结束标记前断开');
     completedResponse=true;

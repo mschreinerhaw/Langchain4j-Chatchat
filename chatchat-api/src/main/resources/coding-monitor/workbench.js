@@ -179,6 +179,10 @@ window.createAgentWorkbench = function ({request, route, toolFeedback, notice, l
   }
  }
  function reset() {
+  byId('guide').open=false;
+  delete byId('guide').dataset.signature;
+  byId('guide-title').textContent='AGENTS.md 初始化 · 等待记录';
+  byId('guide-body').replaceChildren();
   projectKey='';
   projectBar.replaceChildren();
   projectBar.style.display='none';
@@ -268,6 +272,65 @@ window.createAgentWorkbench = function ({request, route, toolFeedback, notice, l
    return cell;
   });
   byId('metrics').replaceChildren(...list);
+ }
+ function renderGuide(events) {
+  const panel=byId('guide'), summary=byId('guide-title'), body=byId('guide-body');
+  const timeline=events.filter(e=>e.workbench?.guideState ||
+   (e.nativeEventType==='model.request.completed' && Number.isInteger(e.analysisGuideCount)));
+  const latest=timeline.at(-1);
+  const signature=[latest?.sessionId,latest?.sequence,timeline.length,detail?.outcome?.endedAt].join('/');
+  if(panel.dataset.signature===signature)return;
+  panel.dataset.signature=signature;
+  const offset=body.scrollTop;
+  body.replaceChildren();
+  const reasons={STARTER_DISABLED:'未启用分析初始化',UNSUPPORTED_MODE:'当前模式不适用',NO_CATALOG:'缺少合规目录路径',
+   INVALID_CATALOG:'数据目录校验未通过',NO_DECLARATION:'目录未提供有效指引声明',INVALID_JSON:'目录 JSON 解析失败',
+   ENOENT:'文件不存在',EACCES:'访问被拒绝',EPERM:'权限不足',EROFS:'文件系统只读',ENOSPC:'空间不足',INSTALL_ERROR:'写入或回读校验失败'};
+  const groups=new Map();
+  for(const row of timeline){
+   if(!groups.has(row.sessionId))groups.set(row.sessionId,[]);
+   groups.get(row.sessionId).push(row);
+  }
+  let label='当前已加载事件中无记录';
+  if(!groups.size)body.append(el('div','新任务可等待初始化事件。历史任务请加载更早事件，旧版本可能未记录。'));
+  for(const [id,rows] of [...groups].reverse()){
+   const group=el('section');
+   const init=rows.filter(e=>e.workbench?.guideState), last=init.at(-1)?.workbench;
+   const status={STARTED:'开始初始化',VERIFIED:'已写入并回读一致',FAILED:'初始化失败',SKIPPED:'已跳过'};
+   group.append(el('strong','Session '+(id||'未记录')+' · /workspace/AGENTS.md'));
+   for(const e of init){
+    const {guideState,guideReason}=e.workbench;
+    group.append(el('div',clock(eventTime(e))+' · '+status[guideState]+(guideReason?' · '+(reasons[guideReason]||guideReason):'')));
+   }
+   if(last?.guideHash)group.append(el('div','文件正文 SHA-256（去首尾空白） '+last.guideHash));
+   if(last?.guideText){
+    const pre=el('pre');
+    pre.textContent=last.guideText;
+    group.append(pre);
+   }
+   const requests=rows.filter(e=>Number.isInteger(e.analysisGuideCount));
+   let matched=0, absent=0, duplicate=0, mismatch=0, unknown=0;
+   const list=el('div');
+   for(const r of requests){
+    let state;
+    if(!r.analysisGuideCount){absent++;state='未检出';}
+    else if(r.analysisGuideCount>1){duplicate++;state='重复加载';}
+    else if(!last?.guideHash||!r.analysisGuideSha256){unknown++;state='已检出，缺少比对依据';}
+    else if(last.guideHash!==r.analysisGuideSha256){mismatch++;state='哈希不一致';}
+    else{matched++;state='正文一致';}
+    list.append(el('div',clock(eventTime(r))+' · '+state+' · '+r.analysisGuideCount+' 份 / '+(r.analysisGuideChars??'—')+
+     ' 字符 · analysis-core 标记 '+(r.analysisCoreCount??'—')+' · 分析命令标记 '+(r.analysisCommandCount??'—')+
+     ' · 请求 '+(r.requestId||'—')+(r.analysisGuideSha256?' · SHA-256 '+r.analysisGuideSha256:'')));
+   }
+   const result=(status[last?.guideState]||'初始化未记录')+' · '+(requests.length?
+    '请求正文一致 '+matched+'/'+requests.length+(absent?' · 未检出 '+absent:'')+(duplicate?' · 重复 '+duplicate:'')+
+     (mismatch?' · 不一致 '+mismatch:'')+(unknown?' · 无法比对 '+unknown:''):'暂无请求核验记录');
+   if(id===latest.sessionId)label=result;
+   group.append(el('strong',result),list);
+   body.append(group);
+  }
+  summary.textContent='AGENTS.md 初始化 · '+label+(groups.size>1?' · 共 '+groups.size+' 个会话':'');
+  body.scrollTop=offset;
  }
  function timings(events) {
   const out=detail?.outcome;
@@ -825,6 +888,7 @@ window.createAgentWorkbench = function ({request, route, toolFeedback, notice, l
   const events=[...rows.values()].sort((left,right)=>left.sequence-right.sequence);
   byId('connection').textContent = document.getElementById('connection').textContent;
   metrics(events);
+  renderGuide(events);
   timings(events);
   inventory(events);
   void loadProject();

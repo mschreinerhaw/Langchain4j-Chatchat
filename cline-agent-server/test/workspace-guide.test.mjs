@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
-import {analysisGuide} from '../src/workspace-guide.mjs';
+import {analysisGuide,installAnalysisGuide} from '../src/workspace-guide.mjs';
 import {modelReceipt} from '../src/model-receipt.mjs';
 
 const config={analysisMetadataPath:'input/data/2/data-supply-manifest.json',deliveryRules:[{formats:['html','unsafe']}]};
@@ -81,4 +81,14 @@ test('verified reuse across distinct requests excludes new pages and changed evi
  assert.equal(resultCycle(messages)?.reason,'REPEATED_VERIFIED_REUSE');
  messages.at(-1).content=JSON.stringify({...JSON.parse(messages.at(-1).content),nextOffset:10});
  assert.equal(resultCycle(messages),undefined);
+});
+
+test('guide telemetry distinguishes skipped and failed without leaking paths',async()=>{
+ const steps=[], observe=e=>steps.push(e);
+ await installAnalysisGuide('.',{},cap,observe);
+ assert.deepEqual(steps,[{guideState:'STARTED'},{guideState:'SKIPPED',guideReason:'STARTER_DISABLED'}]);
+ steps.length=0;
+ await assert.rejects(installAnalysisGuide('nonexistent-private-workspace',
+   {...config,openCodeOciShell:true,analysisStarter:true},cap,observe),{code:'ENOENT'});
+ assert.deepEqual(steps,[{guideState:'STARTED'},{guideState:'FAILED',guideReason:'ENOENT'}]);
 });

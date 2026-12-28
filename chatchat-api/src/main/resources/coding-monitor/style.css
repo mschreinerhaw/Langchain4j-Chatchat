@@ -80,6 +80,10 @@
 .wb-actions{display:flex;gap:.35rem;flex-wrap:wrap;justify-content:flex-end}
 .wb-metrics{display:flex;overflow:auto;gap:1rem;padding:.6rem 1rem;border-bottom:1px solid var(--wb-rule)}
 .wb-metrics>div{flex:none;min-width:3.5rem}.wb-metrics dt,.wb-muted,.wb-tree small{color:var(--wb-sub);font-size:.73rem}.wb-metrics dd{margin:0;font-size:.8rem;white-space:nowrap}
+#wb-guide-title{color:var(--wb-accent);font-weight:600;overflow-wrap:anywhere}
+#wb-guide-body{max-height:38vh;overflow:auto;overflow-wrap:anywhere;padding:0 1rem;font-size:.84rem;line-height:1.7}
+#wb-guide-body section{padding:.6rem 0;border-top:1px solid var(--wb-rule)}
+#wb-guide-body pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.65rem;background:var(--wb-bg);color:var(--wb-ink)}
 .wb-timing{background:var(--wb-panel);border-bottom:1px solid var(--wb-rule)}.wb-timing summary{cursor:pointer;padding:.45rem .75rem;font-size:.8rem}
 .wb-split{display:grid;grid-template-columns:minmax(0,var(--wb-left)) 7px minmax(0,1fr);min-height:0;height:clamp(390px,53vh,720px)}
 .wb:fullscreen .wb-split{height:62vh}

@@ -1,5 +1,5 @@
 import {lstat,open,readFile,realpath,rename,unlink} from 'node:fs/promises';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 
 const catalog=/^input\/data\/\d{1,2}\/data-supply-manifest\.json$/;
@@ -55,14 +55,26 @@ export function analysisGuide(manifest,config,cap){
   ].join('\n');
 }
 
-export async function installAnalysisGuide(root,config,cap){
-  if(!config.openCodeOciShell||config.openCodeStudio||!config.analysisStarter||!catalog.test(config.analysisMetadataPath))return;
+export async function installAnalysisGuide(root,config,cap,observe=()=>{}){
+  observe({guideState:'STARTED'});
+  try {
+    return await writeAnalysisGuide(root,config,cap,observe);
+  } catch(error) {
+    observe({guideState:'FAILED',guideReason:['ENOENT','EACCES','EPERM','EROFS','ENOSPC'].includes(error.code)?error.code:
+      error instanceof SyntaxError?'INVALID_JSON':'INSTALL_ERROR'});
+    throw error;
+  }
+}
+
+async function writeAnalysisGuide(root,config,cap,observe){
+  const skip=guideReason=>{observe({guideState:'SKIPPED',guideReason});};
+  if(!config.openCodeOciShell||config.openCodeStudio||!config.analysisStarter||!catalog.test(config.analysisMetadataPath))return skip(!config.analysisStarter?'STARTER_DISABLED':!config.openCodeOciShell||config.openCodeStudio?'UNSUPPORTED_MODE':'NO_CATALOG');
   const path=join(root,config.analysisMetadataPath);
   const stat=await lstat(path);
-  if(!stat.isFile()||stat.size>16*1024*1024||await realpath(path)!==path)return;
+  if(!stat.isFile()||stat.size>16*1024*1024||await realpath(path)!==path)return skip('INVALID_CATALOG');
   const manifest=JSON.parse(await readFile(path,'utf8'));
   const text=analysisGuide(manifest,config,cap);
-  if(!text)return;
+  if(!text)return skip('NO_DECLARATION');
   const base=await lstat(root);
   if(!base.isDirectory()||await realpath(root)!==root||base.uid!==0||(base.mode&0o022))
     throw Error('Analysis instructions require the protected workspace root');
@@ -75,6 +87,10 @@ export async function installAnalysisGuide(root,config,cap){
     await file.chmod(0o440);
     await file.sync();
     await rename(temp,target);
+    const actual=await readFile(target,'utf8');
+    if(actual!==text)throw Error('Workspace guide readback mismatch');
+    observe({guideState:'VERIFIED',guideText:actual.trim(),
+      guideHash:createHash('sha256').update(actual.trim()).digest('hex')});
     return {command:manifest.workspaceGuide.command===true};
   }finally{
     await file.close();

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=monitor-20261226-status-wrap"><script src="/monitor/workbench.js?v=workbench-10" defer></script><script src="/monitor/app.js?v=monitor-agent-158" defer></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=monitor-guide-1"><script src="/monitor/workbench.js?v=workbench-11" defer></script><script src="/monitor/app.js?v=monitor-agent-158" defer></script></head>
 <body><header class="top"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 17h6l4-10 5 18 3-8h6"/></svg><strong>Runtime OS</strong><span>任务监控</span></div>
 <div class="account-tools"><span id="account"></span><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
@@ -83,6 +83,7 @@
 <div id="workbench" class="wb">
 <header class="wb-toolbar"><div><h2>Agent 工作台</h2><span id="wb-connection" class="wb-muted"></span></div><div class="wb-actions"><button id="wb-theme" type="button">切换主题</button><button id="wb-full" type="button">全屏</button></div></header>
 <div id="wb-metrics" class="wb-metrics" aria-label="实际运行指标"></div>
+<details class="wb-timing" id="wb-guide"><summary id="wb-guide-title">AGENTS.md 初始化 · 等待记录</summary><div id="wb-guide-body" tabindex="0"></div></details>
 <details class="wb-timing"><summary>阶段计时</summary><div id="wb-timing" class="wb-metrics"></div></details>
 <div class="wb-split">
 <section class="wb-conversation" aria-labelledby="wb-events-title">

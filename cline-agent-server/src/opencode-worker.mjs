@@ -341,7 +341,7 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
   return { permissions, profiles, review, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection };
 }
 
-export async function openCodeWorker(config, session) {
+export async function openCodeWorker(config, session, observeGuide) {
   if (process.platform !== 'linux' || process.getuid?.() !== 0 || config.coreUid !== 10001 ||
       config.workspaces.project !== '/workspace' || !config.deliveryBinding)
     throw Error('OpenCode requires the restricted Native Silo Worker');
@@ -361,7 +361,7 @@ export async function openCodeWorker(config, session) {
   const configFile = join(dirname(profile), 'opencode-worker.json');
   const { permissions, profiles, review, resources, codeMode, directAlias, browser, business, workflows, collaboration, progress, dashboard, fileInspection } = openCodeWorkerPermissions(config, agent, await businessAgents(config));
   const guide=agent==='runtime-analysis' && await installAnalysisGuide(session.workspace,config,
-    {review,resources,browser,business,workflows,codeMode,directAlias,progress,dashboard});
+    {review,resources,browser,business,workflows,codeMode,directAlias,progress,dashboard},observeGuide);
   // Project the signed minimum only. File discovery never authorizes or seals delivery.
   const reportRule=dashboard && config.deliveryRules.length===1 ? config.deliveryRules[0] : null;
   const reportArgs=reportRule?['--report-rule',JSON.stringify({

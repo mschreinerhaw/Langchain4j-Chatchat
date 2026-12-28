@@ -154,7 +154,9 @@ async function startWorker(s){
  }else verifyWorkspaceAccess(s.workspace,user);
  if(config.engineType==='OPENCODE'){
   if(config.openCodeStudio==='PYTHON')s.studioBaseline=await initializePythonStudio(s.workspace,config.coreUid);
-  s.openCode=await openCodeWorker(config,s);
+  s.openCode=await openCodeWorker(config,s,receipt=>emit(s,'context.configured',{
+   model:config.model,contextWindow:config.modelOptions?.contextWindow,...receipt
+  }));
   if(s.status!=='starting'){await s.openCode.close();return;}
   s.nativeSessionId=s.openCode.id;s.workerReady=true;status(s,'idle');
   emit(s,'worker.ready',{native:s.openCode.version,engineType:'OPENCODE',runtimeImage:config.runtimeImage});

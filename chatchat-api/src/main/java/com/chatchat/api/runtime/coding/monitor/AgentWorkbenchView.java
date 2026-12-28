@@ -68,6 +68,19 @@ public final class AgentWorkbenchView {
                 body.put("state", state);
             }
             case "context.configured" -> {
+                String state = payload.path("guideState").asText("");
+                if (state.matches("STARTED|VERIFIED|FAILED|SKIPPED")) {
+                    body.put("guideState", state);
+                    String reason = payload.path("guideReason").asText("");
+                    if (reason.matches("[A-Z_]{1,32}")) body.put("guideReason", reason);
+                    String digest = payload.path("guideHash").asText("");
+                    if ("VERIFIED".equals(state) && digest.matches("[a-f0-9]{64}")) {
+                        body.put("guideHash", digest);
+                        String guide = payload.path("guideText").asText("");
+                        if (guide.length() <= 16384 && guide.startsWith("# Analysis Workspace\n")
+                                && guide.endsWith("<!-- end runtime analysis brief -->")) body.put("guideText", guide);
+                    }
+                }
                 if (payload.path("contextWindow").isIntegralNumber()) body.put("contextWindow", payload.path("contextWindow").asLong());
                 copyText(body, "model", payload.path("model"));
             }

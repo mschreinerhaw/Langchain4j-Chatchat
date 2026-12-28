@@ -554,6 +554,10 @@ public final class CodingMonitorProjection implements DurableCodingTaskService.P
     public static Map<String,Object> event(CodingExecutionEvent event){
         var payload=event.payload();var result=new LinkedHashMap<String,Object>();
         if (payload.get("requestContext") instanceof Map<?,?> context) {
+            for (String key : List.of("analysisGuideCount", "analysisGuideChars", "analysisCoreCount", "analysisCommandCount"))
+                if (context.get(key) instanceof Number count) result.put(key, count.longValue());
+            if (context.get("analysisGuideSha256") instanceof String hash && hash.matches("[a-f0-9]{64}"))
+                result.put("analysisGuideSha256", hash);
             for(String key:List.of("analysisQueryVisible","analysisRunGuideVisible","frontendReportVisible"))
                 if(context.get(key) instanceof Boolean visible) result.put(key,visible);
             for(String key:List.of("businessSkillsStaged","analysisConfigsStaged","mcpSkillReads"))

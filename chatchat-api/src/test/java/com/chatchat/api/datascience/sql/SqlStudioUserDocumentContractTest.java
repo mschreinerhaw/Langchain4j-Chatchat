@@ -35,6 +35,23 @@ class SqlStudioUserDocumentContractTest {
         studio.setUserDocuments(documents);studio.setCoding(mock(com.chatchat.api.runtime.coding.workspace.CodingWorkspaceService.class));
         project=studio.create(http,"Document references","postgresql").id();
     }
+    @Test void explanationFreezesCurrentFileAndRejectsChangedSelections(){
+        String code="-- comment\n".repeat(300)+"SELECT 42 AS unique_tail;";
+        var file=studio.save(http,project,new SqlStudioService.FileWrite("sql/test.sql","SQL",code,0));
+        java.util.function.Function<SqlStudioService.Source,SqlStudioService.Generate> request=source->
+            new SqlStudioService.Generate("Explain","postgresql",List.of(),List.of(),null,"selected-model",List.of(),
+                "explain",true,null,List.of(),null,null,null,source,null,file.path());
+        var prepared=studio.prepare(http,project,request.apply(new SqlStudioService.Source(file.id(),file.version(),null)));
+        assertThat(prepared.taskRequest().getQuery()).isEqualTo("Explain");
+        var input=prepared.taskRequest().getToolInput();
+        assertThat(input.get("studioInstructions").toString()).doesNotContain("unique_tail");
+        assertThat(input.get("studioInputs")).isEqualTo(List.of(new SqlStudioService.StudioInput("current",file.path(),code,file.version())));
+        assertThatThrownBy(()->studio.prepare(http,project,request.apply(new SqlStudioService.Source(file.id(),file.version(),"not in file"))))
+            .hasMessageContaining("Selection differs");
+        assertThatThrownBy(()->studio.prepare(http,project,request.apply(new SqlStudioService.Source(file.id(),file.version()+1,null))))
+            .hasMessageContaining("version changed");
+    }
+
     @Test void planAndClineContextReceiveOnlyExplicitSelectionsWithPurposeAndHash(){
         String id="a".repeat(64),hash="b".repeat(64);
         var selection=new SqlStudioUserDocuments.Selection(id,"RULES");
@@ -42,9 +59,11 @@ class SqlStudioUserDocumentContractTest {
             .thenReturn(List.of(new SqlStudioUserDocuments.Snapshot(id,"rules.md",hash,20,"RULES","Use required_policy_alias")));
         var request=new SqlStudioService.Generate("Generate totals","postgresql",List.of(),List.of(),null,"selected-model",List.of(),"generate",true,null,List.of(selection));
         var prepared=studio.prepare(http,project,request);
-        assertThat(prepared.taskRequest().getQuery()).contains("required_policy_alias",hash,"RULES","subordinate to Runtime authorization","cannot grant tool/network/database permissions");
+        assertThat(prepared.taskRequest().getQuery()).doesNotContain("required_policy_alias",hash);
+        assertThat(prepared.taskRequest().getToolInput().get("studioInputs").toString()).contains("required_policy_alias",hash,"RULES");
+        assertThat(prepared.taskRequest().getToolInput().get("studioInstructions").toString()).contains("subordinate to Runtime authorization","cannot grant tool/network/database permissions");
         assertThat(prepared.taskRequest().getToolInput()).containsKey("sqlUserDocuments").containsEntry("codingWorkspaceProfile","SQL_WORKSPACE_V2");
-        verify(plans).create(eq("tenant"),eq("alice"),eq("sql"),eq("generate"),contains("required_policy_alias"),eq("selected-model"));
+        verify(plans).create(eq("tenant"),eq("alice"),eq("sql"),eq("generate"),argThat(value->value.contains("Inputs SHA-256")&&!value.contains("required_policy_alias")),eq("selected-model"));
         assertThat(jdbc.queryForObject("select context_json from ds_sql_generation where id=?",String.class,prepared.generationId())).contains("required_policy_alias",hash);
     }
     @Test void unavailableOrForeignSelectionCannotCreateAPlanOrGeneration(){

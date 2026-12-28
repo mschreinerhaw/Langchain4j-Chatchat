@@ -1543,7 +1543,6 @@ export default {
       const userText = this.aiPrompt;
       const requestMessages = this.aiMessages;
       const history = this.aiMessages.slice(-4).map(item => `${item.role}: ${item.text.slice(0,500)}`).join('\n');
-      const requestPrompt = [`当前文件：${sourceContext.fileName}`,history && `之前的工程协作：\n${history}`, userText].filter(Boolean).join('\n\n').slice(-4000);
       const requestId = beginStudioExchange(requestMessages,userText,this.aiRequestAction,sourceContext.fileName);
       this.aiCurrentTurn = studioAssistantTurn(requestMessages,requestId);
       this.aiFollowOutput = true;
@@ -1552,7 +1551,10 @@ export default {
       try {
         const assistRequest = {
           action: this.aiRequestAction,
-          prompt: requestPrompt,
+          prompt: userText,
+          fileName: sourceContext.fileName,
+          history,
+          selectionStart: sourceContext.selectionOffsets?.start,
           historyQuestion: userText.slice(0,4000),
           sourceCode: sourceContext.source,
           selectedCode,

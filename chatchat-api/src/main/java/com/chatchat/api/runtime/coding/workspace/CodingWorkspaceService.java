@@ -573,13 +573,17 @@ public final class CodingWorkspaceService {
 
     private ReviewedProposal reviewCandidate(CodingTaskContract contract,Map<String,Object> input,Map<String,Object> proposal){
         Map<String,Object> validation;
-            boolean evidenceOnly=SqlWorkspaceMetadataTools.enabled(contract)&&proposal.get("files") instanceof List<?> list&&list.isEmpty();
+            boolean explain=input.get("schema") instanceof Map<?,?> settings && Boolean.TRUE.equals(settings.get("explanationOnly"));
+            if(explain && (!(proposal.get("files") instanceof List<?> changes) || !changes.isEmpty()
+                    || !(proposal.get("notes") instanceof String notes) || notes.isBlank()))
+                throw new IllegalArgumentException("SQL explanation requires text without file changes");
+            boolean evidenceOnly=(explain||SqlWorkspaceMetadataTools.enabled(contract))&&proposal.get("files") instanceof List<?> list&&list.isEmpty();
             var files="python".equals(input.get("dialect"))?SqlOutputBundle.parsePython(encode(proposal),json):SqlOutputBundle.parse(encode(proposal),json,evidenceOnly);
             if(encode(files).getBytes(StandardCharsets.UTF_8).length>contract.outputContract().maxResultBytes())
                 throw new IllegalArgumentException("SQL proposal exceeds task output limit");
             Map<String,Object> schema=json.convertValue(input.get("schema"),new TypeReference<Map<String,Object>>(){});
             if(evidenceOnly){
-                exploration.context(contract,schema); // Recheck current ownership and datasource grants even for notes-only delivery.
+                if(SqlWorkspaceMetadataTools.enabled(contract))exploration.context(contract,schema); // Recheck current ownership and datasource grants even for notes-only delivery.
                 validation=Map.of("valid",true,"status","EVIDENCE_ONLY","fieldValidation","NOT_APPLICABLE","sqlExecuted",false,
                     "diagnostics",List.of(),"references",List.of());
             }else if(SqlWorkspaceMetadataTools.enabled(contract)){

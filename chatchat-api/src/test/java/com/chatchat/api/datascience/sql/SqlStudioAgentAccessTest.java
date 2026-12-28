@@ -81,7 +81,8 @@ class SqlStudioAgentAccessTest {
             .containsEntry("studioUserRequest","Which tables are visible?").doesNotContainKey("sqlMetadataGenerationId");
         assertThat(task.getTenantId()).isEqualTo("tenant");
         assertThat(task.getUserId()).isEqualTo("alice");
-        assertThat(task.getQuery()).contains("workspace_metadata","Which tables are visible?");
+        assertThat(task.getQuery()).isEqualTo("Which tables are visible?");
+        assertThat(task.getToolInput().get("studioInstructions").toString()).contains("workspace_metadata");
         verifyNoInteractions(plans);
     }
     @Test void metadataNotesDeliveryRequiresSnapshotsAndNeverReportsSqlExecution(){

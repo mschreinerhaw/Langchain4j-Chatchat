@@ -228,7 +228,7 @@
     <footer class="sql-assistant-input">
     <form class="sql-chat-composer" @submit.prevent="send">
       <div v-if="selectedCode || includeCurrentFile" class="sql-composer-context">
-        <FileCode2 :size="13" /><button type="button" class="sql-context-file-link" :title="(selectedCode?.path || currentFile?.path) + ' · 最多提供前 900 字符'" @click="$emit('view-file')">{{ selectedCode ? '已选 SQL · ' + Math.min(900,selectedCode.text.length) + ' 字符' + (selectedCode.text.length > 900 ? '（已截取）' : '') : currentFile?.path }}</button>
+        <FileCode2 :size="13" /><button type="button" class="sql-context-file-link" :title="(selectedCode?.path || currentFile?.path)" @click="$emit('view-file')">{{ selectedCode ? '已选 SQL · ' + selectedCode.text.length + ' 字符' : currentFile?.path }}</button>
         <button type="button" aria-label="移除 SQL 上下文" @click="clearSqlContext"><X :size="13" /></button>
       </div>
       <div class="sql-composer-box">
@@ -250,7 +250,7 @@
         <CodingReasoningSelect class="sql-composer-reasoning" title="思考强度" :efforts="reasoningEfforts" :value="reasoning"
           :disabled="busy || taskRunning || !!pendingPhase"
           :unavailable-label="metadataAssistant ? '\u6570\u636e\u5e93\u68c0\u7d22\u4e0d\u9002\u7528' : undefined" @change="$emit('reasoning',$event)" />
-        <button type="button" class="sql-attach-current-file" :disabled="!editorEditable || busy || taskRunning" :aria-pressed="includeCurrentFile" aria-label="附加当前 SQL" :title="includeCurrentFile ? '取消附加当前 SQL' : '附加当前 SQL（最多 900 字符）'" @click="$emit('include-file',!includeCurrentFile)"><FileCode2 :size="14" /><span>当前文件</span></button>
+        <button type="button" class="sql-attach-current-file" :disabled="!editorEditable || busy || taskRunning" :aria-pressed="includeCurrentFile" aria-label="附加当前 SQL" :title="includeCurrentFile ? '取消附加当前 SQL' : '附加当前 SQL'" @click="$emit('include-file',!includeCurrentFile)"><FileCode2 :size="14" /><span>当前文件</span></button>
         <button type="button" class="sql-composer-settings" aria-label="高级设置" title="高级设置" @click="showDialog(settingsDialog)"><Settings2 :size="15" /></button>
         <span class="sql-composer-spacer"></span>
         <button v-if="taskRunning || pendingPhase" type="button" class="sql-stop-question" aria-label="停止任务" :disabled="busy || !result?.task || terminal" :title="result?.task ? '停止当前任务' : '任务提交后可停止'" @click="$emit('cancel')"><Square :size="12" /><span>停止</span></button>

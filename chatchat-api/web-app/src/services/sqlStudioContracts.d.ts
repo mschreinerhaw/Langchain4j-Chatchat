@@ -9,7 +9,12 @@ export interface MappingDocument {
   fields: Array<{ source?: string; target: string; expression?: string; type?: string; nullable?: boolean; description?: string }>;
   joins?: string[]; filters?: string[]; writeMode?: string; notes?: string;
 }
-export interface SqlGenerationInput { prompt: string; dialect: SqlDialect; mappingIds?: string[]; mappingDocumentIds?: string[]; referenceIds?: string[]; agentId?: string | null; modelName?: string | null; }
+export interface SqlGenerationInput {
+  prompt: string;
+  source?: {fileId: string; version: number; selection?: string | null} | null;
+  history?: string | null;
+  targetPath?: string;
+  dialect: SqlDialect; mappingIds?: string[]; mappingDocumentIds?: string[]; referenceIds?: string[]; agentId?: string | null; modelName?: string | null; }
 export interface StudioCodePlan { planId:string; status:'READY'; interpretationPlan:{version:string; intent:{type:string; goal:string}; context:{key_facts:string[]; assumptions:string[]; missing_info:string[]; constraints:string[]}; plan:{steps:Array<{id:number; action_type:string; input:{description:string}; depends_on:number[]}>}}; }
 export interface ExistingAgentTaskRequest { tenantId: string; userId: string; sessionId: string; idempotencyKey: string; query: string; mode: 'agent_chat' | 'llm_chat'; systemPrompt?: string; agentId?: string | null; modelName?: string | null; toolInput?:{sqlStudioAction?:string; studioCodePlan?:StudioCodePlan}; }
 export interface PreparedSqlGeneration { generationId: string; taskRequest: ExistingAgentTaskRequest; }

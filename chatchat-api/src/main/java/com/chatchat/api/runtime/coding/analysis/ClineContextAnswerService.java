@@ -36,6 +36,8 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
     private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.runtime.coding.knowledge.CodingKnowledgeService> knowledgeTools;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private LocalMarketWorkflow localMarketWorkflow;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.chatchat.api.assets.UserAssetService> studioAssets;
     @org.springframework.beans.factory.annotation.Autowired(required=false)
     private com.chatchat.api.runtime.coding.knowledge.KnowledgeDisclosureGuard memoryProvenance;
     @Override public boolean nativeResourceToolsAvailable() {
@@ -117,6 +119,14 @@ public final class ClineContextAnswerService implements CodingAnswerPort {
         String reasoning = com.chatchat.common.runtime.coding.CodingReasoning.requested(request.getToolInput());
         if (reasoning != null) attrs.put(com.chatchat.common.runtime.coding.CodingReasoning.REQUEST_KEY,reasoning);
         if(withAttachments)attrs.put("nativeOriginalAssetIds",List.copyOf((List<?>)internal.get(com.chatchat.api.assets.AssetAnalysisInputs.IDS)));
+        // Only the in-process Studio service can supply this typed snapshot.
+        if(internal.get("studioSource") instanceof com.chatchat.api.datascience.python.PythonCodeAssistantService.PythonSource source){
+            if(withAttachments || !coding.nativeExecutionEnabled())throw new IllegalStateException("Python Studio requires native file inputs");
+            var file=studioAssets.getObject().store(new com.chatchat.api.assets.UserAssetService.Owner(request.getTenantId(),request.getUserId()),
+                com.chatchat.api.assets.UserAssetService.Kind.CONTEXT,runId,runId,"studio-python:"+runId,"current.py","text/x-python",
+                source.content().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            attrs.put("nativeOriginalAssetIds",List.of(file.id()));
+        }
         attrs.put("contextOnlyAnswer", true); // This route cannot delegate external business queries.
         if(agent!=null&&agent.id()!=null&&!agent.id().isBlank())attrs.put("authorizationAgentId",agent.id());
         boolean inputOnly = Boolean.TRUE.equals(internal.get("plannerEnhancementInputOnly"));

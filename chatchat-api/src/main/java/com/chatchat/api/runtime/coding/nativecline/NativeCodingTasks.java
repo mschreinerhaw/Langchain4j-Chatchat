@@ -318,13 +318,40 @@ public final class NativeCodingTasks {
         String selected=model==null||model.isBlank()?settings.defaultModel():model;
         settings.profile(selected);
         if (!usesOpenCode(selected)) throw new IllegalStateException("Studio requires OpenCode");
+        var schema=new java.util.LinkedHashMap<String,Object>();
+        ((Map<?,?>)studio.get("schema")).forEach((k,v)->schema.put(k.toString(),v));
+        var sources=new ArrayList<String>();
+        if(schema.remove("studioInputs") instanceof List<?> inputs){
+            var inventory=new ArrayList<Map<String,Object>>();
+            for(Object value:inputs){
+                var file=(Map<?,?>)value;
+                String path=file.get("path").toString();
+                String name=path.substring(path.lastIndexOf('/')+1);
+                if(!name.matches("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,110}"))name="source"+(path.endsWith(".sql")?".sql":".txt");
+                if(!name.endsWith(".sql")&&!name.endsWith(".json")&&!name.endsWith(".txt"))name+=".txt";
+                int index=sources.size()+1;
+                var asset=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.CONTEXT,task,scope.runId(),
+                    "studio-source:"+task+":"+index,name,"text/plain",file.get("content").toString().getBytes(StandardCharsets.UTF_8));
+                sources.add(asset.id());
+                inventory.add(Map.of("role",file.get("role"),"projectPath",path,"version",file.get("version"),
+                    "read","input/data/"+index+"/"+name,"sha256",asset.sha256()));
+            }
+            context+="\nRead the relevant input files with native tools. File inventory: "
+                +com.chatchat.agents.protocol.ModelProtocolJson.compact(inventory);
+            studio=new java.util.LinkedHashMap<>(studio);
+            studio.put("schema",schema);
+        }
         var input=assets.store(UserAssetService.Owner.of(scope),UserAssetService.Kind.CONTEXT,task,scope.runId(),
             "studio-source-context:"+task,"studio-context.txt","text/plain",context.getBytes(StandardCharsets.UTF_8));
         String dialect=studio.get("dialect").toString();
         String profile="python".equals(dialect)?"python":"sql";
         var files = new ArrayList<>(List.of(input.id()));
         String objective;
-        if ("sql".equals(profile)) {
+        files.addAll(sources);
+        if (Boolean.TRUE.equals(schema.get("explanationOnly"))) {
+            objective = "Read input/data/0/studio-context.txt and the referenced SQL Studio files with native read tools. "
+                +"Answer in Markdown in the user's language. Read only. Do not execute SQL or create or modify files.";
+        } else if ("sql".equals(profile)) {
             objective = "Read the authorized SQL Studio task in input/data/0/studio-context.txt. "
                 +"Explore the collected metadata through the authorized Studio tools when available. Do not access the database directly. "
                 +"For a metadata question, reply in plain text with your findings. "

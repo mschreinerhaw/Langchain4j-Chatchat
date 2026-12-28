@@ -17,7 +17,7 @@ import {availableReasoning} from '../utils/codingReasoning';
 import { saveWorkspaceDraft, readWorkspaceDraft } from '../utils/workspaceDrafts';
 import { dirtySqlFile, mergeSqlFiles, restoreSqlDrafts, assertSqlApplySafe, mergeAppliedSqlFile, terminalSqlTask } from '../utils/sqlStudioState';
 import { mappingSchemaColumns } from '../editor/codeIntelligence';
-import { clampSqlPanel, restoreSqlLayout, sqlAssistantAnswer, sqlConversationPrompt, sqlExplorationPrompt } from '../utils/sqlIdeState';
+import { clampSqlPanel, restoreSqlLayout, sqlAssistantAnswer, sqlConversationHistory } from '../utils/sqlIdeState';
 import { sqlTaskPresentation } from '../utils/sqlTaskPresentation';
 import {sqlTaskStatus} from '../utils/sqlMetadataProgress';
 import { beginStudioExchange, studioAssistantTurn, updateStudioTurn } from '../utils/studioConversation';
@@ -300,13 +300,15 @@ async function generate() { if(documentsUploading.value)return; await action(asy
       || selectedCode.value.path!==activeFile.value?.path))throw new Error('SQL 引用所属文件已变化，请重新选择代码。');
   if(selectedCode.value?.version!=null && selectedCode.value.version!==activeFile.value?.version)
     throw new Error('SQL 引用对应的文件版本已变化，请重新选择代码。');
-  const request = requestAction==='explore'?sqlExplorationPrompt(text,codeContext):sqlConversationPrompt(`${activeFile.value ? 'Target file: '+activeFile.value.path+'\n' : ''}${text}`, chatTurns.value, codeContext);
+  const source = codeContext ? {fileId:activeFile.value.id,version:activeFile.value.version,
+    selection:selectedCode.value?.text || null} : null;
+  const history = requestAction==='explore' ? null : sqlConversationHistory(chatTurns.value);
   const localId = beginStudioExchange(chatTurns.value, text, requestAction, activeFile.value?.path || '');
   const assistantTurn = () => studioAssistantTurn(chatTurns.value, localId);
   prompt.value = '';
   pendingPhase.value = 'PREPARING'; pendingStartedAt.value = Date.now(); pollError.value = ''; result.value = null;
   try {
-    const prepared = await sql.prepareSqlGeneration(id, { action:requestAction, prompt:request, dialect:dialect.value, mappingDocumentIds:mappingDocumentIds.value, mappingIds:mappingIds.value, referenceIds:[...new Set([...referenceIds.value,...(requestAction==='explain' && activeFile.value?.kind==='SQL'?[activeFile.value.id]:[])])], userDocuments:userDocuments.value.map(({fileId,purpose})=>({fileId,purpose})), agentId:executionMode.value === 'agent' ? agentId.value || null : null, modelName:executionMode.value === 'model' ? modelName.value || null : null,
+    const prepared = await sql.prepareSqlGeneration(id, { action:requestAction, prompt:text, source, history, targetPath:activeFile.value?.path, dialect:dialect.value, mappingDocumentIds:mappingDocumentIds.value, mappingIds:mappingIds.value, referenceIds:referenceIds.value, userDocuments:userDocuments.value.map(({fileId,purpose})=>({fileId,purpose})), agentId:executionMode.value === 'agent' ? agentId.value || null : null, modelName:executionMode.value === 'model' ? modelName.value || null : null,
       ...(selectedReasoning ? {codingReasoningEffort:selectedReasoning} : {}),
       codingMetadataSelection:aiAction.value==='explore'?null:schemaExplorer.value?.codingSelection?.() || null,
       metadataDiscoveryId:assistantBindingContext.value && assistantBindingContext.value!==schemaExplorer.value?.assistantContext?.()?null:assistantDiscoveryId.value,

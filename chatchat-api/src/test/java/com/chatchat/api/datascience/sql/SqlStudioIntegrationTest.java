@@ -264,9 +264,9 @@ class SqlStudioIntegrationTest {
         String p=project(), other=project(); var a=save(p,"mapping/a.csv","MAPPING","source,target\na,b",0); var b=save(p,"mapping/b.md","MAPPING","source c maps to target d",0);
         var ref=save(other,"examples/style.sql","SQL","-- approved uppercase style\nSELECT ID FROM LEGACY;",0);
         var prepared=prepare(p,List.of(a.path("id").asText(),b.path("id").asText()),List.of(ref.path("id").asText()));
-        assertThat(prepared.path("taskRequest").path("query").asText()).contains("mapping/a.csv","mapping/b.md","approved uppercase style","Dialect: spark");
+        assertThat(prepared.path("taskRequest").path("toolInput").toString()).contains("mapping/a.csv","mapping/b.md","approved uppercase style","Dialect: spark");
         save(other,"examples/style.sql","SQL","changed after preparation",1);
-        assertThat(result(p,prepared).path("generation").path("prepared").path("taskRequest").path("query").asText()).contains("approved uppercase style");
+        assertThat(result(p,prepared).path("generation").path("prepared").path("taskRequest").path("toolInput").toString()).contains("approved uppercase style");
         run(p,prepared,List.of(Map.of("path","sql/a.sql","content","SELECT ID FROM A;"),Map.of("path","sql/b.sql","content","SELECT ID FROM B;")));
         mvc.perform(post(applyUrl(p,prepared)).header("Authorization","Bearer "+token).contentType("application/json").content("{\"paths\":[\"sql/a.sql\",\"sql/b.sql\"]}")).andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2));
     }
@@ -453,7 +453,7 @@ class SqlStudioIntegrationTest {
     @Test void generationAcceptsNoMappingOrExample() throws Exception {
         String p=project();
         var prepared=prepare(p,List.of(),List.of());
-        assertThat(prepared.path("taskRequest").path("query").asText()).contains("Mapping documents and SQL examples are optional");
+        assertThat(prepared.path("taskRequest").path("toolInput").toString()).contains("Report missing mappings");
         run(p,prepared,List.of(Map.of("path","sql/simple.sql","content","SELECT 1;")));
         assertThat(result(p,prepared).path("files").size()).isEqualTo(1);
     }
@@ -465,10 +465,10 @@ class SqlStudioIntegrationTest {
         String body=json(Map.of("prompt","Generate SQL","dialect","spark","mappingDocumentIds",List.of("context-doc")));
         var prepared=data(mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token)
             .contentType("application/json").content(body)).andExpect(status().isOk()).andReturn());
-        assertThat(prepared.path("taskRequest").path("query").asText()).contains("mapping.csv","source,target");
+        assertThat(prepared.path("taskRequest").path("toolInput").toString()).contains("mapping.csv","source,target");
         assertThat(jdbc.queryForObject("select count(*) from ds_sql_file where project_id=?",Integer.class,p)).isZero();
         when(documentLibrary.get(eq("context-doc"),any())).thenReturn(Optional.empty());
-        assertThat(result(p,prepared).path("generation").path("prepared").path("taskRequest").path("query").asText()).contains("source,target");
+        assertThat(result(p,prepared).path("generation").path("prepared").path("taskRequest").path("toolInput").toString()).contains("source,target");
         mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token)
             .contentType("application/json").content(body)).andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("select count(*) from ds_sql_generation where project_id=?",Integer.class,p)).isEqualTo(1);
@@ -513,8 +513,10 @@ class SqlStudioIntegrationTest {
         String p=project();save(p,"sql/source.sql","SQL","SELECT 1;",0);
         var prepared=data(mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token).contentType("application/json")
             .content(json(Map.of("action","explain","prompt","Explain SELECT 1", "dialect","spark")))).andExpect(status().isOk()).andReturn());
-        assertThat(prepared.path("taskRequest").path("query").asText()).contains("Markdown explanation directly");
-        assertThat(prepared.path("taskRequest").path("toolInput").has("codingWorkspaceProfile")).isFalse();
+        var task=prepared.path("taskRequest");
+        assertThat(task.path("query").asText()).isEqualTo("Explain SELECT 1");
+        assertThat(task.path("toolInput").path("codingWorkspaceProfile").asText()).isEqualTo("SQL_WORKSPACE_V2");
+        assertThat(task.path("toolInput").path("studioInstructions").asText()).contains("Do not propose changes");
         run(p,prepared,List.of());
         var view=result(p,prepared);
         assertThat(view.path("files").size()).isZero();assertThat(view.path("outputError").asText()).isEmpty();
@@ -531,7 +533,7 @@ class SqlStudioIntegrationTest {
         var prepared=data(mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token).contentType("application/json")
             .content(json(Map.of("action","fix","prompt","Repair", "dialect","spark")))).andExpect(status().isOk()).andReturn());
         assertThat(prepared.path("taskRequest").path("toolInput").path("sqlStudioAction").asText()).isEqualTo("fix");
-        assertThat(prepared.path("taskRequest").path("query").asText()).contains("retaining unrelated code");
+        assertThat(prepared.path("taskRequest").path("toolInput").toString()).contains("retaining unrelated code");
         assertThat(result(p,prepared).path("generation").path("baseVersions").path("sql/source.sql").asInt()).isEqualTo(1);
         mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token).contentType("application/json")
             .content(json(Map.of("action","unknown","prompt","Repair", "dialect","spark")))).andExpect(status().isBadRequest());
@@ -604,9 +606,9 @@ class SqlStudioIntegrationTest {
         String p=project();var chosen=save(p,"sql/chosen.sql","SQL","SELECT 'chosen marker';",0);
         save(p,"sql/private.sql","SQL","SELECT 'unselected marker';",0);
         var none=prepare(p,List.of(),List.of());
-        assertThat(none.path("taskRequest").path("query").asText()).doesNotContain("chosen marker","unselected marker");
+        assertThat(none.path("taskRequest").path("toolInput").toString()).doesNotContain("chosen marker","unselected marker");
         var selected=prepare(p,List.of(),List.of(chosen.path("id").asText()));
-        assertThat(selected.path("taskRequest").path("query").asText()).contains("chosen marker").doesNotContain("unselected marker");
+        assertThat(selected.path("taskRequest").path("toolInput").toString()).contains("chosen marker").doesNotContain("unselected marker");
     }
     @Test void crossDatabaseSelectionIsCapturedInClineSchemaAndRevocationBlocksSubmission() throws Exception {
         String p=project();
@@ -624,7 +626,7 @@ class SqlStudioIntegrationTest {
         var prepared=data(mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token).contentType("application/json").content(json(Map.of("prompt","Join sales orders to warehouse orders","dialect","spark","codingMetadataSelection",new SqlStudioMetadataService.CodingSelection(null,null,null,null,selections))))).andExpect(status().isOk()).andReturn());
         var schema=prepared.path("taskRequest").path("toolInput").path("sqlCodingMetadata");
         assertThat(schema.path("tables").size()).isEqualTo(2);
-        assertThat(prepared.path("taskRequest").path("query").asText()).contains("sales","warehouse","BIGINT");
+        assertThat(prepared.path("taskRequest").path("toolInput").toString()).contains("sales","warehouse","BIGINT");
         String generation=prepared.path("generationId").asText();
         var outcome=mock(com.chatchat.common.runtime.coding.CodingTaskOutcome.class);
         when(outcome.taskId()).thenReturn("captured");when(outcome.status()).thenReturn(com.chatchat.common.runtime.coding.CodingTaskOutcome.Status.COMPLETED);
@@ -665,7 +667,7 @@ class SqlStudioIntegrationTest {
         var prepared=data(mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token).contentType("application/json")
             .content(json(Map.of("prompt","Plan this change","dialect","spark","planRequested",false)))).andExpect(status().isOk()).andReturn());
         assertThat(prepared.path("taskRequest").path("toolInput").path("studioCodePlan").path("planId").asText()).isEqualTo("studio-code-test");
-        assertThat(prepared.path("taskRequest").path("query").asText()).contains("Accepted code InterpretationPlan before exploration");
+        assertThat(prepared.path("taskRequest").path("toolInput").toString()).contains("Accepted code InterpretationPlan before exploration");
     }
     @Test void studioRunsIsolateRuntimeMemoryAndRetainHistoricalResults() throws Exception {
         String p=project();
@@ -683,7 +685,7 @@ class SqlStudioIntegrationTest {
         var defaultRequest=prepare(p,List.of(mapping.path("id").asText()),List.of()).path("taskRequest");
         assertThat(defaultRequest.path("mode").asText()).isEqualTo("llm_chat");
         assertThat(defaultRequest.path("toolInput").path("codingWorkspaceProfile").asText()).isEqualTo("SQL_WORKSPACE_V2");
-        assertThat(defaultRequest.path("systemPrompt").asText()).contains("sql-studio.output.v1", "untrusted");
+        assertThat(defaultRequest.path("toolInput").path("studioInstructions").asText()).contains("untrusted");
         for (String selected : List.of("modelName")) {
             var prepared=data(mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token).contentType("application/json")
                 .content(json(Map.of("prompt","Generate", "dialect","spark", "mappingIds",List.of(mapping.path("id").asText()),

@@ -73,6 +73,18 @@ class PythonCodeAssistantServiceTest {
         verify(codeModel,org.mockito.Mockito.never()).chat(anyString());
     }
 
+    @Test void passesPythonAsAFileAndKeepsTheQuestionSeparate(){
+        String code="# comment\\n".repeat(300)+"print('unique_tail')";
+        when(defaultModel.chat(anyString())).thenReturn("ok");
+        service.assist("tenant","owner",new PythonCodeAssistantService.AssistRequest("explain","Explain",code,"print('unique_tail')","general-model"));
+        var input=ArgumentCaptor.forClass(com.chatchat.chat.interaction.model.InteractionRequest.class);
+        var prompt=ArgumentCaptor.forClass(String.class);
+        verify(answers).answer(input.capture(),any(),org.mockito.ArgumentMatchers.isNull(),prompt.capture());
+        assertThat(input.getValue().getQuery()).isEqualTo("Explain");
+        assertThat(input.getValue().getToolInput().get("studioSource")).isEqualTo(new PythonCodeAssistantService.PythonSource(code));
+        assertThat(prompt.getValue()).contains("current.py").doesNotContain("unique_tail");
+    }
+
     @Test void pythonCodingRejectsPathTraversalAndChangedSourceBeforeWorkerSubmission() {
         var workspace=mock(com.chatchat.api.runtime.coding.workspace.CodingWorkspaceService.class);service.setCodingWorkspace(workspace);
         when(factory.create("code-model")).thenReturn(codeModel);

@@ -33,7 +33,7 @@ Check key uniqueness and match rates before joining tables. When both sides cont
 
 Use Python for work that SQL cannot readily express.
 
-When a report file is requested, prefer the available built-in report generator for the requested format. For supported layouts, send a compact specification and verified result references instead of writing the full document by hand. If validation fails, correct the cited fields or bindings. Use custom code when needed or when the generator is unavailable.
+When a report file is requested, prefer the available built-in report generator for the requested format. For supported layouts, send a compact specification and verified result references instead of writing the full document by hand. For a correctable report error, inspect the receipt and retry with a corrected specification. Make three distinct repair attempts after the initial failure unless the report succeeds earlier. Preserve verified bindings and patch a saved revision with base and changes when possible. Never retry denied, non-retryable or uncertain operations. If the generator is unavailable, unsuitable or still fails after three corrections, prefer the Analysis SDK Report API over hand-written markup. Verify the resulting file and its evidence.
 
 Bind report values and charts to the verified `resultTable`, exact column and scope when supported. Reconcile displayed values, units and labels with the source result. For HTML, check local resource loading, rendered charts and layout before claiming browser verification. Avoid rerunning calculations for presentation changes alone.
 

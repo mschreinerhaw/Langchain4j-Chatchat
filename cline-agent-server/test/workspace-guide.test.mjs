@@ -31,7 +31,7 @@ test('HTML delivery guidance follows actual worker grants and appears once',()=>
   assert.equal(enabled,Object.keys(patch).length===0);
   const text=analysisGuide(manifest,task,allowed);
   assert.equal(text.split(tool).length-1,enabled?1:0);
-  if(enabled)assert.match(text,/Prefer the built-in .*reportBinding\.draft.*JSON array.*tableRef to resultTable/);
+  if(enabled)assert.match(text,/Analysis SDK first.*reportBinding\.draft.*sections array.*tableRef bound to resultTable.*three distinct corrections/);
  }
 });
 

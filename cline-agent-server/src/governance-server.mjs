@@ -673,14 +673,7 @@ async function broker(r,path){
       return send(res,400,{error:{code,diagnostics,message:'Repeated empty Code Mode results without resource dispatch.'}});
      }
      applyReportFallback(r,observationJournal(r),requestBody,
-      detail=>{
-       // The session directory is owned by the host. The generated-code
-       // workspace cannot set or clear this marker.
-       const marker=join(cfg.workerRoot,r.workerId,'state',r.nativeSessionId,'report-code-only');
-       try{writeFileSync(marker,'1',{flag:'wx',mode:0o644});}
-       catch(e){if(e.code!=='EEXIST')throw e;}
-       event(r,'runtime.tool.report_fallback',detail);
-      });
+      detail=>event(r,'runtime.tool.report_repair',detail));
     }
     restrictPlanningModelTools(r.contract,requestBody,r.execution?.roundId
      &&r.execution.phase.expiresAt>Date.now()?mcpPrefix+executionMcpTool:undefined);

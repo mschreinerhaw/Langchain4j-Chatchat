@@ -1,114 +1,109 @@
-// Request-local policy. Only trusted native tool outcomes can trip this switch.
-// Never inspect model prose, SQL values or a workspace file for instructions.
+// Use native outcomes, not assistant prose, to track report corrections.
+// Only hashes survive here. Native tools and the transcript stay untouched.
 import {createHash} from 'node:crypto';
 
-const report = 'runtime_python_frontend_generate_report';
-const python = 'runtime_python_execute';
-const toolName = t => t?.function?.name ?? t?.name;
-const states = new WeakMap();
+const report='runtime_python_frontend_generate_report';
+const states=new WeakMap();
+const nameOf=t=>t?.function?.name??t?.name;
+const digest=s=>createHash('sha256').update(s).digest('hex');
+const maxRepairs=3;
 
-function fingerprint(raw) {
-  if (typeof raw !== 'string') return;
-  let message = raw;
-  try {
-    const issue = JSON.parse(raw);
-    message = issue.error?.message ?? issue.error ?? issue.detail ?? issue.message;
-  } catch {
-    // The native schema checker appends the complete rejected arguments.
-    message = raw.split(/\r?\n\s*Arguments provided:/i, 1)[0];
-    if (message.startsWith('{"error":')) {
-      // A large MCP recovery block may be clipped by the event writer.
-      const first = message.match(/^\{"error":("(?:[^"\\]|\\.)*")/);
-      if (first) message = JSON.parse(first[1]);
-    }
+function signature(input){
+  if(!input || typeof input!=='object' || Array.isArray(input))return;
+  // Renaming a failed report or changing JSON key order is not a correction.
+  const {fileName,...spec}=input;
+  for(const key of ['sections','changes']){
+    if(typeof spec[key]==='string')try{spec[key]=JSON.parse(spec[key]);}catch{}
   }
-  if (typeof message !== 'string' || !message.trim()) return;
-  return createHash('sha256').update(message.trim().replace(/\s+/g,' ')).digest('hex');
+  return digest(JSON.stringify(spec,(_,value)=>value && typeof value==='object' && !Array.isArray(value)
+    ?Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value));
 }
 
-function observe(state, event) {
-  const p = event.payload;
-  if (!p || !['tool.failed','tool.completed'].includes(event.eventType)) return;
-  if (p.toolName === 'runtime_python_analysis_query' && event.eventType === 'tool.completed') {
-    try {
-      const result = JSON.parse(p.output);
-      if (!result.scratch && !result.sampleScope && /^r_[a-f0-9]{20}$/.test(result.resultTable)) {
-        state.refs = [...state.refs.filter(ref=>ref!==result.resultTable), result.resultTable].slice(-6);
-      }
-    } catch { /* A clipped receipt is not a source of verified identifiers. */ }
-  }
-  if (p.toolName !== report || !p.toolCallId || state.seen.has(p.toolCallId)) return;
-  state.seen.add(p.toolCallId);
-  const key = event.eventType === 'tool.failed' ? fingerprint(p.error) : undefined;
-  state.failures = key ? (state.key === key ? state.failures + 1 : 1) : 0;
-  state.key = key;
-  state.recent = key ? [...(state.recent ?? []), {key,id:event.eventId}].slice(-4) : [];
-  const [a,b,c,d] = state.recent;
-  const alternating = d && a.key !== b.key && a.key === c.key && b.key === d.key;
-  if ((state.failures === 2 || alternating) && !state.trip) {
-    state.trip = {errorSha256:key, failures:alternating ? 4 : 2,
-      firstEventId:alternating ? a.id : state.recent.at(-2).id, triggerEventId:event.eventId,
-      ...(alternating ? {pattern:'ABAB',otherErrorSha256:a.key} : {pattern:'AA'})};
-  }
+function repairable(p){
+  if(!p.error||['UNKNOWN','OUTCOME_UNKNOWN','BUDGET_EXHAUSTED'].includes(p.executionState))return false;
+  let issue;
+  try{issue=JSON.parse(p.error);}catch{}
+  if(issue?.retryable===false||issue?.retryableInScope===false)return false;
+  const code=String(issue?.code??issue?.errorCode??p.errorCode??'');
+  if(/DENIED|FORBIDDEN|UNAUTHORIZED|QUOTA|BUDGET|EXHAUSTED|UNKNOWN|TIMEOUT|CANCEL|STOPPED|PERMISSION/i.test(code))return false;
+  const reason=String(issue?.error?.message??issue?.error??p.error).split(/Arguments provided:/i)[0];
+  if(/permission denied|not authorized|timed? out|outcome unknown|quota exhausted/i.test(reason))return false;
+  return /INVALID|SCHEMA|BINDING|VALIDATION|INPUT_INCOMPLETE/i.test(code) ||
+    /invalid arguments|output token limit|missing key|section|tableRef|unknown metric|field|chart|report spec|expected array/i.test(reason) ||
+    !!(issue?.bindingIssues||issue?.recovery||issue?.issues);
 }
 
-// A registry record belongs to one worker allocation. Rebuild from the durable
-// event stream after broker restart without counting an HTTP retry twice.
-export function applyReportFallback(record, journal, body, notify) {
-  if (!record.nativeSessionId || !Array.isArray(body.tools) ||
-      !body.tools.some(t=>toolName(t)===report)) return false;
-  const available = body.tools.filter(t=>toolName(t)!==report);
-  const permitted = t=>[python,'write','edit','apply_patch','shell'].includes(toolName(t));
-  if (!available.some(permitted)) return false;
-  let state = states.get(record);
-  if (state?.session !== record.nativeSessionId) {
-    state = {session:record.nativeSessionId, cursor:'0', seen:new Set(), refs:[]};
+function observe(state,event){
+  const p=event.payload;
+  if(p?.toolName!==report||!p.toolCallId)return;
+  const id=JSON.stringify([p.nativeSessionId,p.toolCallId]);
+  if(state.seen.has(id))return;
+  if(event.eventType==='tool.started'){
+    try{state.pending.set(id,signature(p.input));}
+    catch{state.pending.set(id,undefined);} // Deep invalid input must not break the model request.
+    return;
+  }
+  if(!['tool.completed','tool.failed'].includes(event.eventType))return;
+  state.seen.add(id);
+  const key=state.pending.get(id);
+  state.pending.delete(id);
+  const scope=p.nativeSessionId??state.session;
+  if(event.eventType==='tool.completed'||!repairable(p)){
+    state.cycles.delete(scope);
+    return;
+  }
+  const cycle=state.cycles.get(scope)??{inputs:new Set(),attempts:0};
+  cycle.duplicate=!!key&&cycle.inputs.has(key);
+  if(key)cycle.inputs.add(key);
+  if(!cycle.duplicate && (key||cycle.attempts===0))cycle.attempts++;
+  cycle.eventId=event.eventId;
+  cycle.call=p.toolCallId;
+  state.cycles.set(scope,cycle);
+}
+
+export function applyReportFallback(record,journal,body,notify){
+  if(!record.nativeSessionId||!Array.isArray(body.tools)||!body.tools.some(t=>nameOf(t)===report))return false;
+  const choice=body.tool_choice;
+  const allowed=choice?.allowed_tools?.tools??(choice?.type==='allowed_tools'?choice.tools:undefined);
+  if(Array.isArray(allowed)&&!allowed.some(t=>nameOf(t)===report))return false;
+  if(choice==='none'||(nameOf(choice)&&nameOf(choice)!==report))return false;
+  let state=states.get(record);
+  if(state?.session!==record.nativeSessionId){
+    state={session:record.nativeSessionId,cursor:'0',seen:new Set(),pending:new Map(),cycles:new Map()};
     states.set(record,state);
   }
-  for (const e of journal.readAfter(state.cursor)) {
-    if (e.sessionId === state.session) observe(state,e);
-    state.cursor = e.eventId;
+  for(const e of journal.readAfter(state.cursor)){
+    if(e.sessionId===state.session)observe(state,e);
+    state.cursor=e.eventId;
   }
-  if (!state.trip) return false;
-  const choice = body.tool_choice;
-  if (choice?.type === 'allowed_tools') {
-    const allowed = choice.allowed_tools ?? choice;
-    if (!Array.isArray(allowed.tools)) return false;
-    const remaining = allowed.tools.filter(t=>toolName(t)!==report);
-    if (!remaining.some(permitted)) return false;
-    allowed.tools = remaining;
-  } else if (toolName(choice)===report) body.tool_choice='auto';
-  body.tools = available;
-  const has = name=>available.some(t=>toolName(t)===name);
-  const hint = [
-    (state.trip.pattern==='ABAB' ? '报告装配两种错误交替重复，' : '报告装配连续两次出现同一错误，')+'当前任务已停用 runtime_python_frontend_generate_report。忽略之前的装配重试建议。现在必须复用已有结果，自己编写代码生成报告，完成桌面验收后交付。',
-    'Now write code to finish the requested offline HTML in output/. Reuse existing verified results. Do not repeat completed queries or paste figures from memory.',
-    has(python) ? 'Use runtime_python_execute with short Python code. 为避免输出截断，先用十几行代码生成完整可读的报告，优先复用 SDK 排版，无需手写大段 HTML/CSS。示例（替换引用、字段名、标题和说明，可按需组合多个结果或自定义）：from analysis_sdk import read_table, Report; df=read_table("result:<resultTable>"); r=Report("标题"); r.summary("根据结果生成说明"); r.table(df.to_pandas(),"指标及单位"); r.save("output/report.html")。df 是 Polars 表。若需长代码请分步写入。' : '',
-    state.refs.length ? 'Recent resultTable identifiers: '+state.refs.join(', ')+'.' : '',
-    has('runtime_python_status') ? 'Use runtime_python_status if you need current result paths or fields.' : '',
-    'Read only authorized data. Escape HTML, preserve evidence and units, verify the numbers, and deliver one final report.',
-    has('runtime_browser_test') ? 'Run runtime_browser_test on desktop and repair any failures before delivery.' : ''
-  ].filter(Boolean).join(' ');
-  // Reinforce the transition on outbound requests only. OpenCode still owns
-  // the original transcript, compaction and execution permissions.
-  if (Array.isArray(body.messages)) {
-    const at = body.messages.findIndex(m=>m.role!=='system' && m.role!=='developer');
-    const index = at===-1 ? body.messages.length : at;
-    body.messages = [...body.messages.slice(0,index),{role:'system',content:hint},...body.messages.slice(index)];
-  } else if (Array.isArray(body.input)) {
-    body.instructions = [body.instructions,hint].filter(Boolean).join('\n');
+  if(!state.cycles.size)return false;
+  // Only advise on a failure actually present in this request, never a sibling's.
+  const messages=Array.isArray(body.messages)?body.messages:body.input;
+  if(!Array.isArray(messages))return false;
+  let cycle;
+  for(let i=messages.length-1;i>=0;i--){
+    const m=messages[i];
+    if(m.role==='user')break;
+    const id=m.role==='tool'?m.tool_call_id:m.type==='function_call_output'?m.call_id:null;
+    if(!id)continue;
+    cycle=[...state.cycles.values()].find(c=>c.call===id);
+    if(cycle)break;
   }
-  body.tools = available.map(t=>{
-    if (!permitted(t) && toolName(t)!=='runtime_python_status') return t;
-    const def = t.function ?? t;
-    const copy = {...def, description:(toolName(t)===python || !has(python) && permitted(t)
-      ? hint : 'Report assembly paused after repeated failures. Complete delivery with code.')
-      +' '+(def.description??'')};
-    return t.function ? {...t,function:copy} : copy;
-  });
-  if (!state.logged) {
-    notify({...state.trip,toolName:report,action:'code_delivery',registeredResults:state.refs.length});
-    state.logged=true;
+  if(!cycle)return false;
+  const used=Math.min(maxRepairs,cycle.attempts-1);
+  const hint=used<maxRepairs?
+    'Report SDK repair '+(used+1)+'/3. '+(cycle.duplicate?'Unchanged input did not count. ':'')+
+    'Correct the reported issue and retry '+report+' before switching methods. Keep verified resultTable bindings. Use native arrays for sections. For a saved revision, patch base + changes. Do not replay unchanged inputs.':
+    'Three corrected report submissions failed. Reuse verified results with the Analysis SDK Report API where available. Inspect existing output before delivery. Do not repeat failed inputs.';
+  if(Array.isArray(body.messages)){
+    const at=messages.findIndex(m=>!['system','developer'].includes(m.role));
+    if(at<0)return false;
+    body.messages=[...messages.slice(0,at),{role:'system',content:hint},...messages.slice(at)];
+  }else body.instructions=[body.instructions,hint].filter(Boolean).join('\n');
+  if(cycle.logged!==cycle.eventId){
+    notify({toolName:report,triggerEventId:cycle.eventId,repairsUsed:used,remaining:maxRepairs-used,
+      unchanged:cycle.duplicate,action:used<maxRepairs?'repair_report':'sdk_delivery'});
+    cycle.logged=cycle.eventId;
   }
   return true;
 }

@@ -251,3 +251,14 @@ test('decode exactly one redundant outer closer after a complete report array',(
   assert.throws(()=>reportSections(JSON.stringify(Array(21).fill({}))+'}'),/Received 21 items/);
   assert.throws(()=>reportSections('[{},null]}'),/Item 2/);
 });
+
+test('bounded report wire repairs preserve evidence and reject ambiguous wrappers',()=>{
+  const s=[{title:'test ,} ,]',rows:[{item:'a',detail:'quote " and ,]'}]}];
+  const raw=JSON.stringify(s);
+  assert.deepEqual(reportSections(JSON.stringify(raw)),s);
+  assert.deepEqual(reportSections(JSON.stringify({sections:s})),s);
+  assert.deepEqual(reportSections(raw.slice(0,-2)+',},]'),s);
+  assert.deepEqual(reportSections('{"changes":[{"set":{"title":"T"}},]}','changes'),[{set:{title:'T'}}]);
+  for(const bad of ['[,]', '[{},,]', '[{"title":,}]', '{"sections":[{}],"base":"x"}', '{"sections":[]}','[{"x":"incomplete}'])
+    assert.throws(()=>reportSections(bad),/sections must/);
+});

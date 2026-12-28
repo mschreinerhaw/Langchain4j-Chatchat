@@ -313,13 +313,6 @@ for(const authorized of sectionProbe?['text']:logical?[false,true]:[false,"text"
               {title:'Note',markdown:'Review'}]});
             assert.deepEqual(reviewed.report?.evidence?.sourceReview?.[0]?.selectItems,[2],JSON.stringify(reviewed).slice(0,340));
           }
-          writeFileSync('/tmp/report-code-only','1',{flag:'wx'});
-          try{
-            const skipped=JSON.parse((await rpc(report,request)).error);
-            assert.equal(skipped.code,'REPORT_CODE_ONLY');
-            assert.equal(skipped.skipped,true);
-            assert.ok(!(await rpc('status')).error);
-          }finally{unlinkSync('/tmp/report-code-only');}
           continue;
         }
         const docs=await rpc('status',{describe:'runtime_python_dashboard'});

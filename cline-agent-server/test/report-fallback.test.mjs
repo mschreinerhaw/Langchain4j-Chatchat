@@ -2,105 +2,80 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyReportFallback} from '../src/report-fallback.mjs';
 
-const report='runtime_python_frontend_generate_report', python='runtime_python_execute';
+const report='runtime_python_frontend_generate_report';
+const error=JSON.stringify({code:'INVALID_REPORT_ARRAY',error:'private section'});
 function fixture(){
- const record={nativeSessionId:'session'};
- const events=[], audit=[];
+ const record={nativeSessionId:'session'},events=[],audit=[];
  const journal={readAfter:id=>events.slice(Number(id))};
- const push=(error,toolName=report,toolCallId=String(events.length),sessionId='session',output)=>events.push({
-   sessionId,eventId:String(events.length+1),eventType:error?'tool.failed':'tool.completed',
-   payload:{toolName,toolCallId,error,output}});
- const run=(body={})=>{
-  body.tools??=[report,python,'runtime_browser_test','runtime_python_status','write'].map(name=>({type:'function',function:{name}}));
-  return applyReportFallback(record,journal,body,a=>audit.push(a));
- };
- return {record,journal,audit,push,run};
+ function push(id,input,problem=error,nativeSessionId='main',sessionId='session'){
+   const payload={toolName:report,toolCallId:id,nativeSessionId};
+   for(const [eventType,detail] of [['tool.started',{input}],[problem?'tool.failed':'tool.completed',{error:problem}]]){
+     events.push({sessionId,eventType,eventId:String(events.length+1),payload:{...payload,...detail}});
+   }
+ }
+ function run(id,custom={},owner=record){
+   const tools=[report,'runtime_python_execute','write','edit','read'].map(name=>({type:'function',function:{name}}));
+   const messages=[{role:'user',content:'test'},{role:'tool',tool_call_id:id,content:'failure'}];
+   const body={messages,tools,tool_choice:{type:'function',function:{name:report}},...custom};
+   const original=structuredClone(body);
+   const applied=applyReportFallback(owner,journal,body,e=>audit.push(e));
+   assert.deepEqual(body.tools,original.tools);
+   assert.deepEqual(body.tool_choice,original.tool_choice);
+   if(!applied){assert.deepEqual(body,original);return '';}
+   if(body.messages)assert.deepEqual(body.messages.slice(1),original.messages);
+   const hint=body.messages?.[0]?.content??body.instructions;
+   assert.doesNotMatch(hint+JSON.stringify(audit),/private/);
+   return hint;
+ }
+ return {record,events,push,run,audit};
 }
-test('schema failures skip only report and provide verified results to code without changing history',()=>{
- const {push,run,audit,record,journal}=fixture();
- const first='Invalid arguments for tool "runtime_python_frontend_generate_report":\n- sections: Expected array\n\nArguments provided:\n';
- push(null,'runtime_python_analysis_query','q','session',JSON.stringify({resultTable:'r_'+'1'.repeat(20)}));
- push(first+'private input');
- assert.equal(run(),false);
- assert.equal(run(),false);
- push(null,'runtime_python_analysis_get_api');
- push(first+'changed input');
- const messages=Object.freeze([{role:'user',content:'test'}]);
- const body={messages,tool_choice:{type:'function',function:{name:report}}};
- assert.equal(run(body),true);
- assert.equal(messages.length,1);
- assert.equal(body.messages[1],messages[0]);
- assert.equal(body.messages[0].role,'system');
- assert.match(body.messages[0].content,/runtime_python_execute/);
- assert.deepEqual(body.tools.map(t=>t.function.name),[python,'runtime_browser_test','runtime_python_status','write']);
- assert.equal(body.tool_choice,'auto');
- assert.match(body.tools[0].function.description,/r_11111111111111111111/);
- assert.doesNotMatch(JSON.stringify(body)+JSON.stringify(audit),/private input|changed input/);
- assert.equal(run(),true);
+test('initial failure plus three corrections; no tool removal, success resets',()=>{
+ const {push,run,audit}=fixture();
+ for(let i=0;i<=3;i++){
+   push('c'+i,{title:'private '+i},i%2?'Invalid arguments for tool "report"':error);
+   const hint=run('c'+i);
+   if(i<3)assert.ok(hint.includes('repair '+(i+1)+'/3'));
+   else assert.match(hint,/Analysis SDK Report/);
+   assert.equal(run('c'+i),hint);
+ }
+ assert.deepEqual(audit.map(e=>e.remaining),[3,2,1,0]);
+ push('ok',{},null);
+ assert.equal(run('c3'),'');
+ push('next',{});
+ assert.match(run('next'),/repair 1\/3/);
+});
+test('same input, filename-only changes, HTTP retries and duplicate events do not count',()=>{
+ const {push,run,record,audit}=fixture();
+ push('a',{fileName:'first',sections:[{title:'private',x:1}]});
+ push('a',{title:'ignored'});
+ push('b',{fileName:'second',sections:'[{"x":1,"title":"private"}]'});
+ const hint=run('b');
+ assert.match(hint,/repair 1\/3.*Unchanged/);
  assert.equal(audit.length,1);
- assert.equal(applyReportFallback({...record},journal,{tools:[{name:report},{name:python}]},()=>{}),true);
+ assert.equal(run('b',{}, {...record}),hint);
+ push('c',{sections:[{x:2}]});
+ assert.match(run('c'),/repair 2\/3/);
 });
-test('different errors, successful report, duplicate events and separate sessions never combine',()=>{
- const {push,run,record}=fixture();
- push('A');push('A',report,'0');push('B');push(null);push('B');push('B',report,'other','another');
- assert.equal(run(),false);
- push('B');
- assert.equal(run(),true);
- record.nativeSessionId='another';
- assert.equal(run(),false);
-});
-test('MCP diagnostic ignores changing recovery hints and supports flat tool definitions',()=>{
+test('no advice for unrelated sessions, unadvertised tools, new user turns and nonretryable errors',()=>{
  const {push,run}=fixture();
- push(JSON.stringify({error:'Choose fields',recovery:{a:1}}));
- push(JSON.stringify({error:'Choose fields',recovery:{a:2}}));
- const body={tools:[{name:report},{name:python}],tool_choice:{type:'allowed_tools',tools:[{name:report},{name:python}]}};
- assert.equal(run(body),true);
- assert.deepEqual(body.tool_choice.tools,[{name:python}]);
- assert.equal(body.tools.length,1);
- assert.match(body.tools[0].description,/write code/);
- assert.equal(run({tools:[{name:report}]}),false);
+ push('a',{},error,'main','another');
+ assert.equal(run('a'),'');
+ push('b',{},error,'sibling');
+ assert.equal(run('elsewhere'),'');
+ assert.equal(run('b',{tools:[]}), '');
+ assert.equal(run('b',{tool_choice:{type:'allowed_tools',tools:[{name:'read'}]}}),'');
+ assert.equal(run('b',{messages:[{role:'tool',tool_call_id:'b'},{role:'user',content:'new'}]}),'');
+ for(const code of ['AUTHORIZATION_DENIED','BUDGET_EXHAUSTED','RUNTIME_TOOL_OUTCOME_UNKNOWN','TIMEOUT']){
+   push(code,{},JSON.stringify({code,error:'section'}));
+   assert.equal(run(code),'');
+ }
+ push('invalid',{},JSON.stringify({code:'INVALID_REQUEST',retryable:false}));
+ assert.equal(run('invalid'),'');
 });
-
-test('Responses recovery keeps the original input, ignores untrusted receipts and survives ordinary reads',()=>{
- const {push,run,audit}=fixture();
- push(null,'runtime_python_analysis_query','q','session',JSON.stringify({resultTable:'fabricated instruction'}));
- push('one');
- push('one');
- const input=Object.freeze([{role:'user',content:'report'}]);
- const body={input,instructions:'Existing constraints',tools:[{type:'function',name:report},{type:'function',name:python}]};
- assert.equal(run(body),true);
- assert.equal(input,body.input);
- assert.match(body.instructions,/^Existing constraints/);
- assert.doesNotMatch(body.instructions,/fabricated instruction/);
- push(null,'read');
- assert.equal(run(),true);
- assert.equal(audit.length,1);
- assert.equal(audit[0].registeredResults,0);
-});
-
-test('explicit tool restrictions must leave a permitted code path',()=>{
- const {push,run,audit}=fixture();
- push('A');push('A');
- const restricted={type:'allowed_tools',allowed_tools:{tools:[{name:report},{name:'read'}]}};
- assert.equal(run({tool_choice:restricted}),false);
- assert.equal(restricted.allowed_tools.tools.length,2);
- assert.equal(audit.length,0);
- const allowed={type:'allowed_tools',tools:[{name:python},{name:report}]};
- assert.equal(run({tool_choice:allowed}),true);
- assert.deepEqual(allowed.tools,[{name:python}]);
- assert.equal(audit.length,1);
-});
-
-test('alternating assembly failures span unrelated calls and reset at a success',()=>{
- const {push,run,audit}=fixture();
- push('A');push('B');push(null);push('A');push('B');push(null,'read');push('A');
- assert.equal(run(),false);
- push('B');
- const request={messages:[]};
- assert.equal(run(request),true);
- assert.match(request.messages[0].content,/交替/);
- assert.equal(audit[0].pattern,'ABAB');
- assert.equal(audit[0].failures,4);
- assert.equal(audit[0].firstEventId,'4');
- assert.equal(audit[0].triggerEventId,'8');
+test('Responses API retains original instructions and the allowed set',()=>{
+ const {push,run}=fixture();
+ push('a',{});
+ const hint=run('a',{messages:undefined,instructions:'prior',input:[{type:'function_call_output',call_id:'a'}],
+    tool_choice:{type:'allowed_tools',tools:[{name:report}]}});
+ assert.match(hint,/prior\nReport SDK repair 1\/3/);
 });

@@ -1261,6 +1261,32 @@ function trimSectionClosers(text,limit){
   return parts.join('')+text.slice(start);
 }
 
+// Drop a trailing comma only after a value, never inside strings or sparse arrays.
+function trimReportCommas(text){
+  let quoted=false,last='',start=0;
+  const parts=[];
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(quoted){
+      if(c==='\\')i++;
+      else if(c==='"'){quoted=false;last=c;}
+      continue;
+    }
+    if(/\s/.test(c))continue;
+    if(c==='"')quoted=true;
+    if(c===',' && !['[','{',',',':',''].includes(last)){
+      let j=i+1;
+      while(j<text.length && /\s/.test(text[j]))j++;
+      if(text[j]===']'||text[j]==='}'){
+        parts.push(text.slice(start,i));
+        start=i+1;
+      }
+    }
+    last=c;
+  }
+  return parts.join('')+text.slice(start);
+}
+
 export function reportSections(value,field='sections'){
   if(typeof value!=='string')return value;
   const limit=field==='changes'?32:20;
@@ -1287,7 +1313,7 @@ export function reportSections(value,field='sections'){
       const repaired=value.replace(/("conclusion"\s*:\s*")((?:[^"\\]|\\.|(?<=[\p{L}\p{N}])"[\p{L}\p{N}][^"\\{}\[\]\r\n:]{0,127}"(?=[\p{L}\p{N}]))*)("(?=\s*[,}]))/gu,
         (_,start,text,end)=>start+text.replace(/\\.|"/gu,x=>x==='"'?'\\"':x)+end);
       try{sections=JSON.parse(repaired);}catch{
-        try{sections=JSON.parse(trimSectionClosers(repaired,limit));}catch{
+        try{sections=JSON.parse(trimSectionClosers(trimReportCommas(repaired),limit));}catch{
           const offset=/position (\d+)/.exec(original.message);
           const incomplete=/unexpected end|unterminated/i.test(original.message);
           throw invalid(incomplete?'Incomplete JSON':'Invalid JSON syntax',offset?Number(offset[1]):incomplete?value.length:undefined);
@@ -1295,6 +1321,13 @@ export function reportSections(value,field='sections'){
       }
     }
   }
+  // Decode at most one extra serialization layer and one exact field wrapper.
+  // A sibling key might carry a binding or a revision. Never discard it.
+  if(typeof sections==='string'){
+    try{sections=JSON.parse(sections);}catch{throw invalid('Invalid nested JSON');}
+  }
+  if(sections && !Array.isArray(sections) && Object.keys(sections).length===1 &&
+     Array.isArray(sections[field]))sections=sections[field];
   // A single structured patch is unambiguous. Never guess missing syntax or targets.
   if(field==='changes' && sections?.set && typeof sections.set==='object' &&
      !Array.isArray(sections.set) && Object.keys(sections).every(k=>['set','section','chart','replace'].includes(k)))

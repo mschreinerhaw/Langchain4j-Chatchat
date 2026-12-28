@@ -4,9 +4,9 @@ import MarkdownIt from "markdown-it";
 import { Blob as NodeBlob } from 'node:buffer';
 import { createApp, h, nextTick, reactive } from 'vue';
 import ChatMessageListVue from '../../components/ChatMessageList.vue';
-import { finalizeExecutionUi, mergeExecutionSteps } from '../views/ChatAssistantView';
+import ChatAssistantView, { finalizeExecutionUi, mergeExecutionSteps } from '../views/ChatAssistantView';
 import { describe, expect, it, vi } from "vitest";
-import ChatMessageList from "./ChatMessageList.js";
+import ChatMessageList, {splitNextAnalysis} from "./ChatMessageList.js";
 import { renderArtifactHtml, renderArtifactMarkdownHtml } from "../ui-artifact/registry.js";
 
 const markdown = new MarkdownIt({ breaks: true });
@@ -1580,4 +1580,39 @@ it('only offers a bound browser workbook for the terminal run',()=>{
   const result={...target,terminal:true,browserExports:[file,{...file,runId:'other'},{...file,sourceRef:'browser-export:selection'}]};
   const ctx={liveResults:new Map([['m',result]]),liveResultsTarget:()=>target};
   expect(methods.browserExports.call(ctx,{id:'m'})).toEqual([file]);
+});
+
+describe('OpenCode next analysis', () => {
+  const content = '已完成对比。\n\n## Next analysis\n- 哪些因素贡献最大？\n- 如何验证趋势？\n- 如何验证趋势？';
+  it('shows only final questions and emits a draft selection', async () => {
+    const message = reactive({id:'a',role:'assistant',status:'completed',content,streaming:true});
+    const select = vi.fn();
+    const app = createApp(ChatMessageListVue,{messages:[message],onSelectFollowUp:select});
+    const host = document.createElement('div');
+    try {
+      app.mount(host);
+      expect(host.querySelector('.next-analysis')).toBeNull();
+      message.streaming=false;
+      await nextTick();
+      expect(host.querySelectorAll('.next-analysis button')).toHaveLength(2);
+      expect(host.querySelector('.message-markdown').textContent.trim()).toBe('已完成对比。');
+      host.querySelector('.next-analysis button').click();
+      expect(select).toHaveBeenCalledWith('哪些因素贡献最大？');
+      for (const status of ['failed','stopped','running']) {
+        message.status=status;
+        await nextTick();
+        expect(host.querySelector('.next-analysis')).toBeNull();
+      }
+    } finally { app.unmount(); }
+  });
+  it('retains ordinary markdown and rejects malformed or executable suggestions', () => {
+    for (const text of ['## Next analysis\n- Example', '~~~\n'+content, content+'\nmore',content+'\n- fourth', 'answer\n## Next analysis\n- /run']) {
+      expect(splitNextAnalysis(text)).toEqual({body:text,questions:[]});
+    }
+  });
+  it('preserves drafts without sending or duplicating a click', () => {
+    const ctx = {question:'已有内容', $nextTick:fn=>fn(),$refs:{}};
+    for(let i=0;i<2;i++) ChatAssistantView.methods.selectFollowUp.call(ctx,'如何验证趋势？');
+    expect(ctx.question).toBe('已有内容\n如何验证趋势？');
+  });
 });

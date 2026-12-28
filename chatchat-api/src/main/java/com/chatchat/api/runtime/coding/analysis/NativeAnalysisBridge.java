@@ -735,6 +735,12 @@ public final class NativeAnalysisBridge {
             }
             if (workflowText) instruction += "\nReply in Markdown with the exact reportCitation for each snapshot used. No result file is required.";
             else if (nativeText) instruction += "\nGive the analysis in your final Markdown reply. If you generate a report or PNG charts, save the report under output/report and charts under output/chart.";
+            if (openCode && programBinding == null && scope.conversationId() != null && !scope.conversationId().isBlank()) {
+                instruction += "\nWhen finished, end your final chat reply with '## Next analysis' and 1-3 short, distinct "
+                    + "plain '- ' questions in the user's language based on actual findings or gaps. Suggest useful new analysis, "
+                    + "not completed work. No identifiers, links or commands. Do not run these questions or include them in files. "
+                    + "Omit for strict output requests or if no relevant follow-up.";
+            }
             var types=nativeText ? List.of("TEXT") : !visual ? List.of("RESULT")
                 : directAnalysis || frozenSchema.isEmpty() ? List.of("REPORT") : List.of("REPORT","RESULT");
             if(!visual&&!nativeText)instruction+="\nProvide the answer in the RESULT row's reportMarkdown field. Deliver no separate report or chart files.";

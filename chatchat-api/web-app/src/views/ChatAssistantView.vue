@@ -118,6 +118,7 @@
       :allow-message-delete="!!conversationId && !loading"
       :user-id="userId"
       :active-agent="selectedAgent"
+      @select-follow-up="selectFollowUp"
       @feedback="handleMessageFeedback"
       @stage-review="handleStageReview"
       @interaction-response="handleInteractionResponse"

@@ -2063,6 +2063,12 @@ export default {
     }
   },
   methods: {
+    selectFollowUp(question) {
+      if (this.composerBusy) return;
+      const draft = this.question.trimEnd();
+      if (!draft.endsWith(question)) this.question = draft ? draft + '\n' + question : question;
+      this.$nextTick(() => this.$refs.promptComposer?.focusComposer?.());
+    },
     async suggestChatIdeas({draft,agentId,signal,onActivity}){
       if(this.composerAttachments.some(file=>file.state!=='ready'))throw new Error('请先完成附件上传，或移除失败的附件。');
       return requestWithNativeActivity('/interactions/ideas',

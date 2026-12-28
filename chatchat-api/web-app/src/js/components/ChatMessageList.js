@@ -158,6 +158,19 @@ function htmlVersions(result, target) {
   return versions;
 }
 
+// Only consume a complete trailing list. Preserve malformed answers and fenced examples verbatim.
+export function splitNextAnalysis(value) {
+  const body = String(value || '');
+  const unchanged = { body, questions: [] };
+  const marker = /(?:^|\n)## (?:Next analysis|下一步分析建议|下一步分析)[ \t]*\r?\n((?:[ \t]*[-*] [^\r\n]{1,140}(?:\r?\n|$)){1,3})\s*$/i.exec(body.slice(-540));
+  if (!marker) return unchanged;
+  const prefix = body.slice(0, body.length - marker[0].length).trimEnd();
+  if (!prefix || (prefix.match(/^[ \t]*(?:\x60{3,}|~{3,})/gm) || []).length % 2) return unchanged;
+  const questions = [...new Set(marker[1].trim().split(/\r?\n/).map(line => line.trim().slice(2).trim()))];
+  if (questions.some(q => !q || /[<>\x60]|https?:|^\//i.test(q))) return unchanged;
+  return {body: prefix, questions};
+}
+
 export default {
   name: "ChatMessageList",
   provide() {
@@ -209,7 +222,7 @@ export default {
     ResponseReferences,
     EnterpriseUiArtifactRenderer
   },
-  emits: ["delete-message", "feedback", "visualization-drill-down", "visualization-preference", "stage-review", "interaction-response"],
+  emits: ["select-follow-up", "delete-message", "feedback", "visualization-drill-down", "visualization-preference", "stage-review", "interaction-response"],
   props: {
     workspaceContext: { type: Object, default: null },
     businessCanvas: Boolean,
@@ -607,7 +620,7 @@ export default {
       if (result.archivedReportMarkdown) return result.archivedReportMarkdown;
       if (this.archivedJsonLoads.has(message.id)) return '';
       if (this.messageVisualReport(message)?.htmlReport && !this.recoveredHtmlReport(message)) return '';
-      return this.recoveredJsonReport(message) || this.archivedResultMarkdown(message) ? '' : result.finalText || '';
+      return this.recoveredJsonReport(message) || this.archivedResultMarkdown(message) ? '' : this.followUpQuestions(message).length ? splitNextAnalysis(result.finalText).body : result.finalText || '';
     },
     isArchivedJson(artifact) {
       return /\.json$/i.test(artifact.fileName || '');
@@ -1066,13 +1079,25 @@ export default {
     messageHasRenderableContent(message = {}) {
       return !!this.messageDisplayText(message).trim();
     },
+    followUpQuestions(message) {
+      if (message.role !== 'assistant' || message.streaming || message.cancelled ||
+          !['completed','succeeded','success','partial','partial_success','done'].includes(String(message.status || (message.executionTerminal ? 'completed' : '')).toLowerCase())) return [];
+      const direct = splitNextAnalysis(message.content || this.extractUiResponse(message)?.answer).questions;
+      if (direct.length) return direct;
+      const result = this.liveResults?.get(message.id);
+      if (!result?.terminal || !result.finalText) return [];
+      const target = this.liveResultsTarget(message, true);
+      return target && target.taskId === result.taskId && target.runId === result.runId
+        ? splitNextAnalysis(result.finalText).questions : [];
+    },
     messageDisplayText(message = {}) {
       const answer = this.extractUiResponse(message)?.answer;
       const text = this.isStoppedMessage(message)
         ? String(withoutStopNotice(message.content) || withoutStopNotice(answer) || "")
         : String(message.content || answer || "");
       const files = this.messageAttachments(message);
-      if (!files.length) return text;
+      if (!files.length) return message.role === 'assistant' && this.followUpQuestions(message).length
+        ? splitNextAnalysis(text).body : text;
       const suffix = '\n\n附件：' + files.map(file => file.name).join('、');
       return text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
     },

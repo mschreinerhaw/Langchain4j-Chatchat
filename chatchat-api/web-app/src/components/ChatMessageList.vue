@@ -360,6 +360,13 @@
         </figure>
         </div>
         </div>
+        <section v-if="followUpQuestions(message).length" class="next-analysis" aria-label="下一步分析建议">
+          <strong>下一步分析建议</strong>
+          <button v-for="question in followUpQuestions(message)" :key="question" type="button"
+            :disabled="loading" title="填入输入框，编辑后发送" @click="$emit('select-follow-up', question)">
+            <span>{{ question }}</span><span aria-hidden="true">↗</span>
+          </button>
+        </section>
         <button v-for="file in browserExports(message)" :key="file.id" type="button"
           class="script-download" :title="'SHA-256 ' + file.sha256" @click="downloadScript(message, file)">
           <span class="script-format">{{ file.fileName.split('.').pop().toUpperCase() }}</span>
@@ -913,6 +920,14 @@
   border-radius: 12px;
   cursor: pointer;
 }
+.next-analysis { display: grid; gap: 7px; margin: 16px 0 10px; max-width: 44rem; font-size: 14px; }
+.next-analysis strong { font-size: 13px; color: #64748b; }
+.next-analysis button { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 14px; font: inherit; text-align: left; overflow-wrap: anywhere; border-radius: 12px;
+  background: transparent; color: inherit; border: 1px solid #cbd5e1; cursor: pointer; }
+.next-analysis button span:last-child { color: #3974db; }
+.next-analysis button:hover:not(:disabled), .next-analysis button:focus-visible { border-color: #3974db; background: #3974db0d; }
+.next-analysis button:disabled { opacity: .6; cursor: default; }
 .script-download:hover { border-color: #2563eb; }
 .script-format { padding: 12px 7px; background: #eaf2ff; color: #245bb8; border-radius: 8px; font-weight: 700; }
 .script-detail { display: grid; gap: 4px; min-width: 0; }

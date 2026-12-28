@@ -84,6 +84,7 @@ function contextShape(body, request) {
  const lastUser = messages.findLastIndex(message => message?.role === 'user');
  let systemChars = textChars(body.instructions), userChars = textChars(body.input), historyChars = 0, toolResultChars = 0;
  let skillsChars = null,profileResultChars = null,catalogResultChars = null,codeEditArgumentChars = null,failedReceiptChars = null;
+ let analysisGuideSha256;
  let analysisCommandCount=0,analysisGuideCount=0,analysisGuideChars=0,analysisCoreCount=0;
  let runtimeInstructionChars = 0,developerChars = 0,reasoningHistoryChars=0;
  let sourceReadChars=null,inputReadChars=null,mixedReadChars=null,sourceReadReceipts=0;
@@ -137,6 +138,7 @@ function contextShape(body, request) {
     for(const part of parts)if(typeof part==='string'){
       for(const match of part.matchAll(/# Analysis Workspace[\s\S]*?<!-- end runtime analysis brief -->/g)){
         analysisGuideCount++;analysisGuideChars+=match[0].length;
+        analysisGuideSha256=analysisGuideCount===1?createHash('sha256').update(match[0]).digest('hex'):undefined;
       }
       analysisCoreCount+=(part.match(/^## Define the goals\s*$/gim)??[]).length;
     }
@@ -190,7 +192,7 @@ function contextShape(body, request) {
   toolsChars: Array.isArray(body.tools) ? JSON.stringify(body.tools).length : 0,
   skillsChars, profileResultChars, catalogResultChars, codeEditArgumentChars, failedReceiptChars,
   sourceReadChars,inputReadChars,sourceReadReceipts,repeatedSourceReadChars,mixedReadChars,reasoningHistoryChars,
-  analysisCommandCount, analysisGuideCount, analysisGuideChars, analysisCoreCount,
+  analysisCommandCount, analysisGuideCount, analysisGuideChars, ...(analysisGuideSha256?{analysisGuideSha256}:{}), analysisCoreCount,
   runtimeInstructionChars, developerChars, evidenceChars: null,
   streamRequested: typeof body.stream==='boolean'?body.stream:null,
   requestBytes: Buffer.byteLength(request)

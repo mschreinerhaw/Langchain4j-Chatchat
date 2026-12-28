@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openCodeWorkerPermissions} from '../src/opencode-worker.mjs';
@@ -31,7 +32,11 @@ test('HTML delivery guidance follows actual worker grants and appears once',()=>
   assert.equal(enabled,Object.keys(patch).length===0);
   const text=analysisGuide(manifest,task,allowed);
   assert.equal(text.split(tool).length-1,enabled?1:0);
-  if(enabled)assert.match(text,/Analysis SDK first.*reportBinding\.draft.*sections array.*tableRef bound to resultTable.*three distinct corrections/);
+  assert.equal(text.includes('Analysis SDK first'),allowed.progress);
+  assert.equal(text.includes('todowrite'),!!allowed.review?.experimental?.todo);
+  assert.match(text,/second identical query with unchanged evidence/);
+  assert.equal(text.split('three distinct corrections').length-1,1);
+  if(enabled)assert.match(text,/reportBinding\.draft.*sections array.*tableRef bound to resultTable/);
  }
 });
 
@@ -44,6 +49,7 @@ test('measure actual system content separately from quoted user text',()=>{
   r.finish({httpStatus:200});
   const shape=events.at(-1).requestContext;
   assert.equal(shape.analysisGuideCount,n);
+  assert.equal(shape.analysisGuideSha256,n===1?createHash('sha256').update(text.trim()).digest('hex'):undefined);
   assert.equal(shape.analysisGuideChars,n*text.trim().length);
   assert.equal(JSON.stringify(body),request);
  }

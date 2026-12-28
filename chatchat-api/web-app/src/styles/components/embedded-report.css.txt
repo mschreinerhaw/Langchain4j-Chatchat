@@ -27,8 +27,8 @@ body :is(header, .header, .hero, .report-header) {
 }
 
 /* The embedded header has a light surface even when the archived report
-   used a dark banner. Reset nested text and badges as a pair. */
-body :is(header, .header, .hero, .report-header) :is(div, p, span, b, strong, em, i, small, time, label, a, code, li, dt, dd, .badge, .tag, .meta, .subtitle) {
+   used a dark banner. Preserve the shared palette on signed numbers. */
+body :is(header, .header, .hero, .report-header) :is(div, p, span, b, strong, em, i, small, time, label, a, code, li, dt, dd, .badge, .tag, .meta, .subtitle):not([data-report-number]) {
   color: #334e70 !important;
   -webkit-text-fill-color: currentColor !important;
   background-color: transparent !important;

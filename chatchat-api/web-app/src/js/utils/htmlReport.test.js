@@ -1,3 +1,4 @@
+import embeddedTheme from '../../styles/components/embedded-report.css.txt?raw';
 // @vitest-environment jsdom
 import {it,expect} from 'vitest';
 import {webcrypto} from 'node:crypto';
@@ -101,4 +102,22 @@ it('colors signed static and asynchronous HTML values without changing code or d
  expect(cell.querySelector('.report-minus').textContent).toBe('－0.7％');
  expect(cell.querySelector('.report-plus').textContent).toBe('＋20');
  expect(doc.querySelector('[data-report-number] [data-report-number]')).toBeNull();
+});
+
+it('keeps signed summary amounts outside the embedded header text reset', async () => {
+ const html=await assembleHtmlReport(await bundle(
+  '<header><p class="report-summary">截至 2026-07-31，盈亏<strong>+42,263.81</strong> 元，合计 -62,827.64 元（-30,339.77），5.25%</p></header>'));
+ const doc=new DOMParser().parseFromString(html,'text/html');
+ new Function('document',doc.querySelector('script[data-report-signs]').textContent)(doc);
+ const style=document.createElement('style');
+ style.textContent=embeddedTheme;
+ document.head.append(style);
+ try {
+  const summary=doc.querySelector('.report-summary');
+  const amounts=[...summary.querySelectorAll('[data-report-number]')];
+  expect(amounts.map(n=>n.textContent)).toEqual(['+42,263.81','-62,827.64','-30,339.77']);
+  const resets=[...style.sheet.cssRules].filter(rule=>rule.style?.getPropertyPriority('color')==='important');
+  expect(resets.some(rule=>summary.matches(rule.selectorText))).toBe(true);
+  expect(amounts.some(n=>resets.some(rule=>n.matches(rule.selectorText)))).toBe(false);
+ } finally { style.remove(); }
 });

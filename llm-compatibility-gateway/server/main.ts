@@ -58,7 +58,7 @@ const api = Fastify(serverFactory);
 const admin = Fastify(serverFactory);
 const sessions = new Map<string, number>();
 const requestCapture = new RequestCapture();
-const history=new History(resolve(dataDir,'capture.sqlite'),settingsValue.key);
+const history=new History(resolve(dataDir,'capture.sqlite'),settingsValue.key,settingsValue.clients);
 const upstreamErrorLog = new UpstreamErrorLog(resolve(dataDir, 'model-errors.ndjson'));
 type LabTrace = (stage: string, value: unknown) => Promise<void>;
 const labRequests = new Map<string, { identity: string; profile: Profile; headers?: JsonObject; trace: LabTrace; probe?: boolean }>();
@@ -205,7 +205,7 @@ api.post('/v1/chat/completions', async (req, reply) => {
   const mode = lab ? 'diagnostic' : identity.mode;
   metrics.mode = mode;
   let runtime: ReturnType<typeof runtimeRequest> | undefined;
-  const recording=!lab&&model?new HistoryCapture(settingsValue.key,identity.id,body):undefined;
+  let recording:HistoryCapture|undefined;
   let capture: ReturnType<RequestCapture['claim']>;
   try {
     if (mode === 'runtime_managed') runtime = runtimeRequest(req.headers, client.abort.signal);
@@ -213,6 +213,10 @@ api.post('/v1/chat/completions', async (req, reply) => {
     Object.assign(metrics, runtime?.trace);
     signal.throwIfAborted();
     if (!model || !service) throw new GatewayError(404, 'model_not_found', '模型不存在或未授权');
+    if(!lab)try{
+      const claim=history.claim(identity.id,model.alias,runtime?.trace);
+      if(claim)recording=new HistoryCapture(settingsValue.key,identity.id,body,claim.principal);
+    }catch{process.stderr.write('Capture policy unavailable\n');}
     if (!lab) capture = requestCapture.claim(model.alias, identity.id, {
       gatewayRequestId: req.id, endpoint: '/v1/chat/completions', clientId: identity.id,
       profile, mode, revision: snapshot.version, ...runtime?.trace,
@@ -268,10 +272,7 @@ api.post('/v1/chat/completions', async (req, reply) => {
   } finally {
     runtime?.close();
     if(recording&&model)try{
-      const sessionId=runtime?.trace.sessionId??req.headers['x-runtime-session-id']??req.headers['x-session-id']
-        ??(isObject(body.metadata)?body.metadata.session_id:undefined);
-      const runtimeId=runtime?.trace.requestId??req.headers['x-runtime-request-id']??req.headers['x-request-id'];
-      history.save(recording.finish(req.id,model.alias,sessionId,runtimeId,metrics),model.alias);
+      history.save(recording.finish(req.id,model.alias,runtime?.trace.sessionId,runtime?.trace.requestId,metrics),model.alias);
     }catch{process.stderr.write('Capture history unavailable\n');}
     capture?.finished({ status: metrics.status, upstreamStatus: metrics.upstreamStatus, error: metrics.error,
       elapsedMs: Math.round(performance.now() - start) });

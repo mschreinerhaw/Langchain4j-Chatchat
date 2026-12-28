@@ -12,7 +12,7 @@ const base='/admin/request-capture/history';
 const event=(content,end=null)=>({choices:[{index:0,delta:{content},finish_reason:end}]});
 function capture(client='one',session='sensitive-session',issue=''){
   const body={stream:true,tools,messages:[{role:'user',content:'secret-question'}]};
-  const capture=new HistoryCapture(key,client,body);
+  const capture=new HistoryCapture(key,client,body,client==='one'?'a'.repeat(32):'b'.repeat(32));
   capture.start(body,{tools:'openai'});
   if(issue==='http')capture.event('error','{"apiKey":"do-not-store"}');
   else{

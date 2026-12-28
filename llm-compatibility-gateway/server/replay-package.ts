@@ -20,7 +20,7 @@ const side=z.object({parts:z.array(z.object({index:z.number().int().nonnegative(
   events:z.array(z.enum(['data','usage','done','error','invalid','metadata'])).max(8192),
   links:z.array(ref).max(4096),limited:z.boolean(),fallback:z.string().max(65536).optional()}).strict();
 export const record=z.object({
-  id:z.string().uuid(),model:ref,session:ref.optional(),client:ref,requestId:ref.optional(),
+  id:z.string().uuid(),model:ref,session:ref.optional(),task:ref.optional(),attempt:ref.optional(),principal:ref.optional(),client:ref,requestId:ref.optional(),
   time:z.number().int().nonnegative(),revision:z.number().int().nonnegative(),
   status:z.number().int().min(100).max(599),upstreamStatus:z.number().int().min(100).max(599).optional(),
   finding:z.enum(['parameters','truncated','unknown','marker']).optional(),
@@ -28,7 +28,7 @@ export const record=z.object({
   protocol:compactProtocol,inbound:requestView,forwarded:requestView.optional(),upstream:side,gateway:side
 }).strict();
 export type RecordView=z.infer<typeof record>;
-export const manifest=z.object({format:z.literal('gateway-replay-v2'),scope:z.enum(['selection','filter','session']),
+export const manifest=z.object({format:z.literal('gateway-replay-v2'),scope:z.enum(['selection','filter','session','task']),
   records:z.array(record).min(1).max(2000)}).strict();
 
 export function diagnoseRecord(row:RecordView,override?:z.infer<typeof parserName>){
@@ -72,5 +72,11 @@ export function replayPackage(bytes:Buffer,override?:z.infer<typeof parserName>)
   const file=manifest.parse(unpack(bytes));
   const ids=new Set(file.records.map(r=>r.id));
   if(ids.size!==file.records.length)throw Error('duplicate');
+  const first=file.records[0];
+  for(const row of file.records){
+    if(row.client!==first.client||row.principal!==first.principal)throw Error('scope mismatch');
+    if(file.scope==='session'&&(!row.session||row.session!==first.session))throw Error('session mismatch');
+    if(file.scope==='task'&&(!row.task||row.task!==first.task))throw Error('task mismatch');
+  }
   return file.records.map(row=>diagnoseRecord(row,override));
 }

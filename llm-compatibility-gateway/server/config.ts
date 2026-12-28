@@ -64,6 +64,7 @@ export type Config = z.infer<typeof configSchema>;
 export type Snapshot = { version: number; config: Config };
 type Row = { version: number; payload: string };
 const clientsSchema = z.array(z.object({ id: identifier, key: z.string().min(16), models: z.array(z.string()).min(1),
+  capturePrincipal:z.object({tenant:identifier,user:identifier}).strict().optional(),
   profile: profileSchema.default('generic'), mode: z.enum(['ordinary', 'runtime_managed']).default('ordinary') })).min(1);
 type Client = z.infer<typeof clientsSchema>[number];
 const envInt = (name: string, fallback: number, min: number, max: number) =>

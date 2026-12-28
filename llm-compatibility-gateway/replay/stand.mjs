@@ -36,7 +36,9 @@ if(import.meta.main){
     if(name==='unconfigured')assert.equal(p.suggested?.tools,'qwen');
     if(name==='truncated')await admin('request-capture',{alias});
     const response=await fetch('http://127.0.0.1:18080/v1/chat/completions',{
-      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+process.env.GATEWAY_API_KEY},
+      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+process.env.GATEWAY_API_KEY,
+        'x-runtime-session-id':'stand-session','x-runtime-task-id':'stand-task',
+        'x-runtime-request-id':'stand-request-'+name,'x-runtime-attempt-id':'stand-attempt-'+name},
       body:JSON.stringify({model:alias,stream:true,messages:[{role:'user',content:'Demo'}],
         tools:[{type:'function',function:{name:'gateway_echo',parameters:{type:'object',
           properties:{value:{type:'string'}},required:['value'],additionalProperties:false}}}]})});

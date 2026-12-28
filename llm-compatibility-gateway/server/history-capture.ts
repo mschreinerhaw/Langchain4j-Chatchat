@@ -98,8 +98,8 @@ export class HistoryCapture {
   private protocol:Protocol={};
   private forwarded?:JsonObject;
   private ref:Hash;
-  constructor(private key:Buffer,private client:string,private body:JsonObject){
-    this.ref=link(key,'call/'+client);
+  constructor(private key:Buffer,private client:string,private body:JsonObject,private principal?:string){
+    this.ref=link(key,'call/'+(principal??client));
     this.upstream=new Frames(body,{},this.ref);
     this.gateway=new Frames(body,{},this.ref);
   }
@@ -121,8 +121,10 @@ export class HistoryCapture {
       m.error==='client_disconnected'?'cancelled':m.error?'other':undefined;
     const stats=isObject(m.protocolStats)?m.protocolStats:{};
     const finding=stats.invalid?'parameters':stats.truncated?'truncated':stats.unknown?'unknown':stats.leaked?'marker':undefined;
-    return record.parse({id,finding,time:this.started,model:link(this.key,'model')(model),client:link(this.key,'client')(this.client),
-      session:link(this.key,'session')(session),requestId:link(this.key,'request')(runtimeId),
+    const trace=(kind:string,value:unknown)=>link(this.key,kind+'/'+(this.principal??id))(value);
+    return record.parse({id,principal:this.principal,finding,time:this.started,model:link(this.key,'model')(model),client:link(this.key,'client')(this.client),
+      session:trace('session',session),requestId:trace('request',runtimeId),
+      task:trace('task',m.taskId),attempt:trace('attempt',m.attemptId),
       revision:m.revision,status:m.status??500,upstreamStatus:m.upstreamStatus,error,
       outcome:error||Number(m.status)>=400?'error':'normal',protocol:compactProtocol.parse(this.protocol),
       inbound:request(this.body,this.ref),forwarded:this.forwarded?request(this.forwarded,this.ref):undefined,

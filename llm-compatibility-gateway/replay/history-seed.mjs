@@ -8,7 +8,7 @@ const tools=[{type:'function',function:{name:'gateway_echo',description:'forbidd
 async function turn(id,messages){
   const response=await fetch('http://127.0.0.1:18080/v1/chat/completions',{
     method:'POST',headers:{authorization:'Bearer '+process.env.GATEWAY_API_KEY,'content-type':'application/json',
-      'x-runtime-session-id':session,'x-runtime-request-id':'seed-private-'+id},
+      'x-runtime-session-id':session,'x-runtime-task-id':'demo-task-private','x-runtime-attempt-id':'demo-attempt-private-'+id,'x-runtime-request-id':'seed-private-'+id},
     body:JSON.stringify({model:'demo-qwen',temperature:0.3,stream:true,messages,tools})});
   assert.equal(response.status,200);
   let call;

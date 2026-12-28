@@ -8,6 +8,16 @@ mkdirSync('local',{recursive:true});
 const path='/admin/request-capture/history';
 const button=(page,name)=>page.getByRole('button',{name,exact:true});
 const data={};
+const evidence=process.env.HISTORY_SCREENSHOTS;
+if(evidence)mkdirSync(evidence,{recursive:true});
+async function shot(p,name,target){
+  if(!evidence)return;
+  await p.evaluate(()=>document.fonts.ready);
+  await p.waitForTimeout(400);
+  await p.mouse.move(5,5);
+  if(target)await target.screenshot({path:evidence+'/'+name+'.png',animations:'disabled'});
+  else await p.screenshot({path:evidence+'/'+name+'.png',animations:'disabled'});
+}
 async function login(slot){
   const baseURL=process.env['DEMO_URL_'+slot];
   assert.ok(/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL));
@@ -62,7 +72,14 @@ try{
     const results=json.rows.flatMap(r=>r.results);
     data[name]={count,results:results.map(r=>[r.detected,r.actual,r.current,r.tested])};
     console.log(name,JSON.stringify(data[name]));
+    if(name==='task'){
+      assert.ok(records.some(r=>r.outcome==='normal')&&records.some(r=>r.outcome==='error'));
+      assert.equal(new Set(records.map(r=>r.task)).size,1);
+      assert.ok(records.every(r=>!!r.principal&&!!r.session&&!!r.task&&!!r.attempt&&!!r.requestId));
+      await shot(b,'import',b.locator('.ant-card').filter({has:b.getByText('导入回放 · '+count+' 条',{exact:true})}).last());
+    }
     if(name==='session'){
+      assert.doesNotMatch(bytes.toString(),/demo-task-private|demo-attempt-private|isolated-tenant|isolated-user|demo-runtime/);
       assert.ok(records[0].upstream.events.at(-1)==='done');
       const id=records[0].gateway.links[0];
       assert.ok(id);
@@ -77,10 +94,29 @@ try{
       assert.equal(results[0].suggested.tools,'qwen');
     }
   }
+  const historyCard=a.locator('.ant-card').filter({has:button(a,'捕获设置')}).last();
+  await shot(a,'history',historyCard);
+  await button(a,'捕获设置').click();
+  const settings=a.getByRole('dialog');
+  await settings.getByText('按任务捕获',{exact:true}).click();
+  await shot(a,'settings',settings);
+  await a.keyboard.press('Escape');
+  const taskRows=await filter('任务 ID 或匿名标识','stand-task');
+  assert.equal(taskRows.length,7);
+  await transfer('task',button(rows.first(),'导出任务'),7);
+  await filter('任务 ID 或匿名标识','');
   const sessions=await filter('会话 ID 或匿名标识','demo-session-private');
   assert.equal(sessions.length,2);
   await rows.first().getByText('demo-qwen').waitFor();
+  await button(rows.first(),'会话详情').click();
+  const timeline=a.getByRole('dialog');
+  await button(timeline,'导出完整会话 ZIP').waitFor();
+  assert.equal(await timeline.locator('tbody tr.ant-table-row').count(),2);
+  await shot(a,'session',timeline);
+  await a.keyboard.press('Escape');
   await button(rows.first(),'详情').click();
+  await a.getByRole('tab',{name:'上游响应'}).click();
+  await shot(a,'frames',a.getByRole('dialog'));
   await a.getByRole('tab',{name:'网关结果'}).click();
   await a.keyboard.press('Escape');
   await transfer('normal',button(rows.first(),'导出 ZIP'),1);
@@ -99,13 +135,14 @@ try{
   await button(row,'历史协议诊断').click();
   const modal=a.getByRole('dialog');
   await button(modal,'预填建议配置').waitFor();
+  await shot(a,'diagnosis',modal);
   await transfer('repair',button(modal,'导出 ZIP'),1);
   await button(modal,'预填建议配置').click();
   await a.getByText('编辑模型映射',{exact:true}).waitFor();
-  await b.getByRole('combobox',{name:'离线解析器'}).click();
-  await b.locator('.ant-select-item-option-content').getByText('openai',{exact:true}).first().click({timeout:2000}).catch(async()=>{
-    await b.locator('.ant-select-item-option-content').filter({hasText:/^openai$/}).first().click();
-  });
+  const parser=b.getByRole('combobox',{name:'离线解析器'});
+  await parser.focus();
+  await parser.press('ArrowDown');
+  await parser.press('Enter');
   await b.evaluate(()=>window.imported=null);
   await button(b,'重新验证上传包').click();
   await b.waitForFunction(()=>!!window.imported);
@@ -125,6 +162,22 @@ try{
   const audit=await (await b.request.post(path,{data:{}})).json();
   assert.equal(audit.rows.length,0);
   assert.equal(audit.audit[0].ok,0);
-  assert.ok(audit.audit.filter(x=>x.action==='import'&&x.ok).length>=6);
+  assert.ok(audit.audit.filter(x=>x.action==='import'&&x.ok).length>=7);
+  for(const mode of ['按任务捕获','连续捕获']){
+    await button(b,'捕获设置').click();
+    const dialog=b.getByRole('dialog');
+    await dialog.getByText(mode,{exact:true}).click();
+    if(mode==='按任务捕获'){
+      const client=dialog.getByRole('combobox',{name:/绑定客户端/});
+      await client.focus();await client.press('ArrowDown');await client.press('Enter');
+      await dialog.getByPlaceholder('输入原始标识，保存后仅保留匿名值').fill('demo-task-private');
+    }
+    const saved=b.waitForResponse(r=>r.url().endsWith(path+'/policy'));
+    await button(dialog,'保存捕获设置').click();
+    const response=await saved;
+    assert.equal(response.status(),200);
+    await b.locator('.capture-bar').getByText(mode,{exact:true}).waitFor();
+  }
+  data.policySaved=true;
   writeFileSync('local/ui.json',JSON.stringify(data,null,2));
 }finally{await browser.close();}

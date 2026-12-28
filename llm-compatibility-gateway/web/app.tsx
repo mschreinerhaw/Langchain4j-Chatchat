@@ -1,3 +1,4 @@
+import {CaptureHistory} from './capture-history.js';
 import { RequestParameters } from './request-parameters.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -135,6 +136,7 @@ function App() {
   const refreshId = useRef(0);
   const [tls, setTls] = useState<TlsStatus>();
   const [error, setError] = useState('');
+  const [historyModel,setHistoryModel]=useState<Model>();
   const [editor, setEditor] = useState<{ kind: 'model' | 'service'; key?: string; value: any }>();
   const [deletion, setDeletion] = useState<{ kind: 'model' | 'service'; key: string }>();
   const [modal,dialogs]=Modal.useModal();
@@ -153,7 +155,7 @@ function App() {
   useEffect(() => {
     const logout = () => {
       refreshId.current++;
-      setRevision(undefined); setStatus(undefined); setTls(undefined); setEditor(undefined);
+      setHistoryModel(undefined);setRevision(undefined); setStatus(undefined); setTls(undefined); setEditor(undefined);
       setDeletion(undefined);
     };
     window.addEventListener('gateway-logout', logout);
@@ -176,6 +178,10 @@ function App() {
   if (!revision) return <Login onLogin={load} />;
   const { config, version } = revision;
   const trustFile = tls?.certificate?.hasCa ? tls.certificate.selfSigned ? 'gateway-server.crt' : 'gateway-ca.crt' : undefined;
+  function applySuggestion(row:Model,suggestion:NonNullable<Model['protocol']>){
+    setHistoryModel(undefined);
+    setEditor({kind:'model',key:row.alias,value:{...row,processingMode:'CUSTOM',protocol:{...row.protocol,...suggestion}}});
+  }
   function detect(row:Model){
     modal.confirm({title:'协议兼容性检测 · '+row.alias,
       content:'将通过通用配置向主上游发送一次流式请求，可能产生费用。不会执行工具、重试或发布配置。',
@@ -194,8 +200,7 @@ function App() {
         const title='协议检测结果 · '+row.alias;
         if(!r.suggested||r.current&&r.reasoning!=='unseparated')modal.info({title,content});
         else modal.confirm({title,content,okText:'预填配置',cancelText:'保留原配置',
-          onOk:()=>setEditor({kind:'model',key:row.alias,value:{...row,processingMode:'CUSTOM',
-            protocol:{...row.protocol,...r.suggested}}})});
+          onOk:()=>applySuggestion(row,r.suggested!)});
       })});
   }
   const publish = async (next: Config) => {
@@ -269,7 +274,8 @@ function App() {
         { title: '状态', render: (_, row) => <Tag color={row.enabled ? 'green' : 'default'}>{row.enabled ? '启用' : '停用'}</Tag> },
         { title: '操作', render: (_, row) => <Space>
           <Button size="small" onClick={() => setEditor({ kind: 'model', key: row.alias, value: row })}>编辑</Button>
-          <Button size="small" disabled={!row.enabled} onClick={()=>detect(row)}>协议兼容性检测</Button>
+          <Button size="small" onClick={()=>setHistoryModel(row)}>历史协议诊断</Button>
+          <Button size="small" disabled={!row.enabled} onClick={()=>detect(row)}>手动轻量检测</Button>
           <Button size="small" danger onClick={() => remove('model', row.alias)}>删除</Button>
         </Space> },
       ]} />
@@ -289,7 +295,7 @@ function App() {
             .map(([dataIndex,title])=>({dataIndex,title,render:(value:unknown)=>value==null?'—':String(value)+(dataIndex==='rate'?'%':'')}))}/>
         <Typography.Text type="secondary">按最终路由统计。耗时为每次原生解析请求累计的协议处理时间。正文标记包含代码示例等线索。</Typography.Text>
       </Card>
-      <RequestCapturePanel config={config} clients={tls?.clients ?? []} />
+      <RequestCapturePanel apply={applySuggestion} config={config} clients={tls?.clients ?? []} />
       <Card extra={<Button onClick={() => attempt(refresh)}>刷新</Button>}><Metrics rows={status?.metrics} /></Card>
     </Space>;
   } else if (page === 'tls') {
@@ -301,6 +307,10 @@ function App() {
   }
   return <Layout className="shell">
     {context}{dialogs}
+    <Modal width="90%" open={!!historyModel} title="优先诊断最近的捕获报文" footer={null}
+      destroyOnHidden onCancel={()=>setHistoryModel(undefined)}>
+      {historyModel&&<CaptureHistory config={config} only={historyModel} apply={applySuggestion}/>}
+    </Modal>
     <Layout.Sider width={220} breakpoint="lg" collapsedWidth={60} className="sidebar">
       <div className="brand"><div className="brand-mark">G</div><strong>LLM 兼容网关</strong></div>
       <Menu theme="dark" mode="inline" selectedKeys={[page]} onClick={({ key }) => go(key as Page)}
@@ -737,7 +747,7 @@ type CaptureStatus = {
   };
 };
 
-function RequestCapturePanel({ config, clients }: { config: Config; clients: TlsStatus['clients'] }) {
+function RequestCapturePanel({ config, clients,apply }: {apply:React.ComponentProps<typeof CaptureHistory>['apply']; config: Config; clients: TlsStatus['clients'] }) {
   const [alias, setAlias] = useState('');
   const [clientId, setClientId] = useState<string>();
   const [status, setStatus] = useState<CaptureStatus>({ state: 'idle' });
@@ -774,6 +784,8 @@ function RequestCapturePanel({ config, clients }: { config: Config; clients: Tls
   const evidence = status.evidence;
   return <Card title="捕获请求">
     <Space direction="vertical" className="full">
+      <CaptureHistory config={config} apply={apply}/>
+      <Typography.Title level={5}>临时请求预览</Typography.Title>
       <Typography.Text type="secondary">捕获两分钟内下一条匹配的真实模型请求。正文、图片、工具实参和密钥已遮蔽，结果仅在本会话保留五分钟。</Typography.Text>
       <Space wrap>
         <ModelSelect config={config} value={alias} change={value => { setAlias(value); setClientId(undefined); }} disabled={busy} />

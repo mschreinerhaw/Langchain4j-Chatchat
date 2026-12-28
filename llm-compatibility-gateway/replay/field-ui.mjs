@@ -44,7 +44,7 @@ try{
   assert.equal(saved.status(),200);
   await page.reload();
   await menu('模型映射').click();
-  await button('协议兼容性检测').click();
+  await button('手动轻量检测').click();
   await button('发送一次').waitFor();
   assert.equal(probes,0);
   await button('发送一次').click();

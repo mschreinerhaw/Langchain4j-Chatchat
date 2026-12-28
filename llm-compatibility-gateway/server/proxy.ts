@@ -139,6 +139,7 @@ function hasEffectiveOutput(delta: JsonObject) {
 export async function proxy(options: {
   body: JsonObject; model: Model; service: Service; signal: AbortSignal;
   writer: StreamWriter; trace?: Trace; direct?: boolean; headers?: JsonObject; secrets?: string[];
+  history?:import('./history-capture.js').HistoryCapture;
   onFrame?: (frame: JsonObject, stream: boolean) => void;
   onForward?: (body: JsonObject, upstreamModel: string, origin: string, path: string, protocol: Protocol) => void;
   onUpstreamError?: (record: JsonObject) => Promise<void>;
@@ -185,6 +186,7 @@ export async function proxy(options: {
     const requestHeaders = outgoingHeaders(service, activeModel, stream, direct, headers);
     const timeout = options.probe ? diagnosticTimeouts() : undefined;
     upstream = openUpstream(service, 'chat', signal, requestHeaders, payload, timeout);
+    options.history?.start(payload,protocol);
     options.onForward?.(payload, model.upstream, upstream.url.origin, upstream.url.pathname,protocol);
     await report('upstream_request', { url: upstream.url.href, headers: { ...requestHeaders,
       ...(service.apiKey ? { [service.authHeader]: '[REDACTED]' } : {}) }, body: payload });
@@ -202,6 +204,7 @@ export async function proxy(options: {
           readText(result.body, 24_000, upstream.stopFirstTimer).catch(() => ''),
           new Promise<string>(resolve => timer.addEventListener('abort', () => resolve(''), { once:true })),
         ]);
+        options.history?.event('error',raw);
         try { failureBody = JSON.parse(raw); } catch { /* Only structured fields go to disk. */ }
         await report('upstream_response', { status, body: failureBody ?? raw });
       }
@@ -218,13 +221,16 @@ export async function proxy(options: {
     if (!stream) {
       const rawText = await readText(result.body, bounds.responseBytes, upstream.stopFirstTimer);
       if (trace) await report('upstream_response', { status, body: rawText });
-      const raw = parseObject(rawText);
+      let raw:JsonObject;
+      try{raw=parseObject(rawText);}catch(e){options.history?.event('invalid',rawText);throw e;}
+      options.history?.raw(raw,false);
       if (raw.error != null) failureBody = raw;
       options.onFrame?.(raw,false);
       const data = adapt(raw, activeModel, 'response', direct, response,observation);
       response.assertFinished();
       recordUsage(metrics, data.usage, viaFramework);
       if (hideUsage) litellmUsageBoundary(data);
+      options.history?.output(data,false);
       await report('gateway', { status, body: data });
       completedResponse=true;
       return { status, data };
@@ -248,10 +254,11 @@ export async function proxy(options: {
       const eventName = event.other.filter(line => line.startsWith('event:')).at(-1)?.slice(6).trim();
       const terminal = Boolean(eventName && eventName === protocol.doneEvent);
       if (eventName === 'error') {
+        options.history?.event('error',event.data);
         try { failureBody = JSON.parse(event.data ?? ''); } catch { /* Skip unstructured text. */ }
         throw new GatewayError(502, 'upstream_error_event', '上游发送了 SSE 错误事件');
       }
-      if (event.data === undefined && !terminal) { await send(eventText(event)); continue; }
+      if (event.data === undefined && !terminal) { options.history?.event('metadata');await send(eventText(event)); continue; }
       await report('upstream_response', { status, event: event.data, fields: event.other });
       if (terminal || event.data?.trim() === '[DONE]') {
         if (metrics.firstTokenMs === undefined || unfinished.size || (terminal && !completed))
@@ -268,12 +275,15 @@ export async function proxy(options: {
             await send(eventText({ other:[], data:JSON.stringify({ choices:[], usage:usage.usage }) }));
           }
         }
+        options.history?.event('done');
         await report('gateway', { status, event: '[DONE]' });
         await send(eventText({ other:terminal ? event.other.filter(line => !line.startsWith('event:')) : event.other, data:'[DONE]' }));
         done = true;
         break;
       }
-      const raw = parseObject(event.data!);
+      let raw:JsonObject;
+      try{raw=parseObject(event.data!);}catch(e){options.history?.event('invalid',event.data);throw e;}
+      options.history?.raw(raw,true);
       if (raw.error != null) failureBody = raw;
       options.onFrame?.(raw,true);
       const data = adapt(raw, activeModel, 'sse', direct, response,observation,eventName);
@@ -301,6 +311,7 @@ export async function proxy(options: {
         if (fingerprint === lastUsageFrame) continue;
         lastUsageFrame = fingerprint;
       }
+      options.history?.output(data,true);
       await report('gateway', { status, event: data, fields: event.other });
       const other = eventName && eventName === protocol.usageEvent ? event.other.filter(line => !line.startsWith('event:')) : event.other;
       await send(eventText({ other, data: JSON.stringify(data) }));

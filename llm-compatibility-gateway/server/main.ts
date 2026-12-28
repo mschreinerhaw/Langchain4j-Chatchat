@@ -25,6 +25,8 @@ import { runtimeRequest } from '../protocol/runtime.js';
 import { litellmRequest } from '../protocol/litellm.js';
 import {protocolSummary} from './protocol-observation.js';
 import {protocolProbe} from './protocol-probe.js';
+import {History} from './history.js';
+import {HistoryCapture} from './history-capture.js';
 import { RequestCapture } from './request-capture.js';
 import { UpstreamErrorLog } from './upstream-error-log.js';
 import { ModelFailover, modelRoutes } from './model-failover.js';
@@ -56,6 +58,7 @@ const api = Fastify(serverFactory);
 const admin = Fastify(serverFactory);
 const sessions = new Map<string, number>();
 const requestCapture = new RequestCapture();
+const history=new History(resolve(dataDir,'capture.sqlite'),settingsValue.key);
 const upstreamErrorLog = new UpstreamErrorLog(resolve(dataDir, 'model-errors.ndjson'));
 type LabTrace = (stage: string, value: unknown) => Promise<void>;
 const labRequests = new Map<string, { identity: string; profile: Profile; headers?: JsonObject; trace: LabTrace; probe?: boolean }>();
@@ -202,6 +205,7 @@ api.post('/v1/chat/completions', async (req, reply) => {
   const mode = lab ? 'diagnostic' : identity.mode;
   metrics.mode = mode;
   let runtime: ReturnType<typeof runtimeRequest> | undefined;
+  const recording=!lab&&model?new HistoryCapture(settingsValue.key,identity.id,body):undefined;
   let capture: ReturnType<RequestCapture['claim']>;
   try {
     if (mode === 'runtime_managed') runtime = runtimeRequest(req.headers, client.abort.signal);
@@ -225,7 +229,7 @@ api.post('/v1/chat/completions', async (req, reply) => {
       metrics.upstreamOrigin = route.service.origin;
       return proxy({ body, model: withProfile({...route.model, alias:model.alias}, profile), service:route.service,
       signal, mode, metrics, probe: lab?.probe,
-      onForward: capture?.forwarded, onFrame: capture?.frame,
+      history:recording,onForward: capture?.forwarded, onFrame: capture?.frame,
       onUpstreamError: details => upstreamErrorLog.write({ gatewayRequestId: req.id, ...details }),
       trace: lab ? async (stage, value) => { if (stage !== 'client') await lab.trace(stage, value); } : undefined,
       headers: lab?.headers, secrets: suppliedSecrets,
@@ -263,6 +267,12 @@ api.post('/v1/chat/completions', async (req, reply) => {
     }
   } finally {
     runtime?.close();
+    if(recording&&model)try{
+      const sessionId=runtime?.trace.sessionId??req.headers['x-runtime-session-id']??req.headers['x-session-id']
+        ??(isObject(body.metadata)?body.metadata.session_id:undefined);
+      const runtimeId=runtime?.trace.requestId??req.headers['x-runtime-request-id']??req.headers['x-request-id'];
+      history.save(recording.finish(req.id,model.alias,sessionId,runtimeId,metrics),model.alias);
+    }catch{process.stderr.write('Capture history unavailable\n');}
     capture?.finished({ status: metrics.status, upstreamStatus: metrics.upstreamStatus, error: metrics.error,
       elapsedMs: Math.round(performance.now() - start) });
     try { store.record(req.id, { ...metrics, phase: 'gateway_forwarding', elapsedMs: Math.round(performance.now() - start),
@@ -318,9 +328,11 @@ function publishConfig(...args: Parameters<Store['publish']>) {
   return result;
 }
 admin.get('/admin/config', async () => publishedConfig());
+history.register(admin,session);
 admin.get('/admin/request-capture/export', async (req,reply) => {
   reply.header('Cache-Control','no-store');
   const data=requestCapture.export(session(req));
+  history.audit(session(req),'preview-export',!!data,data?1:0,data?createHash('sha256').update(JSON.stringify(data)).digest('hex'):'');
   if (!data) throw new GatewayError(404,'capture_unavailable','没有可导出的响应');
   return data;
 });

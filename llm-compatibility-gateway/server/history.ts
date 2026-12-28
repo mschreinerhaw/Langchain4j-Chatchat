@@ -1,0 +1,147 @@
+import {DatabaseSync} from 'node:sqlite';
+import {Worker} from 'node:worker_threads';
+import {createHash} from 'node:crypto';
+import type {FastifyInstance,FastifyRequest} from 'fastify';
+import {z} from 'zod';
+import {link} from './history-capture.js';
+import {parserName,type RecordView} from './replay-package.js';
+import {limit,pack} from './replay-zip.js';
+import {GatewayError} from './config.js';
+
+const filter=z.object({model:z.string().max(240).optional(),request:z.string().max(256).optional(),
+  session:z.string().max(256).optional(),status:z.enum(['normal','error']).optional(),
+  from:z.number().int().nonnegative().optional(),to:z.number().int().nonnegative().optional()}).strict();
+const selection=z.discriminatedUnion('scope',[
+  z.object({scope:z.literal('selection'),ids:z.array(z.string().uuid()).min(1).max(2000)}).strict(),
+  z.object({scope:z.literal('filter'),filter}).strict(),
+  z.object({scope:z.literal('session'),id:z.string().uuid()}).strict()
+]);
+type Row={id:string;model:string;session:string|null;client:string;requestId:string|null;status:number;
+  outcome:string;time:number;bytes:number;limited:number};
+const issue=(status:number,message:string)=>new GatewayError(status,'capture_history',message);
+function setting(name:string,value:number,max:number){
+  return z.coerce.number().int().min(1).max(max).parse(process.env[name]??value);
+}
+
+export class History {
+  private db:DatabaseSync;
+  private busy=false;
+  private nextClean=0;
+  readonly policy={hours:setting('CAPTURE_HOURS',168,8760),count:setting('CAPTURE_COUNT',1000,2000),
+    mib:setting('CAPTURE_MIB',12,15)};
+  constructor(file:string,private key:Buffer){
+    this.db=new DatabaseSync(file);
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
+      CREATE TABLE IF NOT EXISTS history(id TEXT PRIMARY KEY,model TEXT,session TEXT,client TEXT,
+        requestId TEXT,status INTEGER,outcome TEXT,time INTEGER,bytes INTEGER,limited INTEGER,data TEXT);
+      CREATE TABLE IF NOT EXISTS operations(time INTEGER,actor TEXT,action TEXT,ok INTEGER,count INTEGER,digest TEXT);`);
+    this.clean();
+    setInterval(()=>{try{this.clean();}catch{console.error('Capture retention failed');}},60000).unref();
+  }
+  clean(){
+    this.db.prepare('DELETE FROM history WHERE time<?').run(Date.now()-this.policy.hours*3600000);
+    this.db.prepare(`DELETE FROM history WHERE rowid IN (SELECT rowid FROM (
+      SELECT rowid,row_number() OVER w AS n,sum(bytes) OVER w AS size FROM history
+      WINDOW w AS (ORDER BY time DESC,rowid DESC)) WHERE n>? OR size>?)`).run(this.policy.count,this.policy.mib*1048576);
+    this.db.prepare('DELETE FROM operations WHERE time<? OR rowid IN (SELECT rowid FROM operations ORDER BY rowid DESC LIMIT -1 OFFSET 5000)').run(Date.now()-30*86400000);
+  }
+  save(row:RecordView,alias:string){
+    let json=JSON.stringify(row);
+    if(Buffer.byteLength(json)>1000000){
+      row.inbound={...row.inbound,messages:[],tools:[],limited:true};
+      delete row.forwarded;
+      for(const side of [row.upstream,row.gateway]){side.parts=[];side.limited=true;}
+      json=JSON.stringify(row);
+    }
+    const limited=row.inbound.limited||row.forwarded?.limited||row.upstream.limited||row.gateway.limited;
+    this.db.prepare('INSERT INTO history VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(row.id,alias,row.session??null,row.client,
+      row.requestId??null,row.status,row.outcome,row.time,Buffer.byteLength(json),limited?1:0,json);
+    const totals=this.db.prepare('SELECT COUNT(*) AS n,SUM(bytes) AS size FROM history').get()!;
+    if(Number(totals.n)>this.policy.count||Number(totals.size)>this.policy.mib*1048576||Date.now()>=this.nextClean){
+      this.clean();
+      this.nextClean=Date.now()+60000;
+    }
+  }
+  private list(f:z.infer<typeof filter>){
+    this.clean();
+    const rows=this.db.prepare('SELECT id,model,session,client,requestId,status,outcome,time,bytes,limited FROM history ORDER BY time DESC,rowid DESC').all() as Row[];
+    const session=link(this.key,'session')(f.session),request=link(this.key,'request')(f.request);
+    return rows.filter(r=>(!f.model||r.model===f.model)&&(!f.status||f.status===r.outcome)
+      &&(!f.request||r.id===f.request||r.requestId===request||r.requestId===f.request)
+      &&(!f.session||r.session===session||r.session===f.session)
+      &&(f.from===undefined||r.time>=f.from)&&(f.to===undefined||r.time<=f.to));
+  }
+  private read(id:string):RecordView{
+    const row=this.db.prepare('SELECT data FROM history WHERE id=? AND time>=?').get(id,Date.now()-this.policy.hours*3600000);
+    if(!row)throw issue(404,'捕获已过期或不存在');
+    return JSON.parse(String(row.data));
+  }
+  private archive(input:z.infer<typeof selection>){
+    let rows=this.list(input.scope==='filter'?input.filter:{});
+    if(input.scope==='selection'){
+      const ids=new Set(input.ids);
+      rows=rows.filter(r=>ids.has(r.id));
+      if(ids.size!==rows.length)throw issue(409,'所选记录有变动，请刷新');
+    }else if(input.scope==='session'){
+      const anchor=rows.find(r=>r.id===input.id);
+      if(!anchor?.session)throw issue(404,'没有可关联的会话');
+      rows=rows.filter(r=>r.client===anchor.client&&r.session===anchor.session);
+    }
+    if(!rows.length)throw issue(404,'没有匹配的捕获记录');
+    const records=rows.reverse().map(r=>this.read(r.id));
+    return {count:records.length,bytes:pack(Buffer.from(JSON.stringify({format:'gateway-replay-v2',scope:input.scope,records})))};
+  }
+  private async replay(bytes:Buffer,parser?:string):Promise<unknown[]>{
+    if(this.busy)throw issue(429,'已有回放任务');
+    this.busy=true;
+    try{
+      const worker=new Worker(new URL('./history-worker.js',import.meta.url),{workerData:{bytes,parser},
+        env:{},execArgv:[],resourceLimits:{maxOldGenerationSizeMb:192,stackSizeMb:4}});
+      try{
+        return await new Promise<unknown[]>((resolve,reject)=>{
+          const fail=()=>reject(issue(422,'回放包格式、完整性、资源限制或解析器校验失败'));
+          const timer=setTimeout(fail,30000);
+          worker.once('message',rows=>Array.isArray(rows)?resolve(rows):fail());
+          worker.once('error',fail);
+          worker.once('exit',()=>{clearTimeout(timer);fail();});
+        });
+      }finally{await worker.terminate();}
+    }finally{this.busy=false;}
+  }
+  audit(actor:string,action:string,ok:boolean,count:number,digest:string){
+    this.db.prepare('INSERT INTO operations VALUES (?,?,?,?,?,?)').run(Date.now(),link(this.key,'actor')(actor)??'unknown',action,ok?1:0,count,digest);
+  }
+  register(admin:FastifyInstance,owner:(req:FastifyRequest)=>string){
+    const root='/admin/request-capture/history';
+    admin.addContentTypeParser('application/zip',{parseAs:'buffer',bodyLimit:limit+256},(_req,b,done)=>done(null,b));
+    admin.post(root,async req=>({rows:this.list(filter.parse(req.body)),policy:this.policy,
+      audit:this.db.prepare('SELECT * FROM operations ORDER BY rowid DESC LIMIT 20').all()}));
+    for(const action of ['detail','diagnose','export','import']){
+      admin.post(root+'/'+action,{bodyLimit:action==='import'?limit+256:250000},async(req,reply)=>{
+        let count=0,ok=false,digest='';
+        try{
+          if(action==='export'){
+            const result=this.archive(selection.parse(req.body));
+            digest=createHash('sha256').update(result.bytes).digest('hex');
+            count=result.count;ok=true;
+            reply.type('application/zip').header('Content-Disposition','attachment; filename="replay.zip"');
+            return result.bytes;
+          }
+          if(action==='import'){
+            if(!Buffer.isBuffer(req.body))throw issue(400,'请上传 ZIP');
+            digest=createHash('sha256').update(req.body).digest('hex');
+            const rows=await this.replay(req.body,z.object({parser:parserName}).strict().parse(req.query).parser);
+            count=rows.length;ok=true;return {rows};
+          }
+          const {id,parser}=z.object({id:z.string().uuid(),parser:parserName}).strict().parse(req.body);
+          const row=this.read(id);
+          digest=id;
+          const result=action==='detail'?row:(await this.replay(this.archive({scope:'selection',ids:[id]}).bytes,parser))[0];
+          ok=true;count=1;return result;
+        }finally{
+          this.audit(owner(req),action,ok,count,digest);
+        }
+      });
+    }
+  }
+}

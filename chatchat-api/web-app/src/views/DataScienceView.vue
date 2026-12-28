@@ -14,7 +14,7 @@
       :workspace-context="workspaceContext"
       :data-files="dataFiles"
       :scripts="scripts"
-      :can-create-script="readyAssets.length > 0"
+      can-create-script
       @open-script="selectScript"
       @new-script="newScript"
       @download-data="downloadData"
@@ -40,7 +40,7 @@
 
     <div v-if="loading&&tab!=='data'&&tab!=='scripts'" class="ds-empty">正在加载数据车间工作台…</div>
     <section v-show="!loading&&tab==='environment'" class="ds-environment-pane">
-      <div v-if="!assets.length" class="ds-empty"><strong>当前没有可用的数据车间环境</strong><p>请先添加 Python 环境。只有 READY 环境才允许创建、运行和发布脚本。</p><button class="ds-primary" @click="openAssetDialog()">添加环境</button></div>
+      <div v-if="!assets.length" class="ds-empty"><strong>当前没有可用的数据车间环境</strong><p>可直接进入 Python 开发进行编辑、保存和 AI 分析。运行脚本前请添加可用环境。</p><button class="ds-primary" @click="openAssetDialog()">添加环境</button></div>
       <template v-else>
         <p class="ds-default-hint">默认环境用于当前用户新建的分析任务；发布版本更新后自动跟随，正在执行的任务保持原环境快照。</p>
         <div class="ds-list-toolbar"><label class="ds-list-search"><span>⌕</span><input v-model.trim="environmentQuery" placeholder="检索环境名称、描述或状态"></label><span>共 {{ filteredEnvironmentAssets.length }} 个环境</span></div>
@@ -64,15 +64,7 @@
     </section>
 
     <div v-show="!loading && tab === 'develop'" class="ds-develop-pane">
-      <div v-if="!readyAssets.length" class="ds-empty"
-        ><strong>开发入口已锁定</strong
-        ><p>当前用户没有 READY 状态的 Python Asset，请先发布并成功创建隔离环境。</p
-        ><button class="ds-primary" @click="navigateToSection('environment')"
-          >前往 Python 环境</button
-        ></div
-      >
       <div
-        v-else
         ref="workspace"
         class="ds-ide python-studio"
         :class="{
@@ -89,9 +81,10 @@
             v-model="form.assetId"
             class="studio-workspace-select"
             aria-label="Python 运行环境"
-            :title="activePythonAsset?.status !== 'READY' ? '原运行环境不可用，请选择其他环境' : '保存或运行时将绑定所选环境'"
+            title="可不绑定环境进行开发和 AI 分析，运行前请选择可用环境并保存"
             :disabled="busy"
-            ><option v-if="activePythonAsset?.status !== 'READY'" disabled :value="form.assetId">原环境不可用 · 请选择</option>
+            ><option value="">仅开发 · 不绑定环境</option>
+            <option v-if="form.assetId && !canRunPython" disabled :value="form.assetId">{{ assetName(form.assetId) }} · {{ activePythonAsset?.status === 'CHECKING' ? '检测中' : '不可用' }}</option>
             <option v-for="asset in readyAssets" :value="asset.id" :key="asset.id">{{
               asset.name
             }}</option></select
@@ -110,11 +103,11 @@
               v-if="scriptRun" type="button" class="stop-script" :disabled="scriptRun.stopping" @click="stopScript"
               ><LoaderCircle v-if="scriptRun.stopping" :size="15" class="studio-spinner" /><i v-else />
               {{ scriptRun.stopping ? "停止中" : "停止脚本" }}</button
-            ><button v-else title="运行脚本 · Ctrl/Cmd + Enter" @click="run"
-              :disabled="busy || !form.id || activePythonAsset?.status !== 'READY'" class="run"
+            ><button v-else :title="canRunPython ? '运行脚本 · Ctrl/Cmd + Enter' : '请选择可用的 Python 环境后运行'" @click="run"
+              :disabled="busy || !form.id || !canRunPython" class="run"
               ><Play :size="15" />运行</button
             ><span class="studio-version" :title="'当前环境：' + assetName(form.assetId)"
-              >Python {{ pythonVersionLabel }}</span
+              >{{ canRunPython ? 'Python ' + pythonVersionLabel : '仅开发' }}</span
             ><button
               class="publish"
               @click="openPublishDialog"
@@ -226,7 +219,7 @@
                     ><span class="py-file"><FileCode2 :size="15" /></span
                     ><span
                       ><strong>{{ script.fileName }}</strong
-                      ><small :title="assetName(script.assetId)">{{ assetName(script.assetId) }} · {{ script.assetId.slice(0,8) }}</small></span
+                      ><small :title="assetName(script.assetId)">{{ assetName(script.assetId) }}{{ script.assetId ? " · " + script.assetId.slice(0,8) : "" }}</small></span
                     ><i :class="statusClass(script.status)"></i></button
                   ><span class="script-actions"
                     ><button title="重命名脚本" @click="renameScript(script)">✎</button
@@ -433,7 +426,7 @@
                   >退出码 {{ runFeedback.exitCode }}</small
                 ></div
               ><pre :class="{ failed: runState === 'failed' }">{{
-                consoleText || "$ 点击“运行”执行当前脚本，stdout / stderr 和执行状态会显示在这里。"
+                consoleText || (canRunPython ? "$ 点击“运行”执行当前脚本，stdout / stderr 和执行状态会显示在这里。" : "可以编辑、保存和使用 AI 助手。运行脚本前，请在顶部选择可用的 Python 环境。")
               }}</pre>
             </div>
             <div v-show="bottomOpen && bottomTab === 'output'" class="studio-output"
@@ -726,7 +719,7 @@
                   ? "Ruff 已检查"
                   : "尚未检查"
           }}</span
-          ><span><Box :size="12" />Python {{ pythonVersionLabel }}</span
+          ><span><Box :size="12" />{{ canRunPython ? 'Python ' + pythonVersionLabel : '仅开发' }}</span
           ><span class="studio-save-state"
             ><CircleCheck v-if="!dirty" :size="12" /><CircleAlert v-else :size="12" />{{
               dirty ? "有未保存修改" : "已保存"

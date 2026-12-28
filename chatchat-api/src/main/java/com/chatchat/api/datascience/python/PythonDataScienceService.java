@@ -46,8 +46,20 @@ public class PythonDataScienceService {
     }
 
     public Workbench workbench(String tenant, String owner) {
-        List<PythonAssetEntity> assets = assetRepository.findByTenantIdAndOwnerIdOrderByCreatedAtDesc(tenant, owner);
+        return workbench(tenant, owner, true);
+    }
+
+    public List<PythonAssetEntity> runtimeAssets(String tenant, String owner) {
+        var assets = assetRepository.findByTenantIdAndOwnerIdOrderByCreatedAtDesc(tenant, owner);
         assets.forEach(this::applyMcpEnvironmentStatus);
+        return assets;
+    }
+
+    @Transactional(readOnly = true)
+    public Workbench workbench(String tenant, String owner, boolean checkRuntime) {
+        var assets = checkRuntime ? runtimeAssets(tenant, owner)
+                : assetRepository.findByTenantIdAndOwnerIdOrderByCreatedAtDesc(tenant, owner);
+        if (!checkRuntime) assets.forEach(asset -> asset.setStatus("CHECKING"));
         return new Workbench(assets, folderRepository.findByTenantIdAndOwnerIdOrderBySortOrderAscNameAsc(tenant, owner), scriptRepository.findByTenantIdAndOwnerIdOrderByUpdatedAtDesc(tenant, owner), executionRepository.findTop50ByTenantIdAndOwnerIdOrderByStartedAtDesc(tenant, owner), dataFileRepository.findByTenantIdAndOwnerIdOrderByCreatedAtDesc(tenant, owner), exampleCatalog.list(),
             defaultEnvironments == null ? null : defaultEnvironments.defaultAssetId(tenant, owner));
     }
@@ -124,11 +136,14 @@ public class PythonDataScienceService {
         return assetRepository.save(asset);
     }
 
+    String scriptNamespace(String tenant, String owner, String assetId) {
+        if (assetId != null && !assetId.isBlank()) return lockedAsset(tenant, owner, assetId).getId();
+        return PythonScriptEntity.DRAFT_PREFIX + sha256(tenant.length() + ":" + tenant + owner).substring(0, 56);
+    }
+
     @Transactional
     public PythonScriptEntity saveScript(String tenant, String owner, ScriptRequest request) {
-        PythonAssetEntity asset = lockedAsset(tenant, owner, request.assetId());
-        applyMcpEnvironmentStatus(asset);
-        if (!"READY".equals(asset.getStatus())) throw new IllegalStateException(asset.getStatusMessage());
+        String namespace = scriptNamespace(tenant, owner, request.assetId());
         requireText(request.fileName(), "脚本文件名不能为空");
         if(!"__init__.py".equals(request.fileName()) || request.sourceCode()==null)
             requireText(request.sourceCode(), "脚本代码不能为空");
@@ -137,14 +152,16 @@ public class PythonDataScienceService {
             throw new IllegalArgumentException("脚本文件名必须是安全的 .py 文件名");
         String folderId = trim(request.folderId());
         if (!folderId.isBlank()) ownedFolder(folderId, tenant, owner);
-        PythonScriptEntity script = request.id() == null || request.id().isBlank() ? scriptRepository.findByAssetIdAndFileName(asset.getId(), file).orElseGet(PythonScriptEntity::new) : scriptRepository.findLockedByIdAndTenantIdAndOwnerId(request.id(), tenant, owner)
+        PythonScriptEntity script = request.id() == null || request.id().isBlank() ? scriptRepository.findByAssetIdAndFileName(namespace, file).orElseGet(PythonScriptEntity::new) : scriptRepository.findLockedByIdAndTenantIdAndOwnerId(request.id(), tenant, owner)
                 .orElseThrow(() -> new IllegalArgumentException("Python Script does not exist or is not owned by the current user"));
+        if (script.getId() != null && (!tenant.equals(script.getTenantId()) || !owner.equals(script.getOwnerId())))
+            throw new IllegalArgumentException("脚本不存在或不属于当前用户");
         if (request.expectedVersion() != null && request.expectedVersion() != script.getCurrentVersion())
             throw new IllegalStateException("Python Script version conflict; reload before saving");
         if (script.getId() != null) {
             String currentScriptId = script.getId();
-            scriptRepository.findByAssetIdAndFileName(asset.getId(), file).filter(existing -> !existing.getId().equals(currentScriptId)).ifPresent(existing -> {
-                throw new IllegalArgumentException("当前环境已存在同名脚本：" + file);
+            scriptRepository.findByAssetIdAndFileName(namespace, file).filter(existing -> !existing.getId().equals(currentScriptId)).ifPresent(existing -> {
+                throw new IllegalArgumentException("当前工作区已存在同名脚本：" + file);
             });
         }
         if (script.getId() == null) {
@@ -154,7 +171,7 @@ public class PythonDataScienceService {
         }
         // The draft follows the selected, owner-checked environment. Published snapshots
         // retain their own binding until the script is tested and published again.
-        script.setAssetId(asset.getId());
+        script.setAssetId(namespace);
         script.setFolderId(folderId.isBlank() ? null : folderId);
         script.setFileName(file);
         script.setTitle(or(request.title(), file));
@@ -192,6 +209,7 @@ public class PythonDataScienceService {
     public PythonExecutionEntity testScript(String tenant, String owner, String scriptId, Map<String,Object> parameters,
             String inputSchema, String expectedAssetId, Integer expectedVersion, String runId) {
         PythonScriptEntity script = lockedScript(scriptId, tenant, owner);
+        requireText(script.getAssetId(), "运行脚本前请选择可用的 Python 环境并保存");
         if ((expectedAssetId != null && !expectedAssetId.equals(script.getAssetId()))
                 || (expectedVersion != null && expectedVersion != script.getCurrentVersion()))
             throw new IllegalStateException("脚本版本或运行环境已变更，请重新打开脚本确认后运行");

@@ -14,6 +14,7 @@ import {
   fetchPythonCodeModels,
   fetchPythonAssistSkills,
   fetchPythonWorkbench,
+  fetchPythonRuntimeAssets,
   runPythonCodeTool,
   uploadPythonDataFile,
   downloadPythonDataFile,
@@ -280,6 +281,7 @@ export default {
     preferredAssetId() {
       return this.readyAssets.find(asset => asset.id === this.defaultAssetId)?.id || this.readyAssets[0]?.id || "";
     },
+    canRunPython() { return this.activePythonAsset?.status === "READY"; },
     pythonVersionLabel() { return this.activePythonAsset?.pythonVersion || '版本未报告'; },
     aiIsTextAnswer() { return ['explain','ask'].includes(this.aiSuggestion?.action); },
     aiOperationLabel() { return studioAiLabels[this.aiSuggestion?.action || (this.aiBusy ? this.aiRequestAction : this.aiAction)] || '代码生成'; },
@@ -525,6 +527,7 @@ export default {
         this.scheduleWorkspaceDraft();
       }
     },
+    canRunPython() { this.scheduleRuffDiagnostics(); },
     "form.sourceCode"(value) {
       const model = this.editor?.getModel();
       if (model && model.getValue() !== value) model.setValue(value || "");
@@ -658,9 +661,8 @@ export default {
       if (!background) this.loading = true;
       this.error = "";
       try {
-        const [data, , models, skills] = await Promise.all([
-          fetchPythonWorkbench(),
-          this.refreshCatalog(),
+        const [data, models, skills] = await Promise.all([
+          fetchPythonWorkbench(this.tab === "environment"),
           fetchPythonCodeModels(),
           fetchPythonAssistSkills()
         ]);
@@ -685,7 +687,8 @@ export default {
             this.aiModels[0]?.value ||
             "";
 
-        if (!this.form.assetId && this.readyAssets[0]) this.form.assetId = this.preferredAssetId;
+        // Runtime checks must never delay opening files or the assistant.
+        if (this.assets.some(asset => asset.status === "CHECKING")) this.refreshRuntimeAssets(this.assets);
         if (!this.draftRestored) {
           const restored = this.restoreWorkspaceDraft();
           if (!restored && this.tab === "develop" && !this.editorTabs.length) {
@@ -704,6 +707,16 @@ export default {
           });
       }
     },
+    async refreshRuntimeAssets(pending) {
+      let checked;
+      try {
+        checked = await fetchPythonRuntimeAssets();
+      } catch {
+        checked = pending.map(asset => ({ ...asset, status: "FAILED" }));
+      }
+      if (this.assets !== pending) return;
+      this.assets = checked || [];
+    },
     async chooseDefaultEnvironment(asset) {
       await this.action(async () => {
         await setDefaultPythonEnvironment(asset.id);
@@ -717,7 +730,7 @@ export default {
       this.explorerRefreshing = true;
       this.error = "";
       try {
-        const data = await fetchPythonWorkbench();
+        const data = await fetchPythonWorkbench(false);
         this.folders = data?.folders || [];
         this.scripts = data?.scripts || [];
         this.systemExamples = data?.systemExamples || [];
@@ -871,7 +884,7 @@ export default {
       const version = model?.getVersionId();
       const serial = this._ruffSerial = (this._ruffSerial || 0) + 1;
       this.pythonProblems = []; this.lintState = 'checking';
-      if (!model || !assetId || model.getValue().length > 200_000) {
+      if (!model || !this.canRunPython || model.getValue().length > 200_000) {
         if (model) monaco.editor.setModelMarkers(model, 'ruff', []);
         this.lintState = 'unavailable'; return;
       }
@@ -1074,7 +1087,7 @@ export default {
       this.form = { ...editorTab.form };
       this.activateStudioModel(editorTab);
       this.aiMessages = editorTab.aiMessages || [];this.aiHistoryId=editorTab.aiHistoryId || '';
-      this.savedAssetId = editorTab.savedAssetId || editorTab.form.assetId;
+      this.savedAssetId = editorTab.savedAssetId ?? editorTab.form.assetId;
       this.savedSource = editorTab.savedSource || "";
       this.savedFileName = editorTab.savedFileName || editorTab.form.fileName || "";
       this.savedFolderId = editorTab.savedFolderId || "";
@@ -1157,7 +1170,7 @@ export default {
     },
     editorTabDirty(editorTab) {
       return (
-        (editorTab.form.id && editorTab.savedAssetId && editorTab.form.assetId !== editorTab.savedAssetId) ||
+        (editorTab.form.id && editorTab.savedAssetId != null && editorTab.form.assetId !== editorTab.savedAssetId) ||
         editorTab.form.sourceCode !== editorTab.savedSource ||
         String(editorTab.form.fileName || "").trim() !==
           (editorTab.savedFileName || editorTab.form.fileName || "") ||
@@ -1338,8 +1351,8 @@ export default {
       }
     },
     async run() {
-      if (this.activePythonAsset?.status !== "READY") {
-        this.showTransientError("原环境不可用，请从顶部选择可用的 Python 环境");
+      if (!this.canRunPython) {
+        this.showTransientError("运行脚本前，请从顶部选择可用的 Python 环境");
         return;
       }
       let parameters;
@@ -1792,7 +1805,7 @@ export default {
       const before = model.getValue();
       const version = model.getVersionId();
       let normalized = getLanguageAdapter('python').format(before);
-      if (this.form.assetId) {
+      if (this.canRunPython) {
         try {
           const result = await runPythonCodeTool('ruff-format', this.form.assetId, before);
           if (result.exitCode === 0) normalized = result.stdout;
@@ -1991,6 +2004,7 @@ export default {
       }
     },
     assetName(id) {
+      if (!id) return "未绑定环境";
       return this.assets.find((asset) => asset.id === id)?.name || id;
     },
     assetStatusLabel(status) {

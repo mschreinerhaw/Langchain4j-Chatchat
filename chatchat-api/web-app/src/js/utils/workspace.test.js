@@ -178,3 +178,13 @@ describe("Workspace Shell", () => {
       .not.toBe(key("dataScienceDevelop"));
   });
 });
+
+it("restores unbound Python drafts and keeps ownership checks during binding changes", () => {
+  const draft = { key: "one", form: { assetId: "", sourceCode: "print(1)" } };
+  expect(ownedPythonDraftTabs([draft], [], [])).toHaveLength(1);
+  const change = { ...draft, savedAssetId: "", form: { ...draft.form, id: "mine", assetId: "runtime" } };
+  const scripts = [{ id: "mine", assetId: "" }];
+  expect(ownedPythonDraftTabs([change], scripts, [{ id: "runtime" }])[0].savedAssetId).toBe("");
+  expect(ownedPythonDraftTabs([change], scripts, [])).toHaveLength(0);
+  expect(ownedPythonDraftTabs([change], [], [{ id: "runtime" }])).toHaveLength(0);
+});

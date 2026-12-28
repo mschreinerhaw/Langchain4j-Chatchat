@@ -32,9 +32,16 @@ public class PythonDataScienceController {
     }
 
     @GetMapping("/workbench")
-    public ApiResponse<PythonDataScienceService.Workbench> workbench(HttpServletRequest request) {
+    public ApiResponse<PythonDataScienceService.Workbench> workbench(HttpServletRequest request,
+            @RequestParam(name = "checkRuntime", defaultValue = "true") boolean checkRuntime) {
         Scope s = scope(request);
-        return ApiResponse.success(service.workbench(s.tenant(), s.user()));
+        return ApiResponse.success(service.workbench(s.tenant(), s.user(), checkRuntime));
+    }
+
+    @GetMapping("/runtime-assets")
+    public ApiResponse<?> runtimeAssets(HttpServletRequest request) {
+        Scope s = scope(request);
+        return ApiResponse.success(service.runtimeAssets(s.tenant(), s.user()));
     }
 
     public record CodeToolRequest(String assetId, String source) { }

@@ -262,9 +262,9 @@ public class PythonCodeReuseService {
                     saved.add(value);written.add(appliedFile(path,value));
                 }
             }else {
-                if(request.targetAssetId()==null||request.targetAssetId().isBlank())throw new IllegalArgumentException("Choose an owned target environment for new source files");
+                String namespace = studio.scriptNamespace(actor.tenant(), actor.legacyUser(), request.targetAssetId());
                 String name=path.substring(path.lastIndexOf('/')+1);
-                if(scripts.findByAssetIdAndFileName(request.targetAssetId(),name).isPresent())throw new ResponseStatusException(CONFLICT,"Existing Studio environment already contains this basename; nothing was overwritten");
+                if(scripts.findByAssetIdAndFileName(namespace,name).isPresent())throw new ResponseStatusException(CONFLICT,"Existing Studio environment already contains this basename; nothing was overwritten");
                 String parent=null;var parts=path.split("/");for(int i=0;i<parts.length-1;i++) {
                     var existing=folders.findByTenantIdAndOwnerIdAndParentIdAndNameIgnoreCase(actor.tenant(),actor.legacyUser(),parent,parts[i]);
                     parent=existing.isPresent()?existing.get().getId():studio.saveFolder(actor.tenant(),actor.legacyUser(),new PythonDataScienceService.FolderRequest(null,parent,parts[i],0)).getId();

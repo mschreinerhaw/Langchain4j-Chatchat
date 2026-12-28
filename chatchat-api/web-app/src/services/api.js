@@ -137,7 +137,10 @@ export const deletePlatformModel = (type, name) => apiRequest(
   `/platform/models?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}`, { method: "DELETE" }
 );
 
-export function fetchPythonWorkbench() { return apiRequest("/data-science/python/workbench"); }
+export function fetchPythonWorkbench(checkRuntime = true) {
+  return apiRequest("/data-science/python/workbench" + (checkRuntime ? "" : "?checkRuntime=false"));
+}
+export function fetchPythonRuntimeAssets() { return apiRequest("/data-science/python/runtime-assets"); }
 export function runPythonCodeTool(tool, assetId, source) {
   if (!['ruff-format', 'ruff-check'].includes(tool)) throw new Error('Unsupported Python code tool');
   return apiRequest(`/data-science/python/code-tools/${tool}`, { method: 'POST', body: JSON.stringify({ assetId, source }) });

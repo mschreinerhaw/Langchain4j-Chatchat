@@ -22,13 +22,13 @@ export function readWorkspaceDraft(namespace, context) {
 export function ownedPythonDraftTabs(tabs, scripts, assets) {
   if (!Array.isArray(tabs)) return [];
   const permittedScripts = new Map(scripts.map((script) => [script.id, script]));
-  const permittedAssets = new Set(assets.map((asset) => asset.id));
+  const permittedAssets = new Set(["", ...assets.map((asset) => asset.id)]);
   const keys = new Set();
   return tabs.slice(0, 20).filter((tab) => {
     if (!tab?.key || keys.has(tab.key) || !tab.form || typeof tab.form.sourceCode !== "string"
         || tab.form.sourceCode.length > 200000 || !permittedAssets.has(tab.form.assetId)) return false;
     if (tab.form.id && (!permittedScripts.has(tab.form.id)
-        || permittedScripts.get(tab.form.id).assetId !== (tab.savedAssetId || tab.form.assetId))) return false;
+        || permittedScripts.get(tab.form.id).assetId !== (tab.savedAssetId ?? tab.form.assetId))) return false;
     keys.add(tab.key); return true;
   }).map((tab) => ({
     key: tab.key, form: { id: tab.form.id || "", assetId: tab.form.assetId, folderId: tab.form.folderId || "",

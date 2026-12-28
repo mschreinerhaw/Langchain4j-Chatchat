@@ -23,6 +23,15 @@ public class PythonScriptEntity {
     private String ownerId;
     @Column(name = "asset_id", length = 64, nullable = false)
     private String assetId;
+
+    // The existing unique key is (asset_id, file_name). Unbound files use an
+    // owner-specific namespace in storage, never an executable asset ID.
+    static final String DRAFT_PREFIX = "draft:";
+    public String getAssetId() { return runtimeAssetId(assetId); }
+
+    public static String runtimeAssetId(String assetId) {
+        return assetId != null && assetId.startsWith(DRAFT_PREFIX) ? "" : assetId;
+    }
     @Column(name = "folder_id", length = 64)
     private String folderId;
     @Column(name = "file_name", length = 180, nullable = false)

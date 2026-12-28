@@ -70,10 +70,45 @@ class PythonTemplatePublicationLifecycleTest {
     }
 
     @Test
+    void unboundFilesArePrivateVersionedAndCannotRun() {
+        String key = service.scriptNamespace("tenant-1", "alice", null);
+        assertThat(key).isEqualTo(service.scriptNamespace("tenant-1", "alice", ""))
+                .isNotEqualTo(service.scriptNamespace("tenant-1", "bob", ""))
+                .isNotEqualTo(service.scriptNamespace("tenant-2", "alice", ""));
+        when(scriptRepository.saveAndFlush(any())).thenAnswer(i -> {
+            PythonScriptEntity script = i.getArgument(0);
+            script.setId("new");
+            return script;
+        });
+        var saved = service.saveScript("tenant-1", "alice",
+                new PythonDataScienceService.ScriptRequest(null, "", null, "demo.py", null, "print(1)", 0));
+        verify(scriptRepository).findByAssetIdAndFileName(key, "demo.py");
+        verify(versionRepository).save(any());
+        assertThat(saved.getAssetId()).isEmpty();
+        assertThat(saved.getCurrentVersion()).isEqualTo(1);
+        when(scriptRepository.findLockedByIdAndTenantIdAndOwnerId("new", "tenant-1", "alice"))
+                .thenReturn(Optional.of(saved));
+        assertThatThrownBy(() -> service.testScript("tenant-1", "alice", "new", java.util.Map.of(), "{}"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Python 环境");
+        org.mockito.Mockito.verifyNoInteractions(mcp, runtime, assetRepository);
+    }
+
+    @Test
+    void offlineAssetCanSaveButMustBelongToCaller() {
+        when(assetRepository.findLockedByIdAndTenantIdAndOwnerId("asset-1", "tenant-1", "alice"))
+                .thenReturn(Optional.of(asset()));
+        when(scriptRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+        var request = new PythonDataScienceService.ScriptRequest(null, "asset-1", null, "demo.py", null, "print(1)", 0);
+        assertThat(service.saveScript("tenant-1", "alice", request).getAssetId()).isEqualTo("asset-1");
+        assertThatThrownBy(() -> service.saveScript("tenant-1", "bob", request))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.mockito.Mockito.verifyNoInteractions(mcp, runtime);
+    }
+
+    @Test
     void scriptSaveRejectsStaleVersionBeforeWriting() {
         PythonAssetEntity asset = asset();
         PythonScriptEntity script = script("print('newer')", 3);
-        when(mcp.environment("env-1")).thenReturn(environment(1));
         when(assetRepository.findLockedByIdAndTenantIdAndOwnerId("asset-1", "tenant-1", "alice"))
                 .thenReturn(Optional.of(asset));
         when(scriptRepository.findLockedByIdAndTenantIdAndOwnerId("script-1", "tenant-1", "alice"))

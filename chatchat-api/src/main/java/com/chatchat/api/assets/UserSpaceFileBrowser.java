@@ -74,7 +74,7 @@ public class UserSpaceFileBrowser {
                     var value=new LinkedHashMap<String,Object>();value.put("id",r.getString("id"));value.put("fileName",r.getString("file_name"));
                     value.put("status",r.getString("status"));value.put("updatedAt",r.getTimestamp("updated_at").toInstant().toString());
                     if("python-script".equals(key.source())){
-                        value.put("sourceCode",r.getString("source_code"));value.put("assetId",r.getString("asset_id"));
+                        value.put("sourceCode",r.getString("source_code"));value.put("assetId",com.chatchat.api.datascience.python.PythonScriptEntity.runtimeAssetId(r.getString("asset_id")));
                         value.put("folderId",r.getString("folder_id"));value.put("title",r.getString("title"));value.put("currentVersion",r.getInt("current_version"));
                     }else value.put("fileSize",r.getLong("file_size"));
                     return value;

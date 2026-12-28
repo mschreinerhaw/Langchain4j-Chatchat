@@ -32,3 +32,13 @@ for(const path of ['/image?t=1234567890123','/image?_t=0.34567'])
 for(const path of ['/image?t=1','/image?t=1234567890123&x=1','/image?_t=0.2&save=true'])
  assert.equal(allow(request(null,path,'GET'),entry,forms,false),false);
 console.log('PASS query, login binding, mutation, mixed operations, invalid body, origin and path checks');
+
+const edits=new Set(['PATCH /items','POST /items','POST /graphql']);
+for(const [url,method,authorized] of [['/items','PATCH',true],['/items','POST',true],
+ ['/items','PUT',false],['/items','DELETE',false],['/items?a=b','POST',false],
+ ['/items/other','POST',false],['https://other.invalid/items','PATCH',false],['/graphql','POST',false]]){
+ const req=request('mutation Save { save }',url,method);
+ assert.equal(allow(req,entry,policy,false),false);
+ assert.equal(allow(req,entry,policy,true,undefined,edits),false);
+ assert.equal(allow(req,entry,policy,false,undefined,edits),authorized);
+}

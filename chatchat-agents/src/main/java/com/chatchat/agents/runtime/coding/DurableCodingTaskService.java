@@ -312,6 +312,10 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
 
     /** A task owner can decide one outstanding form, never write arbitrary worker checkpoints. */
     public void answerTemplateApproval(KernelDataScope scope,String taskId,String form,boolean approved) {
+        answerTemplateApproval(scope,taskId,form,approved,false);
+    }
+
+    public void answerTemplateApproval(KernelDataScope scope,String taskId,String form,boolean approved,boolean edit) {
         mutateTask(scope,taskId,SUBMIT,task -> {
             active(task);
             deadline(task);
@@ -321,6 +325,11 @@ public final class DurableCodingTaskService implements CodingAgentSPI {
                     && form!=null && form.equals(pending.path("id").asText()) && clock.millis()<pending.path("expires").asLong(),
                 INVALID_STATE_TRANSITION,"Approval is no longer pending");
             var decision=((com.fasterxml.jackson.databind.node.ObjectNode)pending).deepCopy();
+            if(edit){
+                require(approved && "browser-choice-v1".equals(pending.path("token").asText()),
+                    INVALID_STATE_TRANSITION,"Edit was not offered");
+                decision.put("token","browser-edit-v1");
+            }
             decision.put("state",approved?"APPROVED":"REJECTED");
             task.privateState.put(TEMPLATE_APPROVAL,decision);
         });

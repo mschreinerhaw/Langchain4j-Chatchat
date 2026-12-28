@@ -265,7 +265,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
     }
 
     private static final String BROWSER = """
-        Interactive read-only PC browser. Use execute_template repeatedly with the same templateId.
+        Interactive PC browser. Read-only by default. Use execute_template repeatedly with the same templateId.
         The platform asks for consent on first access. Stop on BROWSER_ACCESS_DECLINED.
         Explain the visible page and relevant options in the user's language. Ask before choosing an ambiguous destination.
         用户以中文提问时，请用中文反馈当前页面、可见选项和下一步建议，保留系统内的原始名称。
@@ -276,7 +276,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         Count only observed items at the requested level, distinguish visible menus from system-wide totals.
         Never type credentials. Stop on HUMAN_REQUIRED. snapshot input.offset pages through the accessibility tree.
         click, double_click, context_menu, hover take input.ref (e.g. e42); type takes ref and text; press takes key.
-        Use fresh observations. Only navigate, query and export. Never run, save or modify business content.
+        Use fresh observations. Only navigate, query and export unless operationMode=EDIT and the user explicitly requests an edit. Never run or delete. Verify saves without replaying uncertain operations.
         浏览器操作即时返回，不使用 get_execution_status 或 get_dataset。不要重复 open，重复会清空当前页面和文件。
         单击结果可能仅选中一行。若未出现编辑器，可对已确认的只读文件条目使用 double_click，检查新的 codeRegions。
         聚焦目标代码区后用 copy_text 获取选区 id。只有 export_text 返回 attached 才代表附件已生成。
@@ -341,7 +341,9 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
 
     static final String BROWSER_VIEW="browser-view:current";
 
-    private Map<String,Object> consent(CodingTaskContract c,Entry e,JsonNode params,String resume) {
+    private Map<String,Object> consent(CodingTaskContract c,Entry e,JsonNode params,String resume,Map<String,Object> args) {
+        boolean eligible=!e.row().path("editRevision").asText("").isBlank();
+        boolean edit=false;
         String binding=evidence.hash(List.of("browser",c.taskId(),c.scope().tenantId(),c.scope().userId(),
             e.id(),e.assetId(),e.revision(),e.row().path("revision").asText()));
         String key="browser-consent:"+binding;
@@ -349,27 +351,34 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         var prior=tasks.privateState(c.scope(),c.taskId(),key);
         if(resume!=null && (prior!=null || !execution.equals(resume))) throw new SecurityException();
         boolean allowed;
-        if(prior!=null) allowed=prior.path("allowed").asBoolean(false);
+        if(prior!=null){ allowed=prior.path("allowed").asBoolean(false); edit=prior.path("edit").asBoolean(false); }
         else {
             var decision=approvals.claim(c,execution,binding);
             if(decision==null) {
                 String detail=e.label()+" · "+e.row().path("title").asText()+"（仅本轮有效）";
-                if(resume!=null || !approvals.open(c,execution,binding,detail,TemplateApproval.BROWSER))
+                if(resume!=null || !approvals.open(c,execution,binding,detail,eligible?TemplateApproval.CHOICE:TemplateApproval.BROWSER))
                     throw new SecurityException();
                 return waiting(execution);
             }
             if("WAITING".equals(decision.status())) return waiting(execution);
-            allowed="APPROVED".equals(decision.status()) && TemplateApproval.BROWSER.equals(decision.token());
+            edit=eligible && TemplateApproval.EDIT.equals(decision.token());
+            allowed="APPROVED".equals(decision.status()) && (edit || TemplateApproval.BROWSER.equals(decision.token())
+                || eligible && TemplateApproval.CHOICE.equals(decision.token()));
             tasks.privateState(c.scope(),c.taskId(),tasks.ownership(c.scope(),c.taskId()),key,null,
-                json.valueToTree(Map.of("allowed",allowed)));
+                json.valueToTree(Map.of("allowed",allowed,"edit",edit)));
+        }
+        if(allowed && edit){
+            if(!eligible)throw new SecurityException();
+            args.put("operationMode","EDIT");
+            args.put("assetRevision",e.row().get("editRevision").asText());
         }
         return allowed?null:Map.of("error","BROWSER_ACCESS_DECLINED","guidance","Stop browsing. Do not retry.");
     }
 
-    private void publishBrowser(CodingTaskContract c,Entry e,String action,JsonNode data,String operation,String ref) {
+    private void publishBrowser(CodingTaskContract c,Entry e,String action,JsonNode data,String operation,String ref,String mode) {
         if("skill".equals(action)) return;
         var previous=tasks.privateState(c.scope(),c.taskId(),BROWSER_VIEW);
-        var view=json.createObjectNode().put("system",e.label()).put("entry",e.id());
+        var view=json.createObjectNode().put("system",e.label()).put("entry",e.id()).put("operationMode",mode);
         var history=view.putArray("history");
         String status=data.path("status").asText("FAILED");
         var itemView=history.addObject().put("action",action).put("status",status.matches("[A-Z_]{2,40}")?status:"FAILED")
@@ -423,11 +432,11 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         String action=params.path("action").asText();
         String challenge=evidence.hash(List.of("image",c.taskId(),e.id(),params));
         boolean verifying="login".equals(action)&&challenge.equals(resume);
+        var args=json.convertValue(params,MAP);
         if(!"skill".equals(action)) {
-            var pending=consent(c,e,params,verifying?null:resume);
+            var pending=consent(c,e,params,verifying?null:resume,args);
             if(pending!=null) return pending;
         } else if(resume!=null) throw new SecurityException();
-        var args=json.convertValue(params,MAP);
         if(verifying) {
             var reply=approvals.claim(c,challenge,e.id());
             if(reply==null)throw new SecurityException();
@@ -439,6 +448,14 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         }
         args.put("template",e.template());
         args.put("task",evidence.hash(List.of(c.taskId(),e.id())));
+        String mode=Objects.toString(args.get("operationMode"),"READ_ONLY");
+        if("EDIT".equals(mode)){
+            var approved=new LinkedHashMap<>(args);
+            if("login".equals(action))approved.remove("input");
+            var ticket=directory.business().client().request("POST","/api/v1/template-capabilities/browser-edit-approval",
+                json.valueToTree(Map.of("tenant",c.scope().tenantId(),"user",c.scope().userId(),"arguments",approved)));
+            args.put("editApproval",UUID.fromString(ticket.asText()).toString());
+        }
         var binding=new McpTemplateBindingEvidence(McpTemplateBindingEvidence.SCHEMA_VERSION,
             "reviewed_template_discovery_agent",e.template(),e.executor(),e.target(),null,null,null,null);
         var attrs=new LinkedHashMap<String,Object>();
@@ -449,7 +466,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         attrs.put("toolRegistryRevisions",Map.of(e.executor(),e.revision()));
         String id=UUID.randomUUID().toString();
         String ref=params.path("input").path("ref").asText("");
-        publishBrowser(c,e,action,json.createObjectNode().put("status","RUNNING"),id,ref);
+        publishBrowser(c,e,action,json.createObjectNode().put("status","RUNNING"),id,ref,mode);
         var run=runtime.execute(ToolRuntimeRequest.builder().toolName(e.executor()).requestId(id)
             .runtimeMode("analysis").allowedTools(List.of(e.executor())).tenantId(c.scope().tenantId()).userId(c.scope().userId())
             .toolInput(ToolInput.builder().requestId(id).userId(c.scope().userId()).parameters(args)
@@ -457,13 +474,13 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         if(run.output()==null || !run.output().isSuccess()) {
             LOG.warn("Browser action rejected task={} action={} outcome={} type={}",c.taskId(),args.get("action"),
                 run.outcome(),run.output()==null?null:run.output().getExceptionType());
-            publishBrowser(c,e,action,json.createObjectNode(),id,ref);
+            publishBrowser(c,e,action,json.createObjectNode(),id,ref,mode);
             return Map.of("error","BROWSER_ACTION_FAILED","outcome",Objects.toString(run.outcome(),"unknown"));
         }
         if(lease.fencingToken()!=tasks.ownership(c.scope(),c.taskId()).fencingToken()
             || !e.equals(directory.live(c).get(e.id()))) throw new SecurityException();
         JsonNode data=json.valueToTree(McpAnalysisPayload.canonicalData(run.output().getData()));
-        publishBrowser(c,e,action,data,id,ref);
+        publishBrowser(c,e,action,data,id,ref,mode);
         if(data.isObject())((com.fasterxml.jackson.databind.node.ObjectNode)data).remove("navigationTargets");
         if(!data.isObject()) return Map.of("error","BROWSER_RESULT_UNAVAILABLE");
         if ("export_xlsx".equals(action)) {
@@ -483,6 +500,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
                 "guidance","IMAGE_ONLY is a page screenshot, not editable data. State this limitation. Never claim all pages without coverage evidence.");
         }
         var result=json.convertValue(data,MAP);
+        result.put("operationMode",mode);
         result.remove("challenge");
         String message=switch(data.path("reason").asText()) {
             case "VERIFICATION_NOT_ACCEPTED" -> "验证码未通过，请填写新图片中的字符。";

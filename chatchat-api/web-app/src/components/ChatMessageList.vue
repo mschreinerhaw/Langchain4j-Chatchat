@@ -263,7 +263,7 @@
           </div>
         </template>
         <section v-for="view in browserViews(message)" :key="'browser-' + message.id" class="chat-browser-view" aria-live="polite">
-          <header><strong>{{ view.system }}</strong><small>{{ view.terminal ? '本轮已结束' : '只读浏览' }}</small></header>
+          <header><strong>{{ view.system }}</strong><small>{{ view.operationMode === 'EDIT' ? '允许编辑' : '只读浏览' }}{{ view.terminal ? ' · 本轮已结束' : '' }}</small></header>
           <p v-if="view.page?.title || view.page?.section">浏览页面 · {{ view.page.title }}<b v-if="view.page.section && view.page.section !== view.page.title"> / {{ view.page.section }}</b></p>
           <p class="browser-current"><strong>{{ view.terminal ? '最后操作' : view.history[0].status === '进行中' ? '正在操作' : '最近操作' }}</strong>　{{ view.history[0].action }} · {{ view.history[0].status }}</p>
           <div v-if="view.page?.labels?.length">页面可见项<span v-for="item in view.page.labels" :key="item">{{ item }}</span></div>

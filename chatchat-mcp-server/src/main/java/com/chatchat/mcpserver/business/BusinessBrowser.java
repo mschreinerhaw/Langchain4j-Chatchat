@@ -57,6 +57,16 @@ public class BusinessBrowser {
                 "template",t.binding().get("template"),"templateId",t.binding().get("template"),
                 "name",t.title(),"description",t.description(),"assetType","business_system")).toList());
     }
+    // Only the service control plane issues single-use approvals. A public tool flag is never consent.
+    private final java.util.concurrent.ConcurrentMap<String,ObjectNode> approvals=new java.util.concurrent.ConcurrentHashMap<>();
+    public String issueEditApproval(ObjectNode input){
+        String id=java.util.UUID.randomUUID().toString();
+        if(approvals.size()>=2048)throw new IllegalStateException("Approval capacity reached");
+        approvals.put(id,input.deepCopy());
+        java.util.concurrent.CompletableFuture.delayedExecutor(60,java.util.concurrent.TimeUnit.SECONDS)
+            .execute(()->approvals.remove(id));
+        return id;
+    }
     public ObjectNode execute(Map<String,Object> args){
         auth.refreshTemplateCaller();
         var caller=auth.currentCallerContext();
@@ -73,6 +83,18 @@ public class BusinessBrowser {
             throw new SecurityException("Business asset access denied");
         }
         ObjectNode request=json.valueToTree(args);
+        if("EDIT".equals(request.path("operationMode").asText())){
+            var approval=approvals.remove(request.path("editApproval").asText());
+            request.remove("editApproval");
+            var expected=request.deepCopy();
+            if("login".equals(expected.path("action").asText()))expected.remove("input");
+            if(approval==null || !approval.path("tenant").asText().equals(caller.tenantId())
+                    || !approval.path("user").asText().equals(caller.userId())
+                    || !expected.equals(approval.path("arguments"))){
+                store.audit(caller.userId(),id,"edit","denied");
+                throw new SecurityException("Task edit approval missing or expired");
+            }
+        }
         // Always derive the reuse boundary from authenticated Java context, never from tool input.
         request.set("loginScope",json.createArrayNode().add(caller.tenantId()).add(caller.userId())
             .add(ctx.workspaceId()==null?null:ctx.workspaceId().toString())
@@ -204,6 +226,15 @@ public class BusinessBrowser {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Browser origin unavailable");
         }
         if(!management && args.has("loginScope"))request.set("loginScope",args.get("loginScope"));
+        boolean edit=!management && "EDIT".equals(args.path("operationMode").asText());
+        if(edit && (!"EDIT".equals(asset.path("operationMode").asText())
+                || !asset.path("revision").asText().equals(args.path("assetRevision").asText())
+                || !auth.authorizeResolvedResource("business_browser_execute","business_system",asset.path("id").asText(),"write").allowed())){
+            store.audit(principal,id,action,"edit_denied");
+            throw new SecurityException("Business edit access denied");
+        }
+        if(!edit)asset.remove(List.of("operationMode","editRoutes"));
+        else store.audit(principal,id,action,"edit_authorized");
         request.set("asset",asset);
         request.set("credentials",store.secret(asset.path("id").asText()));
         request.set("input",args.path("input"));

@@ -147,6 +147,24 @@ public class BusinessStore {
                 check(db.update("update mcp_browser_template set config=?,revision=revision+1 where id=? and revision=?",v.toString(),id,revision)==1);
             }
         }else{
+            String operation=input.path("operationMode").asText("READ_ONLY");
+            check(Set.of("READ_ONLY","EDIT").contains(operation));
+            v.put("operationMode",operation);
+            if("EDIT".equals(operation)){
+                var policy=parse(v.path("policy").asText());
+                String routes=input.path("editRoutes").asText("").strip();
+                check(!routes.isBlank());
+                for(String route:routes.lines().toList()){
+                    check(route.length()<=1024 && route.matches("(POST|PATCH|PUT) /[A-Za-z0-9_~./-]+"));
+                    check(!route.contains("//") && !route.contains("/.") && !route.endsWith("/"));
+                    String path=route.substring(route.indexOf(' ')+1);
+                    for(String key:List.of("graphql","loginPost","captchaCheck","loginSteps","readPost","read","timedRead")){
+                        check(!path.equals(policy.path(key).asText()));
+                        for(var item:policy.path(key))check(!path.equals(item.asText().split("[?]",2)[0]));
+                    }
+                }
+                v.put("editRoutes",routes);
+            }
             var creds=assetCredentials(prior,input,v);
             String sealed=crypt(creds.toString(),id,true);
             if(prior==null)db.update("insert into mcp_browser_asset(id,config,credentials) values(?,?,?)",id,v.toString(),sealed);

@@ -41,6 +41,8 @@ async function start(asset,tests,storageState){
   storageState:storageState?{cookies:storageState.cookies,origins:[]}:undefined});
  const page=await context.newPage();
  const native=await client(context,tests,dir);
+ const edits=!tests&&asset.operationMode==='EDIT' ? new Set(asset.editRoutes.split(/\r?\n/)) : undefined;
+ let editing=false;
  let auth=false,logged=asset.loginMode==='NONE',captcha=false,attempts=0,verification;
  let trace,stopReason;
  let imageCount=0,previousImage='',accountDenied=false;
@@ -83,7 +85,7 @@ async function start(asset,tests,storageState){
  await context.route('**/*',async r=>{
   const q=r.request();counts.requests++;
   const tracked=trace?.track(q);
-  if(!allow(q,entry,policy,auth,verification)){tracked?.denied();pageIssue(q,'PAGE_POLICY_BLOCKED');counts.blocked++;return r.abort().catch(()=>{});}
+  if(!allow(q,entry,policy,auth,verification,logged&&editing?edits:undefined)){tracked?.denied();pageIssue(q,'PAGE_POLICY_BLOCKED');counts.blocked++;return r.abort().catch(()=>{});}
   // One approved request per hop. Never follow a redirect outside the policy.
   try{
    const res=await require('./fetch.cjs')(q);
@@ -432,6 +434,8 @@ async function start(asset,tests,storageState){
    return {status:'PASSED',id:cases.has(id)?id:undefined};
   }
   let result;
+  editing=!!edits&&['click','double_click','press','type'].includes(action);
+  try{
   if(action==='press'&&['Enter','Tab','Escape','ArrowDown','ArrowUp'].includes(input.key))
    result=await native.call('browser_press_key',{key:input.key});
   else if(/^e[0-9]+$/.test(input.ref)){
@@ -442,6 +446,7 @@ async function start(asset,tests,storageState){
    if(action==='type'&&typeof input.text==='string'&&input.text.length<=512)
     result=await native.call('browser_type',{target:input.ref,text:input.text});
   }
+  }finally{editing=false;}
   if(result===undefined)return {status:'DENIED'};
   const response=await ready()?{status:'OK'}:await inactive();
   if(!tests&&response.status==='OK'&&['click','double_click','press'].includes(action)){

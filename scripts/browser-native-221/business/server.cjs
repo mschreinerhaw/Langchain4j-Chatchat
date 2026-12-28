@@ -16,7 +16,7 @@ async function handle(r){
  if(busy.has(key))return {status:'BUSY'};
  busy.add(key);
  try{
-  const version=JSON.stringify([r.revision,r.asset.id,r.asset.revision,r.nativeTests===true]);
+  const version=JSON.stringify([r.revision,r.asset.id,r.asset.revision,r.asset.operationMode,r.nativeTests===true]);
   let s=sessions.get(key);
   if(r.action==='close'){await close(key);return {status:'CLOSED'};}
   if(r.action==='open'){

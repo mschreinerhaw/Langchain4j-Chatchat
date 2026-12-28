@@ -16,6 +16,14 @@ public class TemplateCapabilityController {
         if (input.tenantId()==null || input.actorId()==null || input.agentId()==null) return ApiResponse.success(false);
         return ApiResponse.success(service.canReuseSnapshots(input.tenantId(), input.actorId(), input.agentId(), input.releases()));
     }
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.chatchat.mcpserver.business.BusinessBrowser businessBrowser;
+
+    @PostMapping("/browser-edit-approval")
+    public ApiResponse<String> approveEdit(@RequestBody com.fasterxml.jackson.databind.node.ObjectNode input) {
+        return ApiResponse.success(businessBrowser.issueEditApproval(input));
+    }
+
     @PostMapping("/assigned")
     public ApiResponse<List<Map<String,Object>>> assigned(@RequestParam("tenantId") String tenant,
             @RequestParam("actorId") String actor, @RequestBody java.util.Set<String> keys) {

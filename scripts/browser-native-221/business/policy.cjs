@@ -3,7 +3,7 @@ const {createHash}=require('node:crypto');
 
 // Only administrator-reviewed origins, static paths and query transports.
 // The data owner must review GET semantics and GraphQL resolver side effects.
-function allow(q,entry,policy,auth,verification){
+function allow(q,entry,policy,auth,verification,edits){
  const u=new URL(q.url());
  if(u.origin!==entry.origin||u.username||u.password||u.pathname.includes('%'))return false;
  const path=u.pathname,method=q.method(),kind=q.resourceType();
@@ -16,6 +16,9 @@ function allow(q,entry,policy,auth,verification){
   if(Array.isArray(policy.timedRead)&&policy.timedRead.includes(path)&&/^\?(?:(?:t|_|_t|timestamp)=\d{10,13}|_t=0\.\d{1,20})$/.test(u.search))return true;
   return policy.read?.includes(path+u.search)===true;
  }
+ if(!auth&&!u.search&&['fetch','xhr'].includes(kind)&&['POST','PUT','PATCH'].includes(method)
+    &&path!==policy.graphql&&path!==policy.loginPost&&!policy.loginSteps?.includes(path)
+    &&edits?.has(method+' '+path))return true;
  if(method!=='POST'||!['fetch','xhr'].includes(kind))return false;
  if(path!==policy.graphql&&!u.search){
   if(auth&&(policy.loginPost===path||Array.isArray(policy.loginSteps)&&policy.loginSteps.includes(path)))return true;

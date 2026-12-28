@@ -212,6 +212,7 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
             .description(discover?"List granted business templates.":"Use a granted template and a stable task id. Actions: skill, open, login, snapshot, click, type, press, diagnostics, exports, close. Input takes ref, text or key. Never supply credentials.")
             .inputSchema(new McpSchema.JsonSchema("object",discover?Map.of():Map.of(
                 "template",Map.of("type","string"),"task",Map.of("type","string","minLength",12),
+                "operationMode",Map.of("type","string"),"assetRevision",Map.of("type","string"),"editApproval",Map.of("type","string"),
                 "action",Map.of("type","string"),"input",Map.of("type","object")),
                 discover?List.of():List.of("template","task","action"),false,null,null))
             .meta(businessMetadata(discover))
@@ -230,7 +231,7 @@ public class OpsMcpToolPublisher implements com.chatchat.mcpserver.tool.McpToolC
                     :ToolWorkflowContract.declaration(ToolWorkflowRole.TEMPLATE_EXECUTION,"mcp.business-template.v1","input"),
                 ToolProtocolDriverContract.METADATA_KEY,ToolProtocolDriverContract.of(
                     discover?"mcp.template-discovery.v1":"mcp.business-template.v1",
-                    List.of("Use only granted template IDs. Browser access is restricted to queries and exports."),
+                    List.of("Use only granted template IDs. Read only unless separately authorized for editing."),
                     List.of("Refresh the snapshot after navigation. Never provide secrets or request raw network data."))));
         if (!discover) metadata.put("templateDiscoveryTool", "business_system_template_query");
         return Map.copyOf(metadata);

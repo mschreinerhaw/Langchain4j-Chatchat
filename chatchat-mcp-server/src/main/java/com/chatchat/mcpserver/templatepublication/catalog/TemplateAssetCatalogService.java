@@ -121,8 +121,11 @@ public class TemplateAssetCatalogService {
                     if(!management&&!authorizationService.callerAllows("business_browser_execute",
                         McpScopeExpression.of(BUSINESS,"execute","query",caller.tenantId(),id,"read")))continue;
                     var a=browserStore.find(false,id);
-                    result.add(bound(asset,id,a.get("name").asText(),"business_browser_execute",
-                        Map.of("assetId",id,"template",asset.templateId(),"permissionLevel","read"),t,a.get("revision")));
+                    var binding=new LinkedHashMap<String,Object>(Map.of("assetId",id,"template",asset.templateId(),"permissionLevel","read"));
+                    if(!management && "EDIT".equals(a.path("operationMode").asText()) &&
+                            authorizationService.callerAllowsOperation("business_browser_execute",BUSINESS,id,"write"))
+                        binding.put("editRevision",a.path("revision").asText());
+                    result.add(bound(asset,id,a.get("name").asText(),"business_browser_execute",binding,t,a.get("revision")));
                 }
                 case SSH -> {
                     var template = commandTemplateService.listEnabled().stream()
@@ -390,9 +393,11 @@ public class TemplateAssetCatalogService {
         }
 
         public Map<String, Object> publicView() {
-            return Map.of("key", key, "templateKey", templateKey, "title", title, "description", description,
+            var view = new LinkedHashMap<String,Object>(Map.of("key", key, "templateKey", templateKey, "title", title, "description", description,
                 "assetName", assetName, "category", category, "inputSchema", inputSchema, "revision", revision,
-                "operationLevel", binding.getOrDefault("permissionLevel", "read"));
+                "operationLevel", binding.getOrDefault("permissionLevel", "read")));
+            if(binding.containsKey("editRevision"))view.put("editRevision",binding.get("editRevision"));
+            return view;
         }
     }
 

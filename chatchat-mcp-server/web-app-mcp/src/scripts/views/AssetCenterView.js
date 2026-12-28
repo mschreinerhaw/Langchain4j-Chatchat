@@ -215,15 +215,21 @@ export default {
         { key:'username', label:'登录账号', type:'text', placeholder:'请输入登录账号' },
         { key:'password', label:'登录密码', type:'password', placeholder:'留空沿用原密码，修改账号或策略后请重新输入' },
         { key:'description', label:'系统描述', type:'textarea', span:'col-12' },
-        { key:'policy', label:'只读访问策略 JSON', type:'textarea', rows:7, span:'col-12', required:true,
+        { key:'operationMode', label:'操作策略', type:'select', required:true,
+          options:choices([['READ_ONLY','只读'],['EDIT','允许编辑']]),
+          help:'只读可查询和授权导出。允许编辑还需用户有写权限，并在本次任务中确认。' },
+        { key:'editRoutes', label:'允许编辑的接口', type:'textarea', rows:3, span:'col-12',
+          visible:form=>form.operationMode==='EDIT', placeholder:'PATCH /api/items/update',
+          help:'每行填写方法和完整路径，仅支持同源 POST、PUT、PATCH。只登记专用保存接口，禁止通配符、查询参数及登录或只读接口。' },
+        { key:'policy', label:'登录与只读访问策略 JSON', type:'textarea', rows:7, span:'col-12', required:true,
           ...businessPolicy },
         { key:'enabled', label:'启用', type:'checkbox' }
-      ],{enabled:false,loginMode:'PASSWORD',captchaType:'NONE',policy:''},
+      ],{enabled:false,operationMode:'READ_ONLY',editRoutes:'',loginMode:'PASSWORD',captchaType:'NONE',policy:''},
       api.listBusinessAssets,api.saveBusinessAssets,api.removeBusinessAssets,
-      {loadItem: async item => ({...item, username: item.loginMode === 'PASSWORD' ? await api.businessAccount(item.id) : '', password:''}),
+      {loadItem: async item => ({operationMode:'READ_ONLY',editRoutes:'',...item, username: item.loginMode === 'PASSWORD' ? await api.businessAccount(item.id) : '', password:''}),
         formTestAction:api.testBusinessLogin, formPreviewType:'businessLogin', formTestLabel:'测试登录',
         columns:[{key:'name',label:'系统名称'},{key:'url',label:'访问地址'},{key:'loginMode',label:'登录方式'},
-        {key:'captchaType',label:'验证码'},{key:'enabled',label:'状态',formatter:v=>v?'启用':'停用'}]});
+        {key:'captchaType',label:'验证码'},{key:'operationMode',label:'操作策略',formatter:v=>v==='EDIT'?'允许编辑':'只读'},{key:'enabled',label:'状态',formatter:v=>v?'启用':'停用'}]});
     },
     executionCatalogs() {
       return [

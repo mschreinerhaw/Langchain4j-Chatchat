@@ -13,6 +13,7 @@ import java.util.*;
 @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(prefix="chatchat.runtime.coding.unified",name="enabled",havingValue="true")
 public final class TemplateApproval {
     static final String PREFIX = "frm_workflow_";
+    static final String CHOICE="browser-choice-v1", EDIT="browser-edit-v1";
     static final String BROWSER = "browser-consent-v1";
     private static final String IMAGE="browser-image:";
     // Keep the human reply out of the journal and the model. A restart invalidates pending images.
@@ -118,10 +119,12 @@ public final class TemplateApproval {
                 "remaining",Math.max(0,(pending.path("expires").asLong()-clock.millis()+999)/1000),
                 "refreshable",challenge.refreshable(),"challenge",challenge.image(),"options",List.of())));
         }
-        boolean browser=BROWSER.equals(token);
-        var choices = List.of(Map.of("label",browser?"允许本次任务":"仅允许本次","value","approve","description",
+        boolean browser=BROWSER.equals(token)||CHOICE.equals(token);
+        var choices = List.of(Map.of("label",browser?"只读":"仅允许本次","value","approve","description",
                 browser?"允许托管登录或复用本人有效登录状态、只读浏览和授权导出。登录状态最多暂存 10 分钟，可停止任务。":"按所示参数执行一次"),
             Map.of("label","拒绝","value","reject","description","不执行本次调用"));
+        if(CHOICE.equals(token))choices=List.of(choices.get(0),Map.of("label","允许编辑","value","edit",
+            "description","允许本次任务在已登记的接口保存修改，可能改变业务数据。"),choices.get(1));
         return Map.of("id",pending.get("id").asText(),"fields",List.of(Map.of("key","q0","type","string",
             "title",browser?"允许助手访问此系统？":"确认执行模板","description",pending.get("description").asText(),"options",choices)));
     }
@@ -142,6 +145,10 @@ public final class TemplateApproval {
             if(!images.replace(token,old,submitted))throw new IllegalStateException("Verification expired");
             try { tasks.answerTemplateApproval(scope,task,form,true); }
             catch(RuntimeException failure) { images.replace(token,submitted,old);throw failure; }
+            return;
+        }
+        if(CHOICE.equals(token) && Map.of("q0","edit").equals(answer)){
+            tasks.answerTemplateApproval(scope,task,form,true,true);
             return;
         }
         if (answer == null || !(answer.equals(Map.of("q0","approve")) || answer.equals(Map.of("q0","reject"))))

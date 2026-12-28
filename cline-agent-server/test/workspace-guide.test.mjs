@@ -92,3 +92,27 @@ test('guide telemetry distinguishes skipped and failed without leaking paths',as
    {...config,openCodeOciShell:true,analysisStarter:true},cap,observe),{code:'ENOENT'});
  assert.deepEqual(steps,[{guideState:'STARTED'},{guideState:'FAILED',guideReason:'ENOENT'}]);
 });
+
+test('analyze waits for delayed persistence without replaying the command',async()=>{
+ let submitted=0, reads=0;
+ const api={command:async()=>{submitted++;},async *history(id,signal,options){
+  assert.equal(id,'session');
+  assert.deepEqual(options,{type:'user',limit:1});
+  if(++reads<3)return;
+  yield {id:'msg_delayed',type:'user',text:analyzeCommand.template.replace('$ARGUMENTS','test')};
+ }};
+ assert.equal(await submitAnalysis(api,'session','test'),'msg_delayed');
+ assert.deepEqual([submitted,reads],[1,3]);
+});
+
+test('analyze stops on cancellation or unexpected user text without replay',async()=>{
+ const controller=new AbortController();
+ let submitted=0,reads=0;
+ const api={command:async()=>{submitted++;},async *history(){
+  if(++reads===1){controller.abort();return;}
+  yield {id:'msg_other',type:'user',text:'other'};
+ }};
+ await assert.rejects(submitAnalysis(api,'s','test',controller.signal),{name:'AbortError'});
+ await assert.rejects(submitAnalysis(api,'s','test'),/transcript mismatch/);
+ assert.deepEqual([submitted,reads],[2,2]);
+});

@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {startOpenCodeNative} from '../../coding-agent-node/src/opencode-native-process.js';
 import {OpenCodeSessionApi} from '../../coding-agent-node/src/opencode-session-api.js';
 
+import {analyzeCommand,submitAnalysis} from '../src/analysis-command.mjs';
 const executable = process.argv[2];
 assert(executable);
 import {installAnalysisGuide} from '../src/workspace-guide.mjs';
@@ -68,6 +69,7 @@ try {
       settings:{baseURL:'http://127.0.0.1:'+server.address().port+'/v1'},
       models:{fixture:{limit:{context:1000000,output:4096}}}}},
     ...cap.review,
+    commands:{analyze:analyzeCommand},
     shell:'/bin/sh',permissions:['*','edit','read','runtime_python_execute'].map(action=>({action,resource:'*',effect:action==='*'?'deny':'allow'}))
   }));
   const signal = AbortSignal.timeout(30000);
@@ -76,7 +78,11 @@ try {
     const api = new OpenCodeSessionApi(native.request);
     const id = 'ses_analysis_probe';
     await api.create({id,title:'Probe',model:{id:'fixture',providerID:'fixture'}},signal);
-    await api.prompt(id,{id:'msg_analysis_probe',text:'Synthetic probe'},signal);
+    if(html)await api.prompt(id,{id:'msg_analysis_probe',text:'Synthetic probe'},signal);
+    else {
+      const message=await submitAnalysis(api,id,'Synthetic probe',signal);
+      assert.equal((await api.message(id,message,signal)).data.type,'user');
+    }
     await api.wait(id,signal);
     assert.equal((await api.status(id,signal)).data.outcome,'succeeded');
     assert.ok(verified>0);

@@ -85,6 +85,46 @@ public class BusinessStore {
     public void audit(String actor,String id,String action,String result){
         db.update("insert into mcp_browser_audit(actor,template_id,action,outcome) values(?,?,?,?)",actor,id,action,result);
     }
+    ObjectNode testAsset(ObjectNode input) {
+        check(configured() && input.toString().length()<64000);
+        var v=json.createObjectNode();
+        for(String k:List.of("url","loginMode","captchaType","policy"))v.put(k,input.path(k).asText("").strip());
+        String id=input.path("id").asText("");
+        v.put("id",id.isBlank()?"draft":id).put("revision",input.path("revision").asLong());
+        var creds=assetCredentials(id.isBlank()?null:id,input,v);
+        var request=json.createObjectNode();
+        request.set("asset",v);
+        request.set("credentials",creds);
+        return request;
+    }
+    private ObjectNode assetCredentials(String id,ObjectNode input,ObjectNode v){
+        long revision=input.path("revision").asLong(-1);
+        URI u=URI.create(v.get("url").asText());
+        check(u.getHost()!=null&&u.getUserInfo()==null&&u.getQuery()==null);
+        if("http".equals(u.getScheme())) {
+            try { legacyWorker(u.toString()); } catch(IllegalArgumentException denied) { check(false); }
+        } else check("https".equals(u.getScheme()) && u.getFragment()==null);
+        String mode=v.get("loginMode").asText();
+        check(Set.of("PASSWORD","NONE").contains(mode));
+        check(Set.of("NONE","IMAGE","SMS").contains(v.path("captchaType").asText()));
+        v.put("captchaRequired",!"NONE".equals(v.get("captchaType").asText()));
+        parse(v.get("policy").asText());
+        var creds=json.createObjectNode();
+        for(String k:List.of("username","password"))creds.put(k,input.path(k).asText(""));
+        if(id!=null){
+            var old=find(false,id);
+            check(v.get("url").equals(old.get("url")) && old.path("revision").asLong()==revision);
+            if(v.get("policy").equals(old.get("policy"))&&v.get("loginMode").equals(old.get("loginMode"))){
+                var stored=secret(id);
+                if(creds.path("username").asText().isEmpty())creds.set("username",stored.path("username"));
+                if(creds.path("password").asText().isEmpty() && creds.path("username").equals(stored.path("username")))
+                    creds.set("password",stored.path("password"));
+            }
+        }
+        if("PASSWORD".equals(mode))check(!creds.get("username").asText().isBlank()&&!creds.get("password").asText().isBlank());
+        else creds.removeAll();
+        return creds;
+    }
     @Transactional
     public ObjectNode save(boolean template,String prior,ObjectNode input,String actor){
         check(configured()&&input.toString().length()<64000);
@@ -107,28 +147,7 @@ public class BusinessStore {
                 check(db.update("update mcp_browser_template set config=?,revision=revision+1 where id=? and revision=?",v.toString(),id,revision)==1);
             }
         }else{
-            URI u=URI.create(v.get("url").asText());
-            check(u.getHost()!=null&&u.getUserInfo()==null&&u.getQuery()==null);
-            if("http".equals(u.getScheme())) {
-                try { legacyWorker(u.toString()); } catch(IllegalArgumentException denied) { check(false); }
-            } else check("https".equals(u.getScheme()) && u.getFragment()==null);
-            String mode=v.get("loginMode").asText();
-            check(Set.of("PASSWORD","NONE").contains(mode));
-            check(Set.of("NONE","IMAGE","SMS").contains(v.path("captchaType").asText()));
-            v.put("captchaRequired",!"NONE".equals(v.get("captchaType").asText()));
-            parse(v.get("policy").asText());
-            var creds=json.createObjectNode();
-            for(String k:List.of("username","password"))creds.put(k,input.path(k).asText(""));
-            if(prior!=null){
-                var old=find(false,id);
-                check(v.get("url").equals(old.get("url")));
-                if(v.get("policy").equals(old.get("policy"))&&v.get("loginMode").equals(old.get("loginMode"))){
-                    var stored=secret(id);
-                    for(String k:List.of("username","password"))if(creds.get(k).asText().isEmpty())creds.set(k,stored.get(k));
-                }
-            }
-            if("PASSWORD".equals(mode))check(!creds.get("username").asText().isBlank()&&!creds.get("password").asText().isBlank());
-            else creds.removeAll();
+            var creds=assetCredentials(prior,input,v);
             String sealed=crypt(creds.toString(),id,true);
             if(prior==null)db.update("insert into mcp_browser_asset(id,config,credentials) values(?,?,?)",id,v.toString(),sealed);
             else check(db.update("update mcp_browser_asset set config=?,credentials=?,revision=revision+1 where id=? and revision=?",v.toString(),sealed,id,revision)==1);

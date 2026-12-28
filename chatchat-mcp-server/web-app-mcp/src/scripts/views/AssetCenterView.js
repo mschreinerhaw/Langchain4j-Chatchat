@@ -212,15 +212,17 @@ export default {
         { key:'url', label:'系统访问地址', required:true, help:'优先使用 HTTPS。HTTP 明文传输仅允许部署方预先登记的完整入口。变更地址请新建资产。' },
         { key:'loginMode', label:'登录方式', type:'select', options:choices([['PASSWORD','账号密码'],['NONE','无需登录']]) },
         { key:'captchaType', label:'是否需要验证码及类型', type:'select', options:choices([['NONE','无需验证码'],['IMAGE','图片人工输入'],['SMS','短信人工输入']]) },
-        { key:'username', label:'登录账号', type:'password', placeholder:'编辑时留空保留原值' },
-        { key:'password', label:'登录密码', type:'password', placeholder:'修改策略后需重新填写账号密码' },
+        { key:'username', label:'登录账号', type:'text', placeholder:'请输入登录账号' },
+        { key:'password', label:'登录密码', type:'password', placeholder:'留空沿用原密码，修改账号或策略后请重新输入' },
         { key:'description', label:'系统描述', type:'textarea', span:'col-12' },
         { key:'policy', label:'只读访问策略 JSON', type:'textarea', rows:7, span:'col-12', required:true,
           ...businessPolicy },
         { key:'enabled', label:'启用', type:'checkbox' }
       ],{enabled:false,loginMode:'PASSWORD',captchaType:'NONE',policy:''},
       api.listBusinessAssets,api.saveBusinessAssets,api.removeBusinessAssets,
-      {columns:[{key:'name',label:'系统名称'},{key:'url',label:'访问地址'},{key:'loginMode',label:'登录方式'},
+      {loadItem: async item => ({...item, username: item.loginMode === 'PASSWORD' ? await api.businessAccount(item.id) : '', password:''}),
+        formTestAction:api.testBusinessLogin, formPreviewType:'businessLogin', formTestLabel:'测试登录',
+        columns:[{key:'name',label:'系统名称'},{key:'url',label:'访问地址'},{key:'loginMode',label:'登录方式'},
         {key:'captchaType',label:'验证码'},{key:'enabled',label:'状态',formatter:v=>v?'启用':'停用'}]});
     },
     executionCatalogs() {

@@ -17,6 +17,22 @@ public class BusinessAdmin {
     private final BusinessBrowser browser;
     @org.springframework.beans.factory.annotation.Value("${browser.admin-test:false}")
     private boolean testing;
+    @GetMapping("/assets/{id}/account")
+    public org.springframework.http.ResponseEntity<?> account(@PathVariable("id") String id,HttpServletRequest request){
+        admin(request);
+        store.find(false,id);
+        return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(ApiResponse.success(store.secret(id).path("username").asText("")));
+    }
+
+    @PostMapping("/assets/test-login")
+    public ApiResponse<?> testLogin(@RequestBody ObjectNode input,HttpServletRequest request){
+        String actor=admin(request);
+        String session=java.util.UUID.nameUUIDFromBytes(AdminMenuAccessService.token(request)
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        return ApiResponse.success(browser.testLogin("asset-test/"+actor+"/"+session,input));
+    }
+
     @PostMapping("/templates/{id}/test")
     public ApiResponse<?> test(@PathVariable("id") String id,@RequestBody ObjectNode input,HttpServletRequest request){
         String actor=admin(request);

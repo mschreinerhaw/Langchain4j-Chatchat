@@ -189,6 +189,8 @@ export const newsApi = {
 
 export const assetsApi = {
   businessAccess: () => apiFetch(`${API_BASE}/ops/business/access`),
+  businessAccount: id => apiFetch(API_BASE+'/ops/business/assets/'+encodeURIComponent(id)+'/account',{cache:'no-store'}),
+  testBusinessLogin: draft => apiFetch(API_BASE+'/ops/business/assets/test-login',{method:'POST',body:JSON.stringify(draft)}),
   listBusinessAssets: () => apiFetch(`${API_BASE}/ops/business/assets`),
   saveBusinessAssets: item => saveEntity(`${API_BASE}/ops/business/assets`, item),
   removeBusinessAssets: id => apiFetch(`${API_BASE}/ops/business/assets/${encodeURIComponent(id)}`, {method:'DELETE'}),

@@ -83,6 +83,7 @@ export default {
       formTestResult: null,
       initialQuery: null,
       draftRevision: 0,
+      loginCode: '',
       databasePreviewActiveTab: '',
       databaseSqlSelectedIndexes: {},
       databaseSqlActiveTabs: {},
@@ -313,7 +314,8 @@ export default {
       deep: true,
       flush: 'sync',
       handler() {
-        if (this.formFields[0]?.skillKind) {
+        if (this.formFields[0]?.skillKind || this.formPreviewType === 'businessLogin') {
+          this.loginCode = '';
           this.draftRevision++;
           this.formTestResult = null;
         }
@@ -571,7 +573,37 @@ export default {
       }
       return payload;
     },
+    async testBusinessDraft(refresh = false) {
+      if (this.busy || !this.validateFormBeforeSubmit(true)) return;
+      const revision = this.draftRevision;
+      const ticket = this.formTestResult?.ticket;
+      const verification = this.loginCode.trim();
+      if (ticket && !refresh && !verification) return;
+      this.busy = true;
+      try {
+        const result = await this.formTestAction({...this.formPayload(), ticket, verification, refreshImage:refresh});
+        if (revision !== this.draftRevision || !this.formOpen) return;
+        const labels = {
+          AUTHENTICATED: '登录成功，登录账号为 ' + result.username,
+          READY: this.form.loginMode === 'NONE' ? '页面已打开，无需登录' : '已进入系统，未核实账号',
+          HUMAN_REQUIRED: result.challenge ? (result.reason === 'VERIFICATION_NOT_ACCEPTED' ? '验证码未通过，请重新输入' : '请输入图片验证码') : '需要人工验证，当前未获取图片',
+          LOGIN_FAILED: '登录失败，请检查账号、密码和验证码',
+          LOGIN_UNAVAILABLE: '登录不可用，请检查登录页及访问策略',
+          OPEN_REQUIRED: '测试会话已过期，请重新测试',
+          BUSY: '浏览器繁忙，请稍后再试',
+          DENIED: '访问受限，请检查登录配置'
+        };
+        this.formTestResult = {...result, message:labels[result.status] || '测试未通过，请检查访问地址和策略'};
+      } catch {
+        if (revision === this.draftRevision && this.formOpen)
+          this.formTestResult = {message:'测试失败，请核对地址、账号和访问策略。修改账号或策略后需重新输入密码。'};
+      } finally {
+        this.loginCode = '';
+        this.busy = false;
+      }
+    },
     async testFormDraft() {
+      if (this.formPreviewType === 'businessLogin') return this.testBusinessDraft();
       if (!this.formTestAction) return;
       if (this.hasSimpleSqlEditor) {
         this.normalizeSimpleSql();

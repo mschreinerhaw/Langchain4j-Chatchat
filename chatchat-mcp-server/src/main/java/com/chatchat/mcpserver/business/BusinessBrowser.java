@@ -152,6 +152,61 @@ public class BusinessBrowser {
         request.set("credentials",store.secret(asset.path("id").asText()));
         request.set("input",args.path("input"));
         if(management)request.put("nativeTests",args.path("nativeTests").asBoolean());
+        return send(request,target,principal,id,action,workbook,script);
+    }
+
+    // No template execution, cookies, page text or general-purpose browser actions in the draft API.
+    ObjectNode testLogin(String actor,ObjectNode input) {
+        if(!enabled())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        var request=store.testAsset(input);
+        var asset=request.path("asset");
+        String id=asset.path("id").asText();
+        String entry=asset.path("url").asText();
+        String target;
+        try {target=entry.startsWith("http:")?store.legacyWorker(entry).toString():route(socket,routes,entry);}
+        catch(IllegalArgumentException invalid){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Browser origin unavailable");}
+        String ticket=input.path("ticket").asText("");
+        boolean start=ticket.isEmpty();
+        if(start)ticket=UUID.randomUUID().toString();
+        if(!ticket.matches("[0-9a-f-]{36}"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        String principal=actor+"/"+ticket;
+        // Bind challenge to the exact draft. Never publish the fingerprint or store the draft.
+        String version=UUID.nameUUIDFromBytes(request.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        request.put("owner",principal).put("template",id).put("revision",version);
+        var args=request.putObject("input");
+        String code=input.path("verification").asText("").strip();
+        if(code.length()>128)throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        boolean refresh=input.path("refreshImage").asBoolean();
+        if(!start && !refresh && code.isEmpty())throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        boolean pending=false;
+        try {
+            store.audit(principal,id,"test_login","requested");
+            ObjectNode result=start?send(request.put("action","open"),target,principal,id,"test_open",false,false):null;
+            if(!start || "LOGIN_REQUIRED".equals(result.path("status").asText())){
+                if(!start){
+                    if(refresh)args.put("refreshImage",true);
+                    else args.put("verification",code);
+                }
+                result=send(request.put("action","login"),target,principal,id,"test_login",false,false);
+            }
+            String status=result.path("status").asText("UNKNOWN");
+            var out=json.createObjectNode().put("status",status);
+            if(result.has("reason"))out.put("reason",result.path("reason").asText());
+            if(result.has("pageIssue"))out.put("pageIssue",result.path("pageIssue").asText());
+            if("HUMAN_REQUIRED".equals(status) && result.hasNonNull("challenge")){
+                out.put("ticket",ticket).put("challenge",result.path("challenge").asText())
+                    .put("refreshable",result.path("refreshable").asBoolean());
+                pending=true;
+            }
+            if("AUTHENTICATED".equals(status))out.put("username",request.path("credentials").path("username").asText());
+            return out;
+        } finally {
+            if(!pending)try {send(request.put("action","close"),target,principal,id,"test_close",false,false);}
+            catch(RuntimeException unavailable){ /* The worker also expires inactive sessions. */ }
+        }
+    }
+
+    private ObjectNode send(ObjectNode request,String target,String principal,String id,String action,boolean workbook,boolean script){
         if(!slots.tryAcquire())throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
         try(var channel=SocketChannel.open(StandardProtocolFamily.UNIX)){
             var result=CompletableFuture.supplyAsync(()->{

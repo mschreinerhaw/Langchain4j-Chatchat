@@ -801,3 +801,9 @@
   .el-popover.el-popper:has(.database-simple-params) { max-width: calc(100vw - 32px); }
   .database-simple-param { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
+
+.login-test { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0 auto 8px 0;
+  text-align:left; color:var(--el-color-danger); font-size:14px; overflow-wrap:anywhere; }
+.login-test .is-ok { color:var(--el-color-success); }
+.login-test img { max-height:56px; max-width:190px; }
+.login-test .login-code { width:150px; }

@@ -1641,12 +1641,23 @@
       </section>
 
       <template #footer>
+        <div v-if="formPreviewType === 'businessLogin' && formTestResult" class="login-test" role="status">
+          <span :class="{'is-ok': ['AUTHENTICATED','READY'].includes(formTestResult.status)}">{{ formTestResult.message }}</span>
+          <span v-if="formTestResult.pageIssue === 'PAGE_POLICY_BLOCKED'">部分页面请求被只读策略拦截</span>
+          <template v-if="formTestResult.ticket">
+            <img :src="'data:image/png;base64,' + formTestResult.challenge" alt="登录验证码" />
+            <el-input v-model="loginCode" placeholder="输入验证码" autocomplete="off" maxlength="128"
+              class="login-code" :disabled="busy" @keydown.enter.prevent="testBusinessDraft()" />
+            <el-button v-if="formTestResult.refreshable" link type="primary" :disabled="busy" @click="testBusinessDraft(true)">换一张</el-button>
+          </template>
+        </div>
         <el-button
           v-if="formTestAction && !hasSimpleSqlEditor"
           plain
           :loading="busy"
           @click="testFormDraft"
-          >{{ formTestLabel }}</el-button
+          :disabled="formPreviewType === 'businessLogin' && !!formTestResult?.ticket && !loginCode.trim()"
+          >{{ formPreviewType === 'businessLogin' ? (formTestResult?.ticket ? '验证登录' : form.loginMode === 'NONE' ? '测试访问' : formTestLabel) : formTestLabel }}</el-button
         >
         <el-button @click="formOpen = false">取消</el-button>
         <el-button type="primary" :loading="busy" @click="saveForm">保存</el-button>

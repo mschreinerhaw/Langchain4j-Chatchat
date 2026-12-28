@@ -33,3 +33,5 @@
 !replay/*.mjs
 !replay/*.txt
 !replay/*.json
+!replay/corpus/
+!replay/corpus/*.json

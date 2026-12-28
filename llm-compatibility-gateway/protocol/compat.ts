@@ -88,7 +88,7 @@ export class ResponseProtocol {
 
   constructor(private readonly config: Protocol, payload: JsonObject) {
     if (config.tools === 'legacy-functions') this.legacy = new LegacyToolResponse(payload);
-    else if (config.tools && config.tools !== 'openai') this.native = new NativeTools(config.tools, payload);
+    else if (config.tools && config.tools !== 'openai') this.native = new NativeTools(config.tools, payload, config.allowToolText);
   }
 
   normalize(data: JsonObject, stream: boolean, eventName?: string) {
@@ -117,13 +117,13 @@ export class ResponseProtocol {
         throw protocolError('上游推理字段格式无效或内容冲突');
       item.reasoning_content = item[field];
       delete item[field];
-    } else if (this.config.reasoning === 'think-tags') {
+    } else if (this.config.reasoning === 'think-tags' || this.config.reasoning === 'prefilled-think') {
       const index = choice.index;
       if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) throw protocolError('推理分片缺少合法 choice.index');
       const existing = this.thinking.get(index);
       if (!existing && item.content == null && !choice.finish_reason) return;
       if (!existing && this.thinking.size >= 16) throw protocolError('上游同时返回过多推理序列');
-      const state: Think = existing ?? { mode:'prefix', pending:'' };
+      const state: Think = existing ?? { mode:this.config.reasoning==='prefilled-think'?'thinking':'prefix', pending:'' };
       if (item.content != null && typeof item.content !== 'string') throw protocolError('上游推理内容必须是文本');
       const ending = !stream || Boolean(choice.finish_reason);
       const delta = thinkDelta(state, (item.content as string | null | undefined) ?? '', ending);

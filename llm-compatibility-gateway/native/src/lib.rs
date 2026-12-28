@@ -12,7 +12,7 @@ fn invalid() -> Error {
 
 #[napi]
 pub struct Decoder {
-    engine: Engine,
+    engine: Option<Engine>,
     calls: Vec<(String, String, bool)>,
 }
 
@@ -20,14 +20,31 @@ pub struct Decoder {
 impl Decoder {
     #[napi(constructor)]
     pub fn new(format: String, tools: String) -> Result<Self> {
+        // One immutable format table per dialect. Parser state remains per choice.
+        macro_rules! cached {
+            ($format:expr) => {{
+                static TABLE: std::sync::OnceLock<std::sync::Arc<symphony::Format>> =
+                    std::sync::OnceLock::new();
+                TABLE.get_or_init(|| std::sync::Arc::new($format)).clone()
+            }};
+        }
         let format = match format.as_str() {
-            "qwen" => formats::qwen3(CallSyntax::Tagged(Spelling::Json, Placement::OwnLine)),
-            "deepseek" => formats::deepseek_v3_2(),
-            "glm" => formats::glm(),
+            "qwen" => cached!(formats::qwen3(CallSyntax::Tagged(
+                Spelling::Json,
+                Placement::OwnLine
+            ))),
+            "qwen25" => cached!(formats::qwen2_5()),
+            "qwen-json" => cached!(formats::qwen3(CallSyntax::Json)),
+            "deepseek-v3" => cached!(formats::deepseek_v3()),
+            "deepseek-v31" => cached!(formats::deepseek_v3_1()),
+            "deepseek-v4" => cached!(formats::deepseek_v4()),
+            "deepseek-v41" => cached!(formats::deepseek_v4_1()),
+            "deepseek" => cached!(formats::deepseek_v3_2()),
+            "glm" => cached!(formats::glm()),
             _ => return Err(invalid()),
         };
         let declarations = serde_json::from_str::<Vec<_>>(&tools).map_err(|_| invalid())?;
-        let mut engine = Engine::new(format, Declared::of(&declarations));
+        let mut engine = Engine::shared(format, Declared::of(&declarations));
         engine
             .feed(
                 Input::Prompt {
@@ -38,7 +55,7 @@ impl Decoder {
             )
             .map_err(|_| invalid())?;
         Ok(Self {
-            engine,
+            engine: Some(engine),
             calls: vec![],
         })
     }
@@ -46,7 +63,8 @@ impl Decoder {
     #[napi]
     pub fn feed(&mut self, fragment: String, end: bool) -> Result<String> {
         let mut events = Events::new();
-        self.engine
+        let engine = self.engine.as_mut().ok_or_else(invalid)?;
+        engine
             .feed(
                 Input::Delta {
                     token_ids: &[],
@@ -57,7 +75,7 @@ impl Decoder {
             )
             .map_err(|_| invalid())?;
         if end {
-            self.engine
+            engine
                 .feed(
                     Input::End {
                         finish: EngineFinish::Stop,
@@ -65,6 +83,9 @@ impl Decoder {
                     &mut events,
                 )
                 .map_err(|_| invalid())?;
+        }
+        if end {
+            self.engine = None;
         }
         let mut content = String::new();
         let mut reasoning = String::new();

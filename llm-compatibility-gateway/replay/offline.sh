@@ -5,12 +5,12 @@ npm test
 npm run build
 node --test tests/runtime-http.test.mjs
 node replay/baseline.mjs
-cargo build --manifest-path native/Cargo.toml --release --locked --features compare
+cargo build --manifest-path native/Cargo.toml --release --locked --offline -j 3
 cp native/target/release/libgateway_native.so native/gateway.node
-cp native/gateway.node native/compare.node
-node replay/compare.mjs tool-parser
-node replay/compare.mjs symphony
-cargo build --manifest-path native/Cargo.toml --release --locked
-cp native/target/release/libgateway_native.so native/gateway.node
+node replay/matrix.mjs
 node replay/check.mjs
 node replay/http.mjs
+if [ -d excel-once ]; then
+  node replay/audit.mjs excel-once
+  node replay/derived.mjs excel-once
+fi

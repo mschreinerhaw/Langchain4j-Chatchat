@@ -1,0 +1,182 @@
+[
+  {
+    "source": "tpl0",
+    "format": "qwen25",
+    "raw": "<tool_call>\n{\"name\": \"read\", \"arguments\": {\"filePath\": \"input/核对.xlsx\", \"offset\": 17, \"limit\": 90}}\n</tool_call>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl1",
+    "format": "qwen-json",
+    "raw": "<tool_call>\n{\"name\": \"read\", \"arguments\": {\"filePath\": \"input/核对.xlsx\", \"offset\": 17, \"limit\": 90}}\n</tool_call>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl2",
+    "format": "qwen",
+    "raw": "<tool_call>\n<function=read>\n<parameter=filePath>\ninput/核对.xlsx\n</parameter>\n<parameter=offset>\n17\n</parameter>\n<parameter=limit>\n90\n</parameter>\n</function>\n</tool_call>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl3",
+    "format": "qwen",
+    "raw": "<tool_call>\n<function=read>\n<parameter=filePath>\ninput/核对.xlsx\n</parameter>\n<parameter=offset>\n17\n</parameter>\n<parameter=limit>\n90\n</parameter>\n</function>\n</tool_call>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl4",
+    "format": "qwen",
+    "raw": "<tool_call>\n<function=read>\n<parameter=filePath>\ninput/核对.xlsx\n</parameter>\n<parameter=offset>\n17\n</parameter>\n<parameter=limit>\n90\n</parameter>\n</function>\n</tool_call>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl5",
+    "format": "qwen",
+    "raw": "<tool_call>\n<function=read>\n<parameter=filePath>\ninput/核对.xlsx\n</parameter>\n<parameter=offset>\n17\n</parameter>\n<parameter=limit>\n90\n</parameter>\n</function>\n</tool_call>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl6",
+    "format": "qwen",
+    "raw": "<tool_call>\n<function=read>\n<parameter=filePath>\ninput/核对.xlsx\n</parameter>\n<parameter=offset>\n17\n</parameter>\n<parameter=limit>\n90\n</parameter>\n</function>\n</tool_call>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl7",
+    "format": "deepseek-v3",
+    "raw": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>read\n```json\n{\"filePath\": \"input/核对.xlsx\", \"offset\": 17, \"limit\": 90}\n```<｜tool▁call▁end｜>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl8",
+    "format": "deepseek-v3",
+    "raw": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>read\n```json\n{\"filePath\": \"input/核对.xlsx\", \"offset\": 17, \"limit\": 90}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl9",
+    "format": "deepseek-v3",
+    "raw": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>read\n```json\n{\"filePath\": \"input/核对.xlsx\", \"offset\": 17, \"limit\": 90}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl10",
+    "format": "deepseek-v3",
+    "raw": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>read\n```json\n{\"filePath\": \"input/核对.xlsx\", \"offset\": 17, \"limit\": 90}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  },
+  {
+    "source": "tpl11",
+    "format": "deepseek-v31",
+    "raw": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>read<｜tool▁sep｜>{\"filePath\": \"input/核对.xlsx\", \"offset\": 17, \"limit\": 90}<｜tool▁call▁end｜>    <｜tool▁calls▁end｜>",
+    "expected": [
+      [
+        "read",
+        {
+          "filePath": "input/核对.xlsx",
+          "offset": 17,
+          "limit": 90
+        }
+      ]
+    ]
+  }
+]

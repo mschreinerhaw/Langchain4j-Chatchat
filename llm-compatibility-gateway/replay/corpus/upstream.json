@@ -1,0 +1,828 @@
+[
+  {
+    "source": "12_test_output.txt",
+    "oracle": "12_test_input.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"get_datetime\">\n<｜DSML｜parameter name=\"timezone\" string=\"true\">Asia/Shanghai</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "get_datetime",
+        {
+          "timezone": "Asia/Shanghai"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output.txt",
+    "oracle": "12_test_input.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"get_weather\">\n<｜DSML｜parameter name=\"location\" string=\"true\">Hangzhou</｜DSML｜parameter>\n<｜DSML｜parameter name=\"date\" string=\"true\">2024-01-16</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"get_weather\">\n<｜DSML｜parameter name=\"location\" string=\"true\">Beijing</｜DSML｜parameter>\n<｜DSML｜parameter name=\"date\" string=\"true\">2024-01-16</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "get_weather",
+        {
+          "location": "Hangzhou",
+          "date": "2024-01-16"
+        }
+      ],
+      [
+        "get_weather",
+        {
+          "location": "Beijing",
+          "date": "2024-01-16"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output.txt",
+    "oracle": "12_test_input.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"get_weather\">\n<｜DSML｜parameter name=\"location\" string=\"true\">Hangzhou</｜DSML｜parameter>\n<｜DSML｜parameter name=\"date\" string=\"true\">2024-01-17</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"get_weather\">\n<｜DSML｜parameter name=\"location\" string=\"true\">Beijing</｜DSML｜parameter>\n<｜DSML｜parameter name=\"date\" string=\"true\">2024-01-17</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "get_weather",
+        {
+          "location": "Hangzhou",
+          "date": "2024-01-17"
+        }
+      ],
+      [
+        "get_weather",
+        {
+          "location": "Beijing",
+          "date": "2024-01-17"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_w_date.txt",
+    "oracle": "12_test_input_search_w_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">search agent benchmark 2024</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">搜索智能体 基准测试</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "search agent benchmark 2024",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "搜索智能体 基准测试",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_w_date.txt",
+    "oracle": "12_test_input_search_w_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">0</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">0</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">1</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">1</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">5</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 0,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 0,
+          "id": 1
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 1,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 1,
+          "id": 5
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_w_date.txt",
+    "oracle": "12_test_input_search_w_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">WebVoyager benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">WebArena benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">GAIA benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">ToolBench benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">HotpotQA benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">FEVER benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">TriviaQA benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">Natural Questions benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">MS MARCO benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">BEIR benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">MIRACL benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">Zero-shot IR benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">WebGPT benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">WebShop benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">ALFWorld benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">Mind2Web benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">VisualWebArena benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">SearchBench benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">WebVLN benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">WebNav benchmark</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "WebVoyager benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "WebArena benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "GAIA benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "ToolBench benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "HotpotQA benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "FEVER benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "TriviaQA benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "Natural Questions benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "MS MARCO benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "BEIR benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "MIRACL benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "Zero-shot IR benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "WebGPT benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "WebShop benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "ALFWorld benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "Mind2Web benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "VisualWebArena benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "SearchBench benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "WebVLN benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ],
+      [
+        "search",
+        {
+          "query": "WebNav benchmark",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_w_date.txt",
+    "oracle": "12_test_input_search_w_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">4</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">3</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">5</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">6</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">7</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">8</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">9</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">11</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">12</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">13</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">14</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">17</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">18</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">19</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">20</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">21</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">22</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">1</｜DSML｜parameter>\n</｜DSML｜invoke>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">23</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 4,
+          "id": 3
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 5,
+          "id": 1
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 6,
+          "id": 1
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 7,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 8,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 9,
+          "id": 1
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 10,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 11,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 12,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 13,
+          "id": 1
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 14,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 17,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 18,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 19,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 20,
+          "id": 0
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 21,
+          "id": 1
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 22,
+          "id": 1
+        }
+      ],
+      [
+        "open",
+        {
+          "cursor": 23,
+          "id": 0
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">\"16,201,670\" vaccine doses</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "\"16,201,670\" vaccine doses",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">\"nearly 2.2 million members\" \"contributed over $49 million\"</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "\"nearly 2.2 million members\" \"contributed over $49 million\"",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">\"2.2 million members\" \"contributed over $49\"</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "\"2.2 million members\" \"contributed over $49\"",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">\"2.2 million members\" \"annual report\" $49 million</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "\"2.2 million members\" \"annual report\" $49 million",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">3</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">2</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 3,
+          "id": 2
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"find\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">4</｜DSML｜parameter>\n<｜DSML｜parameter name=\"pattern\" string=\"true\">2.2</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "find",
+        {
+          "cursor": 4,
+          "pattern": "2.2"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">4</｜DSML｜parameter>\n<｜DSML｜parameter name=\"loc\" string=\"false\">170</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 4,
+          "loc": 170
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">Defenders of Wildlife 2022 annual report National Petroleum Reserve Alaska</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "Defenders of Wildlife 2022 annual report National Petroleum Reserve Alaska",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">7</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 7,
+          "id": 0
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"find\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">8</｜DSML｜parameter>\n<｜DSML｜parameter name=\"pattern\" string=\"true\">Petroleum</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "find",
+        {
+          "cursor": 8,
+          "pattern": "Petroleum"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">8</｜DSML｜parameter>\n<｜DSML｜parameter name=\"loc\" string=\"false\">180</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 8,
+          "loc": 180
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"find\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">8</｜DSML｜parameter>\n<｜DSML｜parameter name=\"pattern\" string=\"true\">Emeritus</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "find",
+        {
+          "cursor": 8,
+          "pattern": "Emeritus"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">8</｜DSML｜parameter>\n<｜DSML｜parameter name=\"loc\" string=\"false\">220</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 8,
+          "loc": 220
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">As of December 5, 2021, Kenya had received a total of 16,201,670 vaccines</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "As of December 5, 2021, Kenya had received a total of 16,201,670 vaccines",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">13</｜DSML｜parameter>\n<｜DSML｜parameter name=\"id\" string=\"false\">0</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 13,
+          "id": 0
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"query\" string=\"true\">Terry C. Pelster Defenders of Wildlife emeritus board member</｜DSML｜parameter>\n<｜DSML｜parameter name=\"topn\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"source\" string=\"true\">web</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "query": "Terry C. Pelster Defenders of Wildlife emeritus board member",
+          "topn": 10,
+          "source": "web"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"find\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">8</｜DSML｜parameter>\n<｜DSML｜parameter name=\"pattern\" string=\"true\">Contributed services</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "find",
+        {
+          "cursor": 8,
+          "pattern": "Contributed services"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"find\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">4</｜DSML｜parameter>\n<｜DSML｜parameter name=\"pattern\" string=\"true\">Contributed services</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "find",
+        {
+          "cursor": 4,
+          "pattern": "Contributed services"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "12_test_output_search_wo_date.txt",
+    "oracle": "12_test_input_search_wo_date.json",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"open\">\n<｜DSML｜parameter name=\"cursor\" string=\"false\">4</｜DSML｜parameter>\n<｜DSML｜parameter name=\"loc\" string=\"false\">185</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "open",
+        {
+          "cursor": 4,
+          "loc": 185
+        }
+      ]
+    ]
+  },
+  {
+    "source": "13_test_output_1.txt",
+    "oracle": "13_test_input_1.json",
+    "format": "deepseek-v4",
+    "raw": "<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"get_weather\">\n<｜DSML｜parameter name=\"location\" string=\"true\">Beijing</｜DSML｜parameter>\n<｜DSML｜parameter name=\"unit\" string=\"true\">celsius</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>",
+    "expected": [
+      [
+        "get_weather",
+        {
+          "location": "Beijing",
+          "unit": "celsius"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "13_test_output_3.txt",
+    "oracle": "13_test_input_3.json",
+    "format": "deepseek-v4",
+    "raw": "<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"search\">\n<｜DSML｜parameter name=\"queries\" string=\"true\">小柴胡冲剂 布洛芬 相互作用 一起吃</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "queries": "小柴胡冲剂 布洛芬 相互作用 一起吃"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "15_test_output_1.txt",
+    "oracle": "15_test_input_1.json",
+    "format": "deepseek-v41",
+    "raw": "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"get_weather\">\n<｜DSML｜ parameter name=\"location\" string=\"true\">Beijing</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"unit\" string=\"true\">celsius</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+    "expected": [
+      [
+        "get_weather",
+        {
+          "location": "Beijing",
+          "unit": "celsius"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "15_test_output_3.txt",
+    "oracle": "15_test_input_3.json",
+    "format": "deepseek-v41",
+    "raw": "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"search\">\n<｜DSML｜ parameter name=\"queries\" string=\"true\">小柴胡冲剂 布洛芬 相互作用 一起吃</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+    "expected": [
+      [
+        "search",
+        {
+          "queries": "小柴胡冲剂 布洛芬 相互作用 一起吃"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "vtest",
+    "format": "qwen",
+    "raw": "<tool_call>\n<function=get_current_weather>\n<parameter=city>\nDallas\n</parameter>\n<parameter=state>\nTX\n</parameter>\n<parameter=unit>\nfahrenheit\n</parameter>\n</function>\n</tool_call>",
+    "expected": [
+      [
+        "get_current_weather",
+        {
+          "city": "Dallas",
+          "state": "TX",
+          "unit": "fahrenheit"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "v3test",
+    "format": "deepseek-v3",
+    "raw": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>get_weather\n```json\n{\"city\": \"Tokyo\", \"unit\": \"celsius\"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+    "expected": [
+      [
+        "get_weather",
+        {
+          "city": "Tokyo",
+          "unit": "celsius"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "stest",
+    "format": "deepseek",
+    "raw": "<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"get_weather\">\n<｜DSML｜parameter name=\"city\" string=\"true\">SF</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>",
+    "expected": [
+      [
+        "get_weather",
+        {
+          "city": "SF"
+        }
+      ]
+    ]
+  },
+  {
+    "source": "smg",
+    "format": "deepseek-v31",
+    "raw": "Let me check.<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>get_weather<｜tool▁sep｜>{\"city\": \"Paris\"}<｜tool▁call▁end｜><｜tool▁calls▁end｜>",
+    "expected": [
+      [
+        "get_weather",
+        {
+          "city": "Paris"
+        }
+      ]
+    ],
+    "prose": "Let me check."
+  }
+]

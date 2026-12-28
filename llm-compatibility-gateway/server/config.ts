@@ -190,7 +190,7 @@ export class Store {
         || model.sseEnd !== 'require_done'
         || rules.some(rule => rule.stage === 'response' || rule.stage === 'sse')))
         throw new GatewayError(422, 'framework_protocol_conflict', 'LiteLLM 负责协议转换，此模式仅支持追加请求和请求头规则');
-      if (protocol.tools && ['qwen','deepseek','glm'].includes(protocol.tools) && model.processingMode === 'DIRECT')
+      if (protocol.tools && !['openai','legacy-functions'].includes(protocol.tools) && model.processingMode === 'DIRECT')
         throw new GatewayError(422, 'native_protocol_conflict', '原生工具解析需要 CUSTOM 模式');
       if (protocol.doneEvent && protocol.doneEvent === protocol.usageEvent)
         throw new GatewayError(400, 'conflicting_sse_events', 'SSE 用量事件与结束事件不能相同');

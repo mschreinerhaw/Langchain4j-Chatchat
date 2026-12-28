@@ -1,0 +1,416 @@
+{
+  "12_test_input.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/resolve/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6/encoding/test_input.json",
+    "commit": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+    "license": "mit",
+    "sha256": "1bff8c021f7ab6d577ad4b1795f8081ea1f65e722cb781a6df464c5470479b73"
+  },
+  "12_test_input_search_w_date.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/resolve/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6/encoding/test_input_search_w_date.json",
+    "commit": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+    "license": "mit",
+    "sha256": "dcf6ab3b8e100000a040a33aed126e00fc19648fb354f2a3c966c0afd1fd74d0"
+  },
+  "12_test_input_search_wo_date.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/resolve/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6/encoding/test_input_search_wo_date.json",
+    "commit": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+    "license": "mit",
+    "sha256": "c21c19565e493856b64da5442fcac6bd3a2d9b5d647f03b8ce2696dc5e5cd544"
+  },
+  "12_test_output.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/resolve/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6/encoding/test_output.txt",
+    "commit": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+    "license": "mit",
+    "sha256": "f73f1408469926f0af6d62b00bca62a533e76c1f213692da62c2a053531be0cd"
+  },
+  "12_test_output_search_w_date.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/resolve/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6/encoding/test_output_search_w_date.txt",
+    "commit": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+    "license": "mit",
+    "sha256": "be8dd198daacc1034ba3c79d97bf71d77f4c59d0ef9a427974d4377233be0b65"
+  },
+  "12_test_output_search_wo_date.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/resolve/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6/encoding/test_output_search_wo_date.txt",
+    "commit": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+    "license": "mit",
+    "sha256": "fdd5ad7fc144956f72742f10ecdd1a59831b4834609f9ceca84a21c643102886"
+  },
+  "13_test_input_1.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/tests/test_input_1.json",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "10e0c074c977c3a80daab758af28219c6b1c2bd7f3f5cf2890c84b361cc32897"
+  },
+  "13_test_input_2.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/tests/test_input_2.json",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "c44ae0db20fafff38a6021e8068d7ed6e28605d76cafd20be80b03398509f447"
+  },
+  "13_test_input_3.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/tests/test_input_3.json",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "37bf8ef95e0411ea5f411be0b02fbafec7363438b6ccefddca0c52ec9aeaf69a"
+  },
+  "13_test_input_4.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/tests/test_input_4.json",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "c45bbd0a1b7a2f75033d8db4ba74ee5b7653bd01114045a52f79d3b387663465"
+  },
+  "13_test_output_1.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/tests/test_output_1.txt",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "9b366d9d2eac842a6e890594aac0b58648e5623717202b33497afadf03e26540"
+  },
+  "13_test_output_2.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/tests/test_output_2.txt",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "ca66b01a1ac3a204bb032c928fb607d4877171e998a50f7f89f39fa821b75665"
+  },
+  "13_test_output_3.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/tests/test_output_3.txt",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "b3b1cd8748b7b90d3c6be6da3f786f12e4d70be073bd445ea162dfad4dc01a64"
+  },
+  "13_test_output_4.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/tests/test_output_4.txt",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "60e1643840ba9e4aeede450feb7b0498fa66ee24e4a939d48855ce04ec6fc375"
+  },
+  "14_test_input_1.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/tests/test_input_1.json",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "10e0c074c977c3a80daab758af28219c6b1c2bd7f3f5cf2890c84b361cc32897"
+  },
+  "14_test_input_2.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/tests/test_input_2.json",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "c44ae0db20fafff38a6021e8068d7ed6e28605d76cafd20be80b03398509f447"
+  },
+  "14_test_input_3.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/tests/test_input_3.json",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "37bf8ef95e0411ea5f411be0b02fbafec7363438b6ccefddca0c52ec9aeaf69a"
+  },
+  "14_test_input_4.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/tests/test_input_4.json",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "c45bbd0a1b7a2f75033d8db4ba74ee5b7653bd01114045a52f79d3b387663465"
+  },
+  "14_test_output_1.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/tests/test_output_1.txt",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "9b366d9d2eac842a6e890594aac0b58648e5623717202b33497afadf03e26540"
+  },
+  "14_test_output_2.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/tests/test_output_2.txt",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "ca66b01a1ac3a204bb032c928fb607d4877171e998a50f7f89f39fa821b75665"
+  },
+  "14_test_output_3.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/tests/test_output_3.txt",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "b3b1cd8748b7b90d3c6be6da3f786f12e4d70be073bd445ea162dfad4dc01a64"
+  },
+  "14_test_output_4.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/tests/test_output_4.txt",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "60e1643840ba9e4aeede450feb7b0498fa66ee24e4a939d48855ce04ec6fc375"
+  },
+  "15_test_input_1.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_input_1.json",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "6a5a86694e47169c8f0c9243a7e24cc5db05447be0d3d3a9891034e913c518de"
+  },
+  "15_test_input_2.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_input_2.json",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "fd985cda88e8640b8e2404d8e659f7006cad204eb41f73c9e6662b1f218c01aa"
+  },
+  "15_test_input_3.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_input_3.json",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "4207613f15c79b95ad92074bdb8b2b81c5ce9cfdf15b7a67f58ded6bb3ec4fa5"
+  },
+  "15_test_input_4.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_input_4.json",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "4c3890a7bc042ec6396d98d024a39a73cdcffbe1d0253e852da0c35e65296f3e"
+  },
+  "15_test_input_5.json": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_input_5.json",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "88289b0aac8d650aa55c4ffeb392818fff3a0ac83c2293ddfd90546804d5e5c4"
+  },
+  "15_test_output_1.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_output_1.txt",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "91f79aa955717b414a82aabfb38bcd83ab5a998bd47db89d2a26338e8d3de550"
+  },
+  "15_test_output_2.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_output_2.txt",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "9fa162587b73ab9b315be5c88d433f9e0e681b4b36926952f289099ed9bc1dab"
+  },
+  "15_test_output_3.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_output_3.txt",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "cf2b801d0738c88abb691bf4a096000c0e0737faab8a54a4ba5243c5513a3711"
+  },
+  "15_test_output_4.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_output_4.txt",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "94433b68370dcc69fa61efc5011b5d0e28685e4716fee1ee77fbbfc0c9935b54"
+  },
+  "15_test_output_5.txt": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/tests/test_output_5.txt",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "4d673091746553d1cb2e40a3fc01dc09a7c53c40627096a3e49c97a269a81f64"
+  },
+  "asrc": {
+    "url": "https://raw.githubusercontent.com/vllm-project/vllm-ascend/9f9d4a99e9721b766be6e57ce163fecd36abaf23/vllm_ascend/patch/platform/patch_qwen4_parser.py",
+    "commit": "9f9d4a99e9721b766be6e57ce163fecd36abaf23",
+    "license": "Apache-2.0",
+    "sha256": "11c23dd333151e7e1c98a0548f258ef2fcdfd3d724d86d5336be1b7b4f4dd20a"
+  },
+  "ocsrc2": {
+    "url": "https://raw.githubusercontent.com/anomalyco/opencode/4b0d5eb93337a740b5ab0e028ddd18af134e0a10/packages/ai/src/protocols/openai-chat.ts",
+    "commit": "4b0d5eb93337a740b5ab0e028ddd18af134e0a10",
+    "license": "MIT",
+    "sha256": "e3a722daabdaf4bd66e186d0a2a55c6060539e0ff9a49078544e1af58d10efd9"
+  },
+  "ocsrc3": {
+    "url": "https://raw.githubusercontent.com/anomalyco/opencode/4b0d5eb93337a740b5ab0e028ddd18af134e0a10/packages/ai/src/protocols/alibaba-chat.ts",
+    "commit": "4b0d5eb93337a740b5ab0e028ddd18af134e0a10",
+    "license": "MIT",
+    "sha256": "f6f5fef0ba03f07dcb6417186ee95ec017b20662c5555390df0b2b2d9d54f922"
+  },
+  "osrc": {
+    "url": "https://raw.githubusercontent.com/anomalyco/opencode/4b0d5eb93337a740b5ab0e028ddd18af134e0a10/packages/ai/test/provider/openai-compatible-chat.test.ts",
+    "commit": "4b0d5eb93337a740b5ab0e028ddd18af134e0a10",
+    "license": "MIT",
+    "sha256": "a02da9d9524ad7a39740d74ce22839fced4bc1c4567283e7661af49f2b8b3c0e"
+  },
+  "record0": {
+    "url": "https://raw.githubusercontent.com/anomalyco/opencode/4b0d5eb93337a740b5ab0e028ddd18af134e0a10/packages/ai/test/fixtures/recordings/alibaba-chat/qwen-3-8-max-obeys-named-tool-choice.json",
+    "commit": "4b0d5eb93337a740b5ab0e028ddd18af134e0a10",
+    "license": "MIT",
+    "sha256": "bbb623b8d54771167d4e3ac947969b1dcbad2d758e02431e189bf7676103e1f4"
+  },
+  "record1": {
+    "url": "https://raw.githubusercontent.com/anomalyco/opencode/4b0d5eb93337a740b5ab0e028ddd18af134e0a10/packages/ai/test/fixtures/recordings/alibaba-chat/qwen-3-8-max-replays-reasoning-through-a-tool-loop-and-follow-up.json",
+    "commit": "4b0d5eb93337a740b5ab0e028ddd18af134e0a10",
+    "license": "MIT",
+    "sha256": "998da2c7b00d799fcaa1bfe8880b9fd04650f1752b33019ecdce38eefe39a5b8"
+  },
+  "record2": {
+    "url": "https://raw.githubusercontent.com/anomalyco/opencode/4b0d5eb93337a740b5ab0e028ddd18af134e0a10/packages/ai/test/fixtures/recordings/venice-chat/deepseek-v4-flash-preserves-reasoning-through-a-tool-loop-and-follow-up.json",
+    "commit": "4b0d5eb93337a740b5ab0e028ddd18af134e0a10",
+    "license": "MIT",
+    "sha256": "eeda1077b63380c80db7e451457261862049e9ee4bd6dcf28b5c4f50d66298ae"
+  },
+  "ssrc": {
+    "url": "https://raw.githubusercontent.com/sgl-project/sglang/243d8c30b2730d9bdda64cafd635c58a915aeec7/python/sglang/srt/function_call/deepseekv32_detector.py",
+    "commit": "243d8c30b2730d9bdda64cafd635c58a915aeec7",
+    "license": "Apache-2.0",
+    "sha256": "6fda03b1c2649489e76e5fdaedc921ada3c0c10116e4cc47f1b18d0a1a213e26"
+  },
+  "stest": {
+    "url": "https://raw.githubusercontent.com/sgl-project/sglang/243d8c30b2730d9bdda64cafd635c58a915aeec7/test/registered/unit/function_call/test_deepseekv32_detector.py",
+    "commit": "243d8c30b2730d9bdda64cafd635c58a915aeec7",
+    "license": "Apache-2.0",
+    "sha256": "a37816968e401e1f07950cd93e8882c83931956fdf536055806a51ab74db57c5"
+  },
+  "stest41": {
+    "url": "https://raw.githubusercontent.com/sgl-project/sglang/243d8c30b2730d9bdda64cafd635c58a915aeec7/test/registered/unit/function_call/test_deepseekv41_detector.py",
+    "commit": "243d8c30b2730d9bdda64cafd635c58a915aeec7",
+    "license": "Apache-2.0",
+    "sha256": "03c8bd46e4f8ad71655f81916635dc06d731cd7bd2bc1caeb04cb35a38dcb5e3"
+  },
+  "tpl0": {
+    "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/tokenizer_config.json",
+    "commit": "a09a35458c702b33eeacc393d103063234e8bc28",
+    "license": "apache-2.0",
+    "sha256": "5b5d4f65d0acd3b2d56a35b56d374a36cbc1c8fa5cf3b3febbbfabf22f359583"
+  },
+  "tpl1": {
+    "url": "https://huggingface.co/Qwen/Qwen3-8B/resolve/b968826d9c46dd6066d109eabc6255188de91218/tokenizer_config.json",
+    "commit": "b968826d9c46dd6066d109eabc6255188de91218",
+    "license": "apache-2.0",
+    "sha256": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101"
+  },
+  "tpl10": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-R1-0528/resolve/4236a6af538feda4548eca9ab308586007567f52/tokenizer_config.json",
+    "commit": "4236a6af538feda4548eca9ab308586007567f52",
+    "license": "mit",
+    "sha256": "a58700120f68f96faf27a8921876e5e3dbb95f66355c6b331312354cbbf792f9"
+  },
+  "tpl11": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.1/resolve/c0781d039fb7a1ba2abc4add0bdc293e92d2b8db/assets/chat_template.jinja",
+    "commit": "c0781d039fb7a1ba2abc4add0bdc293e92d2b8db",
+    "license": "mit",
+    "sha256": "e86410810a7d43ecd09c9e14febcdb1d9d153a3842801ab2964f7cba8e710424"
+  },
+  "tpl12": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2/resolve/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6/encoding/encoding_dsv32.py",
+    "commit": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+    "license": "mit",
+    "sha256": "5e068c2ba2a6e5ebe37a49bb005650c507e7935d77a32f3f7c11ee071498b370"
+  },
+  "tpl13": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/resolve/60d8d70770c6776ff598c94bb586a859a38244f1/encoding/encoding_dsv4.py",
+    "commit": "60d8d70770c6776ff598c94bb586a859a38244f1",
+    "license": "mit",
+    "sha256": "bdbd57c132a1b3725042323d02b98b9d1df28e5f388f134399555d041f5055e0"
+  },
+  "tpl14": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/resolve/b5968e9190ef611bbf34a7229255be88a0e937c1/encoding/encoding_dsv4.py",
+    "commit": "b5968e9190ef611bbf34a7229255be88a0e937c1",
+    "license": "mit",
+    "sha256": "bdbd57c132a1b3725042323d02b98b9d1df28e5f388f134399555d041f5055e0"
+  },
+  "tpl15": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/resolve/314113f8a7dadb388215396ba5fbee2c610a04d6/encoding/encoding.py",
+    "commit": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+    "license": "mit",
+    "sha256": "13231c592e958fb39e2af6001dae69d90e7a36b265702b9b390236fb387599e2"
+  },
+  "tpl2": {
+    "url": "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct/resolve/b2cff646eb4bb1d68355c01b18ae02e7cf42d120/chat_template.jinja",
+    "commit": "b2cff646eb4bb1d68355c01b18ae02e7cf42d120",
+    "license": "apache-2.0",
+    "sha256": "5a38bfa05833266240066aedc497decc9b00cc0d3e3b8cceea98cf530196ab06"
+  },
+  "tpl3": {
+    "url": "https://huggingface.co/Qwen/Qwen3.5-27B/resolve/81a287ca484a5e71148f5beb7f367bb5286d70f9/chat_template.jinja",
+    "commit": "81a287ca484a5e71148f5beb7f367bb5286d70f9",
+    "license": "apache-2.0",
+    "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+  },
+  "tpl4": {
+    "url": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B/resolve/345d467b117d1fd5eda9b879a5988de9ae5f47a7/chat_template.jinja",
+    "commit": "345d467b117d1fd5eda9b879a5988de9ae5f47a7",
+    "license": "apache-2.0",
+    "sha256": "1b8361565cc35d47551d342214cff341c0f1a9685ce529c7ce31de0ed3616248"
+  },
+  "tpl5": {
+    "url": "https://huggingface.co/Qwen/Qwen3.8-27B/resolve/37561816e66b5b9153b1b64c10968c18c1e6f4a0/chat_template.jinja",
+    "commit": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+    "license": "apache-2.0",
+    "sha256": "af16f654968d47d09a6c604e00370b12dbc21f76456f59c9e98b82e84d9f6375"
+  },
+  "tpl6": {
+    "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/c93e56b88723044caa5fb44d752795e41f7a0cc8/tokenizer-compat/chat_template.jinja",
+    "commit": "c93e56b88723044caa5fb44d752795e41f7a0cc8",
+    "license": "apache-2.0",
+    "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"
+  },
+  "tpl7": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3/resolve/e815299b0bcbac849fa540c768ef21845365c9eb/tokenizer_config.json",
+    "commit": "e815299b0bcbac849fa540c768ef21845365c9eb",
+    "license": "MIT (code); DeepSeek model license",
+    "sha256": "637bcd1a08cf7c772ce6a383196b22930921c79c3c73223c5afc0c7f41545546"
+  },
+  "tpl8": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3-0324/resolve/e9b33add76883f293d6bf61f6bd89b497e80e335/tokenizer_config.json",
+    "commit": "e9b33add76883f293d6bf61f6bd89b497e80e335",
+    "license": "mit",
+    "sha256": "7f1394a1791473968ebf8ca25adc2c7f4678388a85c4aff1d4cffca881828734"
+  },
+  "tpl9": {
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-R1/resolve/56d4cbbb4d29f4355bab4b9a39ccb717a14ad5ad/tokenizer_config.json",
+    "commit": "56d4cbbb4d29f4355bab4b9a39ccb717a14ad5ad",
+    "license": "mit",
+    "sha256": "99e80c96269ca4430f1e67f67b5766cb096cbac96fed7a7c611c6ee088b3a039"
+  },
+  "v3src": {
+    "url": "https://raw.githubusercontent.com/vllm-project/vllm/b2d1dad0503fb3b0e370fe826f17023b9ec4cdd9/vllm/tool_parsers/deepseekv3_tool_parser.py",
+    "commit": "b2d1dad0503fb3b0e370fe826f17023b9ec4cdd9",
+    "license": "Apache-2.0",
+    "sha256": "1540b363d1e7efda73486b1a46b7f9a5e06d5c7e686e75a4775d03a03d159a6a"
+  },
+  "v3test": {
+    "url": "https://raw.githubusercontent.com/vllm-project/vllm/b2d1dad0503fb3b0e370fe826f17023b9ec4cdd9/tests/tool_parsers/test_deepseekv3_tool_parser.py",
+    "commit": "b2d1dad0503fb3b0e370fe826f17023b9ec4cdd9",
+    "license": "Apache-2.0",
+    "sha256": "3137b71221849772e32e64f1f14fc7c5c783962922e5b88e0e356574d4f96bfc"
+  },
+  "vsrc": {
+    "url": "https://raw.githubusercontent.com/vllm-project/vllm/b2d1dad0503fb3b0e370fe826f17023b9ec4cdd9/vllm/tool_parsers/deepseekv32_engine_tool_parser.py",
+    "commit": "b2d1dad0503fb3b0e370fe826f17023b9ec4cdd9",
+    "license": "Apache-2.0",
+    "sha256": "14c2eb4fda7948ce0c6e4b8ff34e542b942e0ddf94ac93d96047f88c64300cc2"
+  },
+  "vtest": {
+    "url": "https://raw.githubusercontent.com/vllm-project/vllm/b2d1dad0503fb3b0e370fe826f17023b9ec4cdd9/tests/tool_parsers/test_qwen3coder_tool_parser.py",
+    "commit": "b2d1dad0503fb3b0e370fe826f17023b9ec4cdd9",
+    "license": "Apache-2.0",
+    "sha256": "7a0e782b57ac1ba030bba9ccf81f24c1484a02ebd6b9171873667c1efcfe2596"
+  },
+  "issue0": {
+    "url": "https://github.com/vllm-project/vllm/issues/57541",
+    "version": "2026-09-18T11:00:04Z",
+    "title": "[Bug]: Qwen3 parser treats <tool_call> inside fenced code blocks as a real tool call",
+    "license": "Issue metadata only; independent reproducer"
+  },
+  "issue1": {
+    "url": "https://github.com/vllm-project/vllm/issues/59218",
+    "version": "2026-10-06T08:39:18Z",
+    "title": "[Bug]: Engine-based parsers drop text after/between tool calls in non-streaming (streaming keeps it)",
+    "license": "Issue metadata only; independent reproducer"
+  },
+  "issue2": {
+    "url": "https://github.com/vllm-project/vllm/issues/48702",
+    "version": "2026-12-13T01:35:48Z",
+    "title": "[Bug]: [Parser] Streaming tool-call args silently truncated when non-string schema field is coerced at flush time",
+    "license": "Issue metadata only; independent reproducer"
+  },
+  "issue3": {
+    "url": "https://github.com/sgl-project/sglang/issues/38924",
+    "version": "2026-12-14T00:21:57Z",
+    "title": "[Bug] DeepSeek V4/V3.2 DSML tool-call parser occasionally wraps arguments in a spurious \"arguments\"/\"input\" key",
+    "license": "Issue metadata only; independent reproducer"
+  },
+  "issue4": {
+    "url": "https://github.com/sgl-project/sglang/issues/35563",
+    "version": "2026-08-20T17:55:02Z",
+    "title": "[Bug] deepseekv32/deepseekv4 tool-call parsers drop calls when the streamed output has two chunks",
+    "license": "Issue metadata only; independent reproducer"
+  },
+  "issue5": {
+    "url": "https://github.com/anomalyco/opencode/issues/24566",
+    "version": "2026-07-24T03:46:30Z",
+    "title": "OpenCode can not support DeepSeek tool calling method: DSML(DeepSeek Makeup Language)",
+    "license": "Issue metadata only; independent reproducer"
+  },
+  "smg": {
+    "url": "https://github.com/smg-project/smg/tree/f65f0ff1365c3b7c14bddaf4fe0607314a72da51/crates/symphony/src/formats",
+    "commit": "f65f0ff1365c3b7c14bddaf4fe0607314a72da51",
+    "version": "4.0.0",
+    "license": "Apache-2.0"
+  }
+}

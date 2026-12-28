@@ -4,8 +4,11 @@ import {once} from 'node:events';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import {wire} from './fixtures.mjs';
+import {workbook} from './workbook.mjs';
+const offlineWorkbook=process.argv[2]==='workbook';
+const format=offlineWorkbook?process.argv[3]:'qwen';
 const live=process.argv[2]==='live';
-if(!live && process.argv[2]!=='mock') throw Error('expected mock or live');
+if(!live && !offlineWorkbook && process.argv[2]!=='mock') throw Error('expected mock or live');
 const model='Qwen3.8-27B';
 const dir=live?'excel-once':'dry-'+Date.now();
 fs.mkdirSync(dir,{mode:0o700});
@@ -46,7 +49,7 @@ const upstream=http.createServer(async(req,res)=>{
   }
   if(index>4){res.writeHead(403);res.end();return;}
   console.log('simulated',index,request.stream,request.tools?.map(t=>t.function.name));
-  const raw=index===1?'<tool_call>\n<function=shell>\n<parameter=command>\npython -c "print(123)"\n</parameter>\n</function>\n</tool_call>':'Offline verification complete';
+  const raw=offlineWorkbook?workbook(format,index,request.messages):index===1?'<tool_call>\n<function=shell>\n<parameter=command>\npython -c "print(123)"\n</parameter>\n</function>\n</tool_call>':'Offline verification complete';
   res.writeHead(200,{'content-type':'text/event-stream'});
   res.end(wire({raw},2));
 });
@@ -55,7 +58,7 @@ upstream.listen(0,process.env.LAB_BRIDGE);
 await once(upstream,'listening');
 const origin='http://'+process.env.LAB_BRIDGE+':'+upstream.address().port;
 const config={services:[{id:'lab',name:'lab',origin,apiKey:process.env.MOCK_KEY}],
-  models:[{alias:model,service:'lab',upstream:'qwen3.8-27b',protocol:{tools:'qwen'},processingMode:'CUSTOM'}]};
+  models:[{alias:model,service:'lab',upstream:'qwen3.8-27b',protocol:{tools:format},processingMode:'CUSTOM'}]};
 const published=await fetch(base+':18081/admin/config',{method:'PUT',headers,body:JSON.stringify({version:current.version,config})});
 if(published.status!==200)throw Error(await published.text());
 const proxy=http.createServer(async(req,res)=>{
@@ -71,7 +74,7 @@ const proxy=http.createServer(async(req,res)=>{
 proxy.listen(dir+'/io/model');
 await once(proxy,'listening');
 fs.chmodSync(dir+'/io/model',0o666);
-const task=live?'用 Python 分析 input/orders.xlsx。按地区计算订单金额减退款金额的净额及总净额，注意同一订单多次退款。把计算口径、订单数、退款笔数、各地区净额及总净额写入中文报告 report.md，保留 Python 脚本。':'Check Python';
+const task=live?'用 Python 分析 input/orders.xlsx。按地区计算订单金额减退款金额的净额及总净额，注意同一订单多次退款。把计算口径、订单数、退款笔数、各地区净额及总净额写入中文报告 report.md，保留 Python 脚本。':offlineWorkbook?'Run offline workbook verification':'Check Python';
 const cwd=process.cwd();
 const child=spawn('docker',['run','--rm','--name','gw-f16-worker','--network','none','--cpus','2','--memory','2g','--pids-limit','256','--cap-drop','ALL','--security-opt','no-new-privileges','--read-only','--tmpfs','/tmp:rw,exec,size=512m',
  '-e','HOME=/tmp/home','-e','OPENCODE_CONFIG=/config.json','-e','RUNTIME_OPENCODE_LOCAL=isolated-lab',

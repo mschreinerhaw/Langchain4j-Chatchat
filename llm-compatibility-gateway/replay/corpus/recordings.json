@@ -1,0 +1,200 @@
+[
+  {
+    "source": "record0",
+    "turn": 0,
+    "format": "qwen",
+    "parts": [
+      [
+        {
+          "index": 0,
+          "id": "call_public",
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "arguments": ""
+          }
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "id": "",
+          "type": "function",
+          "function": {
+            "arguments": ""
+          }
+        }
+      ],
+      [
+        {
+          "type": "function",
+          "index": 0,
+          "function": {
+            "arguments": "{\"city\": \"Paris"
+          }
+        }
+      ],
+      [
+        {
+          "type": "function",
+          "index": 0,
+          "function": {
+            "arguments": "\""
+          }
+        }
+      ],
+      [
+        {
+          "type": "function",
+          "index": 0,
+          "function": {
+            "arguments": "}"
+          }
+        }
+      ],
+      [
+        {
+          "type": "function",
+          "index": 0,
+          "function": {
+            "arguments": ""
+          }
+        }
+      ],
+      [
+        {
+          "function": {
+            "arguments": ""
+          },
+          "index": 0,
+          "id": null,
+          "type": "function"
+        }
+      ]
+    ],
+    "expected": [
+      "get_weather",
+      {
+        "city": "Paris"
+      }
+    ]
+  },
+  {
+    "source": "record1",
+    "turn": 0,
+    "format": "qwen",
+    "parts": [
+      [
+        {
+          "index": 0,
+          "id": "call_public",
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "arguments": ""
+          }
+        }
+      ],
+      [
+        {
+          "type": "function",
+          "index": 0,
+          "function": {
+            "arguments": "{\"city\": \"Paris"
+          }
+        }
+      ],
+      [
+        {
+          "type": "function",
+          "index": 0,
+          "function": {
+            "arguments": "\""
+          }
+        }
+      ],
+      [
+        {
+          "type": "function",
+          "index": 0,
+          "function": {
+            "arguments": "}"
+          }
+        }
+      ],
+      [
+        {
+          "function": {
+            "arguments": ""
+          },
+          "index": 0,
+          "id": null,
+          "type": "function"
+        }
+      ]
+    ],
+    "expected": [
+      "get_weather",
+      {
+        "city": "Paris"
+      }
+    ]
+  },
+  {
+    "source": "record2",
+    "turn": 0,
+    "format": "deepseek-v4",
+    "parts": [
+      [
+        {
+          "index": 0,
+          "id": "call_public",
+          "function": {
+            "arguments": "",
+            "name": "lookup_rate"
+          },
+          "type": "function"
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "id": null,
+          "function": {
+            "arguments": "",
+            "name": null
+          },
+          "type": null
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "id": null,
+          "function": {
+            "arguments": "",
+            "name": null
+          },
+          "type": null
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "id": null,
+          "function": {
+            "arguments": "{\"code\": \"ZEBRA\"}",
+            "name": null
+          },
+          "type": null
+        }
+      ]
+    ],
+    "expected": [
+      "lookup_rate",
+      {
+        "code": "ZEBRA"
+      }
+    ]
+  }
+]

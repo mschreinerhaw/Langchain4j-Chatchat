@@ -416,11 +416,17 @@ function Edit({ editor, config, close, save }: {
         </Form.Item>
         <Form.Item name="parser" label="工具解析器" extra="留空继承服务配置。选择 OpenAI 可关闭原生解析，也可在配置与审计中回滚版本。">
           <Select allowClear placeholder="继承服务配置" onChange={value => {
-            if (['qwen','deepseek','glm'].includes(value)) form.setFieldValue('processingMode', 'CUSTOM');
+            if (value && !['openai','legacy-functions'].includes(value)) form.setFieldValue('processingMode', 'CUSTOM');
           }} options={[
             {value:'openai', label:'OpenAI · 标准工具调用'},
             {value:'legacy-functions', label:'Legacy · function_call'},
-            {value:'qwen', label:'Qwen · XML'},
+            {value:'qwen25', label:'Qwen2.5 · JSON'},
+            {value:'qwen-json', label:'Qwen3 · JSON'},
+            {value:'qwen', label:'Qwen Coder / 3.5+ · Function XML'},
+            {value:'deepseek-v3', label:'DeepSeek V3 / R1 · JSON 代码块'},
+            {value:'deepseek-v31', label:'DeepSeek V3.1 · JSON'},
+            {value:'deepseek-v4', label:'DeepSeek V4 · DSML tool_calls'},
+            {value:'deepseek-v41', label:'DeepSeek V4.1 · DSML calls'},
             {value:'deepseek', label:'DeepSeek V3.2 · DSML'},
             {value:'glm', label:'GLM · arg_key / arg_value'},
           ]} />
@@ -438,7 +444,7 @@ function Edit({ editor, config, close, save }: {
         </Col>)}</Row>
       </>}
       <Form.Item name="protocolText" label="协议适配配置"
-        extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值。留空继承上游服务配置。'}>
+        extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值。仅对可信模板设置 allowToolText 为 true，允许正文与独立工具块混排。'}>
         <Input.TextArea rows={3} placeholder={'{"tools":"legacy-functions","reasoning":"reasoning-field"}'} />
       </Form.Item>
       <Form.Item name="enabled" valuePropName="checked"><Checkbox>启用</Checkbox></Form.Item>

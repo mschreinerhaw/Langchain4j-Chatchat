@@ -5,7 +5,7 @@ import {ResponseProtocol} from '../dist/protocol/compat.js';
 import {readEvents} from '../dist/protocol/sse.js';
 
 export async function parse(bytes,protocol,unchanged=false) {
-  let reasoning='', calls=[],done=false;
+  let reasoning='', calls=[],rawCalls=[],done=false;
   for await(const event of readEvents(bytes)){
     if(event.data==='[DONE]'){done=true;break;}
     const frame=JSON.parse(event.data);
@@ -18,6 +18,7 @@ export async function parse(bytes,protocol,unchanged=false) {
         for(const call of delta.tool_calls){
           assert.equal(call.index,calls.length);
           assert.ok(call.id);
+          rawCalls.push(call);
           calls.push([call.function.name,JSON.parse(call.function.arguments)]);
         }
       }
@@ -25,7 +26,7 @@ export async function parse(bytes,protocol,unchanged=false) {
   }
   assert.ok(done);
   protocol?.assertFinished();
-  return {calls,reasoning};
+  return {calls,reasoning,rawCalls};
 }
 
 async function* split(text,n){

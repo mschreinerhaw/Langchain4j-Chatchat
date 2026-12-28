@@ -1573,3 +1573,11 @@ describe("tool execution evidence", () => {
     expect(element.querySelector(":scope > h2")?.textContent).toBe("后续建议");
   });
 });
+
+it('only offers a bound browser workbook for the terminal run',()=>{
+  const target={runId:'run',taskId:'task'};
+  const file={...target,id:'a'.repeat(64),sha256:'b'.repeat(64),fileName:'data.xlsx',sourceRef:'browser-export:xlsx:'+'c'.repeat(64)};
+  const result={...target,terminal:true,browserExports:[file,{...file,runId:'other'},{...file,sourceRef:'browser-export:selection'}]};
+  const ctx={liveResults:new Map([['m',result]]),liveResultsTarget:()=>target};
+  expect(methods.browserExports.call(ctx,{id:'m'})).toEqual([file]);
+});

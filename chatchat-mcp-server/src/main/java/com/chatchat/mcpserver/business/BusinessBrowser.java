@@ -80,6 +80,37 @@ public class BusinessBrowser {
         return invoke("caller/"+List.of(caller.tenantId(),caller.userId(),String.valueOf(ctx.workspaceId()),
             String.valueOf(ctx.clientId())),id,request,false);
     }
+    // Accept only bounded, passive workbooks. Keep the original bytes and reject active content.
+    static boolean safeWorkbook(String encoded) {
+        if (encoded.length()>5333336) return false;
+        try {
+            byte[] bytes=Base64.getDecoder().decode(encoded);
+            if (bytes.length<4 || bytes.length>4000000 || bytes[0]!='P' || bytes[1]!='K') return false;
+            try(var zip=new java.util.zip.ZipInputStream(new ByteArrayInputStream(bytes))) {
+                int left=32000000;
+                var seen=new HashSet<String>();
+                byte[] buf=new byte[8192];
+                for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()) {
+                    String name=e.getName().toLowerCase(Locale.ROOT);
+                    if (!seen.add(name) || seen.size()>1000 || name.contains("..") || name.startsWith("/")
+                        || !(e.isDirectory()||name.endsWith(".xml")||name.endsWith(".rels"))) return false;
+                    for(int count;(count=zip.read(buf))!=-1;) if((left-=count)<0)return false;
+                }
+            }
+            try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+                if(book.isMacroEnabled() || book.getNumberOfSheets()==0 || !book.getExternalLinksTable().isEmpty())return false;
+                for(var part:book.getPackage().getParts()){
+                    if(part.isRelationshipPart())continue;
+                    for(var rel:part.getRelationships())
+                        if(rel.getTargetMode()==org.apache.poi.openxml4j.opc.TargetMode.EXTERNAL)return false;
+                }
+                for(var sheet:book)for(var row:sheet)for(var cell:row)
+                    if(cell.getCellType()==org.apache.poi.ss.usermodel.CellType.FORMULA)return false;
+                return true;
+            }
+        } catch(Exception invalid) {return false;}
+    }
+
     ObjectNode invoke(String actor,String id,ObjectNode args,boolean management){
         var t=store.find(true,id);
         var asset=store.find(false,t.path("assetId").asText());
@@ -97,7 +128,16 @@ public class BusinessBrowser {
         }
         var request=json.createObjectNode().put("owner",principal).put("template",id)
             .put("revision",t.path("revision").asLong()).put("action",action);
-        // Only scoped UTF-8 script exports may leave the session. Raw downloads remain management-only.
+        // Workbook transfer is opt-in per asset. Keep raw downloads management-only.
+        boolean workbook=!management && action.equals("export_xlsx");
+        if (workbook) {
+            try {
+                if (!json.readTree(asset.path("policy").asText()).path("allowXlsxExport").equals(
+                        com.fasterxml.jackson.databind.node.BooleanNode.TRUE))
+                    return json.createObjectNode().put("status","DENIED").put("reason","WORKBOOK_NOT_AUTHORIZED");
+            } catch(IOException invalid) { throw new SecurityException(); }
+            request.put("action","download");
+        }
         boolean script = !management && action.equals("export_text");
         if (script) request.put("action","download");
         String target;
@@ -124,6 +164,11 @@ public class BusinessBrowser {
                     return (ObjectNode)json.readTree(bytes);
                 }catch(Exception e){throw new IllegalStateException("Browser unavailable");}
             }).get(45,TimeUnit.SECONDS);
+            if (workbook && "OK".equals(result.path("status").asText())) {
+                if (!"download".equals(result.path("origin").asText()) || !"xlsx".equals(result.path("ext").asText())
+                    || !safeWorkbook(result.path("data").asText()))
+                    result.removeAll().put("status","UNSAFE_OR_TOO_LARGE");
+            }
             if (script && "OK".equals(result.path("status").asText())) {
                 byte[] bytes=java.util.Base64.getDecoder().decode(result.path("data").asText());
                 var text=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);

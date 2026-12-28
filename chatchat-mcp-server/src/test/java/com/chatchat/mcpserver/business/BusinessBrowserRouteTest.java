@@ -5,6 +5,17 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BusinessBrowserRouteTest {
+    @Test void acceptsDataWorkbookButNotFormulaOrInvalidZip() throws Exception {
+        for(boolean formula:new boolean[]{false,true})try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+                var out=new java.io.ByteArrayOutputStream()){
+            var cell=book.createSheet().createRow(0).createCell(0);
+            if(formula)cell.setCellFormula("1+1");else cell.setCellValue("test");
+            book.write(out);
+            assertEquals(!formula,BusinessBrowser.safeWorkbook(java.util.Base64.getEncoder().encodeToString(out.toByteArray())));
+        }
+        assertFalse(BusinessBrowser.safeWorkbook("UEsDBA=="));
+    }
+
     @Test void legacyEntriesAreExplicitAndIsolated(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
         var store=new BusinessStore(null,null,dir.resolve("key").toString());
         String url="http://internal:8080/page";

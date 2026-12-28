@@ -64,7 +64,12 @@ public final class NativeCodingTasks {
 
     /** Owner comes from the authenticated request. The file, task and binding are server records. */
     public byte[] readBrowserScript(UserAssetService.Owner owner, UserAssetService.File file) {
-        if (!validBrowserScript(file)) throw new SecurityException();
+        boolean workbook="ARTIFACT".equals(file.kind()) && "AVAILABLE".equals(file.state())
+            && file.taskId()!=null && file.runId()!=null && file.size()>0 && file.size()<=4000000
+            && file.sourceRef()!=null && file.sourceRef().matches("browser-export:xlsx:[a-f0-9]{64}")
+            && file.fileName()!=null && file.fileName().matches("[\\p{L}0-9_-]{1,110}\\.xlsx")
+            && "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".equals(file.contentType());
+        if (!workbook && !validBrowserScript(file)) throw new SecurityException();
         var scope=new KernelDataScope(owner.tenant(),owner.user(),null,null,file.runId(),null,Map.of());
         return identity.as(scope,Set.of(com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ),()->{
             var contract=tasks.contract(scope,file.taskId());
@@ -75,7 +80,8 @@ public final class NativeCodingTasks {
                     || tasks.get(scope,file.taskId()).status()!=CodingTaskOutcome.Status.COMPLETED
                     || !contract.authorization().allowedTools().contains("execute_template")) throw new SecurityException();
             var entries=workflowDirectories.getObject().live(contract);
-            if (entries.values().stream().noneMatch(e->"business-template-workflow.v1".equals(e.plugin())
+            if (entries.values().stream().noneMatch(e->(!workbook || file.sourceRef().equals("browser-export:xlsx:"+e.id()))
+                    && "business-template-workflow.v1".equals(e.plugin())
                     && e.row().path("templateKey").asText().startsWith("business_system:")
                     && "read".equals(e.row().path("operationLevel").asText()))) throw new SecurityException();
             var bytes=assets.readTask(scope,file.taskId(),file.id());

@@ -634,7 +634,7 @@ export default {
       const result = this.liveResults.get(message.id);
       if (!target || !result?.browserView || target.runId !== result.runId || target.taskId !== result.taskId) return [];
       const actions = { open:'打开系统', login:'托管登录', snapshot:'查看页面', click:'点击控件', double_click:'双击控件',
-        type:'填写条件', press:'按键', exports:'查看下载', download:'下载文件', export_text:'导出文本',
+        type:'填写条件', press:'按键', exports:'查看下载', export_xlsx:'交付 Excel', download:'下载文件', export_text:'导出文本',
         copy_text:'读取文本', close:'关闭浏览器', diagnostics:'检查运行状态', answer:'提交验证', captcha:'请求验证' };
       actions.hover = '悬停查看';
       actions.context_menu = '查看快捷菜单';
@@ -651,6 +651,8 @@ export default {
         LOGIN_SERVICE_ERROR:'登录服务异常', LOGIN_HTTP_ERROR:'登录接口返回异常状态',
         LOGIN_FORM_ERROR:'登录表单填写或提交失败', VERIFICATION_LIMIT:'已达到验证次数上限',
         VERIFICATION_NOT_VISIBLE:'验证码输入框未显示', IMAGE_UNCHANGED:'验证码图片未更新',
+        PAGE_POLICY_BLOCKED:'页面请求被访问策略拦截，请管理员核对只读接口',
+        PAGE_NETWORK_ERROR:'页面请求网络异常', PAGE_HTTP_ERROR:'页面接口返回异常状态',
         NO_LOGIN_FORM:'未找到登录表单', REDIRECT_REVIEW_REQUIRED:'登录跳转未获授权',
         SIGN_IN_REVIEW_REQUIRED:'需要确认登录入口', NOT_CONFIRMED:'未收到明确的登录结果'
       };
@@ -667,8 +669,10 @@ export default {
       if (!target || !result?.terminal || target.runId !== result.runId || target.taskId !== result.taskId) return [];
       return (result.browserExports || []).filter(file => file.taskId === target.taskId && file.runId === target.runId
         && /^[a-f0-9]{64}$/.test(file.id) && /^[a-f0-9]{64}$/.test(file.sha256)
-        && ['browser-export:selection', 'browser-export:download'].includes(file.sourceRef)
-        && /^[\p{L}0-9_-]{1,110}\.(sql|txt)$/u.test(file.fileName));
+        && ((['browser-export:selection', 'browser-export:download'].includes(file.sourceRef)
+          && /^[\p{L}0-9_-]{1,110}\.(sql|txt)$/u.test(file.fileName))
+          || (/^browser-export:xlsx:[a-f0-9]{64}$/.test(file.sourceRef)
+            && /^[\p{L}0-9_-]{1,110}\.xlsx$/u.test(file.fileName))));
     },
     async downloadScript(message, file) {
       if (!this.browserExports(message).some(item => item.id === file.id)) return;
@@ -678,7 +682,7 @@ export default {
           { responseType: 'blob', cache: 'no-store', workspaceContext: this.workspaceContext });
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
         if (blob.size !== file.size || Array.from(digest, x => x.toString(16).padStart(2, '0')).join('') !== file.sha256)
-          throw new Error('Script integrity check failed');
+          throw new Error('附件完整性校验失败');
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
         link.download = file.fileName;

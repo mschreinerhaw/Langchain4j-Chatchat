@@ -47,6 +47,27 @@ async function start(asset,tests,storageState){
  const maxImages=3;
  const files=new Map(),counts={blocked:0,errors:0,requests:0,failed:0};
  const cases=new Map();
+ // Keep only bounded transport evidence; never retain URLs, payloads, credentials or query strings.
+ const issues=new Map();
+ function pageIssue(q,reason,status){
+  if(!logged&&!auth||!['xhr','fetch'].includes(q.resourceType()))return;
+  const url=new URL(q.url()), path=url.pathname;
+  if(url.origin!==entry.origin||[policy.captchaCheck,policy.loginPost,...(policy.loginSteps||[])].includes(path))return;
+  const method=q.method(),routeId=createHash('sha256').update(method+' '+path).digest('hex').slice(0,16);
+  if(!reason){issues.delete(routeId);return;}
+  const count=(issues.get(routeId)?.count||0)+1;
+  issues.delete(routeId);
+  issues.set(routeId,{method,routeId,reason,count,status});
+  if(issues.size>8)issues.delete(issues.keys().next().value);
+ }
+ function pageEvidence(){
+  const requests=[...issues.values()];
+  if(!requests.length)return {};
+  const blocked=requests.some(q=>q.reason==='PAGE_POLICY_BLOCKED');
+  return {pageIssue:blocked?'PAGE_POLICY_BLOCKED':requests.at(-1).reason,
+   recentRequestFailures:requests,
+   requestGuidance:'Recent request failures may be unrelated to the current control. If the requested data failed to load or export is disabled, report the relevant blocker and preserve partial results. Do not retry unchanged blocked requests or probe unrelated pages.'};
+ }
  page.on('console',m=>{if(m.type()==='error')counts.errors++;});
  page.on('pageerror',()=>counts.errors++);
  let expired=false,readSucceeded=false,loginInfo,redirected=false;
@@ -62,17 +83,18 @@ async function start(asset,tests,storageState){
  await context.route('**/*',async r=>{
   const q=r.request();counts.requests++;
   const tracked=trace?.track(q);
-  if(!allow(q,entry,policy,auth,verification)){tracked?.denied();counts.blocked++;return r.abort().catch(()=>{});}
+  if(!allow(q,entry,policy,auth,verification)){tracked?.denied();pageIssue(q,'PAGE_POLICY_BLOCKED');counts.blocked++;return r.abort().catch(()=>{});}
   // One approved request per hop. Never follow a redirect outside the policy.
   try{
    const res=await require('./fetch.cjs')(q);
    tracked?.response(res);
+   pageIssue(q,res.status>=400?'PAGE_HTTP_ERROR':res.status>=300&&res.status<400&&res.status!==304?'PAGE_POLICY_BLOCKED':null,res.status);
    if(res.status>=300&&res.status<400){
     if(q.isNavigationRequest()&&q.frame()===page.mainFrame())redirected=true;
     counts.blocked++;await r.abort();
    }
    else await r.fulfill(res);
-  }catch{tracked?.network();counts.failed++;await r.abort().catch(()=>{});}
+  }catch{tracked?.network();pageIssue(q,'PAGE_NETWORK_ERROR');counts.failed++;await r.abort().catch(()=>{});}
  });
  page.on('download',async d=>{
   try{
@@ -181,7 +203,7 @@ async function start(asset,tests,storageState){
    if(name)labels.add(name);
    if(labels.size>=10)break;
   }
-  const view={pageView:{title:safeName(await page.title().catch(()=>'')),labels:[...labels]}};
+  const view={...pageEvidence(),pageView:{title:safeName(await page.title().catch(()=>'')),labels:[...labels]}};
   if(regions.length){
    view.codeRegions=regions;
    view.editorHelp='Code regions above are click targets. Accessibility textboxes may be hidden. To focus a code region, click with input.ref from codeRegions. copy_text takes no input and captures the focused editor; export_text takes input.id and input.fileName.';
@@ -288,9 +310,9 @@ async function start(asset,tests,storageState){
    return {status:'HUMAN_REQUIRED',image:image.toString('base64')};
   }
   if(action==='answer'&&captcha&&typeof input.answer==='string')return sign(credentials,input.answer);
-  if(action==='diagnostics')return {status:'OK',counts};
+  if(action==='diagnostics')return {status:'OK',counts,...pageEvidence()};
   if(!await ready())return inactive();
-  if(action==='exports')return {status:'OK',files:[...files.values()].map(({id,size,ext,origin})=>({id,size,ext,origin:origin||'download'}))};
+  if(action==='exports')return {status:'OK',...pageEvidence(),allowXlsxExport:policy.allowXlsxExport===true,files:[...files.values()].map(({id,size,ext,origin})=>({id,size,ext,origin:origin||'download'}))};
   if(action==='copy_text'){
    // Clipboard belongs to this session's private Chromium process. Never return
    // clipboard data as a tool message, or present a selection as a download.

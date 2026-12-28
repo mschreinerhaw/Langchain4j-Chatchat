@@ -280,6 +280,10 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         浏览器操作即时返回，不使用 get_execution_status 或 get_dataset。不要重复 open，重复会清空当前页面和文件。
         单击结果可能仅选中一行。若未出现编辑器，可对已确认的只读文件条目使用 double_click，检查新的 codeRegions。
         聚焦目标代码区后用 copy_text 获取选区 id。只有 export_text 返回 attached 才代表附件已生成。
+        If a page query is blocked, report the missing permission and stop retrying that blocked item.
+        Do not use unrelated menus as connectivity tests. Respect disabled controls.
+        For requested Excel exports use the site's enabled download, then exports. For an authorized XLSX,
+        export_xlsx takes input.id from exports and input.fileName ending in .xlsx. Only attached confirms delivery.
         exports lists downloaded files. copy_text captures a focused text editor as a selection.
         export_text takes input.id from copy_text or exports and input.fileName (safe .sql or .txt).
         It attaches verified text to this chat and returns text for analysis. Distinguish selection from site download.
@@ -317,7 +321,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             case "click","double_click","context_menu","hover" -> Set.of("ref");
             case "type" -> Set.of("ref","text");
             case "press" -> Set.of("key");
-            case "export_text" -> Set.of("id","fileName");
+            case "export_text","export_xlsx" -> Set.of("id","fileName");
             default -> throw new IllegalArgumentException();
         };
         var input=params.path("input");
@@ -328,6 +332,8 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             if(!allowed.contains(pair.getKey()) || ("offset".equals(pair.getKey())
                 ? !v.isInt() || v.intValue()<0 : !v.isTextual() || v.textValue().length()>512)) throw new IllegalArgumentException();
         });
+        if (action.equals("export_xlsx") && (!input.path("id").asText().matches("[a-f0-9-]{36}")
+            || !input.path("fileName").asText().matches("[\\p{L}0-9_-]{1,110}\\.xlsx"))) throw new IllegalArgumentException();
         if (action.equals("export_text") && (!input.path("id").asText().matches("[a-f0-9-]{36}")
             || !input.path("fileName").asText().matches("[\\p{L}0-9_-]{1,110}\\.(sql|txt)"))) throw new IllegalArgumentException();
     }
@@ -367,6 +373,9 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         String status=data.path("status").asText("FAILED");
         var itemView=history.addObject().put("action",action).put("status",status.matches("[A-Z_]{2,40}")?status:"FAILED")
             .put("at",System.currentTimeMillis());
+        String pageReason=data.path("pageIssue").asText();
+        if (Set.of("PAGE_POLICY_BLOCKED","PAGE_NETWORK_ERROR","PAGE_HTTP_ERROR").contains(pageReason))
+            itemView.put("reason",pageReason);
         if (Set.of("login","answer","captcha","open").contains(action)) {
             String reason=data.path("reason").asText("");
             if (Set.of("VERIFICATION_EXPIRED","VERIFICATION_NOT_ACCEPTED","ACCOUNT_NOT_ACCEPTED",
@@ -442,6 +451,19 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         JsonNode data=json.valueToTree(McpAnalysisPayload.canonicalData(run.output().getData()));
         publishBrowser(c,e,action,data);
         if(!data.isObject()) return Map.of("error","BROWSER_RESULT_UNAVAILABLE");
+        if ("export_xlsx".equals(action)) {
+            if (!"OK".equals(data.path("status").asText()))
+                return Map.of("status",data.path("status").asText("FAILED"),"reason",data.path("reason").asText("WORKBOOK_UNAVAILABLE"));
+            if (!"download".equals(data.path("origin").asText()) || !"xlsx".equals(data.path("ext").asText())
+                || data.path("data").asText().length()>5333336) throw new SecurityException();
+            byte[] bytes=Base64.getDecoder().decode(data.path("data").asText());
+            if (bytes.length<4 || bytes.length>4000000 || !UserAssetService.hash(bytes).equals(data.path("sha256").asText()))
+                throw new SecurityException();
+            var file=evidence.assets.store(UserAssetService.Owner.of(c.scope()),UserAssetService.Kind.ARTIFACT,
+                c.taskId(),c.scope().runId(),"browser-export:xlsx:"+e.id(),params.path("input").path("fileName").asText(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",bytes);
+            return Map.of("status","OK","attached",file.fileName(),"bytes",file.size(),"sha256",file.sha256());
+        }
         var result=json.convertValue(data,MAP);
         result.remove("challenge");
         String message=switch(data.path("reason").asText()) {

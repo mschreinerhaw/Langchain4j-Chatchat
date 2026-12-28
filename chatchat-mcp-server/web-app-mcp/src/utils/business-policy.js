@@ -42,6 +42,7 @@ export const businessPolicy = {
     ['loginPost', '普通登录时填写专用 POST 接口路径，例如 /api/login。仅登录期间放行。不要填共享的 GraphQL 接口。'],
     ['loginSteps / readPost', '路径数组。前者仅用于登录阶段的辅助接口，后者仅用于已确认所有参数均只读的独立 POST 查询接口。禁止填入共享接口或可写路径。'],
     ['timedRead', '只读 GET 路径数组，限一个数字时间戳参数或 _t 随机数，例如图片验证码。'],
+    ['allowXlsxExport', '设为 true 允许当前系统把已下载的无宏、纯数据 XLSX 文件交付给任务所有者。默认关闭，不增加任何接口权限。'],
     ['captchaCheck', '需要单独校验图片验证码时填写专用 GET 接口路径。仅登录期间匹配当前填写的 captcha 参数。'],
     ['graphql / query', 'graphql 填接口路径。query 设为 true 会允许该接口的所有单次查询，请先确认查询无写入副作用。'],
     ['loginHash', '仅 GraphQL 登录 mutation 需要。请维护人员提供登录请求中 query 字符串原文的 SHA-256 小写十六进制摘要，不含 variables。']
@@ -73,6 +74,8 @@ export const businessPolicy = {
         }
       } else if (['loginPost', 'graphql','captchaCheck'].includes(key)) {
         if (typeof value !== 'string' || !/^\/(?!\/)[^?#*]*$/.test(value)) return key + ' 请填以 / 开头的接口路径，不含域名和参数。';
+      } else if (key === 'allowXlsxExport') {
+        if (typeof value !== 'boolean') return 'allowXlsxExport 只能填 true 或 false。';
       } else if (key === 'query') {
         if (typeof value !== 'boolean') return 'query 只能填 true 或 false，不加引号。';
       } else if (key === 'loginHash') {

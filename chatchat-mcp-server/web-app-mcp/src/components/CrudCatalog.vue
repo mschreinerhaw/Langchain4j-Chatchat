@@ -263,6 +263,8 @@
                           :key="`${field.key}-${preset.label}`"
                           plain
                           size="small"
+                          :disabled="isFieldReadonly(field)"
+                          :title="preset.hint"
                           @click="applyTextPreset(field, preset)"
                           >{{ preset.label }}</el-button
                         >

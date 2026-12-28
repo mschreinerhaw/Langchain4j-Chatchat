@@ -980,10 +980,24 @@ export default {
       this.listDraft[key] = (this.listDraft[key] || []).filter((_, currentIndex) => currentIndex !== index);
     },
     async applyTextPreset(field, preset) {
-      if (!field?.key || preset?.value == null) return;
-      const current = String(this.form[field.key] || '').trim();
-      const next = String(preset.value);
-      if (current && current !== next.trim()) {
+      if (!field?.key || preset?.value == null || this.isFieldReadonly(field)) return;
+      const current = String(this.form[field.key] || '');
+      const prepared = field.preparePreset?.(current, preset) ?? { value: String(preset.value) };
+      if (prepared.error) {
+        await ElMessageBox.alert(prepared.error, '无法应用模板', { type: 'warning' }).catch(() => {});
+        return;
+      }
+      const next = prepared.value;
+      if (preset.fillMissing) {
+        const changes = prepared.added
+          ? (prepared.added.length ? '保留原有配置，补齐 ' + prepared.added.join('、') + '。' : '现有字段已齐全，保留原有配置。')
+          : '填入示例策略。';
+        try {
+          await ElMessageBox.confirm(preset.hint + changes +
+            '登录方式将设为账号密码，验证码设为图片人工输入。保存前请核对示例路径和选择器。', preset.label,
+            { confirmButtonText: '应用到表单', cancelButtonText: '取消' });
+        } catch { return; }
+      } else if (current.trim() && current.trim() !== next.trim()) {
         try {
           await ElMessageBox.confirm('当前内容将被快速模板替换，是否继续？', '应用快速模板', {
             type: 'warning',
@@ -994,6 +1008,7 @@ export default {
           return;
         }
       }
+      if (preset.defaults) Object.assign(this.form, preset.defaults);
       this.form[field.key] = next;
     },
     openTemplatePicker(field) {

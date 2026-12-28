@@ -148,6 +148,10 @@
   gap: 7px;
 }
 
+.text-template-presets .el-button + .el-button {
+  margin-left: 0;
+}
+
 .text-template-presets > span {
   color: var(--text-muted);
   font-size: 12px;

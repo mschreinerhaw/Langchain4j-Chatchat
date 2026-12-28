@@ -4,7 +4,33 @@ const login = {
   submit: 'button[type="submit"]'
 };
 
+const imageLogin = {
+  ...login, code: 'input[placeholder="验证码"]', image: 'button img',
+  static: ['/assets/'], timedRead: ['/api/auth/captcha/get'],
+  loginPost: '/api/auth/login', read: []
+};
+const checkedLogin = { ...imageLogin, captchaCheck: '/api/auth/captcha/check' };
+
+function imagePreset(label, policy, hint) {
+  return { label, value: JSON.stringify(policy, null, 2), hint, fillMissing: true,
+    defaults: { loginMode: 'PASSWORD', captchaType: 'IMAGE' } };
+}
+
+export function preparePolicyPreset(current, preset) {
+  if (!preset.fillMissing || !current.trim()) return { value: preset.value };
+  let existing;
+  try { existing = JSON.parse(current); } catch { return { error: '请先修正 JSON 格式或清空策略，再应用模板。' }; }
+  if (!existing || typeof existing !== 'object' || Array.isArray(existing) || existing.graphql) {
+    return { error: '图片验证码模板适用于普通 POST 登录。请核对现有策略，或清空后重新填写。' };
+  }
+  const example = JSON.parse(preset.value);
+  const added = Object.keys(example).filter(key => !Object.hasOwn(existing, key));
+  const value = added.length ? JSON.stringify({ ...example, ...existing }, null, 2) : current;
+  return { value, added };
+}
+
 export const businessPolicy = {
+  preparePreset: preparePolicyPreset,
   placeholder: '可先选下方快速模板，再按实际系统修改。填写 {} 仅允许打开入口页。',
   help: '仅放行同源且已审核的请求。不要填写账号、密码、Cookie 或令牌。修改策略后，账号密码登录需重新填写凭据。',
   guide: [
@@ -21,10 +47,16 @@ export const businessPolicy = {
     ['loginHash', '仅 GraphQL 登录 mutation 需要。请维护人员提供登录请求中 query 字符串原文的 SHA-256 小写十六进制摘要，不含 variables。']
   ],
   textPresets: [
-    ['无需登录 · GET 查询', { static: ['/assets/'], read: ['/api/reports', '/api/reports/export'] }],
-    ['账号密码 · GET 查询', { ...login, loginPost: '/api/login', static: ['/assets/'], read: ['/api/reports'] }],
-    ['账号密码 · GraphQL', { ...login, static: ['/assets/'], graphql: '/graphql', query: false, loginHash: '请替换为登录操作摘要' }]
-  ].map(([label, value]) => ({ label, value: JSON.stringify(value, null, 2) })),
+    ...[
+      ['无需登录 · GET 查询', { static: ['/assets/'], read: ['/api/reports', '/api/reports/export'] }],
+      ['账号密码 · GET 查询', { ...login, loginPost: '/api/login', static: ['/assets/'], read: ['/api/reports'] }],
+      ['账号密码 · GraphQL', { ...login, static: ['/assets/'], graphql: '/graphql', query: false, loginHash: '请替换为登录操作摘要' }]
+    ].map(([label, value]) => ({ label, value: JSON.stringify(value, null, 2) })),
+    imagePreset('图片验证码', imageLogin, '验证码随账号密码提交，图片通过带时间戳的 GET 请求获取。'),
+    imagePreset('验证码独立校验', checkedLogin, '先通过 captchaCheck 校验图片验证码，再提交登录。'),
+    imagePreset('验证码多步登录', { ...checkedLogin, loginSteps: ['/api/auth/logout'] },
+      '验证码独立校验后，还需清理旧会话等辅助步骤。loginSteps 只填写已审核的登录阶段 POST 路径。')
+  ],
   validateText(text) {
     if (!text?.trim()) return '';
     let p;

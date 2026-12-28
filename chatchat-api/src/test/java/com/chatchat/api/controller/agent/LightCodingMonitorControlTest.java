@@ -26,11 +26,45 @@ class LightCodingMonitorControlTest {
     final CodingAgentSPI coding=mock(CodingAgentSPI.class);
     final CodingInvocationContext identity=new CodingInvocationContext();
     final KernelDataScope owner=new KernelDataScope("tenant","owner",null,null,"run",null,Map.of());
+    @SuppressWarnings("unchecked") final ObjectProvider<UserAssetService> assets=mock(ObjectProvider.class);
     @SuppressWarnings("unchecked") final LightCodingMonitorController controller=new LightCodingMonitorController(
-        tasks,identity,null,null,mock(ObjectProvider.class),mock(ObjectProvider.class),mock(ObjectProvider.class),coding);
+        tasks,identity,null,null,mock(ObjectProvider.class),mock(ObjectProvider.class),assets,coding);
     MockHttpServletRequest request(String tenant,String user){var r=new MockHttpServletRequest();if(tenant!=null)r.setAttribute(ApiAuthenticationFilter.CURRENT_TENANT_ID,tenant);if(user!=null)r.setAttribute(ApiAuthenticationFilter.CURRENT_USER_ID,user);return r;}
     void contract(){var c=mock(CodingTaskContract.class);when(c.scope()).thenReturn(owner);when(tasks.contract(any(),eq("task"))).thenReturn(c);}
     CodingTaskOutcome outcome(CodingTaskOutcome.Status status){var o=mock(CodingTaskOutcome.class);when(o.status()).thenReturn(status);return o;}
+    private UserAssetService.File input(String id,String kind,String name,long size,String hash,String source){
+        return new UserAssetService.File(id,kind,name,"text/plain",hash,size,"AVAILABLE","task","run",source,1L);
+    }
+    private Map<?,?> inventory(List<UserAssetService.File> originals,List<UserAssetService.File> mounts){
+        contract();
+        var result=outcome(CodingTaskOutcome.Status.RUNNING);
+        when(result.validationStatus()).thenReturn(CodingTaskOutcome.ValidationStatus.NOT_RUN);
+        when(tasks.get(any(),eq("task"))).thenReturn(result);
+        var service=mock(UserAssetService.class);
+        when(assets.getIfAvailable()).thenReturn(service);
+        when(service.list(any(),eq(UserAssetService.Kind.CONTEXT),eq("task"),eq(100))).thenReturn(originals);
+        when(service.list(any(),eq(UserAssetService.Kind.DATASET),eq("task"),eq(100))).thenReturn(mounts);
+        return (Map<?,?>)controller.artifacts(request("tenant","owner"),"run","task").getData();
+    }
+    @Test void studioInputsAreCountedOnceAndKeepTheirMountedDownloads(){
+        var context=input("ctx","CONTEXT","studio-context.txt",1752,"a","studio-source-context:task");
+        var source=input("src","CONTEXT","query.sql",10835,"b","studio-source:task:1");
+        var mounts=List.of(input("m1","DATASET","query.sql",10835,"b","coding-node-input:src:epoch"),
+            input("m2","DATASET","studio-context.txt",1752,"a","coding-node-input:ctx"));
+        var view=inventory(List.of(context,source),mounts);
+        assertThat(view.get("dataSupplyFiles")).isEqualTo(2);
+        assertThat(view.get("dataSupplyBytes")).isEqualTo(12587L);
+        assertThat(view.get("duplicateAssetRegistrations")).isEqualTo(2);
+        assertThat(view.get("files")).isEqualTo(mounts);
+    }
+    @Test void matchingBytesWithoutProvenanceOrMismatchedHashesAreNotFolded(){
+        var source=input("src","CONTEXT","script.py",42,"a","studio-python:task");
+        var view=inventory(List.of(source),List.of(
+            input("m1","DATASET","script.py",42,"a","coding-node-input:other:epoch"),
+            input("m2","DATASET","script.py",42,"b","coding-node-input:src:epoch")));
+        assertThat(view.get("dataSupplyFiles")).isEqualTo(3);
+        assertThat(view.get("duplicateAssetRegistrations")).isEqualTo(0);
+    }
     @Test void ownerStopRoutesThroughSpiAndReconcilesWithoutSubmittingAnotherTask(){
         contract();var running=outcome(CodingTaskOutcome.Status.RUNNING);var cancelled=outcome(CodingTaskOutcome.Status.CANCELLED);
         when(tasks.get(any(),eq("task"))).thenReturn(running,running,cancelled);

@@ -411,7 +411,9 @@ public final class LightCodingMonitorController {
                 var pieces = reference.split(":", -1);
                 if (pieces.length != 2 && pieces.length != 3) continue;
                 var original = selected.get(pieces[1]);
-                if (original != null && "DATASET".equals(original.kind()) && "AVAILABLE".equals(file.state())
+                // Studio snapshots are CONTEXT assets. Keep the actual mounted DATASET
+                // and fold only its verified original, never unrelated files with equal bytes.
+                if (original != null && Set.of("DATASET", "CONTEXT").contains(original.kind()) && "AVAILABLE".equals(file.state())
                         && "AVAILABLE".equals(original.state()) && file.sha256().equals(original.sha256())
                         && file.fileName().equals(original.fileName()) && file.size() == original.size()
                         && !Objects.toString(original.sourceRef(), "").startsWith("coding-node-input:")) {

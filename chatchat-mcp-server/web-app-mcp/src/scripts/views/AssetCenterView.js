@@ -209,7 +209,14 @@ export default {
       const choices = items => items.map(([value,label]) => ({ value,label }));
       return executionCatalog('business','业务系统',[
         { key:'name', label:'系统名称', required:true },
-        { key:'url', label:'系统访问地址', required:true, help:'优先使用 HTTPS。HTTP 明文传输仅允许部署方预先登记的完整入口。变更地址请新建资产。' },
+        { key:'url', label:'系统访问地址', required:true, help:'请输入完整入口，优先使用 HTTPS。地址、目标 IP 或证书绑定变化时请新建资产。' },
+        { key:'dynamicAccess', label:'授权动态接入', type:'checkbox', visible:f=>!f.id||f.dynamicAccess,
+          help:'仅授权此内网站点。测试登录和保存均使用此地址，无需在服务器登记。旧资产沿用原通道。' },
+        { key:'siteIp', label:'目标内网 IPv4', visible:f=>f.dynamicAccess, placeholder:'地址为 IP 时可留空，域名须指定实际内网 IP' },
+        { key:'siteSpki', label:'证书公钥 SHA-256（可选）', visible:f=>f.dynamicAccess&&f.url?.startsWith('https://'),
+          help:'默认验证受信任证书。自签证书需填写已核实的 SPKI Base64 摘要。' },
+        { key:'allowHttp', type:'checkbox', label:'确认允许此入口明文传输', visible:f=>f.dynamicAccess&&f.url?.startsWith('http://'),
+          help:'HTTP 会明文传输账号和数据。仅用于已获批准的内网入口。' },
         { key:'loginMode', label:'登录方式', type:'select', options:choices([['PASSWORD','账号密码'],['NONE','无需登录']]) },
         { key:'captchaType', label:'是否需要验证码及类型', type:'select', options:choices([['NONE','无需验证码'],['IMAGE','图片人工输入'],['SMS','短信人工输入']]) },
         { key:'username', label:'登录账号', type:'text', placeholder:'请输入登录账号' },
@@ -224,7 +231,7 @@ export default {
         { key:'policy', label:'登录与只读访问策略 JSON', type:'textarea', rows:7, span:'col-12', required:true,
           ...businessPolicy },
         { key:'enabled', label:'启用', type:'checkbox' }
-      ],{enabled:false,operationMode:'READ_ONLY',editRoutes:'',loginMode:'PASSWORD',captchaType:'NONE',policy:''},
+      ],{dynamicAccess:false,allowHttp:false,siteIp:'',siteSpki:'',enabled:false,operationMode:'READ_ONLY',editRoutes:'',loginMode:'PASSWORD',captchaType:'NONE',policy:''},
       api.listBusinessAssets,api.saveBusinessAssets,api.removeBusinessAssets,
       {loadItem: async item => ({operationMode:'READ_ONLY',editRoutes:'',...item, username: item.loginMode === 'PASSWORD' ? await api.businessAccount(item.id) : '', password:''}),
         formTestAction:api.testBusinessLogin, formPreviewType:'businessLogin', formTestLabel:'测试登录',

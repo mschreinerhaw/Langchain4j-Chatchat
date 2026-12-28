@@ -60,10 +60,18 @@ public class BusinessAdmin {
                                @RequestBody ObjectNode body,HttpServletRequest request){
         String actor=admin(request);
         if((id==null)!=request.getMethod().equals("POST"))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        return ApiResponse.success(store.save(kind.equals("templates"),id,body,actor));
+        var result=store.save(kind.equals("templates"),id,body,actor);
+        if(id!=null && kind.equals("assets") && result.path("dynamicAccess").asBoolean())
+            browser.releaseAsset(actor,id);
+        return ApiResponse.success(result);
     }
     @DeleteMapping("/{kind:assets|templates}/{id}")
     public ApiResponse<?> remove(@PathVariable("kind") String kind,@PathVariable("id") String id,HttpServletRequest request){
-        store.remove(kind.equals("templates"),id,admin(request));return ApiResponse.success(true);
+        String actor=admin(request);
+        boolean template=kind.equals("templates");
+        boolean dynamic=!template && store.find(false,id).path("dynamicAccess").asBoolean();
+        store.remove(template,id,actor);
+        if(dynamic)browser.releaseAsset(actor,id);
+        return ApiResponse.success(true);
     }
 }

@@ -3,7 +3,7 @@ const {start}=require('./browser.cjs');
 const sessions=new Map(),busy=new Set();
 const {createLoginCache}=require('./login-cache.cjs');
 const logins=createLoginCache(Number(process.env.BROWSER_LOGIN_TTL_SECONDS||0));
-const file='/run/biz/browser.sock';
+const file=process.env.BROWSER_LEASE?'/tmp/session.sock':'/run/biz/browser.sock';
 async function close(key){
  const s=sessions.get(key);
  if(s){sessions.delete(key);await s.close().catch(()=>{});}

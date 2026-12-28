@@ -3,11 +3,18 @@ const https=require('node:https'),tls=require('node:tls'),net=require('node:net'
 const {X509Certificate,createHash}=require('node:crypto');
 const http=require('node:http');
 const legacyAgent=new http.Agent({keepAlive:true,maxSockets:12});
-legacyAgent.createConnection=()=>net.connect('/run/biz/upstream.sock');
+function tunnel(){
+ const socket=net.connect('/run/biz/upstream.sock');
+ if(process.env.BROWSER_LEASE)socket.write(process.env.BROWSER_LEASE+'\n');
+ return socket;
+}
+legacyAgent.createConnection=tunnel;
 const agent=new https.Agent({keepAlive:true,maxSockets:12,maxCachedSessions:0});
 agent.createConnection=(_,cb)=>{
- const sock=net.connect('/run/biz/upstream.sock');
- const secure=tls.connect({socket:sock,rejectUnauthorized:false,ALPNProtocols:['http/1.1']});
+ const sock=tunnel();
+ const hostname=new URL(process.env.BROWSER_ORIGIN).hostname;
+ const secure=tls.connect({socket:sock,host:hostname,servername:net.isIP(hostname)?undefined:hostname,
+  rejectUnauthorized:!process.env.BROWSER_SPKI,ALPNProtocols:['http/1.1']});
  secure.setTimeout(15000,()=>secure.destroy(Error('Timeout')));
  let sent=false;
  secure.on('error',e=>{if(!sent){sent=true;cb(e);}});
@@ -15,7 +22,7 @@ agent.createConnection=(_,cb)=>{
   try{
    const cert=new X509Certificate(secure.getPeerCertificate().raw);
    const digest=createHash('sha256').update(cert.publicKey.export({type:'spki',format:'der'})).digest('base64');
-   if(digest!==process.env.BROWSER_SPKI)throw Error();
+   if(process.env.BROWSER_SPKI?digest!==process.env.BROWSER_SPKI:tls.checkServerIdentity(hostname,secure.getPeerCertificate()))throw Error();
    sent=true;cb(null,secure);
   }catch{secure.destroy(Error('Certificate not assigned'));}
  });

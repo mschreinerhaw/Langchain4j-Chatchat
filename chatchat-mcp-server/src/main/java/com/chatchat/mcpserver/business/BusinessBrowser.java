@@ -21,6 +21,8 @@ public class BusinessBrowser {
     private final ObjectMapper json;
     private final TemplateAssetCatalogService catalog;
     private final McpAuthorizationService auth;
+    @Value("${browser.dynamic-socket:}")
+    private String dynamicSocket="";
     private final String socket;
     @Value("${browser.routes:}")
     private String routes="";
@@ -49,7 +51,7 @@ public class BusinessBrowser {
         @Lazy McpAuthorizationService auth,@Value("${browser.socket:}") String socket){
         this.store=store;this.json=json;this.catalog=catalog;this.auth=auth;this.socket=socket;
     }
-    public boolean enabled(){return store.configured()&&!socket.isBlank();}
+    public boolean enabled(){return store.configured()&&(!socket.isBlank()||!dynamicSocket.isBlank());}
     public Map<String,Object> discover(){
         auth.refreshTemplateCaller();
         return Map.of("templates",catalog.businessTemplates(false).stream()
@@ -219,8 +221,7 @@ public class BusinessBrowser {
         boolean script = !management && action.equals("export_text");
         if (script) request.put("action","download");
         String target;
-        String entry=asset.path("url").asText();
-        try { target=entry.startsWith("http:") ? store.legacyWorker(entry).toString() : route(socket,routes,entry); }
+        try { target=store.worker(asset,socket,routes); }
         catch(IllegalArgumentException invalid) {
             store.audit(principal,id,action,"ORIGIN_DENIED");
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Browser origin unavailable");
@@ -248,9 +249,8 @@ public class BusinessBrowser {
         var request=store.testAsset(input);
         var asset=request.path("asset");
         String id=asset.path("id").asText();
-        String entry=asset.path("url").asText();
         String target;
-        try {target=entry.startsWith("http:")?store.legacyWorker(entry).toString():route(socket,routes,entry);}
+        try {target=store.worker(asset,socket,routes);}
         catch(IllegalArgumentException invalid){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Browser origin unavailable");}
         String ticket=input.path("ticket").asText("");
         boolean start=ticket.isEmpty();
@@ -290,6 +290,17 @@ public class BusinessBrowser {
         } finally {
             if(!pending)try {send(request.put("action","close"),target,principal,id,"test_close",false,false);}
             catch(RuntimeException unavailable){ /* The worker also expires inactive sessions. */ }
+        }
+    }
+
+    // Admin-only control, never derived from a model action or its input.
+    void releaseAsset(String actor,String id){
+        if(dynamicSocket.isBlank())return;
+        try {
+            send(json.createObjectNode().put("releaseAsset",id),dynamicSocket,actor,id,"release",false,false);
+        } catch(ResponseStatusException ex){
+            // Changes have committed. Subsequent actions must reload the asset and its revision.
+            store.audit(actor,id,"release","expired_or_unavailable");
         }
     }
 

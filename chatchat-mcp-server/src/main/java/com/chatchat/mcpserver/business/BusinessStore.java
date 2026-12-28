@@ -21,6 +21,18 @@ public class BusinessStore {
     private final ObjectMapper json;
     private final String keyFile;
 
+    @Value("${browser.dynamic-socket:}")
+    private String dynamicSocket="";
+
+    String worker(com.fasterxml.jackson.databind.JsonNode asset,String socket,String routes) {
+        String entry=asset.path("url").asText();
+        if(asset.path("dynamicAccess").asBoolean(false)){
+            if(dynamicSocket.isBlank())throw new IllegalArgumentException();
+            return dynamicSocket;
+        }
+        return entry.startsWith("http:")?legacyWorker(entry).toString():BusinessBrowser.route(socket,routes,entry);
+    }
+
     // Cleartext legacy sites require a deployment-owned exact entry and an isolated worker.
     Path legacyWorker(String url) {
         if(keyFile==null || keyFile.isBlank()) throw new IllegalArgumentException();
@@ -101,7 +113,10 @@ public class BusinessStore {
         long revision=input.path("revision").asLong(-1);
         URI u=URI.create(v.get("url").asText());
         check(u.getHost()!=null&&u.getUserInfo()==null&&u.getQuery()==null);
-        if("http".equals(u.getScheme())) {
+        if(input.path("dynamicAccess").isBoolean() && input.path("dynamicAccess").booleanValue()){
+            check(!dynamicSocket.isBlank());
+            BrowserDestination.bind(u,input,v);
+        } else if("http".equals(u.getScheme())) {
             try { legacyWorker(u.toString()); } catch(IllegalArgumentException denied) { check(false); }
         } else check("https".equals(u.getScheme()) && u.getFragment()==null);
         String mode=v.get("loginMode").asText();
@@ -114,6 +129,8 @@ public class BusinessStore {
         if(id!=null){
             var old=find(false,id);
             check(v.get("url").equals(old.get("url")) && old.path("revision").asLong()==revision);
+            for(String k:List.of("dynamicAccess","siteIp","siteSpki"))
+                check(v.path(k).equals(old.path(k)));
             if(v.get("policy").equals(old.get("policy"))&&v.get("loginMode").equals(old.get("loginMode"))){
                 var stored=secret(id);
                 if(creds.path("username").asText().isEmpty())creds.set("username",stored.path("username"));

@@ -82,19 +82,34 @@ public class BusinessBrowser {
     }
     // Accept only bounded, passive workbooks. Keep the original bytes and reject active content.
     static boolean safeWorkbook(String encoded) {
+        return safeWorkbook(encoded,null);
+    }
+    private static boolean safeWorkbook(String encoded,ObjectNode receipt) {
         if (encoded.length()>5333336) return false;
         try {
             byte[] bytes=Base64.getDecoder().decode(encoded);
             if (bytes.length<4 || bytes.length>4000000 || bytes[0]!='P' || bytes[1]!='K') return false;
             try(var zip=new java.util.zip.ZipInputStream(new ByteArrayInputStream(bytes))) {
                 int left=32000000;
+                long pixels=16777216;
                 var seen=new HashSet<String>();
                 byte[] buf=new byte[8192];
                 for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry()) {
                     String name=e.getName().toLowerCase(Locale.ROOT);
+                    boolean png=name.matches("xl/media/image[0-9]+\\.png");
                     if (!seen.add(name) || seen.size()>1000 || name.contains("..") || name.startsWith("/")
-                        || !(e.isDirectory()||name.endsWith(".xml")||name.endsWith(".rels"))) return false;
-                    for(int count;(count=zip.read(buf))!=-1;) if((left-=count)<0)return false;
+                        || !(e.isDirectory()||name.endsWith(".xml")||name.endsWith(".rels")||png)) return false;
+                    if(png){
+                        // Only bounded PNG canvas images, never arbitrary embedded binaries.
+                        var image=zip.readNBytes(4000001);
+                        if(image.length>4000000 || (left-=image.length)<0 || image.length<45)return false;
+                        var header=java.nio.ByteBuffer.wrap(image);
+                        if(header.getLong()!=0x89504e470d0a1a0aL || header.getLong()!=0x0000000d49484452L
+                            || header.getLong(image.length-8)!=0x49454e44ae426082L)return false;
+                        int width=header.getInt(),height=header.getInt();
+                        if(width<1||height<1||width>16384||height>16384||(pixels-=(long)width*height)<0)return false;
+                        if(javax.imageio.ImageIO.read(new ByteArrayInputStream(image))==null)return false;
+                    }else for(int count;(count=zip.read(buf))!=-1;) if((left-=count)<0)return false;
                 }
             }
             try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(bytes))) {
@@ -104,8 +119,12 @@ public class BusinessBrowser {
                     for(var rel:part.getRelationships())
                         if(rel.getTargetMode()==org.apache.poi.openxml4j.opc.TargetMode.EXTERNAL)return false;
                 }
-                for(var sheet:book)for(var row:sheet)for(var cell:row)
+                boolean cells=false;
+                for(var sheet:book)for(var row:sheet)for(var cell:row){
                     if(cell.getCellType()==org.apache.poi.ss.usermodel.CellType.FORMULA)return false;
+                    if(cell.getCellType()!=org.apache.poi.ss.usermodel.CellType.BLANK)cells=true;
+                }
+                if(receipt!=null)receipt.put("workbookContent",cells?"CELLS":book.getAllPictures().isEmpty()?"EMPTY":"IMAGE_ONLY");
                 return true;
             }
         } catch(Exception invalid) {return false;}
@@ -221,7 +240,7 @@ public class BusinessBrowser {
             }).get(45,TimeUnit.SECONDS);
             if (workbook && "OK".equals(result.path("status").asText())) {
                 if (!"download".equals(result.path("origin").asText()) || !"xlsx".equals(result.path("ext").asText())
-                    || !safeWorkbook(result.path("data").asText()))
+                    || !safeWorkbook(result.path("data").asText(),result))
                     result.removeAll().put("status","UNSAFE_OR_TOO_LARGE");
             }
             if (script && "OK".equals(result.path("status").asText())) {

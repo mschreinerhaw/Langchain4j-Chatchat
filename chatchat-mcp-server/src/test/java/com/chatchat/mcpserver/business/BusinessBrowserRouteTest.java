@@ -16,6 +16,17 @@ class BusinessBrowserRouteTest {
         assertFalse(BusinessBrowser.safeWorkbook("UEsDBA=="));
     }
 
+    @Test void checksPngContentInsideWorkbook() throws Exception {
+        for(boolean valid:new boolean[]{true,false})try(var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook();
+                var out=new java.io.ByteArrayOutputStream();var bytes=new java.io.ByteArrayOutputStream()){
+            book.createSheet();
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2,2,1),"png",bytes);
+            book.addPicture(valid?bytes.toByteArray():new byte[60],org.apache.poi.ss.usermodel.Workbook.PICTURE_TYPE_PNG);
+            book.write(out);
+            assertEquals(valid,BusinessBrowser.safeWorkbook(java.util.Base64.getEncoder().encodeToString(out.toByteArray())));
+        }
+    }
+
     @Test void legacyEntriesAreExplicitAndIsolated(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
         var store=new BusinessStore(null,null,dir.resolve("key").toString());
         String url="http://internal:8080/page";

@@ -476,7 +476,9 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
             var file=evidence.assets.store(UserAssetService.Owner.of(c.scope()),UserAssetService.Kind.ARTIFACT,
                 c.taskId(),c.scope().runId(),"browser-export:xlsx:"+e.id(),params.path("input").path("fileName").asText(),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",bytes);
-            return Map.of("status","OK","attached",file.fileName(),"bytes",file.size(),"sha256",file.sha256());
+            return Map.of("status","OK","attached",file.fileName(),"bytes",file.size(),"sha256",file.sha256(),
+                "workbookContent",data.path("workbookContent").asText("UNKNOWN"),
+                "guidance","IMAGE_ONLY is a page screenshot, not editable data. State this limitation. Never claim all pages without coverage evidence.");
         }
         var result=json.convertValue(data,MAP);
         result.remove("challenge");

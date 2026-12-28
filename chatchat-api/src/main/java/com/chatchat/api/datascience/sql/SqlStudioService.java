@@ -484,8 +484,12 @@ public class SqlStudioService {
         applicationContext.put("sqlStudioAction", operation);
         applicationContext.put("studioUserRequest",body.prompt());
         applicationContext.put("sqlStudioDialect", dialect);
-        if(!"explain".equals(operation) && body.metadataBindingContextId()!=null && !body.metadataBindingContextId().isBlank()) {
+        if(body.metadataBindingContextId()!=null && !body.metadataBindingContextId().isBlank()) {
             var discovery=codingMetadata.getObject().get(request,projectId,body.metadataBindingContextId());
+            query+="\nUse the selected warehouse as the source of truth for physical tables, columns, types, partitions and collected relationships. "
+                +"Use SQL, comments and Mapping files as references for intent. Check relevant sources and targets against warehouse metadata, "
+                +"distinguish temporary objects and aliases, flag conflicts and missing evidence, and cite the tables and fields checked. "
+                +"Do not infer declared keys, data values or business rules from SQL alone.";
             applicationContext.put("sqlCodingDiscoveryId",discovery.discoveryId());
             applicationContext.put("sqlCodingProjectId",projectId);
         }

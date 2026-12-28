@@ -581,6 +581,31 @@ class SqlStudioIntegrationTest {
         assertThat(tool.has("sqlCodingMetadataSelection")).isFalse();
         verifyNoInteractions(codePlans,model);
     }
+    @Test void selectedWarehouseReachesAllEngineeringActionsWithoutEmbeddingSource() throws Exception {
+        String p=project();
+        var file=save(p,"sql/test.sql","SQL","SELECT unique_field FROM warehouse_source",0);
+        when(metadataGateway.invoke(any(),any(),anyMap())).thenReturn(new SqlStudioMetadataGateway.Result("registered",Map.of(
+            "items",List.of(Map.of("assetRef","authorized-asset","sourceDialect","mysql")))));
+        var context=data(mvc.perform(post(ROOT+"/"+p+"/metadata/contexts").header("Authorization","Bearer "+token)
+            .contentType("application/json").content(json(Map.of("purpose","QUERY","targetDialect","mysql","bindings",
+                List.of(Map.of("assetRef","authorized-asset","role","SOURCE","database","db")))))).andExpect(status().isOk()).andReturn());
+        var binding=context.path("discoveryId").asText();
+        for(String action:List.of("explain","generate","fix","optimize")){
+            var prepared=data(mvc.perform(post(ROOT+"/"+p+"/generations").header("Authorization","Bearer "+token).contentType("application/json")
+                .content(json(Map.of("action",action,"prompt","Check the warehouse","dialect","mysql","metadataBindingContextId",binding,
+                    "source",Map.of("fileId",file.path("id").asText(),"version",1))))).andExpect(status().isOk()).andReturn());
+            var task=prepared.path("taskRequest");
+            assertThat(task.path("query").asText()).isEqualTo("Check the warehouse");
+            var tool=task.path("toolInput");
+            assertThat(tool.path("sqlCodingDiscoveryId").asText()).isEqualTo(binding);
+            assertThat(tool.path("studioInstructions").asText()).contains("selected warehouse").doesNotContain("unique_field");
+            assertThat(tool.path("studioInputs").toString()).contains("unique_field");
+            String id=run(p,prepared,List.of());
+            verify(codingFixture).submit(any(),eq(id),anyString(),eq("mysql"),nullable(String.class),argThat(schema->
+                binding.equals(schema.get("discoveryId"))&&p.equals(schema.get("projectId"))
+                    && "explain".equals(action)==Boolean.TRUE.equals(schema.get("explanationOnly"))));
+        }
+    }
     @Test void metadataContextHttpPersistsAndEnforcesRealProjectOwnership() throws Exception {
         String p=project();
         when(metadataGateway.invoke(any(),any(),anyMap())).thenReturn(new SqlStudioMetadataGateway.Result("registered", Map.of(

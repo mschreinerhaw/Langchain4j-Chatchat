@@ -62,6 +62,19 @@ it('blocks exploration while the selected source is missing or being reauthorize
   expect(sql.prepareSqlGeneration).not.toHaveBeenCalled();expect(view.prompt).toBe('find tables');
   expect(view.error).toContain('请先选择数据源');
 });
+it.each(['explain','generate','fix','optimize'])('retains the warehouse when %s is requested while authorization is loading',async action=>{
+  await mount([{id:'p1',name:'Project'}]);
+  view.files=[{id:'f',path:'sql/current.sql',kind:'SQL',version:2,content:'SELECT 1;',draft:'SELECT 1;'}];view.activeId='f';await settle();
+  view.chooseAiAction(action);view.prompt='Check the warehouse';
+  view.schemaExplorer={assistantContext:()=>null,bindingPending:()=>true};
+  await view.generate();
+  expect(sql.prepareSqlGeneration).not.toHaveBeenCalled();expect(view.prompt).toBe('Check the warehouse');
+  view.schemaExplorer={assistantContext:()=> 'warehouse',bindingPending:()=>false};
+  sql.prepareSqlGeneration.mockRejectedValue(new Error('stop after prepare'));await view.generate();
+  const request=sql.prepareSqlGeneration.mock.calls.at(-1)[1];
+  expect(request).toMatchObject({action,metadataBindingContextId:'warehouse',prompt:'Check the warehouse'});
+  if(action!=='generate')expect(request.source).toEqual({fileId:'f',version:2,selection:null});
+});
 it('reviews the full current SQL through a versioned file reference without waiting for database discovery',async()=>{
   await mount([{id:'p1',name:'Project'}]);
   view.files=[{id:'f',path:'sql/current.sql',kind:'SQL',version:2,content:'SELECT 1;',draft:'SELECT 1;'}];view.activeId='f';await settle();

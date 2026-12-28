@@ -30,9 +30,9 @@ describe('Schema Explorer API integration',()=>{
   it('recovers source binding creation interrupted before its context was published',async()=>{
     let release,first=true;const original=api.createSqlMetadataContext.getMockImplementation();
     api.createSqlMetadataContext.mockImplementation((p,input)=>{if(first){first=false;return new Promise(resolve=>release=resolve);}return original(p,input);});
-    await mount({},false);await select(1,'a');expect(explorer.assistantContext()).toBeNull();
+    await mount({},false);await select(1,'a');expect(explorer.assistantContext()).toBeNull();expect(explorer.bindingPending()).toBe(true);
     window.dispatchEvent(new Event('blur'));await tick();window.dispatchEvent(new Event('focus'));await tick();
-    expect(explorer.assistantContext()).toBe('d-a');expect(host.querySelector('.sql-database-status').dataset.ready).toBe('true');
+    expect(explorer.assistantContext()).toBe('d-a');expect(explorer.bindingPending()).toBe(false);expect(host.querySelector('.sql-database-status').dataset.ready).toBe('true');
     release({discoveryId:'late-context',bindings:[{assetRef:'a',bindingId:'old'}]});await tick();expect(explorer.assistantContext()).toBe('d-a');
   });
   it('reloads a namespace directory interrupted by window blur instead of reporting a green empty directory',async()=>{

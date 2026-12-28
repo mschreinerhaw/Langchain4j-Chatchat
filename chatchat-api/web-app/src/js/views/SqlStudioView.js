@@ -69,7 +69,12 @@ const reviewBlockedReason = computed(() => {
   return '';
 });
 function reviewGeneration(file) { if(!result.value?.files?.length)return; reviewPath.value=file?.path || result.value.files[0].path;reviewOpen.value=true; }
-function chooseAiAction(value) { if(!busy.value && !taskRunning.value && !pendingPhase.value)aiAction.value=value; }
+function chooseAiAction(value) {
+  if(busy.value || taskRunning.value || pendingPhase.value)return;
+  aiAction.value=value;
+  if(['explain','fix','optimize'].includes(value) && activeFile.value?.kind==='SQL' && !selectedCode.value)
+    includeCurrentFile.value=true;
+}
 const libraryOpen = ref(false), libraryKind = ref('MAPPING'), libraryItems = ref([]), librarySelected = ref([]);
 const mappingDocuments = ref([]), userDocuments = ref([]), documentsUploading = ref(false);
 const mappingDocumentIds = computed(() => mappingDocuments.value.map(item => item.docId));
@@ -287,7 +292,9 @@ async function saveActive() {
 async function upload({ files:uploads, kind }) { await action(async () => { for (const file of uploads) { const fileKind = kind === 'AUTO' ? file.name.toLowerCase().endsWith('.sql') ? 'REFERENCE' : 'MAPPING' : kind; const saved = await sql.uploadSqlInput(projectId.value, file, fileKind); files.value.push({ ...saved, draft:saved.content, draftBaseVersion:saved.version }); if (fileKind === 'MAPPING') mappingIds.value.push(saved.id); openFile(saved.id); } references.value = await sql.sqlReferences(); }); }
 async function generate() { if(documentsUploading.value)return; await action(async () => {
   const requestAction=studioReadOnlyAction(aiAction.value,prompt.value.trim());
-  if(requestAction==='explore' && !schemaExplorer.value?.assistantContext?.()) throw new Error('请先选择数据源，并等待数据库上下文加载完成。');
+  const bindingId=schemaExplorer.value?.assistantContext?.() || null;
+  if(schemaExplorer.value?.bindingPending?.()) throw new Error('请等待数据库上下文加载完成。若授权失效，请重新选择数据源。');
+  if(requestAction==='explore' && !bindingId) throw new Error('请先选择数据源，并等待数据库上下文加载完成。');
   if(executionMode.value==='agent'&&!agents.value.some(agent=>agent.id===agentId.value))throw new Error('\u8bf7\u9009\u62e9\u5df2\u53d1\u5e03\u4e14\u6709\u6743\u4f7f\u7528\u7684 Agent');
   if (taskRunning.value) throw new Error('当前任务仍在运行，请等待结果或取消后再发送。');
   if (files.value.some(dirtySqlFile)) throw new Error('请先保存工程中的编辑内容，让生成任务读取一致的文件版本。');
@@ -311,10 +318,10 @@ async function generate() { if(documentsUploading.value)return; await action(asy
     const prepared = await sql.prepareSqlGeneration(id, { action:requestAction, prompt:text, source, history, targetPath:activeFile.value?.path, dialect:dialect.value, mappingDocumentIds:mappingDocumentIds.value, mappingIds:mappingIds.value, referenceIds:referenceIds.value, userDocuments:userDocuments.value.map(({fileId,purpose})=>({fileId,purpose})), agentId:executionMode.value === 'agent' ? agentId.value || null : null, modelName:executionMode.value === 'model' ? modelName.value || null : null,
       ...(selectedReasoning ? {codingReasoningEffort:selectedReasoning} : {}),
       codingMetadataSelection:aiAction.value==='explore'?null:schemaExplorer.value?.codingSelection?.() || null,
-      metadataDiscoveryId:assistantBindingContext.value && assistantBindingContext.value!==schemaExplorer.value?.assistantContext?.()?null:assistantDiscoveryId.value,
-      metadataBindingContextId:schemaExplorer.value?.assistantContext?.() || null });
+      metadataDiscoveryId:requestAction==='explore' && assistantBindingContext.value===bindingId ? assistantDiscoveryId.value : null,
+      metadataBindingContextId:bindingId });
     if (id !== projectId.value || !active) return;
-    if(requestAction==='explore'){assistantDiscoveryId.value=prepared.taskRequest?.toolInput?.sqlMetadataDiscoveryId;assistantBindingContext.value=schemaExplorer.value?.assistantContext?.() || null;}
+    if(requestAction==='explore'){assistantDiscoveryId.value=prepared.taskRequest?.toolInput?.sqlCodingDiscoveryId;assistantBindingContext.value=bindingId;}
     for (const turn of chatTurns.value.filter(turn => turn.id.endsWith(localId))) {
       turn.id = `${turn.role}:${prepared.generationId}`; turn.generationId = prepared.generationId;
     }
@@ -377,7 +384,7 @@ async function refreshGeneration() {
     if (id !== projectId.value || generation !== generationId.value || !active) return;
     if(loaded.task)loaded.task={...loaded.task,status:sqlTaskStatus(loaded.task)};
     result.value = loaded;
-    if(loaded.generation?.prepared?.taskRequest?.toolInput?.sqlStudioAction==='explore')assistantDiscoveryId.value=loaded.generation.prepared.taskRequest.toolInput.sqlMetadataDiscoveryId;
+    if(loaded.generation?.prepared?.taskRequest?.toolInput?.sqlStudioAction==='explore')assistantDiscoveryId.value=loaded.generation.prepared.taskRequest.toolInput.sqlCodingDiscoveryId;
     pollError.value = '';
     const turn = chatTurns.value.find(item => item.id === `assistant:${generation}`);
     if (turn) {

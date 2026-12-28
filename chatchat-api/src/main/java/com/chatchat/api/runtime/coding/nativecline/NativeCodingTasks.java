@@ -353,7 +353,7 @@ public final class NativeCodingTasks {
                 +"Answer in Markdown in the user's language. Read only. Do not execute SQL or create or modify files.";
         } else if ("sql".equals(profile)) {
             objective = "Read the authorized SQL Studio task in input/data/0/studio-context.txt. "
-                +"Explore the collected metadata through the authorized Studio tools when available. Do not access the database directly. "
+                +"Do not access the database directly. "
                 +"For a metadata question, reply in plain text with your findings. "
                 +"When SQL source is requested, save complete .sql files under work/studio/ and summarize the proposal. "
                 +"Runtime collects and validates the source files.";
@@ -368,6 +368,13 @@ public final class NativeCodingTasks {
             objective = "Read the authorized Studio request in input/data/0/studio-context.txt. "
                 +"Use native file tools to inspect and edit Python source under work/studio/. Preserve unrelated code. "
                 +"Write new Python files there if needed. End with a short summary. Runtime collects changed files for review.";
+        }
+        if ("sql".equals(profile) && schema.containsKey("discoveryId")) {
+            objective+="\nA warehouse is selected. Use workspace_metadata LIST_BINDINGS and inspect its authorized metadata snapshot "
+                +"before answering or drafting. Search for relevant objects and use GET_TABLE_SCHEMA for physical fields. "
+                +"Report what the warehouse confirms, discrepancies with the SQL and unresolved references. Never execute SQL.";
+            if(!Boolean.TRUE.equals(schema.get("explanationOnly")))
+                objective+=" Check SQL proposals with workspace_validate before delivery.";
         }
         var contract=capture.capture(scope,task,files,objective,selected,budget,
             Map.of("profile","artifact-integrity-v1"),List.of("RESULT"),Map.of(),capabilities,studio);

@@ -554,7 +554,15 @@ export default defineComponent({
       return accepted;
     }
 
-    exposeComponent({ complete, codingSelection, referenceEvidence, assistantContext:()=>!busy.value && !error.value ? context.value?.discoveryId || null : null });
+    // During restoration the first binding can still cover all namespaces.
+    // Publish it only after the selected database and permissions are confirmed.
+    function assistantContext() {
+      return !busy.value && !error.value ? context.value?.discoveryId || null : null;
+    }
+    function bindingPending() {
+      return busy.value || Boolean(assetRef.value && !assistantContext());
+    }
+    exposeComponent({ complete, codingSelection, referenceEvidence, assistantContext, bindingPending });
     return {
       ref,
       namespaceKey,

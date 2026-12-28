@@ -245,6 +245,7 @@
         :selected-code="selectedCode"
         :include-current-file="includeCurrentFile"
         :context-ready="!!schemaExplorer?.assistantContext?.()"
+        :binding-pending="!!schemaExplorer?.bindingPending?.()"
         :editor-editable="!!activeFile?.editable && activeFile?.kind === 'SQL' && !preview && !activeFile?.conflict && !busy && !taskRunning"
         :editor-selection-available="!!cursor?.hasSelection && cursor?.fileId === activeId"
         @include-file="attachCurrentFile"

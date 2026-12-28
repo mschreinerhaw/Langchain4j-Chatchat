@@ -26,7 +26,7 @@ export default {
     agentId: String, modelName: String, executionMode: String, prompt: String, messages: Array, busy: Boolean, generations: Array,
     removeHistory: Function, generationId: String, result: Object, selectedCode: Object, currentFile: Object, dialectLabel: String, taskRunning: Boolean,
     pendingPhase: String, pendingStartedAt: Number, pollError: String, aiAction: String, projectId: String,
-    includeCurrentFile: Boolean, editorEditable: Boolean, editorSelectionAvailable: Boolean, contextReady: {type:Boolean,default:true} },
+    includeCurrentFile: Boolean, editorEditable: Boolean, editorSelectionAvailable: Boolean, bindingPending: Boolean, contextReady: {type:Boolean,default:true} },
   emits: ['reasoning','reference-metadata','diagnostics','view-file','insert-sql','replace-sql','include-file','retry','action', 'new-conversation', 'reference-file', 'open-resource', 'remove-mapping-document', 'choose-library', 'agent', 'model', 'execution-mode', 'prompt', 'send', 'generation', 'resume', 'cancel', 'preview', 'apply', 'clear-selection'],
   setup(props, { emit }) {
     const availableAgents=computed(()=>(props.agents||[]).filter(agent=>agent.marketStatus?.toLowerCase()==='published'));
@@ -35,7 +35,7 @@ export default {
     const composer = ref(null), followOutput = ref(true), now = ref(Date.now());
     const settingsDialog=ref(null), historyOpen=ref(false);
     const canSend=computed(()=>!props.busy && !props.taskRunning && !props.pendingPhase && !!props.prompt.trim()
-      && (props.aiAction!=='explore' || props.contextReady));
+      && !props.bindingPending && (props.aiAction!=='explore' || props.contextReady));
     const resultAction = computed(() => sqlGenerationAction(props.result));
     const codePlan = computed(() => props.result?.generation?.prepared?.taskRequest?.toolInput?.studioCodePlan?.interpretationPlan);
     const codePlanState = computed(() => props.pendingPhase==='PREPARING' ? 'planning' : terminal.value

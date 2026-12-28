@@ -51,3 +51,27 @@ it("preserves role grants across pages and searches when saving the watermark po
     root.remove();
   }
 });
+
+it("shows readable audit entries and keeps full identifiers available", async () => {
+  const id = "a".repeat(58) + "123456";
+  apiRequest.mockReset().mockResolvedValueOnce({ policy: null, roles: [] }).mockResolvedValueOnce({
+    total: 2, pages: 1, items: [
+      { id: 1, resourceId: "settings", result: "success", actionName: "policy-change", detail: "policyVersion=6" },
+      { id: 2, actorName: "admin", resourceId: id, result: "denied", actionName: "file-download", detail: "ROLE_NOT_ALLOWED" }
+    ]
+  });
+  const root = document.createElement("div");
+  const app = createApp(ReportWatermarkView);
+  app.mount(root);
+  try {
+    await Promise.resolve();
+    root.querySelector(".permission-category-tabs button:last-child").click();
+    await Promise.resolve();
+    await nextTick();
+    expect(root.textContent).toContain("策略版本 v6");
+    expect(root.textContent).toContain("角色未授权");
+    expect(root.querySelector("summary").textContent).toBe("aaaaaaaa…123456");
+    expect(root.querySelector(".log-id").textContent).toBe(id);
+    expect(root.querySelector("[data-result=denied]").textContent).toBe("已拒绝");
+  } finally { app.unmount(); }
+});

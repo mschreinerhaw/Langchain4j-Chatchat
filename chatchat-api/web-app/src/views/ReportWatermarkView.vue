@@ -53,33 +53,80 @@
         <button type="button" :disabled="rolePage >= rolePageCount" @click="rolePage++">下一页</button>
       </footer>
     </form>
-    <template v-else-if="tab === 'audit'">
-      <div class="permission-toolbar"><button type="button" :disabled="busy" @click="loadAudit(page)">刷新</button></div>
-      <div class="permission-table-wrap">
-        <table class="permission-table">
-          <thead><tr><th>时间</th><th>操作人</th><th>操作</th><th>报告标识</th><th>结果</th><th>详情</th></tr></thead>
+    <section v-else-if="tab === 'audit'" class="export-log" aria-label="导出审计日志" :aria-busy="busy">
+      <header>
+        <h2>审计记录</h2><span>共 {{ audit.total }} 条</span>
+        <button type="button" :disabled="busy" @click="loadAudit(page)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>
+          {{ busy ? '加载中…' : '刷新' }}
+        </button>
+      </header>
+      <div class="log-scroll" role="region" aria-label="审计记录列表" tabindex="0">
+        <table>
+          <colgroup><col style="width:182px"><col style="width:16%"><col style="width:132px"><col style="width:106px"><col style="width:25%"><col></colgroup>
+          <thead><tr><th>操作时间</th><th>操作人</th><th>操作类型</th><th>结果</th><th>操作对象</th><th>详情</th></tr></thead>
           <tbody>
             <tr v-for="row in audit.items" :key="row.id">
-              <td>{{ new Date(row.createdAt).toLocaleString("zh-CN") }}</td>
-              <td>{{ row.actorName || row.actorId }}</td>
-              <td>{{ { "policy-change": "修改设置", "file-download": "下载成果文件", pdf: "导出 PDF" }[row.actionName] || row.actionName }}</td>
-              <td>{{ row.resourceId }}</td>
-              <td>{{ { success: "成功", authorized: "已授权", denied: "已拒绝", failure: "失败" }[row.result] || row.result }}</td>
-              <td>{{ { ROLE_NOT_ALLOWED: "角色未授权", POLICY_CHANGED: "导出规则已更新", RENDER_FAILED: "PDF 生成失败" }[row.detail] || row.detail }}</td>
+              <td class="log-time">{{ formatTime(row.createdAt) }}</td>
+              <td>{{ row.actorName || row.actorId || '—' }}</td>
+              <td>{{ actions[row.actionName] || row.actionName || '—' }}</td>
+              <td><span class="log-result" :data-result="row.result">{{ results[row.result] || row.result || '—' }}</span></td>
+              <td>
+                <span v-if="row.resourceId === 'settings'">报告导出设置</span>
+                <details v-else-if="row.resourceId">
+                  <summary :title="row.resourceId"><span>{{ shortId(row.resourceId) }}</span></summary>
+                  <div class="log-id">{{ row.resourceId }}</div>
+                  <button type="button" @click="copyId(row)">{{ copied.id === row.id ? copied.message : '复制完整标识' }}</button>
+                </details>
+                <span v-else>—</span>
+              </td>
+              <td class="log-detail">{{ formatDetail(row.detail) }}</td>
             </tr>
-            <tr v-if="!audit.items.length"><td colspan="6" class="permission-empty">暂无导出记录</td></tr>
+            <tr v-if="!audit.items.length"><td colspan="6" class="permission-empty">{{ busy ? '正在加载审计记录…' : error ? '审计记录加载失败，请刷新重试' : '暂无审计记录' }}</td></tr>
           </tbody>
         </table>
       </div>
       <footer class="permission-pagination">
-        <span>共 {{ audit.total }} 条</span>
+        <span>第 {{ page }} 页，共 {{ Math.max(1, audit.pages) }} 页</span>
         <button type="button" :disabled="busy || page <= 1" @click="loadAudit(page - 1)">上一页</button>
-        <span>{{ page }} / {{ Math.max(1, audit.pages) }}</span>
         <button type="button" :disabled="busy || page >= audit.pages" @click="loadAudit(page + 1)">下一页</button>
       </footer>
-    </template>
+    </section>
     <p v-else-if="busy" role="status">正在加载设置…</p>
   </section>
 </template>
 
 <script src="../js/views/ReportWatermarkView.js"></script>
+
+<style scoped>
+.export-log {
+  min-width: 0;
+  max-width: 100%;
+  background: #fff;
+  border: 1px solid #dfe6f0;
+  border-radius: 12px;
+  overflow: hidden;
+  color: #263750;
+  box-shadow: 0 2px 6px #20396906;
+}
+.export-log header { display:flex; align-items:center; gap:10px; padding:16px 20px; color:#64748b; font-size:13px }
+.export-log h2 { margin:0; color:#172942; font-size:16px }
+.export-log header button { display:flex; align-items:center; gap:6px; margin-left:auto }
+.log-scroll { overflow:auto; max-height: min(64vh, 760px); }
+.export-log table { width:100%; min-width:940px; table-layout:fixed; border-spacing:0; text-align:left; font-size:13px }
+.export-log th, .export-log td { padding:14px 16px; border-bottom:1px solid #ebeff5; vertical-align:middle; line-height:20px; overflow-wrap:anywhere; white-space:normal }
+.export-log th { position:sticky; top:0; z-index:1; background:#f4f7fc; color:#52647c; font-weight:600; text-align:left }
+.export-log tr:hover td { background:#f8fbff }
+.export-log .log-time { white-space:nowrap; font-variant-numeric:tabular-nums }
+.log-detail, .log-time { color:#52647c }
+.log-result { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:2px 9px; border-radius:14px; background:#eef2f7 }
+.log-result::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor }
+.log-result[data-result=success] { color:#047454; background:#e6f8ef }
+.log-result[data-result=authorized] { color:#2157b4; background:#eaf2ff }
+.log-result[data-result=denied] { color:#995000; background:#fff3df }
+.log-result[data-result=failure] { color:#b52c32; background:#ffeded }
+.export-log summary { cursor:pointer; color:#2459af; font:13px/20px ui-monospace,monospace }
+.log-id { user-select:all; margin:8px 0; padding:8px; background:#eef3fa; font:12px/1.6 ui-monospace,monospace; border-radius:6px }
+.export-log details button { padding:4px 8px; font-size:12px }
+.export-log .permission-pagination { margin:0; padding:12px 18px; flex-wrap:wrap; border:0 }
+</style>

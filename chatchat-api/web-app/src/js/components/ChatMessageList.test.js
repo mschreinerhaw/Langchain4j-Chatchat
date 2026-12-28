@@ -18,6 +18,10 @@ it('keeps live browser feedback scoped to its task and run', () => {
   const ctx = { liveResults:new Map([['m',result]]), liveResultsTarget:()=>({ taskId:'a', runId:'first' }) };
   const read = () => methods.browserViews.call(ctx, { id:'m' });
   expect(read()[0].history[0].status).toBe('需要先打开系统');
+  browserView.history[0]={action:'login',status:'LOGIN_FAILED',reason:'LOGIN_POLICY_BLOCKED',at:1};
+  expect(read()[0].history[0].status).toContain('访问策略拦截');
+  browserView.history[0].reason='unsafe upstream detail';
+  expect(read()[0].history[0].status).toBe('登录失败');
   result.runId='second';
   expect(read()).toEqual([]);
   result.runId='first';

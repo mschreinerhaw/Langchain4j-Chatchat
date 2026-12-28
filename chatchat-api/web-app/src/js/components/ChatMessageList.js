@@ -644,9 +644,20 @@ export default {
         UNSAFE_OR_TOO_LARGE:'文件不符合导出要求', PASSED:'验证通过',
         HUMAN_REQUIRED:'需要人工验证', AUTHENTICATED:'已登录', READY:'页面已打开', DENIED:'访问被拒绝',
         OK:'完成', FAILED:'操作失败', SNAPSHOT_UNAVAILABLE:'暂时无法读取页面', TEXT_CAPTURED:'已读取文本' };
+      const reasons = {
+        VERIFICATION_EXPIRED:'验证码已过期', VERIFICATION_NOT_ACCEPTED:'验证码未通过',
+        ACCOUNT_NOT_ACCEPTED:'账号或密码未通过验证', LOGIN_NETWORK_ERROR:'登录请求网络异常',
+        LOGIN_POLICY_BLOCKED:'登录期间有请求被访问策略拦截，请联系管理员核对登录步骤',
+        LOGIN_SERVICE_ERROR:'登录服务异常', LOGIN_HTTP_ERROR:'登录接口返回异常状态',
+        LOGIN_FORM_ERROR:'登录表单填写或提交失败', VERIFICATION_LIMIT:'已达到验证次数上限',
+        VERIFICATION_NOT_VISIBLE:'验证码输入框未显示', IMAGE_UNCHANGED:'验证码图片未更新',
+        NO_LOGIN_FORM:'未找到登录表单', REDIRECT_REVIEW_REQUIRED:'登录跳转未获授权',
+        SIGN_IN_REVIEW_REQUIRED:'需要确认登录入口', NOT_CONFIRMED:'未收到明确的登录结果'
+      };
       const view = result.browserView;
       return [{ ...view, terminal:result.terminal, history:view.history.map(item => ({
-        action:actions[item.action] || '浏览操作', status:statuses[item.status] || item.status,
+        action:actions[item.action] || '浏览操作', status:(statuses[item.status] || item.status) +
+          (Object.hasOwn(reasons,item.reason) ? ' · ' + reasons[item.reason] : ''),
         time:new Date(item.at).toLocaleTimeString()
       })) }];
     },

@@ -42,6 +42,7 @@ async function start(asset,tests,storageState){
  const page=await context.newPage();
  const native=await client(context,tests,dir);
  let auth=false,logged=asset.loginMode==='NONE',captcha=false,attempts=0,verification;
+ let trace,stopReason;
  let imageCount=0,previousImage='',accountDenied=false;
  const maxImages=3;
  const files=new Map(),counts={blocked:0,errors:0,requests:0,failed:0};
@@ -60,16 +61,18 @@ async function start(asset,tests,storageState){
  await context.routeWebSocket('**/*',ws=>ws.close());
  await context.route('**/*',async r=>{
   const q=r.request();counts.requests++;
-  if(!allow(q,entry,policy,auth,verification)){counts.blocked++;return r.abort().catch(()=>{});}
+  const tracked=trace?.track(q);
+  if(!allow(q,entry,policy,auth,verification)){tracked?.denied();counts.blocked++;return r.abort().catch(()=>{});}
   // One approved request per hop. Never follow a redirect outside the policy.
   try{
    const res=await require('./fetch.cjs')(q);
+   tracked?.response(res);
    if(res.status>=300&&res.status<400){
     if(q.isNavigationRequest()&&q.frame()===page.mainFrame())redirected=true;
     counts.blocked++;await r.abort();
    }
    else await r.fulfill(res);
-  }catch{counts.failed++;await r.abort().catch(()=>{});}
+  }catch{tracked?.network();counts.failed++;await r.abort().catch(()=>{});}
  });
  page.on('download',async d=>{
   try{
@@ -89,7 +92,9 @@ async function start(asset,tests,storageState){
   ? {status:'OPEN_REQUIRED',reason:'SESSION_EXPIRED'}
   : {status:'LOGIN_REQUIRED'};
  async function sign(creds,answer){
-  if(accountDenied||!policy.username||!policy.password||!policy.submit||!await onForm()||attempts>=3)return {status:'LOGIN_UNAVAILABLE'};
+  if(stopReason)return {status:'LOGIN_UNAVAILABLE',reason:stopReason,retryable:false};
+  if(attempts>=3)return {status:'LOGIN_UNAVAILABLE',reason:'VERIFICATION_LIMIT',retryable:false};
+  if(!policy.username||!policy.password||!policy.submit||!await onForm())return {status:'LOGIN_UNAVAILABLE',reason:'NO_LOGIN_FORM'};
   const hasImage=policy.code&&policy.image&&await page.locator(policy.code).first().isVisible();
   if((asset.captchaRequired||hasImage)&&!answer){
    if(!policy.code||!policy.image||asset.captchaType==='SMS')return {status:'HUMAN_REQUIRED'};
@@ -127,6 +132,8 @@ async function start(asset,tests,storageState){
   if(answer&&!captcha)return {status:'DENIED'};
   captcha=false;
   attempts++;logged=false;
+  let submitted=false;
+  trace=require('./login-trace.cjs').loginTrace(entry,policy);
   try{
    if(!answer){
     await page.locator(policy.username).fill(creds.username,{timeout:3000});
@@ -136,17 +143,20 @@ async function start(asset,tests,storageState){
    auth=true;
    if(answer)await page.locator(policy.code).fill(answer,{timeout:3000});
    await page.locator(policy.submit).click({timeout:4000});
+   submitted=true;
    await page.locator(policy.password).waitFor({state:'hidden',timeout:14000});
    logged=true;captcha=false;expired=false;
    return {status:'AUTHENTICATED'};
   }catch{
    const warning=await page.locator('[role=alert]:visible,[aria-live]:visible').allInnerTexts().catch(()=>[]);
-   const reason=redirected?'REDIRECT_REVIEW_REQUIRED':/验证码|captcha|verification code/i.test(warning.join(' '))?
-    'VERIFICATION_NOT_ACCEPTED':/密码|password|credential/i.test(warning.join(' '))?'ACCOUNT_NOT_ACCEPTED':'NOT_CONFIRMED';
+   const reason=redirected?'REDIRECT_REVIEW_REQUIRED':!submitted?'LOGIN_FORM_ERROR':trace.reason(warning.join(' '));
    if(reason==='ACCOUNT_NOT_ACCEPTED')accountDenied=true;
-   return {status:'LOGIN_FAILED',reason,guidance:'Do not retry rejected credentials or reuse an old verification code.'};
+   const renewImage=['VERIFICATION_NOT_ACCEPTED','VERIFICATION_EXPIRED'].includes(reason);
+   if(!renewImage)stopReason=reason;
+   return {status:'LOGIN_FAILED',reason,retryable:false,
+    guidance:'Do not repeat this submission. Explain the failure and wait for the operator.'};
   }
-  finally{auth=false;verification=undefined;}
+  finally{auth=false;verification=undefined;trace=undefined;}
  }
  // Keep the native accessibility refs. Surface code regions separately from
  // editor accessibility textboxes, which may be hidden behind the rendered text.
@@ -262,7 +272,7 @@ async function start(asset,tests,storageState){
    if(input.refreshImage===true&&captcha)return renew(credentials,'REFRESHED');
    const result=await sign(credentials,input.verification);
    if(input.verification&&result.status==='LOGIN_FAILED'&&
-     ['VERIFICATION_NOT_ACCEPTED','NOT_CONFIRMED'].includes(result.reason)&&imageCount<maxImages&&
+     ['VERIFICATION_NOT_ACCEPTED','VERIFICATION_EXPIRED'].includes(result.reason)&&imageCount<maxImages&&
      await onForm()&&await page.locator(policy.code).first().isVisible())
     return renew(credentials,result.reason);
    if(result.status==='AUTHENTICATED'){

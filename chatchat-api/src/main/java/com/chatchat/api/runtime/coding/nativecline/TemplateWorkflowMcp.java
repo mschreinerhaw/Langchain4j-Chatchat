@@ -365,8 +365,16 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         var view=json.createObjectNode().put("system",e.label()).put("entry",e.id());
         var history=view.putArray("history");
         String status=data.path("status").asText("FAILED");
-        history.addObject().put("action",action).put("status",status.matches("[A-Z_]{2,40}")?status:"FAILED")
+        var itemView=history.addObject().put("action",action).put("status",status.matches("[A-Z_]{2,40}")?status:"FAILED")
             .put("at",System.currentTimeMillis());
+        if (Set.of("login","answer","captcha","open").contains(action)) {
+            String reason=data.path("reason").asText("");
+            if (Set.of("VERIFICATION_EXPIRED","VERIFICATION_NOT_ACCEPTED","ACCOUNT_NOT_ACCEPTED",
+                    "LOGIN_NETWORK_ERROR","LOGIN_POLICY_BLOCKED","LOGIN_SERVICE_ERROR","LOGIN_HTTP_ERROR",
+                    "LOGIN_FORM_ERROR","VERIFICATION_LIMIT","VERIFICATION_NOT_VISIBLE","IMAGE_UNCHANGED",
+                    "NO_LOGIN_FORM","REDIRECT_REVIEW_REQUIRED","SIGN_IN_REVIEW_REQUIRED","NOT_CONFIRMED").contains(reason))
+                itemView.put("reason",reason);
+        }
         if(previous!=null && e.id().equals(previous.path("entry").asText())) {
             for(var item:previous.path("history")) if(history.size()<6) history.add(item);
             if(previous.has("page") && !Set.of("close","open","login").contains(action)
@@ -438,7 +446,7 @@ public record TemplateWorkflowMcp(TemplateWorkflowDirectory directory, ToolRunti
         result.remove("challenge");
         String message=switch(data.path("reason").asText()) {
             case "VERIFICATION_NOT_ACCEPTED" -> "验证码未通过，请填写新图片中的字符。";
-            case "NOT_CONFIRMED" -> "登录未完成，请检查新验证码后再提交。";
+            case "VERIFICATION_EXPIRED" -> "验证码已过期，请填写新图片中的字符。";
             case "REFRESHED" -> "验证码已更新，请填写新图片中的字符。";
             default -> "系统需要图片验证码。";
         };

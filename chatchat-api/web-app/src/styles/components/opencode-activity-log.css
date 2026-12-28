@@ -41,3 +41,22 @@
 }
 .activity-toggle:hover { text-decoration: underline; }
 .chat-analysis-live.activity-expanded { max-height: min(50vh, 32rem); }
+
+.live-query {
+  margin: 5px 0 9px;
+  padding: 7px 12px;
+  background: var(--surface-subtle, #f0f5fc);
+  border-left: 3px solid #83a9ed;
+  border-radius: 4px;
+}
+.live-query > span { font-size: 11px; color: #446497; }
+.live-query pre {
+  margin: 3px 0 0;
+  max-height: 7.5em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 ui-monospace, monospace;
+  color: #213958;
+  user-select: text;
+}

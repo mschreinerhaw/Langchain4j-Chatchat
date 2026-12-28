@@ -559,6 +559,7 @@ export function openCodeReceipt(event) {
     const action = analysisToolActivity(receipt, tool, type);
     if (action.subject || receipt.toolCallId && !action.start) {
       return {...provenance, id: `${metadata.taskId}:event:${eventId}`, label, text: tool, action,
+        sql: action.start && typeof receipt.publicSql === 'string' ? receipt.publicSql : '',
         callKey: receipt.toolCallId && JSON.stringify([provenance.attemptId,metadata.taskId,receipt.sessionId,receipt.toolCallId])};
     }
   }

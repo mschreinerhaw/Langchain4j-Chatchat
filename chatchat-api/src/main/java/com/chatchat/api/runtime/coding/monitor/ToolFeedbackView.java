@@ -31,6 +31,43 @@ public final class ToolFeedbackView {
     private static final Pattern AGGREGATE = Pattern.compile("\\b(?:count|sum|avg|min|max)\\s*\\(");
     private static final Pattern SQL_TEXT = Pattern.compile("'(?:[^']*+)'|--[^\\n]*|/\\*.*?\\*/", Pattern.DOTALL);
 
+    // Project only an SDK query or a static Code Mode query. Never send the wrapper or result rows.
+    private static final Pattern PRIVATE_SQL = Pattern.compile(
+        "'(?:''|[^'])*+'|\"(?:\"\"|[^\"])*+\"|--[^\\r\\n]*|/\\*.*?\\*/|(?<![\\p{L}_0-9])\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?",
+        Pattern.DOTALL);
+    private static final Pattern QUERY_OPTIONS = Pattern.compile(
+        "\\s*(?:['\"]?tables['\"]?\\s*:\\s*\\{[\\w\\s'\":,.-]{0,2048}+\\}|['\"]?(?:limit|offset)['\"]?\\s*:\\s*\\d+)\\s*,");
+    public static String sqlPreview(String tool, JsonNode input) {
+        String sql;
+        if ((PREFIX+"query").equals(tool)) sql=input.path("sql").asText("");
+        else if ("execute".equals(tool)) {
+            String code=input.path("code").asText("");
+            if(code.length()>65536)return "";
+            var inner=INNER_TOOL.matcher(code);
+            if(!inner.find() || !(PREFIX+"query").equals(inner.group(1)))return "";
+            int i=inner.end();
+            while(i<code.length() && Character.isWhitespace(code.charAt(i)))i++;
+            if(i>=code.length() || code.charAt(i)!='{')return "";
+            int offset=i+1;
+            var option=QUERY_OPTIONS.matcher(code);
+            while(option.region(offset,code.length()).lookingAt())offset=option.end();
+            var literal=SQL.matcher(code).region(offset,code.length());
+            if(!literal.lookingAt())return "";
+            sql=literal.group(2);
+            if("\"".equals(literal.group(1))) {
+                try { sql=JSON.readValue("\""+sql+"\"",String.class); }
+                catch(java.io.IOException invalid){ return ""; }
+            }
+        } else return "";
+        if(sql.length()>16384 || sql.contains("$") || sql.contains("\\") || sql.contains("\u0060"))return "";
+        String safe=PRIVATE_SQL.matcher(sql).replaceAll(m ->
+            m.group().startsWith("--") || m.group().startsWith("/*") ? " " : "?").strip();
+        if(safe.contains("'") || safe.contains("\"") || safe.contains("/*") || safe.contains("*/")
+            || !safe.matches("(?is)^(select|with)\\b.*"))return "";
+        safe=AgentWorkbenchView.redactText(SENSITIVE.matcher(safe).replaceAll("[REDACTED]"));
+        return safe.length()>8192?safe.substring(0,8192)+"\n[SQL 预览已截断]":safe;
+    }
+
     public static String analysisAction(String tool, JsonNode input) {
         String sql = "";
         if ("execute".equals(tool)) {

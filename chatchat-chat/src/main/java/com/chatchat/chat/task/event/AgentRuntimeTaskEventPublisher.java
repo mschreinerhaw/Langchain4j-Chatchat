@@ -448,6 +448,9 @@ public class AgentRuntimeTaskEventPublisher implements AgentRunEventPublisher {
                 if (isOpenCodeActivity(metadata, worker)
                         && worker.get("publicActivity") instanceof String detail && detail.length() <= 8256)
                     receipt.put("publicActivity", detail);
+                if (isOpenCodeActivity(metadata, worker) && "tool.started".equals(worker.get("nativeEventType"))
+                        && worker.get("publicSql") instanceof String sql && sql.length() <= 8256)
+                    receipt.put("publicSql",sql);
                 if (isOpenCodeShellReceipt(metadata, worker)
                         && worker.get("publicShellOutput") instanceof String output && output.length() <= 2400) {
                     receipt.put("publicShellOutput", output);

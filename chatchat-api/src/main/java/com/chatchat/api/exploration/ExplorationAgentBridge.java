@@ -212,6 +212,10 @@ public class ExplorationAgentBridge {
                         && ("AGENT_THOUGHT".equals(activity.path("normalizedType").asText()) || "tool.started".equals(activity.path("nativeEventType").asText()))
                         && worker.path("publicActivity").isTextual() && worker.path("publicActivity").textValue().length() <= 8256)
                     activity.put("publicActivity", worker.path("publicActivity").textValue());
+                if ((meta.path("openCode").booleanValue() || meta.path("openCodeAnalysis").booleanValue())
+                        && "tool.started".equals(activity.path("nativeEventType").asText())
+                        && worker.path("publicSql").isTextual() && worker.path("publicSql").textValue().length()<=8256)
+                    activity.put("publicSql",worker.path("publicSql").textValue());
                 if(!activity.isEmpty())meta.set("workerActivity",activity);
             }
         } catch(java.io.IOException malformed) { /* Event identity/state still remain observable. */ }

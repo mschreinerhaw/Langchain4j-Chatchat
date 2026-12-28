@@ -8,6 +8,10 @@
     <ol>
       <li v-for="activity in latestRows" :key="activity.id">
         <span>{{ agentDisplayLabel(activity.label) }}</span><span v-if="activity.text" class="chat-analysis-live-text">{{ agentDisplayLabel(activity.text) }}</span>
+        <div v-if="activity.sql" class="live-query">
+          <span>{{ activity.text === 'execute' ? 'Code Mode SQL · 脱敏预览' : 'SQL · 脱敏预览' }}</span>
+          <pre>{{ activity.sql }}</pre>
+        </div>
         <pre v-if="activity.output" class="chat-analysis-shell-output">{{ activity.output }}</pre>
         <span v-if="activity.outputTruncated">仅显示部分输出</span>
       </li>

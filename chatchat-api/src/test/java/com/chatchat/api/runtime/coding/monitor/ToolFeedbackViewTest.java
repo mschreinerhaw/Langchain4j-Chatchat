@@ -6,6 +6,15 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ToolFeedbackViewTest {
+    @Test void previewExcludesArgumentsLiteralsAndWrapperCode(){
+        var input=json.createObjectNode().put("sql","select count(*) from s1 where id=123 and name='private' -- sensitive");
+        assertThat(ToolFeedbackView.sqlPreview("runtime_python_analysis_query",input))
+            .contains("select count(*) from s1").doesNotContain("123","private","sensitive");
+        input.put("code","return await tools.runtime_python_analysis_query({tables:{s3:'ref'},sql:'SELECT SUM(price) FROM s3 WHERE id = 42'});");
+        assertThat(ToolFeedbackView.sqlPreview("execute",input)).isEqualTo("SELECT SUM(price) FROM s3 WHERE id = ?");
+        assertThat(ToolFeedbackView.sqlPreview("execute",input.put("code","return tools.runtime_python_analysis_query({sql:dynamic})"))).isEmpty();
+    }
+
     @Test void chatActionOnlyContainsOperationAndSnapshotAliases(){
         assertThat(ToolFeedbackView.projectedRowCount("42")).isNull();
         assertThat(ToolFeedbackView.projectedRowCount("{\"tool\":\"analysis.query\",\"rows\":0}")).isZero();

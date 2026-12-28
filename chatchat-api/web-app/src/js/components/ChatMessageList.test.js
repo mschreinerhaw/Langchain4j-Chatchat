@@ -701,7 +701,8 @@ it('streams OpenCode analysis receipts and replaces draft text when the final pa
     expect(log.querySelectorAll('li')).toHaveLength(8);
     expect(log.textContent).not.toContain('tool_0');
     expect(log.textContent).toContain('tool_11');
-    await append(receipt(20,'TOOL_STARTED',{tool:'execute',toolCallId:'q',analysisAction:'AGGREGATE:s3'}));
+    await append(receipt(20,'TOOL_STARTED',{tool:'execute',toolCallId:'q',analysisAction:'AGGREGATE:s3',publicSql:'SELECT count(*) FROM s3'}));
+    expect(log.querySelector('.live-query pre').textContent).toBe('SELECT count(*) FROM s3');
     expect(log.textContent).toContain('正在统计汇总 · 表 s3');
     expect(host.querySelector('.chat-stage-activity-latest').textContent).toContain('正在统计汇总');
     await append(receipt(21,'TOOL_STARTED',{tool:'execute',toolCallId:'q2',analysisAction:'HISTORY'}),

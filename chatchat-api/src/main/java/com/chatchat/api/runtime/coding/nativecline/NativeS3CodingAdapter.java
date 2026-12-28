@@ -1635,6 +1635,8 @@ public final class NativeS3CodingAdapter implements CodingAgentSPI {
             if ("tool.started".equals(type)) {
                 String action = com.chatchat.api.runtime.coding.monitor.ToolFeedbackView.analysisAction(tool,p.path("input"));
                 if (!action.isEmpty()) projected.put("analysisAction",action);
+                String preview=com.chatchat.api.runtime.coding.monitor.ToolFeedbackView.sqlPreview(tool,p.path("input"));
+                if(!preview.isEmpty()) projected.put("sqlPreview",preview);
                 String target = AnalysisUsage.target(tool,p.path("input"));
                 if (!target.isBlank()) projected.put("retryTarget",evidence.hash(List.of(p.path("nativeSessionId").asText(),target)));
             } else if ("tool.failed".equals(type) && !p.path("error").asText().isBlank()) {

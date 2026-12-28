@@ -790,7 +790,8 @@ public class InMemoryAgentRunStore extends AbstractAgentRunStore implements Inte
                 || !(summary.get("payload") instanceof Map<?, ?> compact)) return summarized;
         String field = switch (String.valueOf(source.get("normalizedType"))) {
             case "AGENT_PUBLIC_TEXT", "AGENT_PUBLIC_TEXT_PREVIEW" -> "publicText";
-            case "AGENT_THOUGHT", "TOOL_STARTED" -> "publicActivity";
+            case "AGENT_THOUGHT" -> "publicActivity";
+            case "TOOL_STARTED" -> source.containsKey("publicSql") ? "publicSql" : "publicActivity";
             case "TOOL_COMPLETED", "ERROR_OCCURRED" -> "publicShellOutput";
             default -> "";
         };

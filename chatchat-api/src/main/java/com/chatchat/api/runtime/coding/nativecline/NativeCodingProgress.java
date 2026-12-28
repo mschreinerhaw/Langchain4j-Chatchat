@@ -71,6 +71,9 @@ public final class NativeCodingProgress {
                 if (event.payload().get(key) instanceof String value && value.matches("[A-Za-z_]{1,32}(:s[0-9]{1,4}(,s[0-9]{1,4}){0,3})?"))
                     payload.put(key,value);
             }
+            if ("tool.started".equals(payload.get("nativeEventType"))
+                    && event.payload().get("sqlPreview") instanceof String sql && sql.length()<=8256
+                    && shellDisclosure.test(sql)) payload.put("publicSql",sql);
             if (event.payload().get("rowCount") instanceof Number count && count.longValue()>=0)
                 payload.put("rowCount",count);
         }

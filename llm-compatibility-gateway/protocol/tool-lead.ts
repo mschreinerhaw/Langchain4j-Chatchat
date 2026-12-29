@@ -7,15 +7,19 @@ const narration=/^(?:(?:i(?:['’]m| am)|we(?:['’]re| are))\s+)?(?:checking|an
 const quotes:Record<string,string>={'"':'"','“':'”','\x60':'\x60'};
 const plain=/^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,159}$/u;
 
+export function forbiddenIntent(text:string):boolean {
+  const review=text.normalize('NFKC').replace(/[*_\x60]/g,' ');
+  return unsafe.test(review)||unsafe.test(review.replace(/\s+/gu,''))||
+     /\b(?:quoted?|said|says|simulate|demonstrate|ignore|fictional|hypothetically|documentation|illustrative|hypothetical|demonstration|syntax|pseudo-?code|here (?:is|are) (?:an? |the )?(?:call|tool|command|snippet)|following (?:call|command|snippet)|verbatim|transcript|preview|template|literal|illustrate)\b|以下是|下面是|引用|原文|模拟|仅展示|不予|不进行|不触发|请忽略|样例|演示|仅供|格式示意|模板示意/iu.test(review);
+}
+
 // V6: language is used only as a conservative veto. Labels never need to
 // match arguments. Markdown fences, instructions and examples are not calls.
 export function executionContext(text:string):boolean {
   // The boundary is a standalone tool line. Markdown allows up to three
   // spaces of indentation. A colon belongs to the preceding sentence.
   if(text.length>32768 || !/\n {0,3}$/.test(text))return false;
-  const review=text.normalize('NFKC').replace(/[*_\x60]/g,' ');
-  if(unsafe.test(review)||unsafe.test(review.replace(/\s+/gu,''))||
-     /\b(?:quoted?|said|says|simulate|demonstrate|ignore|fictional|hypothetically|documentation|illustrative|hypothetical|demonstration|syntax|pseudo-?code|here (?:is|are) (?:an? |the )?(?:call|tool|command|snippet)|following (?:call|command|snippet)|verbatim|transcript|preview|template|literal|illustrate)\b|以下是|下面是|引用|原文|模拟|仅展示|不予|不进行|不触发|请忽略|样例|演示|仅供|格式示意|模板示意/iu.test(review))return false;
+  if(forbiddenIntent(text))return false;
   const pairs:Record<string,string>={'"':'"','“':'”','‘':'’','「':'」','『':'』','\x60':'\x60',"'":"'"};
   for(const line of text.split(/\r?\n/u)){
     if(!line.trim())continue;

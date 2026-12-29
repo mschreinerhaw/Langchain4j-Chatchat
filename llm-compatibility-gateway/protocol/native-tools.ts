@@ -1,3 +1,4 @@
+import {forbiddenIntent} from './tool-lead.js';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -5,10 +6,10 @@ import { compileTool, validateTool } from './legacy-tools.js';
 import { isObject, type JsonObject } from './rules.js';
 import { protocolError } from './sse.js';
 
-import {EnvelopeRejection,outer,verifyEnvelope, type Format, type Call} from './native-envelope.js';
+import {strictJson,EnvelopeRejection,outer,verifyEnvelope, type Format, type Call} from './native-envelope.js';
 type Decoder = { feed(text: string, end: boolean): string };
 type Output = {content:string; reasoning:string; calls:Call[]};
-type State = { decoder?: Decoder; format?: Format; pending: string; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
+type State = { background?: boolean; decoder?: Decoder; format?: Format; pending: string; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
 const require = createRequire(import.meta.url);
 export const convertedChoices=new WeakSet<object>();
 export const incompleteEnvelopes=new WeakSet<object>();
@@ -23,6 +24,7 @@ const reasons = {
   envelope:'原始调用边界或参数与解析结果不一致', undeclared:'工具未在请求中声明',
   selection:'工具调用违反 tool_choice 限制', duplicate:'同一响应重复提交相同工具及参数',
   unfinished:'流结束前缺少结束帧',
+  background:'后台结果不是可验证的只读工具请求，已阻止作为最终正文交付',
 };
 export const nativeRejections=new WeakMap<object,string>();
 function fail(reason:keyof typeof reasons, detail='') {
@@ -85,6 +87,51 @@ export class NativeTools {
     return {pending:'',emitted:0,raw:'',bytes:0,prose:false,standard:false,ended:false};
   }
 
+  // A real OpenCode background notification carries result metadata. Only
+  // recover a standalone, attribute-free intent for a mounted, named workbook.
+  // Never turn arbitrary result text, commands or a prior invocation into tools.
+  private workbookIntent(input:string):string {
+    const match=/^\s*<background-result>\s*<tool>\s*<name>\s*([\w-]+)\s*<\/name>\s*<arguments>([^<>]*)<\/arguments>\s*<\/tool>\s*<\/background-result>\s*$/u.exec(input);
+    if(!match || !this.mixed || !Array.isArray(this.request.messages) ||
+       (this.request.n!=null && this.request.n!==1) || this.request.response_format!=null &&
+       (!isObject(this.request.response_format)||this.request.response_format.type!=='text')) throw fail('background');
+    const [,name,raw]=match;
+    if(!/^runtime_python_excel_(?:inspect|profile|read|search)$/.test(name) ||
+       !this.declarations.has(name))throw fail('background');
+    let args:unknown;
+    try{args=strictJson(raw);}catch{throw fail('background');}
+    if(!isObject(args)||typeof args.name!=='string')throw fail('background');
+    const file=args.name;
+    if(file.length>512||!/^input\/(?:[^\x00-\x1f<>\\/:]+\/)*[^\x00-\x1f<>\\/:]+\.xlsx$/iu.test(file) ||
+       file.split('/').some(segment=>segment==='.'||segment==='..'))throw fail('background');
+    let referenced=false,hasUser=false;
+    for(const m of this.request.messages){
+      if(!isObject(m))throw fail('background');
+      const text=typeof m.content==='string'?m.content:Array.isArray(m.content)?
+        m.content.map(part=>typeof part?.text==='string'?part.text:'').join('\n'):'';
+      if(/<background-result(?:\s|>)|<tool>/i.test(text))throw fail('background');
+      if(m.role==='user'){
+        hasUser=true;
+        if(forbiddenIntent(text.replace(/[<>]/g,' ')))throw fail('background');
+      }
+      if(m.role==='user'||m.role==='tool'||m.role==='system'){
+        const source=text.replace(/\/workspace\/input\//g,'input/');
+        const at=source.indexOf(file);
+        if(at>=0 && (at===0||/[\s"'=:：\[\x60（(]/u.test(source[at-1])) &&
+           (at+file.length===source.length||/[\s"',，。；;:：\]\x60）)]/u.test(source[at+file.length])))referenced=true;
+      }
+      if(Array.isArray(m.tool_calls))for(const call of m.tool_calls){
+        if(call?.function?.name!==name)continue;
+        let prior:unknown;
+        try{prior=strictJson(call.function.arguments);}catch{throw fail('background');}
+        if(!isObject(prior)||isDeepStrictEqual(args,prior) ||
+           (name.endsWith('_inspect') && (!prior.name || prior.name===file || prior.name==='/workspace/'+file || prior.name===file.split('/').at(-1))))throw fail('duplicate');
+      }
+    }
+    if(!referenced||!hasUser)throw fail('background');
+    return '<tool_call>'+JSON.stringify({name,arguments:args})+'</tool_call>';
+  }
+
   // Stream ordinary prose. Hold only a possible opening tag until its syntax
   // is known. Once selected the same Symphony decoder owns the entire batch.
   private route(state: State, item: JsonObject, text: string, ending: boolean) {
@@ -92,7 +139,19 @@ export class NativeTools {
     state.pending='';
     const adaptive=this.format==='adaptive';
     const markers=adaptive?['<tool_call>','<｜DSML｜tool_calls>','<｜DSML｜function_calls>','<｜DSML｜ calls>']:['<tool_call>','<｜DSML｜tool_calls>'];
+    const bg='<background-result';
+    markers.push(bg);
     const at=adaptive?input.search(/<tool_call>|<｜DSML｜(?:tool_calls|function_calls| calls)>/):input.search(/<tool_call>|<｜DSML｜tool_calls>/);
+    const bgAt=input.indexOf(bg);
+    if(state.background || (bgAt>=0 && (at<0 || bgAt<at))){
+      if(state.standard)throw fail('mixed');
+      if(state.prose || bgAt<0 || input.slice(0,bgAt).trim() || input.length>8192)throw fail('background');
+      state.background=true;
+      item.content='';
+      if(!ending){state.pending=input;return;}
+      state.format='qwen-json';
+      return this.workbookIntent(input);
+    }
     let split=at<0?input.length:at;
     if(at<0){
       const last=input.lastIndexOf('<');

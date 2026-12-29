@@ -58,7 +58,7 @@ export async function continueTask(protocol,tools,steps,seed=0,archive){
       }
       assert.equal(end,'tool_calls');
       assert.deepEqual(calls.map(c=>({name:c.function.name,arguments:JSON.parse(c.function.arguments)})),steps[i].expected);
-      assert.equal(content.trim(),steps[i].text.split('<tool_call>')[0].trim());
+      assert.equal(content.trim(),steps[i].lead??steps[i].text.split('<tool_call>')[0].trim());
       messages.push({role:'assistant',content,tool_calls:calls});
       for(const [j,c] of calls.entries()){
         results++;

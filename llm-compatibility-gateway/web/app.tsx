@@ -208,7 +208,20 @@ function App() {
     const saved = await api<Revision>('config', 'PUT', { version, config: next });
     setRevision(saved); setEditor(undefined);
     void refresh().catch(() => {});
-    void toast.success('已发布配置 v' + saved.version);
+    if (editor?.kind !== 'model') { void toast.success('已发布配置 v' + saved.version); return; }
+    try {
+      const actual = await api<Revision>('config');
+      const matches = actual.version === saved.version && next.models.every(expected => {
+        const row = actual.config.models.find(m => m.alias === expected.alias);
+        return row && row.protocol?.tools === expected.protocol?.tools &&
+          row.protocol?.allowToolText === expected.protocol?.allowToolText;
+      });
+      setRevision(prev => !prev || prev.version <= actual.version ? actual : prev);
+      if (matches) void toast.success('已发布配置 v' + saved.version + '，解析器与正文混排已回读核对');
+      else modal.warning({title:'发布后配置不一致',content:'请刷新模型映射，核对版本、解析器和正文混排后再使用。'});
+    } catch {
+      modal.warning({title:'已发布，未能回读配置',content:'请刷新模型映射确认配置，无需重复发布。'});
+    }
   };
   const remove = (kind: 'service' | 'model', key: string) => setDeletion({ kind, key });
   const go = (next: Page) => { setError(''); setPage(next); };
@@ -265,7 +278,17 @@ function App() {
       <Table rowKey="alias" dataSource={config.models} scroll={{ x: 960 }} columns={[
         { title: '上游模型 ID → 支持模型', render: (_, row) => <>{row.upstream} → <strong>{row.alias}</strong></> },
         { title: '服务', dataIndex: 'service' },
-        { title: '协议处理', render: (_, row) => row.processingMode ?? '沿用现有规则' },
+        { title: '协议处理', render: (_, row) => {
+          const service = config.services.find(s => s.id === row.service);
+          const p = { ...service?.protocol, ...row.protocol };
+          const native = p.tools && !['openai','legacy-functions'].includes(p.tools) &&
+            row.processingMode !== 'DIRECT' && !service?.framework?.startsWith('litellm');
+          return <div>{row.processingMode ?? '沿用现有规则'}
+            {native && <div><strong>{p.tools === 'qwen25' ? 'Qwen2.5 · JSON' : p.tools}</strong>
+              <div><Tag color={p.allowToolText ? 'green' : 'default'}>正文混排 · {p.allowToolText ? '开启' : '关闭'}</Tag>
+              {row.protocol?.allowToolText === undefined && <small>继承</small>}</div></div>}
+          </div>;
+        } },
         { title: '上下文 / 输出', render: (_, row) => (row.contextWindow ?? '—') + ' / ' + (row.maxOutput ?? '—') },
         { title: '能力配置', render: (_, row) => <Space wrap>{Object.entries(capNames).map(([key, label]) =>
           <Tag key={key}>{label} · {capLabels[row.capabilities[key as keyof Model['capabilities']] ?? 'unverified']}</Tag>)}</Space> },
@@ -384,7 +407,16 @@ function Edit({ editor, config, close, save }: {
   const service = editor.kind === 'service';
   const initial = { ...editor.value, apiKey: undefined };
   const protocolFields = { ...initial.protocol };
-  if (!service) delete protocolFields.tools;
+  function patchProtocol(change: Record<string, unknown>) {
+    const value = form.getFieldValue('protocolText')?.trim();
+    try {
+      const p = value ? JSON.parse(value) : {};
+      if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error();
+      const text = json({ ...p, ...change });
+      form.setFieldValue('protocolText', text === '{}' ? '' : text);
+      setError('');
+    } catch { setError('请先修正协议适配配置中的 JSON 对象，再调整解析器或正文混排。'); }
+  }
   const initialForm = { ...initial, strategy: !service && 'shadowAdaptive' in initial && initial.shadowAdaptive?'shadow':
     initial.protocol?.tools==='adaptive'?'adaptive':initial.protocol?.allowToolText===false && initial.protocol.tools && !['field-auto','deepseek-v4-json'].includes(initial.protocol.tools)?'strict':'existing', parser: initial.protocol?.tools,
     protocolText: Object.keys(protocolFields).length ? json(protocolFields) : '',
@@ -399,11 +431,25 @@ function Edit({ editor, config, close, save }: {
   return <Modal open title={(editor.key ? '编辑' : '新增') + (service ? '上游服务' : '模型映射')} width={700} onCancel={close}
     onOk={() => form.submit()} okText="验证并发布" cancelText="取消" confirmLoading={busy}>
     {error && <Alert type="error" message={error} showIcon />}
-    <Form form={form} layout="vertical" initialValues={initialForm} onFinish={async ({ protocolText, parser, strategy, ...values }) => {
+    <Form form={form} layout="vertical" initialValues={initialForm} onValuesChange={change => {
+      if (service || !('protocolText' in change)) return;
+      try {
+        const p = JSON.parse(change.protocolText.trim() || '{}');
+        if (p && typeof p === 'object' && !Array.isArray(p)) {
+          form.setFieldValue('parser', p.tools);
+          if (p.tools === 'adaptive') form.setFieldValue('strategy','adaptive');
+          else if (form.getFieldValue('strategy') === 'adaptive' || (form.getFieldValue('strategy') === 'strict' && p.allowToolText !== false)) form.setFieldValue('strategy','existing');
+          if (p.tools && !['openai','legacy-functions'].includes(p.tools)) form.setFieldValue('processingMode','CUSTOM');
+        }
+      } catch { /* Allow incomplete JSON while editing. */ }
+    }} onFinish={async ({ protocolText, parser, strategy, ...values }) => {
       setBusy(true); setError('');
       try {
         const key = values.clearKey ? '' : values.apiKey || undefined;
         let protocol = protocolText?.trim() ? JSON.parse(protocolText) : undefined;
+        if (protocol !== undefined && (!protocol || typeof protocol !== 'object' || Array.isArray(protocol)))
+          throw Error('协议适配配置必须是 JSON 对象');
+        if (!service && protocol?.tools !== parser) throw Error('工具解析器与 JSON 不一致，请重新选择解析器。');
         if (!service) {
           if(strategy==='adaptive')protocol={...protocol,tools:'adaptive',allowToolText:protocol?.allowToolText??true};
           else if(strategy==='strict')protocol={...protocol,tools:parser??'openai',allowToolText:false};
@@ -469,10 +515,14 @@ function Edit({ editor, config, close, save }: {
             if(value!=='existing')form.setFieldValue('processingMode','CUSTOM');
             if(value==='adaptive'){
               form.setFieldValue('parser','adaptive');
-              const current=form.getFieldValue('protocolText');
-              try{form.setFieldValue('protocolText',json({...JSON.parse(current||'{}'),allowToolText:true}));}catch{/* submission reports invalid JSON */}
+              patchProtocol({tools:'adaptive',allowToolText:true});
             }
-            if(value==='strict'&&['adaptive','field-auto','deepseek-v4-json'].includes(form.getFieldValue('parser')))form.setFieldValue('parser','openai');
+            if(value==='strict'){
+              const selected=form.getFieldValue('parser');
+              const tools=!selected||['adaptive','field-auto','deepseek-v4-json'].includes(selected)?'openai':selected;
+              form.setFieldValue('parser',tools);
+              patchProtocol({tools,allowToolText:false});
+            }
           }} options={[
             {value:'existing',label:'保留原策略 / 继承'},
             {value:'strict',label:'严格 · 指定单一解析器，禁止正文混排'},
@@ -484,6 +534,7 @@ function Edit({ editor, config, close, save }: {
           <Select allowClear placeholder="继承服务配置" onChange={value => {
             if(value==='adaptive')form.setFieldValue('strategy','adaptive');
             else if(form.getFieldValue('strategy')==='adaptive'||(form.getFieldValue('strategy')==='strict'&&['field-auto','deepseek-v4-json'].includes(value)))form.setFieldValue('strategy','existing');
+            patchProtocol({tools:value});
             if (value && !['openai','legacy-functions'].includes(value)) form.setFieldValue('processingMode', 'CUSTOM');
           }} options={[
             {value:'openai', label:'OpenAI · 标准工具调用'},
@@ -514,8 +565,20 @@ function Edit({ editor, config, close, save }: {
           <Form.Item name={['capabilities', name]} label={label}><Select options={Object.entries(capLabels).map(([value, label]) => ({ value, label }))} /></Form.Item>
         </Col>)}</Row>
       </>}
+      {!service && <Form.Item noStyle shouldUpdate>{() => {
+        let p;
+        try { p = JSON.parse(form.getFieldValue('protocolText')?.trim() || '{}'); } catch { return null; }
+        const inherited = config.services.find(s => s.id === form.getFieldValue('service'))?.protocol;
+        return <Form.Item label="正文混排" extra="仅对可信模型开启。修改配置后点击验证并发布。">
+          <Select aria-label="正文混排" value={p?.allowToolText === undefined ? 'inherit' : p.allowToolText ? 'on' : 'off'}
+            disabled={form.getFieldValue('strategy') === 'strict'}
+            onChange={v => patchProtocol({allowToolText:v === 'inherit' ? undefined : v === 'on'})}
+            options={[{value:'inherit',label:'继承服务配置（'+(inherited?.allowToolText?'开启':'关闭')+'）'},
+              {value:'on',label:'开启正文混排'},{value:'off',label:'关闭正文混排'}]}/>
+        </Form.Item>;
+      }}</Form.Item>}
       <Form.Item name="protocolText" label="协议适配配置"
-        extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值。仅对可信模板启用正文混排。现场兼容模式需要保留开头说明时，合并设置 {"allowToolText":true}。'}>
+        extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值，与工具解析器和正文混排同步。删除字段将继承服务配置。'}>
         <Input.TextArea rows={3} placeholder={'{"tools":"legacy-functions","reasoning":"reasoning-field"}'} />
       </Form.Item>
       <Form.Item name="enabled" valuePropName="checked"><Checkbox>启用</Checkbox></Form.Item>

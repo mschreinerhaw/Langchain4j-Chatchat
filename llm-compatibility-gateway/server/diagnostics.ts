@@ -1,5 +1,6 @@
 import { isObject, type JsonObject } from '../protocol/rules.js';
 import { GatewayError, type Model, type Service } from './config.js';
+import { UnclosedReasoning } from '../protocol/compat.js';
 import { proxy, translate, upstreamModels } from './proxy.js';
 
 const tool = (name: string) => ({
@@ -62,9 +63,11 @@ export async function diagnose(model: Model, service: Service, signal: AbortSign
     const events: JsonObject[] = [];
     let eventSize = 0;
     const metrics: JsonObject = {};
+    let outputLimit: unknown;
     try {
       const result = await proxy({ body: { model: model.alias, messages: prompt('Reply with OK.'), ...request },
         model, service, signal, metrics, secrets, mode: 'diagnostic', probe: true,
+        onForward: payload => { outputLimit = payload.max_completion_tokens ?? payload.max_tokens; },
         trace: async (stage, value) => {
           if (evidence.length < 30) evidence.push({ stage, value: JSON.stringify(value)?.slice(0, 8_000) });
         },
@@ -83,6 +86,17 @@ export async function diagnose(model: Model, service: Service, signal: AbortSign
     } catch (error) {
       if (signal.aborted) throw error;
       const failure = translate(error);
+      if (failure instanceof UnclosedReasoning) {
+        const limitTest = failure.limited && typeof outputLimit === 'number' &&
+          (request.max_completion_tokens != null || request.max_tokens != null);
+        await add({ test, status: limitTest ? 'WARNING' : 'FAIL',
+          reason: failure.message + (limitTest ? '，本项请求上限为 ' + outputLimit + '，未验证完整输出' : ''),
+          httpStatus: typeof metrics.upstreamStatus === 'number' ? metrics.upstreamStatus : null,
+          suggestion: failure.limited ? '核对实际发送的输出上限和推理预算，截断结果未作为完整响应放行'
+            : '对照上游正文、reasoning_content 与结束原因，仅对实际省略起始标签且输出闭合标签的模板启用预填推理',
+          clineImpact, evidence });
+        return;
+      }
       const rejected = expectInvalidRequest && [400, 422].includes(Number(metrics.upstreamStatus))
         && failure.code === 'upstream_http_error';
       const unsupported = ['tools_unsupported', 'streaming_unsupported', 'parallel_tools_unsupported', 'vision_unsupported',
@@ -129,11 +143,19 @@ export async function diagnose(model: Model, service: Service, signal: AbortSign
     await run('多轮对话', { messages: [...prompt('记住编号 gateway-381'), { role: 'assistant', content: '好的' }, ...prompt('之前的编号是什么？')] },
       data => text(data).includes('gateway-381'));
     const toolRequest = { messages: prompt('Call gateway_echo with value gateway-check.'), tools: [tool('gateway_echo')], tool_choice: forced };
-    const toolResult = await run('Native Tool Calling', toolRequest, data => firstChoice(data)?.finish_reason === 'tool_calls'
-      && Boolean(message(data)?.tool_calls?.some((call: JsonObject) => {
-        if (!isObject(call.function) || call.function.name !== 'gateway_echo' || typeof call.id !== 'string') return false;
-        try { return JSON.parse(String(call.function.arguments)).value === 'gateway-check'; } catch { return false; }
-      })), '核对上游 Tool Calling 模板和 tool_choice 支持', '影响 Cline 原生工具调用');
+    const validEcho = (call: JsonObject) => {
+      if (!isObject(call) || !isObject(call.function) || call.function.name !== 'gateway_echo' ||
+          typeof call.id !== 'string' || !call.id.trim() || typeof call.function.arguments !== 'string') return false;
+      try {
+        const args = JSON.parse(call.function.arguments);
+        return isObject(args) && Object.keys(args).length === 1 && args.value === 'gateway-check';
+      } catch { return false; }
+    };
+    const validToolResult = (data?: JsonObject) => {
+      const calls = message(data)?.tool_calls;
+      return firstChoice(data)?.finish_reason === 'tool_calls' && Array.isArray(calls) && calls.length === 1 && validEcho(calls[0]);
+    };
+    const toolResult = await run('Native Tool Calling', toolRequest, validToolResult, '核对上游 Tool Calling 模板和 tool_choice 支持', '影响 Cline 原生工具调用');
     await run('流式 Tool Calling', { ...toolRequest, stream: true }, (_data, events) => {
       const calls = new Map<number, { name: string; args: string; id: string }>();
       let finished = false;
@@ -160,7 +182,7 @@ export async function diagnose(model: Model, service: Service, signal: AbortSign
     });
     const assistant = message(toolResult);
     const calls = assistant?.tool_calls;
-    if (Array.isArray(calls) && calls.length && calls.every(call => typeof call.id === 'string' && call.function?.name === 'gateway_echo')) {
+    if (validToolResult(toolResult) && Array.isArray(calls)) {
       await run('Tool Result 回传', { messages: [...toolRequest.messages, assistant,
         ...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content: 'gateway-probe-4917' })),
         ...prompt('Reply exactly with the value returned by the tool.')], tools: toolRequest.tools }, data => text(data).includes('gateway-probe-4917'),

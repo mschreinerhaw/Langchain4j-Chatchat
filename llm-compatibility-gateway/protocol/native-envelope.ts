@@ -17,7 +17,7 @@ export const outer:Record<Format,string> = {
 
 // Validate the original JSON as well as Symphony's assembled value. JSON.parse
 // accepts duplicate members, so independently count key tokens at every depth.
-function strictJson(source:string) {
+export function strictJson(source:string) {
   let members = 0;
   const value = JSON.parse(source, function(_key,v) {
     if (typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v)) throw fail();

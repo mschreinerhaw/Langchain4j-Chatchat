@@ -251,9 +251,20 @@ export class NativeTools {
       nativeRejections.set(failure,'envelope/'+cause);
       throw failure;
     }
+    this.validateCalls(calls);
+    item.tool_calls = calls.map(([name,args],i) => ({
+      ...(stream ? {index:i} : {}), id:'call_'+randomUUID(),type:'function',function:{name,arguments:args}
+    }));
+    convertedChoices.add(choice);
+    choice.finish_reason = 'tool_calls';
+    if (!stream && !item.content) item.content = null;
+  }
+
+  validateCalls(calls:Call[]) {
+    if (calls.length > 1 && this.request.parallel_tool_calls === false) throw fail('parallel');
     const selection = this.request.tool_choice;
     const previous: unknown[] = [];
-    item.tool_calls = calls.map(([name,args],i) => {
+    calls.forEach(([name,args],i) => {
       const entry = this.declarations.get(name);
       if (!entry) throw fail('undeclared');
       if (selection != null && selection !== 'auto' && selection !== 'required' &&
@@ -266,11 +277,7 @@ export class NativeTools {
       const signature = [name,JSON.parse(args)];
       if (previous.some(other=>isDeepStrictEqual(other,signature))) throw fail('duplicate');
       previous.push(signature);
-      return { ...(stream ? {index:i} : {}), id:'call_'+randomUUID(),type:'function',function:{name,arguments:args} };
     });
-    convertedChoices.add(choice);
-    choice.finish_reason = 'tool_calls';
-    if (!stream && !item.content) item.content = null;
   }
 
   assertFinished() {

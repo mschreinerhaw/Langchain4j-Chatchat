@@ -1,4 +1,5 @@
 import {convertedChoices} from '../protocol/native-tools.js';
+import {Shadow} from './shadow.js';
 import {Observation} from './protocol-observation.js';
 import { isLiteLLM } from './config.js';
 import { applyParameters } from '../protocol/parameters.js';
@@ -168,6 +169,7 @@ export async function proxy(options: {
   const report: Trace = async (stage, value) => { if (trace) await trace(stage, redact(value, secrets)); };
   let failureBody: unknown;
   let observation: Observation | undefined;
+  let shadow:Shadow|undefined;
   let completedResponse=false;
   try {
     await report('client', body);
@@ -183,7 +185,8 @@ export async function proxy(options: {
     metrics.requestBytes = Buffer.byteLength(JSON.stringify(payload));
     metrics.messageCount = Array.isArray(payload.messages) ? payload.messages.length : 0;
     metrics.toolCount = Array.isArray(payload.tools) ? payload.tools.length : 0;
-    const response = new ResponseProtocol(protocol, payload);
+    if(model.shadowAdaptive && engine==='CUSTOM')shadow=new Shadow(protocol,payload);
+    const response = shadow??new ResponseProtocol(protocol, payload);
     observation=new Observation(protocol.tools);
     metrics.usageStatus = 'UNKNOWN';
     const stream = payload.stream === true;
@@ -360,7 +363,7 @@ export async function proxy(options: {
     }
     throw error;
   } finally {
-    if(observation)metrics.protocolStats=observation.summary(completedResponse);
+    if(observation)metrics.protocolStats={...observation.summary(completedResponse),...(shadow?{shadow:shadow.outcome(completedResponse)}:{})};
     clearTimeout(timer);
     try { await upstream?.close(); }
     finally {

@@ -69,7 +69,7 @@ export class NativeTools {
   private readonly declarations = new Map<string,JsonObject>();
   private readonly tools: string;
 
-  constructor(private format: Format | 'deepseek-v4-json' | 'field-auto', private request: JsonObject, private mixed = false) {
+  constructor(private format: Format | 'deepseek-v4-json' | 'field-auto' | 'adaptive', private request: JsonObject, private mixed = false) {
     const tools = Array.isArray(request.tools) ? request.tools : [];
     this.tools = JSON.stringify(tools);
     for (const tool of tools) {
@@ -90,8 +90,9 @@ export class NativeTools {
   private route(state: State, item: JsonObject, text: string, ending: boolean) {
     const input=state.pending+text;
     state.pending='';
-    const markers=['<tool_call>','<｜DSML｜tool_calls>'];
-    const at=input.search(/<tool_call>|<｜DSML｜tool_calls>/);
+    const adaptive=this.format==='adaptive';
+    const markers=adaptive?['<tool_call>','<｜DSML｜tool_calls>','<｜DSML｜function_calls>','<｜DSML｜ calls>']:['<tool_call>','<｜DSML｜tool_calls>'];
+    const at=adaptive?input.search(/<tool_call>|<｜DSML｜(?:tool_calls|function_calls| calls)>/):input.search(/<tool_call>|<｜DSML｜tool_calls>/);
     let split=at<0?input.length:at;
     if(at<0){
       const last=input.lastIndexOf('<');
@@ -121,9 +122,17 @@ export class NativeTools {
     if(state.standard)throw fail('mixed');
     if(state.prose && !this.mixed)throw fail('prose');
     if(rest.startsWith(markers[1]))state.format='deepseek-v4';
+    else if(adaptive&&rest.startsWith(markers[2]))state.format='deepseek';
+    else if(adaptive&&rest.startsWith(markers[3]))state.format='deepseek-v41';
     else {
       const body=rest.slice(markers[0].length).trimStart();
-      if(!ending && (!body || ('<function='.startsWith(body) && body!=='<function='))){
+      // A GLM name is not sufficient evidence. Wait for the first key tag.
+      const glm=adaptive&&/^([\w-]{1,128})\s*(.*)$/s.exec(body);
+      if(glm&&glm[2].startsWith('<arg_key>')){
+        state.format='glm';
+        return rest;
+      }
+      if(!ending && ((glm&&'<arg_key>'.startsWith(glm[2]))||!body || ('<function='.startsWith(body) && body!=='<function='))){
         if(rest.length>4096)throw fail('prefix');
         state.pending=rest;
         return;
@@ -138,7 +147,7 @@ export class NativeTools {
   // Commit once per choice. Never retry malformed input with another parser.
   private select(state: State, text: string, ending: boolean): string | undefined {
     if (state.decoder) return text;
-    let format = this.format==='field-auto' ? state.format : this.format;
+    let format = (this.format==='field-auto'||this.format==='adaptive') ? state.format : this.format;
     if(!format)throw fail('marker');
     if (format === 'deepseek-v4-json') {
       text = state.pending + text;
@@ -176,7 +185,7 @@ export class NativeTools {
     if(state.literal) return;
     let lead='';
     let fragment=text;
-    if(this.format==='field-auto' && !state.decoder){
+    if((this.format==='field-auto'||this.format==='adaptive') && !state.decoder){
       const routed=this.route(state,item,text,ending);
       if(routed===undefined){
         if(ending && !state.standard && !state.literal && choice.finish_reason==='tool_calls')throw fail('empty');
@@ -227,7 +236,7 @@ export class NativeTools {
     const raw = state.raw.trimEnd().replace(/^<think>[\s\S]*?<\/think>\s*/, '');
     const calls = output.calls;
     if (!calls.length) {
-      if(this.format==='field-auto')throw fail('marker');
+      if(this.format==='field-auto'||this.format==='adaptive')throw fail('marker');
       if (/^\s*<(?:tool_call>|｜DSML｜|｜tool▁calls▁begin｜|think>)/.test(raw)) throw fail('marker');
       if (!state.standard && choice.finish_reason === 'tool_calls') throw fail('empty');
       return;
@@ -236,7 +245,7 @@ export class NativeTools {
     if (!this.mixed && state.prose) throw fail('prose');
     if (!['stop','tool_calls'].includes(String(choice.finish_reason))) throw fail('finish');
     if (calls.length > 1 && this.request.parallel_tool_calls === false) throw fail('parallel');
-    try { verifyEnvelope(state.format!,raw,calls,this.mixed,this.format==='field-auto'); } catch { throw fail('envelope'); }
+    try { verifyEnvelope(state.format!,raw,calls,this.mixed,this.format==='field-auto'||this.format==='adaptive',this.format==='adaptive'); } catch { throw fail('envelope'); }
     const selection = this.request.tool_choice;
     const previous: unknown[] = [];
     item.tool_calls = calls.map(([name,args],i) => {

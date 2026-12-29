@@ -3,7 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {identify} from '../dist/server/protocol-observation.js';
 import {render} from './business.mjs';
 
-export function assessment(run){
+export function assessment(run,tools='field-auto'){
   const history=[],profiles={},representatives=new Map();
   function add(row){
     const data=row.upstream.parts[0]?.data;
@@ -15,7 +15,7 @@ export function assessment(run){
     const end=data.frames.at(-1)?.end;
     const done=row.upstream.events.at(-1)==='done';
     const original=run(data,data.protocol);
-    const candidate={tools:'field-auto',allowToolText:true,...(data.protocol.reasoning?{reasoning:data.protocol.reasoning}:{})};
+    const candidate={tools,allowToolText:true,...(data.protocol.reasoning?{reasoning:data.protocol.reasoning}:{})};
     if(text.includes('</think>')&&!text.includes('<think>'))candidate.reasoning='prefilled-think';
     const output=run(data,candidate);
     Object.assign(result,{kind,done,end,original:original.error??original.finish,candidate:output.error??output.finish});
@@ -43,7 +43,7 @@ export function assessment(run){
         const batch=[[expected.name,expected.arguments]];
         const raw=render(format,batch);
         const stats=profiles[format]??={};
-        const config={tools:'field-auto',allowToolText:true};
+        const config={tools,allowToolText:true};
         for(const [label,lead,body,positive] of [
           ['plain','Checking inputs.',raw,true],
           ['labels','Comparing "Jan", "Feb" and "Mar".',raw,true],

@@ -13,8 +13,8 @@ type Listing={storage:Storage;rows:Entry[];page:number;total:number;principals:{
 type Filters={principal?:string;task?:string;model?:string;status?:string;request?:string;session?:string;from?:number;to?:number};
 type Apply=(model:Model,config:Protocol)=>void;
 const path='/admin/request-capture/history';
-const options=['openai','qwen','qwen-json','qwen25','deepseek','deepseek-v3','deepseek-v31','deepseek-v4','deepseek-v4-json','field-auto','deepseek-v41','glm']
-  .map(value=>({label:value==='field-auto'?'现场兼容 · 试用正文混排':value,value}));
+const options=['adaptive','openai','qwen','qwen-json','qwen25','deepseek','deepseek-v3','deepseek-v31','deepseek-v4','deepseek-v4-json','field-auto','deepseek-v41','glm']
+  .map(value=>({label:value==='adaptive'?'V6 自适应':value==='field-auto'?'现场兼容 · 试用正文混排':value,value}));
 async function post<T>(action:string,body:unknown):Promise<T>{
   const zip=body instanceof File;
   const res=await fetch(path+action,{method:'POST',headers:{'content-type':zip?'application/zip':'application/json'},

@@ -293,7 +293,7 @@ function App() {
       <Card title="协议监控 · 最近 1000 条请求">
         <Table size="small" rowKey="model" scroll={{x:1050}} dataSource={status?.protocol}
           columns={Object.entries({model:'模型',requests:'观测请求',attempts:'原生解析请求',calls:'恢复调用',rate:'请求成功率',
-            unknown:'未识别',invalid:'参数失败',truncated:'截断拒绝',p95:'P95 毫秒',leaked:'正文标记'})
+            unknown:'未识别',invalid:'参数失败',truncated:'截断拒绝',p95:'P95 毫秒',leaked:'正文标记',shadow:'影子请求',different:'输出差异',rejected:'候选拒绝',incomplete:'未完成'})
             .map(([dataIndex,title])=>({dataIndex,title,render:(value:unknown)=>value==null?'—':String(value)+(dataIndex==='rate'?'%':'')}))}/>
         <Typography.Text type="secondary">按最终路由统计。耗时为每次原生解析请求累计的协议处理时间。正文标记包含代码示例等线索。</Typography.Text>
       </Card>
@@ -385,7 +385,8 @@ function Edit({ editor, config, close, save }: {
   const initial = { ...editor.value, apiKey: undefined };
   const protocolFields = { ...initial.protocol };
   if (!service) delete protocolFields.tools;
-  const initialForm = { ...initial, parser: initial.protocol?.tools,
+  const initialForm = { ...initial, strategy: !service && 'shadowAdaptive' in initial && initial.shadowAdaptive?'shadow':
+    initial.protocol?.tools==='adaptive'?'adaptive':initial.protocol?.allowToolText===false && initial.protocol.tools && !['field-auto','deepseek-v4-json'].includes(initial.protocol.tools)?'strict':'existing', parser: initial.protocol?.tools,
     protocolText: Object.keys(protocolFields).length ? json(protocolFields) : '',
     ...(service ? {} : { requestTimeoutMinutes: initial.requestTimeoutMinutes ?? (editor.key ? -1 : 5) }) };
   const used = new Set(config.models.filter(model => model.alias !== editor.key).map(model => model.alias));
@@ -398,12 +399,18 @@ function Edit({ editor, config, close, save }: {
   return <Modal open title={(editor.key ? '编辑' : '新增') + (service ? '上游服务' : '模型映射')} width={700} onCancel={close}
     onOk={() => form.submit()} okText="验证并发布" cancelText="取消" confirmLoading={busy}>
     {error && <Alert type="error" message={error} showIcon />}
-    <Form form={form} layout="vertical" initialValues={initialForm} onFinish={async ({ protocolText, parser, ...values }) => {
+    <Form form={form} layout="vertical" initialValues={initialForm} onFinish={async ({ protocolText, parser, strategy, ...values }) => {
       setBusy(true); setError('');
       try {
         const key = values.clearKey ? '' : values.apiKey || undefined;
         let protocol = protocolText?.trim() ? JSON.parse(protocolText) : undefined;
-        if (!service && parser) protocol = { ...protocol, tools: parser };
+        if (!service) {
+          if(strategy==='adaptive')protocol={...protocol,tools:'adaptive',allowToolText:true};
+          else if(strategy==='strict')protocol={...protocol,tools:parser??'openai',allowToolText:false};
+          else if(parser)protocol={...protocol,tools:parser};
+          if(strategy==='shadow')values.shadowAdaptive=true;
+          else values.shadowAdaptive=undefined;
+        }
         await save(service ? { ...initial, ...values, protocol, origin: normalizeUpstreamUrl(values.origin), apiKey: key }
           : { ...initial, ...values, protocol, displayName: values.displayName?.trim() || undefined });
       } catch (error) { setError((error as Error).message); }
@@ -457,8 +464,22 @@ function Edit({ editor, config, close, save }: {
             { value:'CUSTOM', label:'CUSTOM · 既有协议兼容规则' },
           ]} />
         </Form.Item>
+        <Form.Item name="strategy" label="协议策略" extra="使用现有配置版本发布，配置与审计中可回滚。影子模式仅比较候选 V6，不改变当前下游输出。">
+          <Select onChange={value=>{
+            if(value!=='existing')form.setFieldValue('processingMode','CUSTOM');
+            if(value==='adaptive')form.setFieldValue('parser','adaptive');
+            if(value==='strict'&&['adaptive','field-auto','deepseek-v4-json'].includes(form.getFieldValue('parser')))form.setFieldValue('parser','openai');
+          }} options={[
+            {value:'existing',label:'保留原策略 / 继承'},
+            {value:'strict',label:'严格 · 指定单一解析器，禁止正文混排'},
+            {value:'adaptive',label:'自适应 · V6，仅用于可信模板'},
+            {value:'shadow',label:'影子验证 · 当前解析器输出，V6 旁路评估'}
+          ]}/>
+        </Form.Item>
         <Form.Item name="parser" label="工具解析器" extra="留空继承服务配置。选择 OpenAI 可关闭原生解析，也可在配置与审计中回滚版本。">
           <Select allowClear placeholder="继承服务配置" onChange={value => {
+            if(value==='adaptive')form.setFieldValue('strategy','adaptive');
+            else if(form.getFieldValue('strategy')==='adaptive'||(form.getFieldValue('strategy')==='strict'&&['field-auto','deepseek-v4-json'].includes(value)))form.setFieldValue('strategy','existing');
             if (value && !['openai','legacy-functions'].includes(value)) form.setFieldValue('processingMode', 'CUSTOM');
           }} options={[
             {value:'openai', label:'OpenAI · 标准工具调用'},
@@ -468,6 +489,7 @@ function Edit({ editor, config, close, save }: {
             {value:'qwen', label:'Qwen Coder / 3.5+ · Function XML'},
             {value:'deepseek-v3', label:'DeepSeek V3 / R1 · JSON 代码块'},
             {value:'deepseek-v31', label:'DeepSeek V3.1 · JSON'},
+            {value:'adaptive', label:'V6 · 自适应 JSON / XML / DSML / GLM'},
             {value:'field-auto', label:'现场兼容 · Function XML / JSON / V4 DSML'},
             {value:'deepseek-v4-json', label:'DeepSeek V4 · DSML 或 <tool_call> JSON'},
             {value:'deepseek-v4', label:'DeepSeek V4 · DSML tool_calls'},

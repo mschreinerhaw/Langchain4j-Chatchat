@@ -73,7 +73,8 @@ function run(data,protocol){
     return {count:calls.length,calls,content,reason,finish};
   }catch(e){return {error:e.message?.match(/\[([a-z]+)\]/)?.[1]??e.code??'error',protocolError:e.code==='upstream_protocol_error',frame:n,phase,rule:e.message?.match(/\[schema\] (#\d+ [a-zA-Z]+)$/)?.[1],count:calls.length};}
 }
-const assess=process.argv.includes('--assess')?(await import('./assess.mjs')).assessment(run):null;
+const strategy=process.argv.includes('--adaptive')?'adaptive':'field-auto';
+const assess=process.argv.includes('--assess')?(await import('./assess.mjs')).assessment(run,strategy):null;
 const rows=[];
 for(const file of readdirSync(dir).filter(n=>n.endsWith('.zip')&&(process.argv.includes('--batches')||n.startsWith('replay-'))).sort()){
   const path=dir+'/'+file;
@@ -86,7 +87,7 @@ for(const file of readdirSync(dir).filter(n=>n.endsWith('.zip')&&(process.argv.i
     if(!data?.stream||row.upstream.parts.length!==1||data.frames.some(f=>f.calls?.length))throw Error('requires single-choice text SSE');
     const text=data.frames.map(f=>f.text).join('');
     const orphan=text.includes('</think>')&&!text.includes('<think>');
-    const config={tools:'field-auto',allowToolText:true,...(orphan?{reasoning:'prefilled-think'}:{})};
+    const config={tools:strategy,allowToolText:true,...(orphan?{reasoning:'prefilled-think'}:{})};
     const original=run(data,data.protocol);
     const info={record:row.id.slice(0,8),revision:row.revision,parser:data.protocol.tools,status:row.status,upstream:row.upstreamStatus,
       frames:data.frames.length,gatewayFrames:row.gateway.parts[0]?.data.frames.length,observed:identify(text)??'none',orphan,

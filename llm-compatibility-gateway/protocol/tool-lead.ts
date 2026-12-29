@@ -7,6 +7,35 @@ const narration=/^(?:(?:i(?:['’]m| am)|we(?:['’]re| are))\s+)?(?:checking|an
 const quotes:Record<string,string>={'"':'"','“':'”','\x60':'\x60'};
 const plain=/^[\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,159}$/u;
 
+// V6: language is used only as a conservative veto. Labels never need to
+// match arguments. Markdown fences, instructions and examples are not calls.
+export function executionContext(text:string):boolean {
+  if(text.length>32768 || !text.endsWith('\n'))return false;
+  const review=text.normalize('NFKC').replace(/[*_\x60]/g,' ');
+  if(unsafe.test(review)||unsafe.test(review.replace(/\s+/gu,''))||
+     /\b(?:quoted?|said|says|simulate|demonstrate|ignore|fictional|hypothetically|documentation)\b|引用|原文|模拟|仅展示|不予|不进行|不触发|请忽略/iu.test(review))return false;
+  const pairs:Record<string,string>={'"':'"','“':'”','‘':'’','「':'」','『':'』','\x60':'\x60',"'":"'"};
+  for(const line of text.split(/\r?\n/u)){
+    if(!line.trim())continue;
+    if(/^(?: {4}|[ \t]*\t)|~~~|[:：]\s*$/u.test(line))return false;
+    let close='',start=0;
+    for(let i=0;i<line.length;i++){
+      const c=line[i];
+      if((c==="'"||c==='’')&&/\p{L}/u.test(line[i-1]??'')&&/\p{L}/u.test(line[i+1]??''))continue;
+      if(close){
+        if(c===close){
+          if(!line.slice(start,i).trim())return false;
+          close='';
+        }else if(/[{}();\x60<>]/u.test(c))return false;
+      }else if(pairs[c]){
+        close=pairs[c];start=i+1;
+      }else if(/[”’」』]/u.test(c))return false;
+    }
+    if(close)return false;
+  }
+  return true;
+}
+
 export function safeLead(text:string,calls:Call[]):boolean{
   if(!text.trim())return true;
   if(text.length>32768||!text.endsWith('\n'))return false;

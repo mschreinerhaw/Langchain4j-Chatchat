@@ -1,9 +1,9 @@
-import {safeLead} from './tool-lead.js';
+import {safeLead,executionContext} from './tool-lead.js';
 import {isDeepStrictEqual} from 'node:util';
 import type {Protocol} from './compat-schema.js';
 import {protocolError} from './sse.js';
 
-export type Format = Exclude<Protocol['tools'], undefined|'field-auto'|'deepseek-v4-json'|'openai'|'legacy-functions'>;
+export type Format = Exclude<Protocol['tools'], undefined|'adaptive'|'field-auto'|'deepseek-v4-json'|'openai'|'legacy-functions'>;
 export type Call = [string,string,boolean];
 const fail = () => protocolError('原生调用的边界、参数或上下文不安全');
 export const outer:Record<Format,string> = {
@@ -52,6 +52,16 @@ function verifyTags(format:Format, body:string, [name,args]:Call) {
   if(dsml) expect(`<${prefix}invoke name="${name}">`);
   if(format==='qwen') expect(`<function=${name}>`);
   const count=keys.size;
+  if(format==='glm'){
+    const wire=body.trim();
+    if(!wire.startsWith(name)||!wire.slice(name.length).trimStart().startsWith('<arg_key>'))throw fail();
+    let cursor=name.length;
+    for(const pair of wire.matchAll(/<arg_key>([^<>]+)<\/arg_key>\s*<arg_value>([\s\S]*?)<\/arg_value>/g)){
+      if(wire.slice(cursor,pair.index).trim()||!keys.delete(pair[1].trim()))throw fail();
+      cursor=pair.index!+pair[0].length;
+    }
+    if(keys.size||wire.slice(cursor).trim())throw fail();
+  }
   if(!count && dsml && body.slice(body.indexOf('>')+1,body.lastIndexOf('</')).trim()) throw fail();
   for(let i=0;i<count;i++){
     if(format==='glm'){
@@ -71,7 +81,7 @@ function verifyTags(format:Format, body:string, [name,args]:Call) {
 
 // Symphony alone decodes calls. Require explicit block boundaries and closed
 // subcalls on the wire even when the library can recover a partial message.
-export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boolean,field=false) {
+export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boolean,field=false,adaptive=false) {
   const token = outer[format];
   const begin = '<'+token+'>';
   const special = token.startsWith('｜tool');
@@ -88,7 +98,7 @@ export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boole
     // Indented Markdown is also code, even without a fence.
     if(/(?:^|\n)(?: {4}|\t)[ \t]*$/.test(prose)) throw fail();
     if(field){
-      if(tail.trim() || (prose.trim() && (!mixed || !safeLead(prose,calls)))) throw fail();
+      if(tail.trim() || (prose.trim() && (!mixed || !(adaptive?executionContext(prose):safeLead(prose,calls))))) throw fail();
     }else if(prose.trim() && (!mixed || (!special && !/\n$/.test(prose)) || /[`]|~~~|^\s*>|^ {4}|["'“”]|[:：]\s*$/m.test(prose))) throw fail();
     if(tail.trim() && (!mixed || !tail.startsWith('\n'))) throw fail();
     prose=tail;

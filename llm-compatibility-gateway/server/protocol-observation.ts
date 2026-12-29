@@ -101,7 +101,10 @@ export function protocolSummary(rows:JsonObject[]) {
     const count=(key:string)=>group.filter(r=>r[key]===true).length;
     const attempts=count('attempted'),success=count('success');
     const times=group.flatMap(r=>r.attempted&&typeof r.ms==='number'?[r.ms]:[]).sort((a,b)=>a-b);
-    return {model,requests:group.length,attempts,success,calls:group.reduce((n,r)=>n+Number(r.calls),0),
+    const shadows=group.filter(r=>r.shadow!==undefined);
+    return {model,shadow:shadows.length,different:shadows.filter(r=>r.shadow==='different').length,
+      rejected:shadows.filter(r=>r.shadow==='rejected').length,incomplete:shadows.filter(r=>r.shadow==='incomplete').length,
+      requests:group.length,attempts,success,calls:group.reduce((n,r)=>n+Number(r.calls),0),
       rate:attempts?Number((100*success/attempts).toFixed(2)):null,unknown:count('unknown'),invalid:count('invalid'),
       truncated:count('truncated'),leaked:count('leaked'),p95:times[Math.ceil(times.length*.95)-1]??null};
   });

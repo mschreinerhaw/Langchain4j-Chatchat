@@ -49,6 +49,7 @@ def run(directory, image, source=False):
             cmd+=['-i','--tmpfs','/records:rw,noexec,nosuid,nodev,size=70m,mode=1777',image,
                   'sh','-ec','tar -xf - -C /records && exec node replay/customer-replay.mjs /records --batches --assess "$@"','sh']
             if '--gate' in sys.argv:cmd.append('--gate')
+            if '--adaptive' in sys.argv:cmd.append('--adaptive')
             with subprocess.Popen(cmd,stdin=subprocess.PIPE) as child:
                 with tarfile.open(fileobj=child.stdin,mode='w|') as archive:
                     for filename,content in sorted(payloads.items()):
@@ -57,7 +58,7 @@ def run(directory, image, source=False):
                         archive.addfile(entry,io.BytesIO(content))
                 child.stdin.close()
                 return child.wait()
-        return subprocess.call(cmd+[image,'node','replay/customer-replay.mjs','/records','--batches']+(['--verify-1515' if batch1515 else '--verify-batches'] if '--verify' in sys.argv else []))
+        return subprocess.call(cmd+[image,'node','replay/customer-replay.mjs','/records','--batches']+(['--adaptive'] if '--adaptive' in sys.argv else [])+(['--verify-1515' if batch1515 else '--verify-batches'] if '--verify' in sys.argv else []))
 
 if __name__=='__main__':
     sys.exit(run(Path(sys.argv[1]),sys.argv[2],'--source' in sys.argv))

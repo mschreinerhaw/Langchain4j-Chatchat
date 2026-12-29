@@ -45,6 +45,7 @@ export const modelSchema = z.object({
   sseEnd: z.enum(['require_done', 'done_on_finished_eof']).default('require_done'),
   protocol: protocolSchema.optional(),
   processingMode: processingModeSchema.optional(),
+  shadowAdaptive: z.boolean().optional(),
   fallbackAliases: z.array(identifier).max(3).optional(),
   capabilities: z.object({ tools: capability.default('unverified'), reasoning: capability.default('unverified'),
     vision: capability.default('unverified'), streaming: capability.default('unverified'),
@@ -187,6 +188,8 @@ export class Store {
       if ((model.processingMode === 'FRAMEWORK') !== (isLiteLLM(service)))
         throw new GatewayError(422, 'framework_service_required', 'FRAMEWORK 模型与 LiteLLM 服务必须配对配置');
       const protocol = { ...service.protocol, ...model.protocol };
+      if (model.shadowAdaptive && (isLiteLLM(service)||model.processingMode==='DIRECT'||protocol.tools==='legacy-functions'||protocol.tools==='adaptive'))
+        throw new GatewayError(422,'shadow_conflict','影子验证需使用 CUSTOM 和原活动解析器，不能选择候选解析器自身');
       const rules = [...model.rules, ...Object.values(model.profileRules).flat()];
       if (isLiteLLM(service) && (Object.keys(protocol).length
         || model.sseEnd !== 'require_done'

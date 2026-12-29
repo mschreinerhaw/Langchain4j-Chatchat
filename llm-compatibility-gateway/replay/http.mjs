@@ -125,7 +125,12 @@ try{
   await configure('login',{password:'test-only-password'});
   const config={services:[{id:'mock',name:'mock',origin,concurrency:96}],
     models:[...formats,'glm'].map(alias=>({alias,service:'mock',upstream:'fixture',protocol:{tools:alias}}))};
+  const adaptive=process.argv.includes('--adaptive');
   config.models.push({alias:'field-auto',service:'mock',upstream:'field-flash',processingMode:'CUSTOM',protocol:{tools:'field-auto',allowToolText:true}});
+  if(adaptive){
+    config.models.at(-1).protocol.tools='adaptive';
+    config.models.push({alias:'shadow',service:'mock',upstream:'field-flash',processingMode:'CUSTOM',shadowAdaptive:true,protocol:{tools:'openai'}});
+  }
   await configure('config',{version:1,config},'PUT');
   const probe=await configure('protocol-probe',{alias:'qwen',version:2});
   assert.equal(probes,1);
@@ -261,6 +266,31 @@ try{
     assert.ok(response.status===502||result.includes('upstream_protocol_error')||result.includes('data: '));
   }
   assert.equal(fieldRequests,19);
+  if(adaptive){
+    async function shadow(){
+      const res=await fetch(api+'/v1/chat/completions',{method:'POST',
+        headers:{'content-type':'application/json',authorization:'Bearer local-replay-only-key'},
+        body:JSON.stringify({model:'shadow',stream:false,messages:[{role:'user',content:'qwen-json'}],tools:fieldTools})});
+      assert.equal(res.status,200);
+      return (await res.json()).choices[0].message;
+    }
+    const original=await shadow();
+    assert.equal(original.tool_calls,undefined);
+    assert.equal(original.content,"I'll read the files.\n"+render('qwen-json',fieldCalls));
+    let stats;
+    for(let i=0;i<20&&!stats;i++){
+      await delay(80);
+      stats=(await configure('overview',undefined,'GET')).protocol.find(p=>p.model==='shadow');
+    }
+    assert.equal(stats?.different,1);
+    Object.assign(config.models.at(-1),{shadowAdaptive:false,protocol:{tools:'adaptive',allowToolText:true}});
+    await configure('config',{version:4,config},'PUT');
+    assert.equal((await shadow()).tool_calls.length,3);
+    await configure('rollback',{version:5,target:4});
+    assert.deepEqual(await shadow(),original);
+    assert.equal(fieldRequests,22);
+    console.log('Shadow -> publish -> rollback: exactly three upstream requests');
+  }
   console.log('12 rejected streams, zero tool deltas, zero retries');
   console.log('Missing DONE: zero native calls forwarded');
   console.log('Field XML/JSON/DSML with lead-in via HTTP: 6/6, no retries');

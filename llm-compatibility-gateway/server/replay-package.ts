@@ -40,7 +40,7 @@ export function diagnoseRecord(row:RecordView,override?:z.infer<typeof parserNam
   const results=upstream.parts.map(({index,data})=>{
     const text=data.frames.map(f=>f.text).join('');
     const tagged=text.includes('<think>');
-    const prefilled=override==='field-auto'&&!tagged&&text.includes('</think>');
+    const prefilled=(override==='field-auto'||override==='adaptive')&&!tagged&&text.includes('</think>');
     const native=identify(text.replace(/^\s*<think>[\s\S]*?<\/think>/,''));
     const standard=data.frames.some(f=>f.calls?.length);
     const detected=standard?(native?'mixed':'openai'):native??'unobserved';
@@ -58,7 +58,7 @@ export function diagnoseRecord(row:RecordView,override?:z.infer<typeof parserNam
         try{createRequire(import.meta.url)(process.cwd()+'/native/gateway.node');}catch{return 'unavailable';}
       }
       return replayField({...data,protocol:{...data.protocol,tools,...(change&&reasoning?{reasoning}:{}),
-        ...(change&&override==='field-auto'?{allowToolText:true}:{})}},change?alternative:original);
+        ...(change&&(override==='field-auto'||override==='adaptive')?{allowToolText:true}:{})}},change?alternative:original);
     };
     const current=run(data.protocol.tools);
     const tested=run(trial,true);

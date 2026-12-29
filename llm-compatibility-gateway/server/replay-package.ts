@@ -40,23 +40,25 @@ export function diagnoseRecord(row:RecordView,override?:z.infer<typeof parserNam
   const results=upstream.parts.map(({index,data})=>{
     const text=data.frames.map(f=>f.text).join('');
     const tagged=text.includes('<think>');
+    const prefilled=override==='field-auto'&&!tagged&&text.includes('</think>');
     const native=identify(text.replace(/^\s*<think>[\s\S]*?<\/think>/,''));
     const standard=data.frames.some(f=>f.calls?.length);
     const detected=standard?(native?'mixed':'openai'):native??'unobserved';
     const reason=data.frames.find(f=>f.reason)?.reason;
-    const reasoning:import('../protocol/compat-schema.js').Protocol['reasoning']=reason==='thinking'?'thinking-field':reason==='reasoning'?'reasoning-field':tagged?'think-tags':undefined;
+    const reasoning:import('../protocol/compat-schema.js').Protocol['reasoning']=prefilled?'prefilled-think':reason==='thinking'?'thinking-field':reason==='reasoning'?'reasoning-field':tagged?'think-tags':undefined;
     const output=gateway.parts.find(p=>p.index===index)?.data;
     const separated=!!output?.frames.some(f=>f.reason==='reasoning_content')&&!/<\/?think>/.test(output.frames.map(f=>f.text).join(''));
     const candidate=detected==='unknown'||detected==='unobserved'||detected==='mixed'?undefined:detected;
     const trial=override??candidate??data.protocol.tools??'openai';
     const complete=data.complete&&!upstream.limited&&(!data.stream||upstream.events.at(-1)==='done')&&!!data.frames.at(-1)?.end;
-    const evidence=()=>({arguments:[] as string[],valid:true});
+    const evidence=():import('./field-replay.js').ReplayEvidence=>({arguments:[],valid:true});
     const original=evidence(),alternative=evidence(),observed=evidence();
     const run=(tools:z.infer<typeof parserName>,change=false)=>{
       if(nativeParser(tools)){
         try{createRequire(import.meta.url)(process.cwd()+'/native/gateway.node');}catch{return 'unavailable';}
       }
-      return replayField({...data,protocol:{...data.protocol,tools,...(change&&reasoning?{reasoning}:{})}},change?alternative:original);
+      return replayField({...data,protocol:{...data.protocol,tools,...(change&&reasoning?{reasoning}:{}),
+        ...(change&&override==='field-auto'?{allowToolText:true}:{})}},change?alternative:original);
     };
     const current=run(data.protocol.tools);
     const tested=run(trial,true);
@@ -66,8 +68,8 @@ export function diagnoseRecord(row:RecordView,override?:z.infer<typeof parserNam
     const eligible=complete&&alternative.valid&&row.outcome==='normal'&&!gateway.limited&&!row.inbound.limited&&!row.forwarded?.limited&&detected!=='mixed'&&
       ['stop','tool_calls'].includes(data.frames.at(-1)?.end??'')&&tested.startsWith('calls/');
     return {index,detected,reasoning:separated?'separated':tagged||reason?'unseparated':'unobserved',
-      complete,current,trial,tested,actual,matches:same,argumentShapeMatches:shapesMatch,trialArgumentsValid:alternative.valid,
-      suggested:eligible&&candidate===trial?{tools:trial,...(reasoning?{reasoning}:{})}:undefined};
+      prefilled,complete,current,trial,tested,actual,rejection:original.rejection,trialRejection:alternative.rejection,matches:same,argumentShapeMatches:shapesMatch,trialArgumentsValid:alternative.valid,
+      suggested:eligible&&!prefilled&&candidate===trial?{tools:trial,...(reasoning?{reasoning}:{})}:undefined};
   });
   return {id:row.id,status:row.status,issue:row.finding??row.error,limited:upstream.limited||gateway.limited||row.inbound.limited||!!row.forwarded?.limited,
     sse:row.inbound.stream?(upstream.events.at(-1)==='done'?'done':'missing-done'):'json',results};

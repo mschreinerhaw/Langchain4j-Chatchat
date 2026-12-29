@@ -117,7 +117,8 @@ export class ResponseProtocol {
         throw protocolError('上游推理字段格式无效或内容冲突');
       item.reasoning_content = item[field];
       delete item[field];
-    } else if (this.config.reasoning === 'think-tags' || this.config.reasoning === 'prefilled-think') {
+    } else if (this.config.reasoning === 'think-tags' || this.config.reasoning === 'prefilled-think' ||
+        (!this.config.reasoning && (this.config.tools === 'deepseek-v4-json' || this.config.tools === 'field-auto'))) {
       const index = choice.index;
       if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) throw protocolError('推理分片缺少合法 choice.index');
       const existing = this.thinking.get(index);

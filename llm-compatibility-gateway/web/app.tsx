@@ -464,10 +464,12 @@ function Edit({ editor, config, close, save }: {
             {value:'openai', label:'OpenAI · 标准工具调用'},
             {value:'legacy-functions', label:'Legacy · function_call'},
             {value:'qwen25', label:'Qwen2.5 · JSON'},
-            {value:'qwen-json', label:'Qwen3 · JSON'},
+            {value:'qwen-json', label:'通用 <tool_call> JSON · Qwen3 等'},
             {value:'qwen', label:'Qwen Coder / 3.5+ · Function XML'},
             {value:'deepseek-v3', label:'DeepSeek V3 / R1 · JSON 代码块'},
             {value:'deepseek-v31', label:'DeepSeek V3.1 · JSON'},
+            {value:'field-auto', label:'现场兼容 · Function XML / JSON / V4 DSML'},
+            {value:'deepseek-v4-json', label:'DeepSeek V4 · DSML 或 <tool_call> JSON'},
             {value:'deepseek-v4', label:'DeepSeek V4 · DSML tool_calls'},
             {value:'deepseek-v41', label:'DeepSeek V4.1 · DSML calls'},
             {value:'deepseek', label:'DeepSeek V3.2 · DSML'},
@@ -487,7 +489,7 @@ function Edit({ editor, config, close, save }: {
         </Col>)}</Row>
       </>}
       <Form.Item name="protocolText" label="协议适配配置"
-        extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值。仅对可信模板设置 allowToolText 为 true，允许正文与独立工具块混排。'}>
+        extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值。仅对可信模板启用正文混排。现场兼容模式需要保留开头说明时，合并设置 {"allowToolText":true}。'}>
         <Input.TextArea rows={3} placeholder={'{"tools":"legacy-functions","reasoning":"reasoning-field"}'} />
       </Form.Item>
       <Form.Item name="enabled" valuePropName="checked"><Checkbox>启用</Checkbox></Form.Item>
@@ -675,7 +677,7 @@ function Lab({ config, apiBaseUrl, trustFile }: { config: Config; apiBaseUrl: st
       description={state.value.error?.message} />}
     {(transport || compatibility) && <Row gutter={[16, 16]}>
       {transport && <Col xs={24} xl={12}><Card title="HTTPS 连接及认证"><Code value={json(transport.value)} /></Card></Col>}
-      {compatibility && <Col xs={24} xl={12}><Card title="客户端协议兼容性"><Code value={json(compatibility.value)} /></Card></Col>}
+      {compatibility && <Col xs={24} xl={12}><Card title="客户端协议兼容性">{compatibility.value?.nativeToolRequest === false && <Alert type="info" message="本次请求未携带工具，仅验证普通对话。请在请求日志中选择实际工具请求进行离线诊断。" />}<Code value={json(compatibility.value)} /></Card></Col>}
     </Row>}
     <Row gutter={[16, 16]}>{Object.entries(stages).map(([key, label]) => <Col xs={24} xl={12} key={key}><Card title={label}>
       {current.filter(record => record.stage === key).length ? <Code value={current.filter(record => record.stage === key)

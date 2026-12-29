@@ -1,3 +1,4 @@
+import {convertedChoices} from '../protocol/native-tools.js';
 import {Observation} from './protocol-observation.js';
 import { isLiteLLM } from './config.js';
 import { applyParameters } from '../protocol/parameters.js';
@@ -252,6 +253,11 @@ export async function proxy(options: {
       if (!started) { writer.start(status); started = true; }
       await writer.write(event, signal);
     };
+    // Native calls are atomic. A stop frame can precede an upstream error
+    // or EOF, so retain it (and subsequent usage frames) until verified DONE.
+    const pending:Array<()=>Promise<void>>=[];
+    let buffered=0;
+    const flush=async()=>{for(const write of pending)await write();pending.length=0;};
     for await (const event of readEvents(result.body, bounds.eventBytes, bounds.streamBytes)) {
       metrics.firstSseEventMs ??= Math.round(performance.now() - start);
       const eventName = event.other.filter(line => line.startsWith('event:')).at(-1)?.slice(6).trim();
@@ -275,9 +281,11 @@ export async function proxy(options: {
           const usage = response.normalize(marker, true, eventName);
           if (!viaFramework && isObject(usage.usage)) {
             recordUsage(metrics, usage.usage);
+            await flush();
             await send(eventText({ other:[], data:JSON.stringify({ choices:[], usage:usage.usage }) }));
           }
         }
+        await flush();
         options.history?.event('done');
         await report('gateway', { status, event: '[DONE]' });
         await send(eventText({ other:terminal ? event.other.filter(line => !line.startsWith('event:')) : event.other, data:'[DONE]' }));
@@ -315,10 +323,17 @@ export async function proxy(options: {
         lastUsageFrame = fingerprint;
       }
       const encoded=JSON.stringify(data);
-      options.history?.output(data,true,encoded);
-      await report('gateway', { status, event: data, fields: event.other });
-      const other = eventName && eventName === protocol.usageEvent ? event.other.filter(line => !line.startsWith('event:')) : event.other;
-      await send(eventText({ other, data: encoded }));
+      const write=async()=>{
+        options.history?.output(data,true,encoded);
+        await report('gateway', { status, event: data, fields: event.other });
+        const other = eventName && eventName === protocol.usageEvent ? event.other.filter(line => !line.startsWith('event:')) : event.other;
+        await send(eventText({ other, data: encoded }));
+      };
+      if(pending.length || choices.some(c=>convertedChoices.has(c))){
+        buffered+=Buffer.byteLength(encoded)+Buffer.byteLength(event.data??'');
+        if(pending.length>=64 || buffered>8*1024*1024)throw protocolError('等待 SSE 结束时工具响应超过缓存限制');
+        pending.push(write);
+      }else await write();
     }
     if (!done) throw protocolError('上游在 SSE 结束标记前断开');
     completedResponse=true;

@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {protocolSchema,type Protocol} from '../protocol/compat-schema.js';
+import {nativeRejections,parameterFailures} from '../protocol/native-tools.js';
 import {ResponseProtocol} from '../protocol/compat.js';
 import {isObject,type JsonObject} from '../protocol/rules.js';
 
@@ -23,7 +24,7 @@ export const sample=z.object({
   names:z.array(name).max(128),frames:z.array(frame).min(1).max(4096)
 }).strict();
 type Frame=z.infer<typeof frame>;
-export type ReplayEvidence={arguments:string[];valid:boolean};
+export type ReplayEvidence={arguments:string[];valid:boolean;rejection?:string};
 export function replayField(input:unknown,evidence?:ReplayEvidence){
   const data=sample.parse(input);
   const tools=data.names.map(name=>{
@@ -59,6 +60,7 @@ export function replayField(input:unknown,evidence?:ReplayEvidence){
       }
       ended=!!choice.finish_reason;
     }
+    if(!ended&&!data.complete)return 'incomplete';
     parser.assertFinished();
     if(!ended||!data.complete)return 'incomplete';
     if(evidence){
@@ -74,7 +76,10 @@ export function replayField(input:unknown,evidence?:ReplayEvidence){
       }
     }
     return (calls.size?'calls/'+[...calls.values()].join(','):'text')+(reasoning?'/reasoning':'');
-  }catch{return 'rejected';}
+  }catch(error){
+    if(evidence&&isObject(error))evidence.rejection=nativeRejections.get(error)??(parameterFailures.has(error)?'schema':'protocol');
+    return 'rejected';
+  }
 }
 
 // Keep only protocol syntax. Match tags across deltas, then restore the number and

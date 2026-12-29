@@ -1,0 +1,22 @@
+﻿model,record,upstreamFrames,gatewayFrames,finding,V3,V4_recommended,rule,rawHttpCalls,simulatedDone
+0731,a8300686,100,99,unknown,prose,unfinished,,0,not-attempted
+0731,8bf667f5,81,80,unknown,prose,unfinished,,0,not-attempted
+0731,2b1e63e2,71,70,unknown,prose,unfinished,,0,not-attempted
+0731,d694280a,69,68,unknown,prose,unfinished,,0,not-attempted
+0731,2f5a0fb4,69,68,unknown,prose,unfinished,,0,not-attempted
+0731,792fb47f,310,309,parameters,partial-schema-only,partial-schema-only,,0,partial-schema-only
+0731,b8fcd0e4,165,164,unknown,prose,unfinished,,0,not-attempted
+0731,474f6ff5,434,433,parameters,partial-schema-only,partial-schema-only,,0,partial-schema-only
+0731,0e7ab6dd,57,56,unknown,prose,unfinished,,0,not-attempted
+0731,999e960b,402,401,parameters,upstream_protocol_error,schema,#2 type,0,upstream_protocol_error
+0731,e53f5b77,102,101,unknown,prose,unfinished,,0,not-attempted
+0731,b1793d81,66,65,unknown,prose,unfinished,,0,not-attempted
+0731,7d80a966,90,89,unknown,prose,unfinished,,0,not-attempted
+flash,a757d5f2,103,102,,envelope,tool_calls,,0,match
+flash,42912a14,113,112,,envelope,tool_calls,,0,match
+flash,014d58a4,110,109,,envelope,tool_calls,,0,match
+flash,b3c8bb89,178,177,,envelope,tool_calls,,0,match
+flash,5126f2ee,79,78,,envelope,tool_calls,,0,match
+flash,089b5ca5,183,182,,envelope,tool_calls,,0,match
+flash,2ec5f92e,172,171,,envelope,tool_calls,,0,match
+flash,2c99ff72,73,72,,envelope,tool_calls,,0,match

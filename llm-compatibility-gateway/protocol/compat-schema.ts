@@ -5,7 +5,7 @@ const usagePath = z.string().max(128).refine(value =>
   value.split('.').every(key => /^[A-Za-z][A-Za-z0-9_]*$/.test(key) && !['prototype', 'constructor'].includes(key)));
 export const protocolSchema = z.object({
   tools: z.enum(['openai', 'legacy-functions', 'qwen', 'qwen25', 'qwen-json', 'deepseek',
-    'deepseek-v3', 'deepseek-v31', 'deepseek-v4', 'deepseek-v41', 'glm']).optional(),
+    'deepseek-v3', 'deepseek-v31', 'deepseek-v4', 'deepseek-v4-json', 'field-auto', 'deepseek-v41', 'glm']).optional(),
   allowToolText: z.boolean().optional(),
   reasoning: z.enum(['openai', 'reasoning-field', 'thinking-field', 'think-tags', 'prefilled-think']).optional(),
   images: z.enum(['openai', 'flat-image-url']).optional(),

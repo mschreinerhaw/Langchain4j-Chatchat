@@ -8,11 +8,28 @@ import { protocolError } from './sse.js';
 import {outer,verifyEnvelope, type Format, type Call} from './native-envelope.js';
 type Decoder = { feed(text: string, end: boolean): string };
 type Output = {content:string; reasoning:string; calls:Call[]};
-type State = { decoder: Decoder; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
+type State = { decoder?: Decoder; format?: Format; pending: string; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
 const require = createRequire(import.meta.url);
+export const convertedChoices=new WeakSet<object>();
 export const incompleteEnvelopes=new WeakSet<object>();
 export const parameterFailures = new WeakSet<object>();
-const fail = () => protocolError('原生工具调用不完整、重复或与请求冲突');
+const reasons = {
+  declaration:'工具声明缺失、重名或名称无效', choices:'响应选项超过上限', prefix:'协议前缀过长',
+  index:'choice.index 缺失或无效', ended:'已结束的选项又收到分片', content:'content 不是文本',
+  size:'响应文本超过解析上限', decoder:'解析器拒绝报文或工具调用未闭合', reasoning:'推理字段与正文推理标记冲突',
+  marker:'原生标记未被当前解析器完整识别', empty:'结束原因是 tool_calls 但未收到工具调用',
+  mixed:'标准工具调用与原生工具标记同时出现', prose:'工具调用与非空正文混排',
+  finish:'工具调用结束原因不允许提交', parallel:'请求禁止并行工具调用却返回多次调用',
+  envelope:'原始调用边界或参数与解析结果不一致', undeclared:'工具未在请求中声明',
+  selection:'工具调用违反 tool_choice 限制', duplicate:'同一响应重复提交相同工具及参数',
+  unfinished:'流结束前缺少结束帧',
+};
+export const nativeRejections=new WeakMap<object,string>();
+function fail(reason:keyof typeof reasons) {
+  const error=protocolError('原生工具调用拒绝 ['+reason+'] '+reasons[reason]);
+  nativeRejections.set(error,reason);
+  return error;
+}
 
 // Symphony treats a literal tool delimiter as a terminal even inside JSON strings.
 // JSON's Unicode escape preserves the string value and works across delta boundaries.
@@ -52,40 +69,129 @@ export class NativeTools {
   private readonly declarations = new Map<string,JsonObject>();
   private readonly tools: string;
 
-  constructor(private format: Format, private request: JsonObject, private mixed = false) {
+  constructor(private format: Format | 'deepseek-v4-json' | 'field-auto', private request: JsonObject, private mixed = false) {
     const tools = Array.isArray(request.tools) ? request.tools : [];
     this.tools = JSON.stringify(tools);
     for (const tool of tools) {
       const entry = tool?.function;
       if (tool?.type !== 'function' || typeof entry?.name !== 'string' ||
-          !/^[\w-]{1,128}$/.test(entry.name) || this.declarations.has(entry.name)) throw fail();
+          !/^[\w-]{1,128}$/.test(entry.name) || this.declarations.has(entry.name)) throw fail('declaration');
       this.declarations.set(entry.name,entry);
     }
   }
 
   private start(): State {
-    if (this.states.size >= 16) throw fail();
+    if (this.states.size >= 16) throw fail('choices');
+    return {pending:'',emitted:0,raw:'',bytes:0,prose:false,standard:false,ended:false};
+  }
+
+  // Stream ordinary prose. Hold only a possible opening tag until its syntax
+  // is known. Once selected the same Symphony decoder owns the entire batch.
+  private route(state: State, item: JsonObject, text: string, ending: boolean) {
+    const input=state.pending+text;
+    state.pending='';
+    const markers=['<tool_call>','<｜DSML｜tool_calls>'];
+    const at=input.search(/<tool_call>|<｜DSML｜tool_calls>/);
+    let split=at<0?input.length:at;
+    if(at<0){
+      const last=input.lastIndexOf('<');
+      if(last>=0 && input.length-last<32 && markers.some(m=>m.startsWith(input.slice(last)))){
+        if(!ending)split=last;
+        else if(input.length-last>=5)throw fail('unfinished');
+      }
+    }
+    const prose=input.slice(0,split);
+    state.raw+=prose;
+    state.emitted+=prose.length;
+    if(prose.trim())state.prose=true;
+    if(prose || item.content!=null)item.content=prose;
+    const rest=input.slice(split);
+    if(at<0){
+      state.pending=rest;
+      if(ending && !state.standard && !state.literal) {
+        if(rest || state.raw.includes('<think>') || state.raw.includes('</think>'))throw fail('unfinished');
+      }
+      return;
+    }
+    if(/^[ \t]*(?:```|~~~|>)/.test(state.raw)){
+      item.content=prose+rest;
+      state.literal=true;
+      return;
+    }
+    if(state.standard)throw fail('mixed');
+    if(state.prose && !this.mixed)throw fail('prose');
+    if(rest.startsWith(markers[1]))state.format='deepseek-v4';
+    else {
+      const body=rest.slice(markers[0].length).trimStart();
+      if(!ending && (!body || ('<function='.startsWith(body) && body!=='<function='))){
+        if(rest.length>4096)throw fail('prefix');
+        state.pending=rest;
+        return;
+      }
+      if(body.startsWith('{'))state.format='qwen-json';
+      else if(body.startsWith('<function='))state.format='qwen';
+      else throw fail('marker');
+    }
+    return rest;
+  }
+
+  // Commit once per choice. Never retry malformed input with another parser.
+  private select(state: State, text: string, ending: boolean): string | undefined {
+    if (state.decoder) return text;
+    let format = this.format==='field-auto' ? state.format : this.format;
+    if(!format)throw fail('marker');
+    if (format === 'deepseek-v4-json') {
+      text = state.pending + text;
+      const prefix = text.trimStart();
+      if (!ending && '<tool_call>'.startsWith(prefix) && prefix !== '<tool_call>') {
+        if (text.length > 4096) throw fail('prefix');
+        state.pending = text;
+        return;
+      }
+      state.pending = '';
+      format = prefix.startsWith('<tool_call>') ? 'qwen-json' : 'deepseek-v4';
+    }
     try {
       const { Decoder } = require(process.cwd() + '/native/gateway.node');
-      const json = ['qwen25','qwen-json'].includes(this.format) ? new JsonStrings() : undefined;
-      return {decoder:new Decoder(this.format,this.tools),json,emitted:0,raw:'',bytes:0,prose:false,standard:false,ended:false};
+      state.format = format;
+      if (format === 'qwen25' || format === 'qwen-json') state.json = new JsonStrings();
+      state.decoder = new Decoder(format,this.tools);
+      return text;
     } catch { throw protocolError('无法初始化原生协议解析器'); }
   }
 
   convert(choice: JsonObject, item: JsonObject, stream: boolean) {
     const index = choice.index;
-    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) throw fail();
+    if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) throw fail('index');
     const state = this.states.get(index) ?? this.start();
     this.states.set(index,state);
-    if (state.ended || (item.content != null && typeof item.content !== 'string')) throw fail();
+    if (state.ended) throw fail('ended');
+    if (item.content != null && typeof item.content !== 'string') throw fail('content');
     if (item.function_call || (Array.isArray(item.tool_calls) && item.tool_calls.length)) state.standard = true;
     const text = item.content ?? '';
     state.bytes += Buffer.byteLength(text);
-    if (state.bytes > 2_000_000) throw fail();
+    if (state.bytes > 2_000_000) throw fail('size');
     const ending = !stream || Boolean(choice.finish_reason);
     state.ended = ending;
     if(state.literal) return;
-    const safe = state.json?.protect(text) ?? text;
+    let lead='';
+    let fragment=text;
+    if(this.format==='field-auto' && !state.decoder){
+      const routed=this.route(state,item,text,ending);
+      if(routed===undefined){
+        if(ending && !state.standard && !state.literal && choice.finish_reason==='tool_calls')throw fail('empty');
+        return;
+      }
+      fragment=routed;
+      lead=String(item.content??'');
+      item.content='';
+    }
+    const selected = this.select(state,fragment,ending);
+    if (selected === undefined) {
+      if (item.content != null) item.content = '';
+      return;
+    }
+    const safe = state.json?.protect(selected) ?? selected;
     state.raw += safe;
     if(state.raw.length<=safe.length+64 && /^[ \t]*(?:```|~~~|>)/.test(state.raw)){
       // A dialect may have held the first one or two backticks as a partial terminal.
@@ -95,9 +201,10 @@ export class NativeTools {
     }
     try {
       this.decode(choice,item,stream,state,safe,ending);
+      if(lead)item.content=lead+(item.content??'');
     } catch(error) {
       if(ending&&isObject(error)){
-        const tag=outer[this.format];
+        const tag=outer[state.format!];
         const close=tag.startsWith('｜tool')?'<｜tool▁calls▁end｜>':'</'+tag+'>';
         if(state.raw.lastIndexOf('<'+tag+'>')>state.raw.lastIndexOf(close))incompleteEnvelopes.add(error);
       }
@@ -107,48 +214,52 @@ export class NativeTools {
 
   private decode(choice:JsonObject,item:JsonObject,stream:boolean,state:State,safe:string,ending:boolean){
     let output: Output;
-    try { output = JSON.parse(state.decoder.feed(safe,ending)); }
-    catch { throw fail(); }
+    try { output = JSON.parse(state.decoder!.feed(safe,ending)); }
+    catch { throw fail('decoder'); }
     state.emitted+=output.content.length;
     if (output.content.trim()) state.prose = true;
     if (output.content || item.content != null) item.content = output.content;
     if (output.reasoning) {
-      if (item.reasoning_content != null) throw fail();
+      if (item.reasoning_content != null) throw fail('reasoning');
       item.reasoning_content = output.reasoning;
     }
     if (!ending) return;
     const raw = state.raw.trimEnd().replace(/^<think>[\s\S]*?<\/think>\s*/, '');
     const calls = output.calls;
     if (!calls.length) {
-      if (/^\s*<(?:tool_call>|｜DSML｜|｜tool▁calls▁begin｜|think>)/.test(raw) ||
-          (!state.standard && choice.finish_reason === 'tool_calls')) throw fail();
+      if(this.format==='field-auto')throw fail('marker');
+      if (/^\s*<(?:tool_call>|｜DSML｜|｜tool▁calls▁begin｜|think>)/.test(raw)) throw fail('marker');
+      if (!state.standard && choice.finish_reason === 'tool_calls') throw fail('empty');
       return;
     }
-    if (state.standard || (!this.mixed && state.prose) ||
-        !['stop','tool_calls'].includes(String(choice.finish_reason)) ||
-        (calls.length > 1 && this.request.parallel_tool_calls === false)) throw fail();
-    try { verifyEnvelope(this.format,raw,calls,this.mixed); } catch { throw fail(); }
+    if (state.standard) throw fail('mixed');
+    if (!this.mixed && state.prose) throw fail('prose');
+    if (!['stop','tool_calls'].includes(String(choice.finish_reason))) throw fail('finish');
+    if (calls.length > 1 && this.request.parallel_tool_calls === false) throw fail('parallel');
+    try { verifyEnvelope(state.format!,raw,calls,this.mixed,this.format==='field-auto'); } catch { throw fail('envelope'); }
     const selection = this.request.tool_choice;
     const previous: unknown[] = [];
     item.tool_calls = calls.map(([name,args],i) => {
       const entry = this.declarations.get(name);
-      if (!entry || (selection != null && selection !== 'auto' && selection !== 'required' &&
-          !(isObject(selection) && selection.type === 'function' && isObject(selection.function) && selection.function.name === name))) throw fail();
-      try { validateTool(compileTool(entry),args); }
+      if (!entry) throw fail('undeclared');
+      if (selection != null && selection !== 'auto' && selection !== 'required' &&
+          !(isObject(selection) && selection.type === 'function' && isObject(selection.function) && selection.function.name === name)) throw fail('selection');
+      try { validateTool(compileTool(entry),args,i+1); }
       catch (error) {
         if (isObject(error)) parameterFailures.add(error);
         throw error;
       }
       const signature = [name,JSON.parse(args)];
-      if (previous.some(other=>isDeepStrictEqual(other,signature))) throw fail();
+      if (previous.some(other=>isDeepStrictEqual(other,signature))) throw fail('duplicate');
       previous.push(signature);
       return { ...(stream ? {index:i} : {}), id:'call_'+randomUUID(),type:'function',function:{name,arguments:args} };
     });
+    convertedChoices.add(choice);
     choice.finish_reason = 'tool_calls';
     if (!stream && !item.content) item.content = null;
   }
 
   assertFinished() {
-    for (const state of this.states.values()) if (!state.ended) throw fail();
+    for (const state of this.states.values()) if (!state.ended) throw fail('unfinished');
   }
 }

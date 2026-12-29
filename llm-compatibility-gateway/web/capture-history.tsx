@@ -13,8 +13,8 @@ type Listing={storage:Storage;rows:Entry[];page:number;total:number;principals:{
 type Filters={principal?:string;task?:string;model?:string;status?:string;request?:string;session?:string;from?:number;to?:number};
 type Apply=(model:Model,config:Protocol)=>void;
 const path='/admin/request-capture/history';
-const options=['openai','qwen','qwen-json','qwen25','deepseek','deepseek-v3','deepseek-v31','deepseek-v4','deepseek-v41','glm']
-  .map(value=>({label:value,value}));
+const options=['openai','qwen','qwen-json','qwen25','deepseek','deepseek-v3','deepseek-v31','deepseek-v4','deepseek-v4-json','field-auto','deepseek-v41','glm']
+  .map(value=>({label:value==='field-auto'?'现场兼容 · 试用正文混排':value,value}));
 async function post<T>(action:string,body:unknown):Promise<T>{
   const zip=body instanceof File;
   const res=await fetch(path+action,{method:'POST',headers:{'content-type':zip?'application/zip':'application/json'},
@@ -37,9 +37,9 @@ function Reports({rows}:{rows:Report[]}){
       {title:'线索',render:(_,r)=>r.issue?({parameters:'参数校验失败',truncated:'截断',unknown:'未识别标记',marker:'正文含工具标记',http:'上游 HTTP 错误',protocol:'协议错误',cancelled:'取消',other:'其他错误'})[r.issue]:'—'},
       {title:'识别 / 推理',render:(_,r)=>r.results.map(v=>label(v.detected)+' · '+label(v.reasoning)).join(', ')||r.issue||'无输出'},
       {title:'网关记录',render:(_,r)=>r.results.map(v=>label(v.actual)).join(', ')},
-      {title:'原配置回放',render:(_,r)=>r.results.map(v=>label(v.current)).join(', ')},
+      {title:'原配置回放',render:(_,r)=>r.results.map(v=>label(v.current)+(v.rejection?' ['+v.rejection+']':'')).join(', ')},
       {title:'比对',render:(_,r)=>r.results.map(v=>v.matches?'一致':'有差异').join(', ')},
-      {title:'试用解析器 / 结果',render:(_,r)=>r.results.map(v=>v.trial+' · '+label(v.tested)).join(', ')},
+      {title:'试用解析器 / 结果',render:(_,r)=>r.results.map(v=>v.trial+(v.prefilled?' · 预填推理':'')+' · '+label(v.tested)+(v.trialRejection?' ['+v.trialRejection+']':'')).join(', ')},
       {title:'建议',render:(_,r)=>r.results.map(v=>v.suggested?.tools??'保留配置').join(', ')}
     ]}/>;
 }

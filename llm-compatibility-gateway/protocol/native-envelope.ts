@@ -1,8 +1,9 @@
+import {safeLead} from './tool-lead.js';
 import {isDeepStrictEqual} from 'node:util';
 import type {Protocol} from './compat-schema.js';
 import {protocolError} from './sse.js';
 
-export type Format = Exclude<Protocol['tools'], undefined|'openai'|'legacy-functions'>;
+export type Format = Exclude<Protocol['tools'], undefined|'field-auto'|'deepseek-v4-json'|'openai'|'legacy-functions'>;
 export type Call = [string,string,boolean];
 const fail = () => protocolError('原生调用的边界、参数或上下文不安全');
 export const outer:Record<Format,string> = {
@@ -70,7 +71,7 @@ function verifyTags(format:Format, body:string, [name,args]:Call) {
 
 // Symphony alone decodes calls. Require explicit block boundaries and closed
 // subcalls on the wire even when the library can recover a partial message.
-export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boolean) {
+export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boolean,field=false) {
   const token = outer[format];
   const begin = '<'+token+'>';
   const special = token.startsWith('｜tool');
@@ -86,7 +87,9 @@ export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boole
     const [body,tail]=pair;
     // Indented Markdown is also code, even without a fence.
     if(/(?:^|\n)(?: {4}|\t)[ \t]*$/.test(prose)) throw fail();
-    if(prose.trim() && (!mixed || (!special && !/\n$/.test(prose)) || /[`]|~~~|^\s*>|^ {4}|["'“”]|[:：]\s*$/m.test(prose))) throw fail();
+    if(field){
+      if(tail.trim() || (prose.trim() && (!mixed || !safeLead(prose,calls)))) throw fail();
+    }else if(prose.trim() && (!mixed || (!special && !/\n$/.test(prose)) || /[`]|~~~|^\s*>|^ {4}|["'“”]|[:：]\s*$/m.test(prose))) throw fail();
     if(tail.trim() && (!mixed || !tail.startsWith('\n'))) throw fail();
     prose=tail;
     let blocks=[body];

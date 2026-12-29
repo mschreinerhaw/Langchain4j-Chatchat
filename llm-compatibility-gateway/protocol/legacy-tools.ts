@@ -114,7 +114,7 @@ export function compileTool(entry: JsonObject) {
   }
 }
 
-export function validateTool(validate: ValidateFunction | undefined, text: string) {
+export function validateTool(validate: ValidateFunction | undefined, text: string, ordinal?: number) {
   if (!validate || '$async' in validate) throw protocolError('上游调用了当前请求未允许的函数');
   let args: unknown;
   try { args = JSON.parse(text); }
@@ -122,7 +122,12 @@ export function validateTool(validate: ValidateFunction | undefined, text: strin
   let valid = false;
   try { valid = isObject(args) && validate(args); }
   catch { /* Validator failure is also a protocol error. */ }
-  if (!valid) throw protocolError('上游工具参数不符合 JSON Schema');
+  if (!valid) {
+    const keyword=validate.errors?.[0]?.keyword;
+    const rule=keyword && ['type','required','additionalProperties','enum','const','pattern','minItems','maxItems','oneOf','anyOf','minimum','maximum','minLength','maxLength'].includes(keyword)?keyword:'validation';
+    // Do not log Ajv params, paths, messages, values or customer schema names.
+    throw protocolError('上游工具参数不符合 JSON Schema'+(ordinal===undefined?'':' [schema] #'+ordinal+' '+rule));
+  }
 }
 
 export class LegacyToolResponse {

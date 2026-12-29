@@ -103,6 +103,9 @@ export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boole
     if(field){
       if(tail.trim()) throw new EnvelopeRejection('tail');
       if(prose.trim() && (!mixed || !(adaptive?executionContext(prose):safeLead(prose,calls)))) throw new EnvelopeRejection('context');
+    }else if(format==='qwen25'){
+      if(prose.trim() && (!mixed || !executionContext(prose)))throw new EnvelopeRejection('context');
+      if(tail.trim() && !executionContext(tail+'\n'))throw new EnvelopeRejection('tail');
     }else if(prose.trim() && (!mixed || (!special && !/\n$/.test(prose)) || /[`]|~~~|^\s*>|^ {4}|["'“”]|[:：]\s*$/m.test(prose))) throw fail();
     if(tail.trim() && (!mixed || !tail.startsWith('\n'))) throw fail();
     prose=tail;

@@ -9,7 +9,7 @@ import { protocolError } from './sse.js';
 import {strictJson,EnvelopeRejection,outer,verifyEnvelope, type Format, type Call} from './native-envelope.js';
 type Decoder = { feed(text: string, end: boolean): string };
 type Output = {content:string; reasoning:string; calls:Call[]};
-type State = { background?: boolean; decoder?: Decoder; format?: Format; pending: string; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
+type State = { thoughtTail?: string; thoughtMarker?: boolean; background?: boolean; decoder?: Decoder; format?: Format; pending: string; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
 const require = createRequire(import.meta.url);
 export const convertedChoices=new WeakSet<object>();
 export const incompleteEnvelopes=new WeakSet<object>();
@@ -24,6 +24,7 @@ const reasons = {
   envelope:'原始调用边界或参数与解析结果不一致', undeclared:'工具未在请求中声明',
   selection:'工具调用违反 tool_choice 限制', duplicate:'同一响应重复提交相同工具及参数',
   unfinished:'流结束前缺少结束帧',
+  reasoningOnly:'工具标记仅出现在推理中，未收到正文或标准调用，未下发工具',
   background:'后台结果不是可验证的只读工具请求，已阻止作为最终正文交付',
 };
 export const nativeRejections=new WeakMap<object,string>();
@@ -138,10 +139,11 @@ export class NativeTools {
     const input=state.pending+text;
     state.pending='';
     const adaptive=this.format==='adaptive';
-    const markers=adaptive?['<tool_call>','<｜DSML｜tool_calls>','<｜DSML｜function_calls>','<｜DSML｜ calls>']:['<tool_call>','<｜DSML｜tool_calls>'];
+    const pinned=this.format==='qwen25';
+    const markers=pinned?['<tool_call>']:adaptive?['<tool_call>','<｜DSML｜tool_calls>','<｜DSML｜function_calls>','<｜DSML｜ calls>']:['<tool_call>','<｜DSML｜tool_calls>'];
     const bg='<background-result';
     markers.push(bg);
-    const at=adaptive?input.search(/<tool_call>|<｜DSML｜(?:tool_calls|function_calls| calls)>/):input.search(/<tool_call>|<｜DSML｜tool_calls>/);
+    const at=pinned?input.indexOf(markers[0]):adaptive?input.search(/<tool_call>|<｜DSML｜(?:tool_calls|function_calls| calls)>/):input.search(/<tool_call>|<｜DSML｜tool_calls>/);
     const bgAt=input.indexOf(bg);
     if(state.background || (bgAt>=0 && (at<0 || bgAt<at))){
       if(state.standard)throw fail('mixed');
@@ -149,7 +151,7 @@ export class NativeTools {
       state.background=true;
       item.content='';
       if(!ending){state.pending=input;return;}
-      state.format='qwen-json';
+      state.format=pinned?'qwen25':'qwen-json';
       return this.workbookIntent(input);
     }
     let split=at<0?input.length:at;
@@ -180,6 +182,10 @@ export class NativeTools {
     }
     if(state.standard)throw fail('mixed');
     if(state.prose && !this.mixed)throw fail('prose');
+    if(pinned){
+      state.format='qwen25';
+      return rest;
+    }
     if(rest.startsWith(markers[1]))state.format='deepseek-v4';
     else if(adaptive&&rest.startsWith(markers[2]))state.format='deepseek';
     else if(adaptive&&rest.startsWith(markers[3]))state.format='deepseek-v41';
@@ -244,9 +250,18 @@ export class NativeTools {
     if(state.literal) return;
     let lead='';
     let fragment=text;
-    if((this.format==='field-auto'||this.format==='adaptive') && !state.decoder){
+    if(this.format==='qwen25' && !state.thoughtMarker){
+      for(const field of ['reasoning_content','reasoning','thinking']){
+        if(typeof item[field]!=='string')continue;
+        const thought=(state.thoughtTail??'')+item[field];
+        if(/<tool_call>|<background-result[ >]/.test(thought)){state.thoughtMarker=true;break;}
+        state.thoughtTail=thought.slice(-18);
+      }
+    }
+    if((this.format==='field-auto'||this.format==='adaptive'||this.format==='qwen25') && !state.decoder){
       const routed=this.route(state,item,text,ending);
       if(routed===undefined){
+        if(ending && state.thoughtMarker && !state.standard && !state.prose)throw fail('reasoningOnly');
         if(ending && !state.standard && !state.literal && choice.finish_reason==='tool_calls')throw fail('empty');
         return;
       }
@@ -295,7 +310,7 @@ export class NativeTools {
     const raw = state.raw.trimEnd().replace(/^<think>[\s\S]*?<\/think>\s*/, '');
     const calls = output.calls;
     if (!calls.length) {
-      if(this.format==='field-auto'||this.format==='adaptive')throw fail('marker');
+      if(this.format==='field-auto'||this.format==='adaptive'||this.format==='qwen25')throw fail('marker');
       if (/^\s*<(?:tool_call>|｜DSML｜|｜tool▁calls▁begin｜|think>)/.test(raw)) throw fail('marker');
       if (!state.standard && choice.finish_reason === 'tool_calls') throw fail('empty');
       return;

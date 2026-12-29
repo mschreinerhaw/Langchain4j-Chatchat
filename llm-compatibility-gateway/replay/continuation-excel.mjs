@@ -30,7 +30,7 @@ for await(const e of readEvents(createReadStream(dir+'/gateway-10'))){
 }
 assert.ok(final.trim()&&done);
 assert.ok(JSON.stringify(steps.map(s=>s.results)).includes('19100'));
-for(const mode of ['field-auto','adaptive']){
+for(const mode of process.argv.includes('--qwen25') ? ['qwen25'] : ['field-auto','adaptive']){
   const result=await continueTask({tools:mode,allowToolText:true},tools,steps,0,{start,final});
   console.log(JSON.stringify({mode,...result,reportMatched:!result.error}));
   if(!process.argv.includes('--baseline'))assert.deepEqual(result,{requests:10,results:11});

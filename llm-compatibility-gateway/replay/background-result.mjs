@@ -7,7 +7,7 @@ const name='runtime_python_excel_inspect',args={name:'input/data/0/01-季度对�
 const block='<background-result>\n<tool>\n<name>'+name+'</name>\n<arguments>\n'+JSON.stringify(args)+'\n</arguments>\n</tool>\n</background-result>';
 const messages=[{role:'user',content:'分析表格 '+args.name}];
 const tools=declarations([[name,args]]);
-const protocol={tools:'field-auto',allowToolText:true};
+const protocol={tools:process.argv.includes('--qwen25')?'qwen25':'field-auto',allowToolText:true};
 function play(text,width,options={},finish='stop',config=protocol){
   const parser=new ResponseProtocol(config,{messages,tools,...options});
   const calls=[];let content='',end;

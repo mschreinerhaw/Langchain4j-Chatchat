@@ -96,6 +96,7 @@ for(const file of readdirSync(dir).filter(n=>n.endsWith('.zip')&&(process.argv.i
       end:data.frames.at(-1).end??null,done:row.upstream.events.at(-1)==='done',original:original.error,failedAt:original.frame};
     if(continuation){
       if(info.parser!=='field-auto'||!data.protocol.allowToolText||info.observed!=='qwen-json'||info.end!=='stop')continue;
+      if(process.argv.includes('--qwen25'))data.protocol={...data.protocol,tools:'qwen25'};
       const raw=await viaHttp(data,data.protocol,false);
       const block=text.slice(text.indexOf('<tool_call>'));
       const expected=[JSON.parse(block.split('</tool_call>')[0].slice('<tool_call>'.length))];

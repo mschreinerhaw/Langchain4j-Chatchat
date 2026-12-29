@@ -50,7 +50,9 @@ def run(directory, image, source=False):
                   'sh','-ec','tar -xf - -C /records && exec node replay/customer-replay.mjs /records --batches --assess "$@"','sh']
             if '--gate' in sys.argv:cmd.append('--gate')
             if '--adaptive' in sys.argv:cmd.append('--adaptive')
-            if '--continue-task' in sys.argv:cmd.append('--continue-task')
+            if '--continue-task' in sys.argv:
+                cmd.append('--continue-task')
+                if '--qwen25' in sys.argv:cmd.append('--qwen25')
             with subprocess.Popen(cmd,stdin=subprocess.PIPE) as child:
                 with tarfile.open(fileobj=child.stdin,mode='w|') as archive:
                     for filename,content in sorted(payloads.items()):

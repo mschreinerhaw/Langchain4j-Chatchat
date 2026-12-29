@@ -35,16 +35,18 @@ export class UnclosedReasoning extends GatewayError {
       : prefilled ? '预填推理缺少 </think>，请核对上游是否实际使用预填推理' : '上游在推理标签闭合前结束');
   }
 }
-function thinkDelta(state: Think, fragment: string, ending: boolean, limited: boolean, prefilled: boolean) {
+function thinkDelta(state: Think, fragment: string, ending: boolean, limited: boolean, prefilled: boolean, trimPrefix: boolean) {
   let input = state.pending + fragment;
   state.pending = '';
   if (state.mode === 'prefix') {
-    if (!ending && opening.startsWith(input) && input !== opening) {
+    const prefix = trimPrefix ? input.trimStart() : input;
+    if (!ending && opening.startsWith(prefix) && prefix !== opening) {
+      if (input.length > 4096) throw protocolError('推理前缀超出长度限制');
       state.pending = input;
       return { content:'', reasoning:'' };
     }
-    state.mode = input.startsWith(opening) ? 'thinking' : 'text';
-    if (state.mode === 'thinking') input = input.slice(opening.length);
+    state.mode = prefix.startsWith(opening) ? 'thinking' : 'text';
+    if (state.mode === 'thinking') input = prefix.slice(opening.length);
   }
   if (state.mode === 'text') return { content:input, reasoning:'' };
   const close = input.indexOf(closing);
@@ -170,7 +172,7 @@ export class ResponseProtocol {
       item.reasoning_content = item[field];
       delete item[field];
     } else if (this.config.reasoning === 'think-tags' || this.config.reasoning === 'prefilled-think' ||
-        (!this.config.reasoning && (this.config.tools === 'deepseek-v4-json' || this.config.tools === 'field-auto' || this.config.tools === 'adaptive'))) {
+        (!this.config.reasoning && (this.config.tools === 'qwen25' || this.config.tools === 'deepseek-v4-json' || this.config.tools === 'field-auto' || this.config.tools === 'adaptive'))) {
       const index = choice.index;
       if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) throw protocolError('推理分片缺少合法 choice.index');
       const existing = this.thinking.get(index);
@@ -214,7 +216,7 @@ export class ResponseProtocol {
         return;
       }
       if (fragment.trim()) state.hasText = true;
-      const delta = thinkDelta(state, fragment, ending, choice.finish_reason === 'length', prefilled);
+      const delta = thinkDelta(state, fragment, ending, choice.finish_reason === 'length', prefilled, this.config.tools === 'qwen25');
       if (standard && state.mode === 'thinking') throw protocolError('推理标签闭合前出现工具调用');
       if (delta.reasoning) {
         if (item.reasoning_content != null && item.reasoning_content !== delta.reasoning)

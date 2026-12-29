@@ -6,6 +6,9 @@ import {protocolError} from './sse.js';
 export type Format = Exclude<Protocol['tools'], undefined|'adaptive'|'field-auto'|'deepseek-v4-json'|'openai'|'legacy-functions'>;
 export type Call = [string,string,boolean];
 const fail = () => protocolError('原生调用的边界、参数或上下文不安全');
+export class EnvelopeRejection extends Error {
+  constructor(readonly reason:'context'|'tail'|'boundary'|'count'|'json'|'tags'){super(reason);}
+}
 export const outer:Record<Format,string> = {
   qwen:'tool_call', qwen25:'tool_call', 'qwen-json':'tool_call', glm:'tool_call',
   deepseek:'｜DSML｜function_calls', 'deepseek-v4':'｜DSML｜tool_calls', 'deepseek-v41':'｜DSML｜ calls',
@@ -93,12 +96,13 @@ export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boole
   let prose=parts[0], index=0;
   for(const part of parts.slice(1)){
     const pair=part.split(end);
-    if(pair.length!==2) throw fail();
+    if(pair.length!==2) throw new EnvelopeRejection('boundary');
     const [body,tail]=pair;
     // Indented Markdown is also code, even without a fence.
     if(/(?:^|\n)(?: {4}|\t)[ \t]*$/.test(prose)) throw fail();
     if(field){
-      if(tail.trim() || (prose.trim() && (!mixed || !(adaptive?executionContext(prose):safeLead(prose,calls))))) throw fail();
+      if(tail.trim()) throw new EnvelopeRejection('tail');
+      if(prose.trim() && (!mixed || !(adaptive?executionContext(prose):safeLead(prose,calls)))) throw new EnvelopeRejection('context');
     }else if(prose.trim() && (!mixed || (!special && !/\n$/.test(prose)) || /[`]|~~~|^\s*>|^ {4}|["'“”]|[:：]\s*$/m.test(prose))) throw fail();
     if(tail.trim() && (!mixed || !tail.startsWith('\n'))) throw fail();
     prose=tail;
@@ -115,10 +119,13 @@ export function verifyEnvelope(format:Format,raw:string,calls:Call[],mixed:boole
       });
     }
     for(const block of blocks){
-      if(!calls[index]) throw fail();
-      if(special || format==='qwen25' || format==='qwen-json') verifyJson(format,block,calls[index++]);
-      else verifyTags(format,block,calls[index++]);
+      if(!calls[index]) throw new EnvelopeRejection('count');
+      const json=special || format==='qwen25' || format==='qwen-json';
+      try{
+        if(json)verifyJson(format,block,calls[index++]);
+        else verifyTags(format,block,calls[index++]);
+      }catch{throw new EnvelopeRejection(json?'json':'tags');}
     }
   }
-  if(index!==calls.length) throw fail();
+  if(index!==calls.length) throw new EnvelopeRejection('count');
 }

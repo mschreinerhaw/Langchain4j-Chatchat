@@ -34,6 +34,16 @@ for(const format of formats){
       assert.throws(()=>play(new ResponseProtocol(cfg,payload),input,width),{code:'upstream_protocol_error'},format);
       blocked++;
     }
+    for(const tools of ['field-auto','adaptive']){
+      if(tools==='field-auto'&&!['qwen','qwen-json','deepseek-v4'].includes(format))continue;
+      const mixed=()=>new ResponseProtocol({tools,allowToolText:true},payload);
+      for(const lead of ['I will inspect the workbook:\n','正在检查“财务（合计）”：\r\n  ']){
+        assert.deepEqual(play(mixed(),lead+block,width),{content:lead.trim(),calls:expected});
+      }
+      for(const lead of ['The following command:\n','Here is a call:\n','请勿执行：\n','示例：\n','I will inspect:\n    ','Inspecting "run()":\n']){
+        assert.throws(()=>play(mixed(),lead+block,width),{code:'upstream_protocol_error'});
+      }
+    }
     const shadow=new Shadow({tools:'openai'},payload);
     assert.deepEqual(play(shadow,block,width),{content:block,calls:[]});
     assert.equal(shadow.outcome(true),'different');

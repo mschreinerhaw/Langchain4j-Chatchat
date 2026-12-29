@@ -5,7 +5,7 @@ import { compileTool, validateTool } from './legacy-tools.js';
 import { isObject, type JsonObject } from './rules.js';
 import { protocolError } from './sse.js';
 
-import {outer,verifyEnvelope, type Format, type Call} from './native-envelope.js';
+import {EnvelopeRejection,outer,verifyEnvelope, type Format, type Call} from './native-envelope.js';
 type Decoder = { feed(text: string, end: boolean): string };
 type Output = {content:string; reasoning:string; calls:Call[]};
 type State = { decoder?: Decoder; format?: Format; pending: string; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
@@ -25,8 +25,8 @@ const reasons = {
   unfinished:'流结束前缺少结束帧',
 };
 export const nativeRejections=new WeakMap<object,string>();
-function fail(reason:keyof typeof reasons) {
-  const error=protocolError('原生工具调用拒绝 ['+reason+'] '+reasons[reason]);
+function fail(reason:keyof typeof reasons, detail='') {
+  const error=protocolError('原生工具调用拒绝 ['+reason+'] '+reasons[reason]+detail);
   nativeRejections.set(error,reason);
   return error;
 }
@@ -245,7 +245,12 @@ export class NativeTools {
     if (!this.mixed && state.prose) throw fail('prose');
     if (!['stop','tool_calls'].includes(String(choice.finish_reason))) throw fail('finish');
     if (calls.length > 1 && this.request.parallel_tool_calls === false) throw fail('parallel');
-    try { verifyEnvelope(state.format!,raw,calls,this.mixed,this.format==='field-auto'||this.format==='adaptive',this.format==='adaptive'); } catch { throw fail('envelope'); }
+    try { verifyEnvelope(state.format!,raw,calls,this.mixed,this.format==='field-auto'||this.format==='adaptive',this.format==='adaptive'); } catch (error) {
+      const cause=error instanceof EnvelopeRejection?error.reason:'boundary';
+      const failure=fail('envelope',' ('+this.format+'/'+state.format+'/'+cause+')');
+      nativeRejections.set(failure,'envelope/'+cause);
+      throw failure;
+    }
     const selection = this.request.tool_choice;
     const previous: unknown[] = [];
     item.tool_calls = calls.map(([name,args],i) => {

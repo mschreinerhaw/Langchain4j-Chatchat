@@ -74,7 +74,9 @@ function run(data,protocol){
   }catch(e){return {error:e.message?.match(/\[([a-z]+)\]/)?.[1]??e.code??'error',protocolError:e.code==='upstream_protocol_error',frame:n,phase,rule:e.message?.match(/\[schema\] (#\d+ [a-zA-Z]+)$/)?.[1],count:calls.length};}
 }
 const strategy=process.argv.includes('--adaptive')?'adaptive':'field-auto';
-const assess=process.argv.includes('--assess')?(await import('./assess.mjs')).assessment(run,strategy):null;
+import {continueTask} from './task-continuation.mjs';
+const continuation=process.argv.includes('--continue-task');
+const assess=!continuation&&process.argv.includes('--assess')?(await import('./assess.mjs')).assessment(run,strategy):null;
 const rows=[];
 for(const file of readdirSync(dir).filter(n=>n.endsWith('.zip')&&(process.argv.includes('--batches')||n.startsWith('replay-'))).sort()){
   const path=dir+'/'+file;
@@ -92,6 +94,26 @@ for(const file of readdirSync(dir).filter(n=>n.endsWith('.zip')&&(process.argv.i
     const info={record:row.id.slice(0,8),revision:row.revision,parser:data.protocol.tools,status:row.status,upstream:row.upstreamStatus,
       frames:data.frames.length,gatewayFrames:row.gateway.parts[0]?.data.frames.length,observed:identify(text)??'none',orphan,
       end:data.frames.at(-1).end??null,done:row.upstream.events.at(-1)==='done',original:original.error,failedAt:original.frame};
+    if(continuation){
+      if(info.parser!=='field-auto'||!data.protocol.allowToolText||info.observed!=='qwen-json'||info.end!=='stop')continue;
+      const raw=await viaHttp(data,data.protocol,false);
+      const block=text.slice(text.indexOf('<tool_call>'));
+      const expected=[JSON.parse(block.split('</tool_call>')[0].slice('<tool_call>'.length))];
+      const supplemented=await viaHttp(data,data.protocol,true);
+      const originalFrames=supplemented.done&&isDeepStrictEqual(supplemented.calls,expected);
+      const task=text=>continueTask(data.protocol,schemaTools(data),[{text,expected}],rows.length);
+      const lead=text.slice(0,text.indexOf('<tool_call>'));
+      const labels=new Set([...lead.matchAll(/"(x\d+)"/g)].map(m=>m[1]));
+      let titles;
+      if(labels.size&&[...labels].some(label=>block.includes('"'+label+'"'))){
+        const labeled=text.replace(/"(x\d+)"/g,(s,x)=>labels.has(x)?'"季度（'+x+'）增长率%"':s);
+        const args=JSON.parse(labeled.split('<tool_call>')[1].split('</tool_call>')[0]);
+        titles=await continueTask(data.protocol,schemaTools(data),[{text:labeled,expected:[args]}]);
+      }
+      rows.push({record:info.record,originalFrames,titles,done:info.done,rawCalls:raw.count,rawError:raw.error,
+        simulated:await task(text),variant:await task('I will inspect the workbook:\n'+block)});
+      continue;
+    }
     if(process.argv.includes('--baseline')){rows.push(info);continue;}
     const candidate=run(data,config);
     const trial=replayField({...data,protocol:config});
@@ -120,6 +142,8 @@ for(const file of readdirSync(dir).filter(n=>n.endsWith('.zip')&&(process.argv.i
       simulatedCalls:simulated.count,simulatedMatch:match(simulated),simulatedError:simulated.error});
   }
 }
+if(continuation&&(rows.length!==19||rows.filter(r=>r.titles).length!==11||rows.some(r=>!r.originalFrames||r.done||r.rawCalls!==0||!r.rawError||
+  [r.simulated,r.variant,...(r.titles?[r.titles]:[])].some(task=>task.requests!==2||task.results!==1||task.error))))process.exitCode=1;
 const report=assess?.report();
 console.log(JSON.stringify(report??rows,null,2));
 if(report&&process.argv.includes('--gate')&&report.synthetic.gate!=='passed-samples')process.exitCode=1;

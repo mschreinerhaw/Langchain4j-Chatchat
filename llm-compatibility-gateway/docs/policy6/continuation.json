@@ -1,0 +1,694 @@
+{
+  "before": [
+    {
+      "record": "a757d5f2",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "42912a14",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "014d58a4",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "b3c8bb89",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "5126f2ee",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "089b5ca5",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "2ec5f92e",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "2c99ff72",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "6f631300",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "ccdc0161",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "1cd46f59",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "54bfa8db",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "b0eb5a6d",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "d44e674e",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "65007e50",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "69ed2850",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "1e577404",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "3f8b3358",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    },
+    {
+      "record": "39b72297",
+      "originalFrames": true,
+      "titles": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 1,
+        "results": 0,
+        "error": "envelope"
+      }
+    }
+  ],
+  "after": [
+    {
+      "record": "a757d5f2",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "42912a14",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "014d58a4",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "b3c8bb89",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "5126f2ee",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "089b5ca5",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "2ec5f92e",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "2c99ff72",
+      "originalFrames": true,
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "6f631300",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "ccdc0161",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "1cd46f59",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "54bfa8db",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "b0eb5a6d",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "d44e674e",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "65007e50",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "69ed2850",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "1e577404",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "3f8b3358",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    },
+    {
+      "record": "39b72297",
+      "originalFrames": true,
+      "titles": {
+        "requests": 2,
+        "results": 1
+      },
+      "done": false,
+      "rawCalls": 0,
+      "rawError": "upstream_protocol_error",
+      "simulated": {
+        "requests": 2,
+        "results": 1
+      },
+      "variant": {
+        "requests": 2,
+        "results": 1
+      }
+    }
+  ]
+}

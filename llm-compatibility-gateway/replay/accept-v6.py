@@ -5,7 +5,8 @@ import subprocess
 import sys
 
 root = Path(__file__).resolve().parents[1]
-image = 'llm-compatibility-gateway:field-auto-7f720fad73bc'
+adaptive = len(sys.argv)>2
+image = sys.argv[2] if adaptive else 'llm-compatibility-gateway:field-auto-7f720fad73bc'
 def require(ok, message):
     if not ok:
         raise SystemExit(message)
@@ -14,10 +15,11 @@ def check(script):
     return subprocess.check_output([
         'docker','run','--rm','--pull=never','--network','none','--no-healthcheck',
         '-v',str(root/'replay')+':/app/replay:ro',image,'node','replay/'+script+'.mjs'
-    ],cwd=root)
+    ]+(['--adaptive'] if adaptive else []),cwd=root)
 
 def main(directory):
     baseline=json.loads((root/'docs/protocol-assessment.json').read_bytes())
+    if adaptive:check('policy')
     check('field-json')
     standard=json.loads(check('check'))
     require(standard['realStandard']==1 and standard['syntheticSSE']==404,'Standard regression')
@@ -28,7 +30,7 @@ def main(directory):
     require(matrix['summary']['truncated']=={'passed':2099,'total':2099},'Truncation regression')
     report=json.loads(subprocess.check_output([
         sys.executable,str(root/'replay/batches.py'),str(directory),image,'--assess','--gate'
-    ],cwd=root))
+    ]+(['--adaptive'] if adaptive else []),cwd=root))
     require(sorted(x['id'] for x in report['history'])==sorted(x['id'] for x in baseline['history'])
             and report['decisions']==baseline['decisions'],'Changed or incomplete historical corpus')
     variants=report['synthetic']['profiles']

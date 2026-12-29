@@ -289,6 +289,20 @@ try{
     await configure('rollback',{version:5,target:4});
     assert.deepEqual(await shadow(),original);
     assert.equal(fieldRequests,22);
+    for(const concurrency of [16,32,80]){
+      const before=fieldRequests;
+      const start=performance.now();
+      await Promise.all(Array.from({length:concurrency},async(_,i)=>{
+        const format=['qwen-json','qwen','deepseek-v4'][i%3];
+        const res=await fetch(api+'/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(20000),
+          headers:{'content-type':'application/json',authorization:'Bearer local-replay-only-key'},
+          body:JSON.stringify({stream:true,model:'field-auto',messages:[{role:'user',content:format}],tools:fieldTools})});
+        assert.equal(res.status,200);
+        assert.deepEqual((await parse(res.body)).calls,fieldCalls);
+      }));
+      assert.equal(fieldRequests-before,concurrency);
+      console.log(JSON.stringify({adaptive:concurrency,ms:performance.now()-start,upstream:fieldRequests-before}));
+    }
     console.log('Shadow -> publish -> rollback: exactly three upstream requests');
   }
   console.log('12 rejected streams, zero tool deltas, zero retries');

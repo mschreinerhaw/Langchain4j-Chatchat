@@ -21,7 +21,7 @@ export function executionContext(text:string):boolean {
     let close='',start=0;
     for(let i=0;i<line.length;i++){
       const c=line[i];
-      if((c==="'"||c==='’')&&/\p{L}/u.test(line[i-1]??'')&&/\p{L}/u.test(line[i+1]??''))continue;
+      if((c==="'"||c==='’')&&/[\p{L}\p{N}]/u.test(line[i-1]??'')&&/[\p{L}\p{N}]/u.test(line[i+1]??''))continue;
       if(close){
         if(c===close){
           if(!line.slice(start,i).trim())return false;

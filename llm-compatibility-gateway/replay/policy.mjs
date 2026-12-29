@@ -25,7 +25,7 @@ let accepted=0,blocked=0;
 for(const format of formats){
   const block=format==='glm'?'<tool_call>lookup<arg_key>city</arg_key><arg_value>北京</arg_value></tool_call>':render(format,expected);
   for(const width of [1,7,53,999]){
-    for(const text of ['列名“合计”、“总额”、资产净值与‘年度’。','For Q1: `data` and "profit %".','文件《明细》 /「区域」「财务」','一、检查\n二、汇总。','🧮 Inspect **data** and `worksheet`.']){
+    for(const text of ['列名“合计”、“总额”、资产净值与‘年度’。','For Q1: `data` and "profit %".','文件《明细》 /「区域」「财务」','一、检查\n二、汇总。',"Q4's input and 2026's budget.",'🧮 Inspect **data** and `worksheet`.']){
       assert.deepEqual(play(new ResponseProtocol(cfg,payload),text+'\n'+block,width),{content:text,calls:expected},format);
       accepted++;
     }

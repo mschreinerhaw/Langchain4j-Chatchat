@@ -405,7 +405,7 @@ function Edit({ editor, config, close, save }: {
         const key = values.clearKey ? '' : values.apiKey || undefined;
         let protocol = protocolText?.trim() ? JSON.parse(protocolText) : undefined;
         if (!service) {
-          if(strategy==='adaptive')protocol={...protocol,tools:'adaptive',allowToolText:true};
+          if(strategy==='adaptive')protocol={...protocol,tools:'adaptive',allowToolText:protocol?.allowToolText??true};
           else if(strategy==='strict')protocol={...protocol,tools:parser??'openai',allowToolText:false};
           else if(parser)protocol={...protocol,tools:parser};
           if(strategy==='shadow')values.shadowAdaptive=true;
@@ -467,7 +467,11 @@ function Edit({ editor, config, close, save }: {
         <Form.Item name="strategy" label="协议策略" extra="使用现有配置版本发布，配置与审计中可回滚。影子模式仅比较候选 V6，不改变当前下游输出。">
           <Select onChange={value=>{
             if(value!=='existing')form.setFieldValue('processingMode','CUSTOM');
-            if(value==='adaptive')form.setFieldValue('parser','adaptive');
+            if(value==='adaptive'){
+              form.setFieldValue('parser','adaptive');
+              const current=form.getFieldValue('protocolText');
+              try{form.setFieldValue('protocolText',json({...JSON.parse(current||'{}'),allowToolText:true}));}catch{/* submission reports invalid JSON */}
+            }
             if(value==='strict'&&['adaptive','field-auto','deepseek-v4-json'].includes(form.getFieldValue('parser')))form.setFieldValue('parser','openai');
           }} options={[
             {value:'existing',label:'保留原策略 / 继承'},

@@ -1,0 +1,39 @@
+﻿记录前缀,版本,原解析器,帧数,末帧,原样下发工具次数,候选解析,结论
+082b78e7,84,deepseek-v3,85,无,0,unfinished,缺结束帧，合成补齐 stop 与 DONE 后匹配
+17a78cdd,75,qwen-json,135,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+56cd0320,75,qwen-json,151,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+97f4d21d,75,qwen-json,141,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+c45d8a08,75,qwen-json,135,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+d087d080,85,qwen25,151,无,0,unfinished,缺结束帧，合成补齐 stop 与 DONE 后匹配
+0e7ab6dd,89,field-auto,57,无,0,unfinished,仅到工具起始标签，未补写指令
+2b1e63e2,89,field-auto,71,无,0,unfinished,仅到工具起始标签，未补写指令
+2f5a0fb4,89,field-auto,69,无,0,unfinished,仅到工具起始标签，未补写指令
+474f6ff5,89,field-auto,434,stop,0,tool_calls,仅有简化约束，无法验证现场完整 Schema
+792fb47f,89,field-auto,310,stop,0,tool_calls,仅有简化约束，无法验证现场完整 Schema
+7d80a966,89,field-auto,90,无,0,unfinished,仅到工具起始标签，未补写指令
+8bf667f5,89,field-auto,81,无,0,unfinished,仅到工具起始标签，未补写指令
+999e960b,89,field-auto,402,stop,0,schema,第 2 项类型不符，整批拒绝
+a8300686,89,field-auto,100,无,0,unfinished,仅到工具起始标签，未补写指令
+b1793d81,89,field-auto,66,无,0,unfinished,仅到工具起始标签，未补写指令
+b8fcd0e4,89,field-auto,165,无,0,unfinished,仅到工具起始标签，未补写指令
+d694280a,89,field-auto,69,无,0,unfinished,仅到工具起始标签，未补写指令
+e53f5b77,89,field-auto,102,无,0,unfinished,仅到工具起始标签，未补写指令
+014d58a4,89,field-auto,110,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+089b5ca5,89,field-auto,183,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+2c99ff72,89,field-auto,73,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+2ec5f92e,89,field-auto,172,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+42912a14,89,field-auto,113,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+5126f2ee,89,field-auto,79,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+a757d5f2,89,field-auto,103,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+b3c8bb89,89,field-auto,178,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+1cd46f59,90,field-auto,144,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+1e577404,90,field-auto,153,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+39b72297,90,field-auto,142,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+3f8b3358,90,field-auto,144,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+54bfa8db,90,field-auto,143,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+65007e50,90,field-auto,144,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+69ed2850,90,field-auto,144,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+6f631300,90,field-auto,165,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+b0eb5a6d,90,field-auto,144,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+ccdc0161,90,field-auto,144,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配
+d44e674e,90,field-auto,142,stop,0,tool_calls,缺 DONE，仅在模拟 DONE 后工具语义匹配

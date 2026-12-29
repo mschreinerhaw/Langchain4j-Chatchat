@@ -1,0 +1,33 @@
+3.7.9 ['check', '--data-dir', 'volume:gw15_tenant', '--root', '/site']
+Gateway: gw15-llm-gateway-1 Data: gw15_tenant -> /app/data
+Loading verified full image offline...
+Docker image: sha256:aa2720d9f8bba5e93ce90076fab6b289d0f532cfdfec555cea7d7fe25995e428 linux/amd64
+Checking Docker image configuration against sha256:616f3deca21aef944499e634d6aa31ad495ce177e5ae158750085dd0e1d740c4
+Verified identical image config and filesystem layers.
+Preflight OK. Mode: Compose
+3.7.9 ['apply', '--data-dir', 'volume:gw15_tenant', '--root', '/site']
+engine.py: OK
+update.py: OK
+update.sh: OK
+snapshot.py: OK
+compose_site.py: OK
+bin/docker-compose: OK
+bin/LICENSE-docker-compose: OK
+image.json: OK
+release.json: OK
+gateway.tar.gz: OK
+README.md: OK
+Gateway: gw15-llm-gateway-1 Data: gw15_tenant -> /app/data
+Docker image: sha256:aa2720d9f8bba5e93ce90076fab6b289d0f532cfdfec555cea7d7fe25995e428 linux/amd64
+Checking Docker image configuration against sha256:616f3deca21aef944499e634d6aa31ad495ce177e5ae158750085dd0e1d740c4
+Verified identical image config and filesystem layers.
+Preflight OK. Mode: Compose
+Stopping original gateway and taking an offline snapshot...
+Backup: .gateway-before-a6823a86ac1e4578983e525bdfd730a5 Starting replacement...
+Compose files for subsequent maintenance: /site/compose.json, /site/compose.runtime-os-offline.json
+Upgrade verified: gw15-llm-gateway-1 llm-compatibility-gateway:policy6-7972609ee
+Gateway revision 2 verified upgraded ec42ed4b25e2
+3.7.9 ['rollback', '--data-dir', 'volume:gw15_tenant', '--root', '/site']
+Rollback verified: gw15-llm-gateway-1
+Gateway revision 2 verified restored ec42ed4b25e2
+Compose PASS

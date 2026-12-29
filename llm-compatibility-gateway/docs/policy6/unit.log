@@ -1,0 +1,13 @@
+RUN  v4.1.12 /opt/gw-policy-6-1229/src
+
+ ✓ tests/protocol.test.ts (23 tests) 49ms
+ ✓ tests/compat.test.ts (8 tests) 432ms
+   ✓ a real HTTP legacy SSE provider preserves reasoning, tool history, authoritative usage and explicit termination  309ms
+ ✓ tests/runtime-managed.test.ts (10 tests) 1960ms
+   ✓ ordinary slow via openai outlives legacy thresholds and preserves tool data  327ms
+   ✓ releases concurrency and closes the upstream when the client cancels midstream  324ms
+
+ Test Files  3 passed (3)
+      Tests  41 passed (41)
+   Start at  16:02:39
+   Duration  3.07s (transform 970ms, setup 0ms, import 2.59s, tests 2.44s, environment 1ms)

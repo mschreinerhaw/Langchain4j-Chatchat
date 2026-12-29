@@ -1,0 +1,19 @@
+✔ capture ownership, limits, expiry by clear and split identifiers (871.936483ms)
+✔ preview list is bounded, expires per record and is isolated by owner (20.916511ms)
+✔ JSON and SSE projection, missing end and invalid schema (6.307333ms)
+✔ validator generations reuse exact schemas and isolate constraints (85.002621ms)
+✔ marker families and separate failure counters (6.99931ms)
+✔ archive checks both headers, checksum, duplicate records and unknown fields (169.071869ms)
+✔ HTTP failures and missing DONE remain exportable and never recommended (6.066137ms)
+✔ fragmented standard names, Unicode keys and JSON escapes survive masking (3.895091ms)
+✔ filters, anonymous links, session isolation, quota and time-based deletion (274.596079ms)
+✔ switch, atomic single claim, target filters, attempt, stale changes and audit (263.236958ms)
+✔ v4 migration, same IDs across credentials, tenant and user rebinding, unbound credentials (147.142453ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1741.392154

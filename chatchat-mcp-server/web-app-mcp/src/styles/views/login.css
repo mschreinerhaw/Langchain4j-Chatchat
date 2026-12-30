@@ -10,14 +10,8 @@
     linear-gradient(115deg, #e6f0ff, #edf4ff 54%, #ebf6fc);
 }
 .login-topbar {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   padding: 11px 4.2vw 0;
-  color: #415b82;
-  font-size: 16px;
 }
-.login-topbar span { padding-top: 5px; }
 .login-product-logo { display: block; width: 222px; }
 .login-shell {
   width: min(100%, 1920px);
@@ -38,7 +32,10 @@
     linear-gradient(transparent, black 3%, black 91%, transparent);
   mask-composite: intersect;
 }
-.login-card { min-width: 0; }
+.login-card {
+  min-width: 0;
+  transform: translateY(clamp(-72px, calc(124px - 20dvh), 0px));
+}
 .login-card-head { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
 .login-card-head .product-mark { width: 66px; height: 66px; flex: none; }
 .login-card-head h2 { font-size: clamp(30px, 2vw, 36px); font-weight: 750; margin: 0 0 5px; line-height: 1.24; }
@@ -88,5 +85,5 @@
 }
 @media (max-width: 920px) {
   .login-shell { display: block; width: min(420px,90%); }
-  .login-hero, .login-topbar span { display: none; }
+  .login-hero { display: none; }
 }

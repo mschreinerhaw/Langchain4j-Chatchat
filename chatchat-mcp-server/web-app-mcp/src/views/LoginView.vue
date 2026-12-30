@@ -9,7 +9,6 @@
           alt="灵动智联 LingDong Nexus"
         />
       </div>
-      <span>Enterprise AI Capability Platform · v1.0.0</span>
     </header>
 
     <section class="login-shell">

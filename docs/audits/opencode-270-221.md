@@ -2,7 +2,7 @@
 
 2026-12-30，上海时间。基线 dev 229ca7a78，升级代码 9ab36f419。参见[源码审计和能力矩阵](opencode-270-source.md)。验收未通过。所有模型实验均使用真实 Qwen3.8-27B。协议夹具、独立判分和真实任务分开记录。
 
-**当前部署** 14:58 已在 18100 启用 v2.7.0 最终修复镜像 95e77da841a1。下文的 v2.6.7 回滚为此前演练，见末尾重新部署记录。
+**当前部署** 15:10 已在 18100 验证 v2.7.0 主动业务询问镜像 468e96ec0997 与前端 0378c149e569。下文的 v2.6.7 回滚为此前演练，见末尾重新部署记录。
 
 ## 构建及隔离验证
 
@@ -126,4 +126,16 @@ F4 反馈出现 Unable to load skill analysis-core。原生 Worker 通过 analys
 
 最终镜像 dev221:oc270-core 使用 221 源码构建，固定 ID sha256:95e77da841a1de84b438fbd8a0ef1e8965216a606938840829183c9d24a8027b。加入 workspace-guide 回归后 159 项通过。coding-agent-node/scripts/verify-opencode-clarification.mjs 使用真实模型和隔离容器的 /io/model、/io/provider.json，按实际 runtime-analysis 选择权限及 instructions，验证系统收到修订内容、原生 question、答复和最终值。两次均通过，分别 13.57 秒、10.35 秒。题目采用合成记录，答复由测试端提供。未覆盖浏览器 UI 或完整证券任务。
 
-14:58 排空任务后运行 apply-core.py 切换 Executor 的固定 Worker ID。API 和 MCP 健康且 trusted，读取在线配置与目标 ID 一致，Worker 实测 opencode v2.7.0，真实直连和 Symphony 返回 200。保留 executor.270.before-core。当前环境按用户要求持续运行 v2.7.0。F4 发生于这次指引精简之前，不能作为最终镜像的完整业务验收。
+14:58 排空任务后运行 apply-core.py 切换 Executor 的固定 Worker ID。API 和 MCP 健康且 trusted，读取在线配置与目标 ID 一致，Worker 实测 opencode v2.7.0，真实直连和 Symphony 返回 200。保留 executor.270.before-core。后续主动询问版本仍使用 v2.7.0。F4 发生于这次指引精简之前，不能作为最终镜像的完整业务验收。
+
+## 业务询问与页面补充
+
+用户希望在口径或操作不明确时看到当前决策、原因和建议。沿用原生 question、Java 任务身份校验、ChatMessageList 的 live-results 轮询和原任务答复接口。授权分析任务由 analysis-core 引导模型说明已知事实、缺失内容及结论影响，给出可行选项、选项影响和最小补充材料要求。是否询问由原生模型决定。未增加第二个循环，未将回答当作 Java 审批或读取授权。
+
+- NativeQuestionForm 支持单选、多选、自由文本、选择加说明、单题暂缓和停止整轮。暂缓会提交明确的待补充回答，不携带本题已选内容或草稿。旧版 dismiss 仍停止整轮。审批及验证码使用原有工作流，不开放文本导入或暂缓。
+- 可粘贴材料或本地读取 8 KiB 以内 UTF-8 TXT、MD、CSV、TSV。导入后可检查编辑。只提交文本摘录，原始文件、文件名和路径不上传。单答含说明不超过 2000 字符，多选含补充说明最多 20 项。二进制、非法编码和超限内容不截断提交。应先去除敏感内容。PDF、图片和 Excel 整体附件未纳入运行中问答。
+- 本地 Vitest 共 73 项通过。Chrome 在 390、960 像素宽度对真实 Vue 组件做了选择、导入、暂缓、提交及页面宽度验证。浏览器使用测试问题和回执，不作为模型验收。
+- 第一版真实模型一次提出问题后正确计算，另一次连续猜测不存在的规则文件路径，已停止该隔离测试。修订后只根据用户、目录、文件列表或来源引用定位规则文件。最终镜像用同一合成记录测试两次，均在首次工具调用发出原生 question，接收测试端答复后返回 71 和 40，约 16 秒和 10 秒。159 项 Worker 回归通过。这些结果未证明所有模糊情况都会触发表单，未以此替代原证券题业务验收。
+- 221 使用锁定依赖离线编译前端，装载同一提交的 chatchat-common 资源。修正首次解包后 esbuild 执行权限及缺失的共享资源挂载后构建通过。保留旧的哈希资源供已经打开的页面使用。与原 API 对比，1678 个非静态条目的 CRC、大小和压缩方式相同。原容器保留为 runtime-os-app-stage-api-1-pre-ask270，Executor 原配置为 executor.before-ask。
+
+15:08 三次在途检查为零后切换。API dev221:oc270-api-ask 为 0378c149e569，Worker dev221:oc270-ask2 为 468e96ec0997。15:10 证书同步重启后验证 API 和 MCP 均 healthy、trusted，模型直连和 Symphony HTTP 200。HTTPS 访问 18100 的 index.html、index-0MOVsxLh.js 和 ChatAssistantView-Bcw5wjZm.js 均与服务器构建内容逐字节一致。重新登录后读取 E 的历史快照和报告成功。未在真实客户任务中自动代答。清理两份重复 JAR 和解压依赖后 /mnt/disk01 剩余 21 GiB。

@@ -552,7 +552,7 @@ it('shows an active native question after refresh and submits the answer to the 
     await nextTick();
     const form = host.querySelector('.chat-native-question');
     expect(form.textContent).toContain('Which period?');
-    const field = form.querySelector('input[type=text]');
+    const field = form.querySelector('textarea');
     field.value = 'Yesterday';
     field.dispatchEvent(new Event('input'));
     await nextTick();

@@ -58,6 +58,7 @@ export const modelSchema = z.object({
 export const configSchema = z.object({
   services: z.array(serviceSchema).max(200), models: z.array(modelSchema).max(1000),
 });
+export const isEmbeddingService = (service: Service) => /\/embeddings\/?$/.test(service.chatPath);
 export const isLiteLLM = (service: Service) => service.framework === 'litellm' || service.framework === 'litellm-embedded';
 export type Service = z.infer<typeof serviceSchema>;
 export type Model = z.infer<typeof modelSchema>;

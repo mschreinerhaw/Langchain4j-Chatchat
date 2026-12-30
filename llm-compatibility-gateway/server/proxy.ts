@@ -1,7 +1,7 @@
 import {convertedChoices} from '../protocol/native-tools.js';
 import {Shadow} from './shadow.js';
 import {Observation} from './protocol-observation.js';
-import { isLiteLLM } from './config.js';
+import { isEmbeddingService, isLiteLLM } from './config.js';
 import { applyParameters } from '../protocol/parameters.js';
 import { performance } from 'node:perf_hooks';
 import { openUpstream } from '../adapters/upstream.js';
@@ -138,6 +138,41 @@ function hasEffectiveOutput(delta: JsonObject) {
       && isObject(call.function) && [call.function.name, call.function.arguments].some(text));
 }
 
+// Use the same connection limits, TLS, upstream credentials and cancellation as chat.
+export async function embeddings(service: Service, model: Model, body: JsonObject, signal: AbortSignal) {
+  if (!isEmbeddingService(service)) throw new GatewayError(400,'model_endpoint_mismatch','该模型不支持向量接口');
+  const used = active.get(service.id) ?? 0;
+  if (used >= service.concurrency || totalActive >= limits().concurrency)
+    throw new GatewayError(429,'concurrency_limit','达到并发限制');
+  const minutes = model.requestTimeoutMinutes ?? 5;
+  const abort = minutes > 0 ? AbortSignal.any([signal, AbortSignal.timeout(minutes * 60000)]) : signal;
+  active.set(service.id, used + 1);
+  totalActive++;
+  let connection: ReturnType<typeof openUpstream> | undefined;
+  try {
+    connection = openUpstream(service, 'chat', abort, outgoingHeaders(service, model, false, true),
+      {...body, model:model.upstream}, {firstMs:service.firstMs,idleMs:service.idleMs});
+    const response = await connection.response;
+    if (response.statusCode !== 200) {
+      const status = response.statusCode;
+      throw new GatewayError(status >= 400 ? status : 502,'embedding_upstream_error','向量服务返回 HTTP '+status);
+    }
+    const result: unknown = JSON.parse(await readText(response.body, limits().responseBytes, connection.stopFirstTimer));
+    if (!isObject(result) || result.error || !Array.isArray(result.data) || !result.data.length ||
+        !result.data.every(item=>isObject(item) && (Array.isArray(item.embedding) || typeof item.embedding==='string')))
+      throw new GatewayError(502,'invalid_embedding_response','向量响应格式无效');
+    return {...result,model:model.alias};
+  } catch (error) {
+    if (abort.aborted && !signal.aborted) throw new GatewayError(504,'model_request_timeout','向量请求超时');
+    throw translate(error);
+  } finally {
+    const left = (active.get(service.id) ?? 1) - 1;
+    if (left) active.set(service.id,left); else active.delete(service.id);
+    totalActive--;
+    await connection?.close();
+  }
+}
+
 export async function proxy(options: {
   body: JsonObject; model: Model; service: Service; signal: AbortSignal;
   writer: StreamWriter; trace?: Trace; direct?: boolean; headers?: JsonObject; secrets?: string[];
@@ -152,6 +187,7 @@ export async function proxy(options: {
 }) {
   const { body, model, service, writer, trace, direct = false, headers, metrics } = options;
   const start = performance.now();
+  if (isEmbeddingService(service)) throw new GatewayError(400,'model_endpoint_mismatch','该模型仅支持向量接口');
   const used = active.get(service.id) ?? 0;
   const bounds = limits();
   if (used >= service.concurrency || totalActive >= bounds.concurrency) throw new GatewayError(429, 'concurrency_limit', '达到并发限制');

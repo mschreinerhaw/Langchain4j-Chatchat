@@ -287,6 +287,7 @@ function App() {
           const p = { ...service?.protocol, ...row.protocol };
           const native = p.tools && !['openai','legacy-functions'].includes(p.tools) &&
             row.processingMode !== 'DIRECT' && !service?.framework?.startsWith('litellm');
+          if (service?.chatPath.match(/\/embeddings\/?$/)) return '文本向量 · Embeddings';
           return <div>{service?.framework?.startsWith('litellm')?'由 LiteLLM 转换':
             row.processingMode==='DIRECT'||(!row.processingMode&&!row.rules.length&&!Object.keys(p).length)?'直接转发':'由网关处理'}
             {row.shadowAdaptive && <div>同时对比自动识别结果</div>}
@@ -523,7 +524,7 @@ function Edit({ editor, config, close, save }: {
           <Input placeholder="https://model.example.com/compatible-mode" maxLength={2048} />
         </Form.Item>
         <Form.Item name="framework" label="转发引擎 / 推理框架" extra="内置 LiteLLM 使用供应商的 OpenAI 兼容地址和密钥。模型映射填写真实模型 ID，无需添加 openai/ 前缀。"><Select options={['openai', 'litellm-embedded', ...(editor.value.framework === 'litellm' ? ['litellm'] : []), 'vllm', 'sglang', 'ollama', 'xinference', 'lm-studio', 'llama.cpp', 'localai', 'custom'].map(value => ({ value, label: value === 'litellm-embedded' ? '内置 LiteLLM' : value === 'litellm' ? '外接 LiteLLM（旧配置）' : value }))} /></Form.Item>
-        <Row gutter={16}><Col span={12}>{field('chatPath', '对话路径')}</Col><Col span={12}>{field('modelsPath', '模型列表路径')}</Col>
+        <Row gutter={16}><Col span={12}>{field('chatPath', '请求路径（对话或向量）')}</Col><Col span={12}>{field('modelsPath', '模型列表路径')}</Col>
           <Col span={12}>{field('authHeader', '认证请求头')}</Col><Col span={12}>{field('authPrefix', '认证前缀', false)}</Col></Row>
         <Form.Item noStyle dependencies={['origin', 'chatPath', 'modelsPath']}>
           {({ getFieldValue }) => {
@@ -533,7 +534,7 @@ function Edit({ editor, config, close, save }: {
               const chat = upstreamEndpoint(base, getFieldValue('chatPath')).href;
               const models = upstreamEndpoint(base, getFieldValue('modelsPath')).href;
               return <Descriptions size="small" column={1} className="after" items={[
-                { key: 'chat', label: '实际对话地址', children: <Typography.Text copyable>{chat}</Typography.Text> },
+                { key: 'chat', label: '实际请求地址', children: <Typography.Text copyable>{chat}</Typography.Text> },
                 { key: 'models', label: '实际模型列表地址', children: <Typography.Text copyable>{models}</Typography.Text> },
               ]} />;
             } catch { return null; }

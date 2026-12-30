@@ -31,6 +31,12 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   const body = JSON.parse(Buffer.concat(chunks).toString());
+  if (request.url === '/v1/embeddings') {
+   calls.push({model:body.model,input:body.input,auth:request.headers.authorization});
+   response.writeHead(200,{'content-type':'application/json'});
+   response.end(JSON.stringify({model:body.model,object:'list',data:[{index:0,embedding:[0.25,0.1]}]}));
+   return;
+  }
   calls.push({ model: body.model, leakedRuntimeHeaders: Object.keys(request.headers).some(name => name.startsWith('x-runtime-')) });
   if (body.messages[0].content === 'hold') await gate;
   if (body.messages[0].content === 'slow') await delay(220);
@@ -275,6 +281,22 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  assert.ok(Number.isInteger(fieldReport.revision));
  assert.equal(fieldReport.findings.find(row => row.test === '流式 Usage').httpStatus,400);
  assert.ok(fieldReport.findings.every(row => row.evidence === undefined));
+ const latest = await (await fetch(admin+'/admin/config',{headers:adminHeaders})).json();
+ const mixed = configuration('vendor/new:v2');
+ mixed.services.push({id:'vector',name:'vector',origin:mockOrigin,chatPath:'/v1/embeddings',apiKey:'vector-key'});
+ mixed.models.push({alias:'vector-model',upstream:'vector-original',service:'vector'});
+ assert.equal((await fetch(admin+'/admin/config',{method:'PUT',headers:adminHeaders,
+  body:JSON.stringify({version:latest.version,config:mixed})})).status,200);
+ calls.length=0;
+ const embed=(model,key='fixture-ordinary-key')=>fetch(api+'/v1/embeddings',{method:'POST',
+   headers:{...json,authorization:'Bearer '+key},body:JSON.stringify({model,input:['sample']})});
+ assert.equal((await embed(alias)).status,400);
+ assert.equal((await embed('vector-model','fixture-limited-key')).status,404);
+ assert.equal((await embed('vector-model','not-authorized')).status,401);
+ const vector=await embed('vector-model');
+ assert.equal(vector.status,200);
+ assert.deepEqual(await vector.json(),{model:'vector-model',object:'list',data:[{index:0,embedding:[0.25,0.1]}]});
+ assert.deepEqual(calls,[{model:'vector-original',input:['sample'],auth:'Bearer vector-key'}]);
  t.diagnostic(JSON.stringify({ taskId:'native-task', sessionId:'native-session', attemptId:'native-task-fence-1',
   requestId:'runtime-42', gatewayRequestId, oldRevision:initial.version + 1, status:old.status }));
 });

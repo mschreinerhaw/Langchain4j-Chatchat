@@ -1,5 +1,5 @@
 import { engineEndpoint, stopEngine } from './embedded.js';
-import { isLiteLLM } from './config.js';
+import { isLiteLLM, isEmbeddingService } from './config.js';
 import { timingSafeEqual, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
@@ -13,7 +13,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import staticFiles from '@fastify/static';
 import { z } from 'zod';
 import { settings, limits, Store, GatewayError, withProfile, profileSchema, type Config } from './config.js';
-import { proxy, translate, prepare, redact, outgoingHeaders, inFlight, upstreamModels, processingMode } from './proxy.js';
+import { embeddings, proxy, translate, prepare, redact, outgoingHeaders, inFlight, upstreamModels, processingMode } from './proxy.js';
 import { diagnose } from './diagnostics.js';
 import { isObject, applyRules, type JsonObject } from '../protocol/rules.js';
 import { profileNames, type Profile } from '../protocol/profiles.js';
@@ -133,10 +133,10 @@ api.get('/v1/models', async req => ({ object: 'list', data: visible(store.snapsh
 // LiteLLM discovery uses the same credentials and current alias grants as generation.
 // Never serialize the underlying service, routing parameters or provider keys.
 api.get('/v1/model/info', async req => ({
-  data: visible(store.snapshot.config, req).map(({alias, contextWindow, maxOutput, capabilities}) => ({
+  data: visible(store.snapshot.config, req).map(({alias, service, contextWindow, maxOutput, capabilities}) => ({
     model_name: alias,
     model_info: {
-      mode: 'chat',
+      mode: store.snapshot.config.services.some(s=>s.id===service && isEmbeddingService(s)) ? 'embedding' : 'chat',
       max_input_tokens: contextWindow,
       max_output_tokens: maxOutput,
       supports_function_calling: capabilities.tools === 'supported',
@@ -153,7 +153,7 @@ api.get('/v1/models/*', async req => {
   return modelInfo(alias);
 });
 const unsupported = () => { throw new GatewayError(501, 'unsupported_endpoint', '此版本不支持该 API'); };
-for (const path of ['/v1/responses', '/v1/embeddings', '/v1/messages', '/v1/messages/count_tokens']) api.post(path, unsupported);
+for (const path of ['/v1/responses', '/v1/messages', '/v1/messages/count_tokens']) api.post(path, unsupported);
 api.setNotFoundHandler((_req, reply) => reply.code(404).send(errorBody(new GatewayError(404, 'not_found', 'API 路径不存在'))));
 
 function downstream(reply: FastifyReply) {
@@ -183,6 +183,36 @@ function downstream(reply: FastifyReply) {
   };
   return { abort, start, write, get started() { return started; }, end: () => raw.end() };
 }
+
+api.post('/v1/embeddings', async (req,reply) => {
+  if (draining) throw new GatewayError(503,'gateway_draining','Gateway is draining');
+  const body = req.body;
+  if (!isObject(body) || typeof body.model !== 'string' ||
+      !(typeof body.input === 'string' || Array.isArray(body.input)) || body.stream)
+    throw invalid('向量请求需要 model 和 input，且不支持流式响应');
+  const snapshot = store.snapshot;
+  const model = visible(snapshot.config,req).find(m=>m.alias===body.model);
+  const service = snapshot.config.services.find(s=>s.id===model?.service);
+  if (!service || !model) throw new GatewayError(404,'model_not_found','模型不存在或未授权');
+  const client = identities.get(req)!;
+  const downstreamSignal = downstream(reply).abort.signal;
+  const runtime = client.mode==='runtime_managed' ? runtimeRequest(req.headers,downstreamSignal) : undefined;
+  const start = performance.now();
+  forwardingRequests.add(req);
+  let status=200;
+  try {
+    return await embeddings(service,model,body,runtime?.signal ?? downstreamSignal);
+  } catch (error) {
+    status=translate(error).status;
+    throw error;
+  } finally {
+    runtime?.close();
+    try {
+      monitor.record(req.id,{endpoint:'/v1/embeddings', model:model.alias,client:client.id,status,
+        revision:snapshot.version,elapsedMs:Math.round(performance.now()-start),...runtime?.trace});
+    } catch { process.stderr.write('Embedding metrics unavailable\n'); }
+  }
+});
 
 const modelFailover = new ModelFailover();
 api.post('/v1/chat/completions', async (req, reply) => {

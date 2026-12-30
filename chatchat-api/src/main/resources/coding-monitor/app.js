@@ -666,7 +666,10 @@ $('platform-task-next').onclick=()=>{pageGroup='all';platformPage++;changeTaskVi
 $('platform-task-back').onclick=()=>showList().catch(error=>notice(error.message));
 $('platform-task-more').onclick=()=>refreshPlatformTask(platformSelection).catch(error=>notice(error.message));
 function closePlatformTask(){
- if(platformSelection)clearTimeout(platformSelection.timer);
+ if(platformSelection){
+  clearTimeout(platformSelection.timer);
+  clearTimeout(platformSelection.linkTimer);
+ }
  platformSelection=null;
  $('platform-task-detail').hidden=true;
  $('platform-task-overview').replaceChildren();
@@ -674,7 +677,7 @@ function closePlatformTask(){
 }
 async function openPlatformTask(task){
  closePlatformTask();
- const view={taskId:task.taskId,cursor:0};
+ const view={taskId:task.taskId,cursor:0,linkVersion:0};
  platformSelection=view;
  $('list').hidden=true;$('detail').hidden=true;$('platform-task-detail').hidden=false;
  $('platform-task-timeline').open=false;$('platform-task-more').hidden=true;notice('');
@@ -721,6 +724,65 @@ async function refreshObservation(view){
   view.timer=setTimeout(()=>refreshPlatformTask(view).catch(error=>notice(error.message)),5000);
  }
 }
+const relatedStates=new Map([
+ ['COMPLETED',['已完成','success']],['RUNNING',['执行中','active']],['CREATED',['待执行','active']],
+ ['FAILED',['异常','failed']],['BUDGET_EXCEEDED',['预算超限','failed']],
+ ['PARTIAL',['部分完成','attention']],['CANCELLED',['已取消','cancelled']]
+]);
+function renderRelatedTasks(view){
+ const panel=view.relatedPanel;
+ if(!panel)return;
+ panel.replaceChildren();
+ if(!view.codingTasks?.size)return;
+ panel.append(text('h2','关联执行任务'));
+ const links=text('div','','related-tasks');
+ for(const coding of view.codingTasks.values()){
+  const state=view.relatedStatus?.get(coding.taskId);
+  const [label,tone]=relatedStates.get(state)||[view.checking?'查询中':'状态未知','cancelled'];
+  const link=text('button','','link related-task '+tone);
+  link.type='button';
+  link.title=label+' · '+coding.taskId;
+  link.append(text('span',label,'badge '+(tone==='failed'?'failed':'state-'+tone)),
+   text('span','执行详情 · '+coding.taskId.slice(-10)));
+  link.onclick=()=>openObservation(coding).catch(error=>notice(error.message));
+  links.append(link);
+ }
+ panel.append(links);
+}
+async function refreshRelatedTasks(view){
+ clearTimeout(view.linkTimer);
+ const run=view.attemptId,check=++view.linkVersion;
+ const current=()=>platformSelection===view&&view.linkVersion===check;
+ if(!run||!current())return;
+ view.checking=true;
+ if(!view.relatedStatus)renderRelatedTasks(view);
+ const statuses=new Map();
+ try{
+  // The monitor name filter is a substring search. Only bind exact attempt IDs.
+  for(let page=0;current();page++){
+   const result=await request(root+'/tasks?'+new URLSearchParams({name:run,page,size:100}));
+   if(!current())return;
+   for(const row of result.items){
+    if(row.runId===run&&row.taskId)statuses.set(row.taskId,row.status);
+   }
+   if(!result.items.length||!result.size||!result.total||(page+1)*result.size>=result.total)break;
+  }
+ }catch{
+  // Keep event links usable when the optional monitor projection is unavailable.
+ }
+ if(!current())return;
+ view.codingTasks??=new Map();
+ for(const id of [...statuses.keys()].reverse()){
+  if(!view.codingTasks.has(id))view.codingTasks.set(id,{runId:run,taskId:id});
+ }
+ view.checking=false;
+ const changed=!view.relatedStatus||statuses.size!==view.relatedStatus.size||
+  [...statuses].some(([id,status])=>view.relatedStatus.get(id)!==status);
+ view.relatedStatus=statuses;
+ if(changed)renderRelatedTasks(view);
+ if(!platformTerminal.has(view.status)||[...statuses.values()].some(s=>s==='CREATED'||s==='RUNNING'))
+  view.linkTimer=setTimeout(()=>refreshRelatedTasks(view),5000);
+}
 async function refreshPlatformTask(view){
  if(!view||view!==platformSelection||view.loading)return;
  view.loading=true;clearTimeout(view.timer);
@@ -731,6 +793,7 @@ async function refreshPlatformTask(view){
   if(platformSelection!==view)return;
   if(view.attemptId!==task.attemptId){
    view.attemptId=task.attemptId;view.routing=null;view.codingTasks?.clear();
+   clearTimeout(view.linkTimer);view.linkVersion++;view.relatedStatus=null;view.checking=false;view.rendered=false;
   }
   if(!view.rendered){renderPlatformTask(task,view);view.rendered=true;}
   const rows=await request(path+'/events?'+new URLSearchParams({tenantId,afterSequence:String(view.cursor),limit:String(platformEventPage)}));
@@ -769,6 +832,7 @@ async function refreshPlatformTask(view){
   $('platform-task-more').hidden=rows.length<platformEventPage&&view.cursor>=task.lastEventSequence;
   if(rows.length||view.status!==task.canonicalState)renderPlatformTask(task,view);
   view.status=task.canonicalState;
+  if(task.attemptId&&!view.checking&&(!view.relatedStatus||platformTerminal.has(view.status)))void refreshRelatedTasks(view);
   if(!platformTerminal.has(task.canonicalState))view.timer=setTimeout(()=>{
    refreshPlatformTask(view).catch(error=>{if(view===platformSelection)notice(error.message);});
   },rows.length===platformEventPage?0:5000);
@@ -801,13 +865,9 @@ function renderPlatformTask(task,view){
  group('执行与模型用量',values.slice(7));
  if(task.errorMessage)overview.append(text('h2','异常信息'),text('p',diagnosticText(task.errorMessage),'platform-task-result problem'));
  if(task.answerSummary)overview.append(text('h2','结果摘要'),text('p',task.answerSummary,'platform-task-result'));
- if(view.codingTasks?.size)overview.append(text('h2','关联执行任务'));
- for(const coding of view.codingTasks?.values()||[]){
-  const link=text('button','执行详情 · '+coding.taskId.slice(-10),'link');
-  link.title=coding.taskId;
-  link.onclick=()=>openObservation(coding).catch(error=>notice(error.message));
-  overview.append(link);
- }
+ view.relatedPanel=text('div','','related-panel');
+ overview.append(view.relatedPanel);
+ renderRelatedTasks(view);
 }
 async function loadInteractionRouting(generation,accountToken){
  const panel=$('interaction-routing'),body=$('interaction-routing-rows');

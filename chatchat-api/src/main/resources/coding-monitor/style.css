@@ -426,6 +426,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .platform-task-result{padding:16px;background:#f5f8fc;line-height:1.8;border-radius:10px}
 .problem{background:#fff2f2;color:#9f2036}
 #platform-task-overview>.link{margin:12px 8px 0 0;color:var(--blue)}
+.related-tasks{display:flex;flex-wrap:wrap;gap:10px}
+.related-tasks .related-task{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 11px;border-radius:9px;min-height:40px;color:#344660;background:white;border:1px solid var(--line);text-decoration:none}
+.related-task.success{border-color:#a8dec7}
+.related-task.failed{border-color:#f3b6bd}
+.related-task.active{border-color:#b5cefa}
+.related-task.attention{border-color:#f2cf92}
+.related-tasks .related-task:hover,.related-tasks .related-task:focus-visible{border-color:var(--blue);background:#f5f9ff;color:var(--blue)}
+.related-task .badge{font-weight:600}
 .login{padding:32px}
 .login h1{font-size:22px}
 .login button{height:40px}

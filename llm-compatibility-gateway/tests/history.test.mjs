@@ -97,3 +97,50 @@ test('filters, anonymous links, session isolation, quota and time-based deletion
   assert.equal((await call('',{})).json().audit[0].count,2);
   await app.close();
 });
+test('only allowlisted type information survives a nested validator error',async()=>{
+  const {compileTool,validateTool,validationFailures}=await import('../dist/protocol/legacy-tools.js');
+  const validate=compileTool({parameters:{type:'object',properties:{'sensitive/key':{type:'array',items:{type:'boolean'}}}}});
+  assert.throws(()=>validateTool(validate,'{"sensitive/key":["PRIVATE"]}',2),error=>{
+    assert.deepEqual(validationFailures.get(error),{ordinal:2,rule:'type',expected:'boolean',received:'string'});
+    return true;
+  });
+  assert.throws(()=>validateTool(validate,'null',3),error=>{
+    assert.deepEqual(validationFailures.get(error),{ordinal:3,rule:'type'});
+    return true;
+  });
+  validateTool(validate,'{"sensitive/key":[false]}',1);
+});
+test('schema rejection before DONE is not a gateway mismatch or a parser recommendation',async()=>{
+  const {Observation}=await import('../dist/server/protocol-observation.js');
+  const {ResponseProtocol}=await import('../dist/protocol/compat.js');
+  const req={stream:true,tools,messages:[]};
+  const protocol={tools:'adaptive',allowToolText:true};
+  const buf=new HistoryCapture(key,'one',req);
+  buf.start(req,protocol);
+  const obs=new Observation('adaptive');
+  const parser=new ResponseProtocol(protocol,req);
+  for(const frame of [event(''),event('<tool_call><function=lookup><parameter=city>PRIVATE</parameter></function></tool_call><tool_call><function=lookup></function></tool_call>')]){
+    buf.raw(frame,true);
+    buf.output(obs.normalize(frame,true,()=>parser.normalize(frame,true)),true);
+  }
+  const last=event('','stop');
+  buf.raw(last,true);
+  assert.throws(()=>obs.normalize(last,true,()=>parser.normalize(last,true)),/schema/);
+  const row=buf.finish(randomUUID(),'internal',undefined,undefined,{status:502,upstreamStatus:200,
+    error:'upstream_protocol_error',revision:1,protocolStats:obs.summary(false)});
+  assert.deepEqual(row.validation,{ordinal:2,rule:'required'});
+  const file=container([row]);
+  assert.doesNotMatch(file.toString(),/PRIVATE|lookup|city/);
+  const [report]=replayPackage(file);
+  assert.equal(report.issue,'parameters');
+  assert.equal(report.sse,'missing-done');
+  assert.equal(report.upstreamStatus,200);
+  const result=report.results[0];
+  assert.equal(result.matches,null);
+  assert.equal(result.suggested,undefined);
+  assert.equal(result.trialArgumentsValid,false);
+  assert.deepEqual(result.replayValidation,row.validation);
+  delete row.validation;
+  assert.equal(replayPackage(container([row]))[0].results[0].matches,null);
+  assert.throws(()=>replayPackage(container([{...row,validation:{rule:'secret'}}])));
+});

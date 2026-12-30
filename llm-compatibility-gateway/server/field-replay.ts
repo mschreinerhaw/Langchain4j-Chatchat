@@ -1,3 +1,4 @@
+import {validationFailures,type ValidationFailure} from '../protocol/legacy-tools.js';
 import {z} from 'zod';
 import {protocolSchema,type Protocol} from '../protocol/compat-schema.js';
 import {nativeRejections,parameterFailures} from '../protocol/native-tools.js';
@@ -24,7 +25,7 @@ export const sample=z.object({
   names:z.array(name).max(128),frames:z.array(frame).min(1).max(4096)
 }).strict();
 type Frame=z.infer<typeof frame>;
-export type ReplayEvidence={arguments:string[];valid:boolean;rejection?:string};
+export type ReplayEvidence={arguments:string[];valid:boolean;rejection?:string;validation?:ValidationFailure};
 export function replayField(input:unknown,evidence?:ReplayEvidence){
   const data=sample.parse(input);
   const tools=data.names.map(name=>{
@@ -77,7 +78,11 @@ export function replayField(input:unknown,evidence?:ReplayEvidence){
     }
     return (calls.size?'calls/'+[...calls.values()].join(','):'text')+(reasoning?'/reasoning':'');
   }catch(error){
-    if(evidence&&isObject(error))evidence.rejection=nativeRejections.get(error)??(parameterFailures.has(error)?'schema':'protocol');
+    if(evidence&&isObject(error)){
+      evidence.valid=false;
+      evidence.validation=validationFailures.get(error);
+      evidence.rejection=nativeRejections.get(error)??(evidence.validation||parameterFailures.has(error)?'schema':'protocol');
+    }
     return 'rejected';
   }
 }

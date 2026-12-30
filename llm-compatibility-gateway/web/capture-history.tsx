@@ -56,20 +56,34 @@ async function decode<T>(res:Response,action?:string):Promise<T>{
 function Json({value}:{value:unknown}){
   return <pre className="code" style={{maxHeight:'52vh',overflow:'auto'}}>{JSON.stringify(value,null,2)}</pre>;
 }
+function validationText(detail:Report['validation']){
+  if(!detail)return '';
+  const rule:Record<string,string>={required:'缺少必填参数',type:'参数类型不符',additionalProperties:'包含未声明参数',
+    enum:'值不在可选范围',const:'固定值不符',pattern:'格式不符',json:'参数 JSON 不完整',validation:'校验未通过',
+    oneOf:'未唯一匹配参数结构',anyOf:'未匹配参数结构',minimum:'数值过小',maximum:'数值过大',
+    minLength:'文本过短',maxLength:'文本过长',minItems:'数组项过少',maxItems:'数组项过多'};
+  const types:Record<string,string>={boolean:'布尔值',array:'数组',integer:'整数',number:'数值',object:'对象',string:'字符串',null:'空值'};
+  if(detail.rule==='type'&&detail.expected&&detail.received)
+    rule.type='需要'+types[detail.expected]+'，收到'+types[detail.received];
+  return (detail.ordinal?'第 '+detail.ordinal+' 个调用 · ':'')+(rule[detail.rule]??detail.rule);
+}
 function Reports({rows}:{rows:Report[]}){
-  const label=(value:string)=>({unobserved:'未观察到',unseparated:'未分离',separated:'已分离',done:'已结束','missing-done':'缺结束标记',
+  const label=(value:string)=>({unobserved:'未观察到',unseparated:'未分离',separated:'已分离',done:'已结束','missing-done':'未记录 [DONE]',
     text:'正文',incomplete:'不完整',rejected:'已拒绝',unavailable:'不可用','no-output':'无输出'} as Record<string,string>)[value]??value;
-  return <Table size="small" rowKey="id" dataSource={rows} scroll={{x:920}}
-    expandable={{expandedRowRender:r=><Json value={r}/>}} columns={[
+  return <Table size="small" rowKey="id" dataSource={rows} scroll={{x:1450}}
+    expandable={{expandedRowRender:r=><>
+      {r.issue==='parameters'&&<p>现场参数校验失败。{validationText(r.validation)||'这条记录没有保存具体校验规则。'} 请核对工具声明与对应调用的参数。脱敏回放只保留部分约束。</p>}
+      {r.sse==='missing-done'&&<p>{r.fragmentsExpired?'原始分片已过期。':'未记录流结束标记。校验提前拒绝也可能中止读取，仅凭此项无法确认上游截断。'}</p>}
+      <Json value={r}/></>}} columns={[
       {title:'请求',render:(_,r)=>r.id.slice(0,8)},
-      {title:'HTTP / 结束',render:(_,r)=><>{r.status} · {label(r.sse)}{r.limited?' · 部分':''}</>},
-      {title:'线索',render:(_,r)=>r.issue?({parameters:'参数校验失败',truncated:'截断',unknown:'未识别标记',marker:'正文含工具标记',http:'上游 HTTP 错误',protocol:'协议错误',cancelled:'取消',other:'其他错误'})[r.issue]:'—'},
+      {title:'HTTP / 结束',render:(_,r)=><>{r.status}{r.upstreamStatus?'（上游 '+r.upstreamStatus+'）':''} · {r.fragmentsExpired?'分片已过期':label(r.sse)}{r.limited?' · 部分':''}</>},
+      {title:'线索',render:(_,r)=>validationText(r.validation)||(r.issue?({parameters:'参数校验失败',truncated:'截断',unknown:'未识别标记',marker:'正文含工具标记',http:'上游 HTTP 错误',protocol:'协议错误',cancelled:'取消',other:'其他错误'})[r.issue]:'—')},
       {title:'识别 / 推理',render:(_,r)=>r.results.map(v=>label(v.detected)+' · '+label(v.reasoning)).join(', ')||r.issue||'无输出'},
       {title:'网关记录',render:(_,r)=>r.results.map(v=>label(v.actual)).join(', ')},
-      {title:'原配置回放',render:(_,r)=>r.results.map(v=>label(v.current)+(v.rejection?' ['+v.rejection+']':'')).join(', ')},
-      {title:'比对',render:(_,r)=>r.results.map(v=>v.matches?'一致':'有差异').join(', ')},
-      {title:'试用解析器 / 结果',render:(_,r)=>r.results.map(v=>v.trial+(v.prefilled?' · 预填推理':'')+' · '+label(v.tested)+(v.trialRejection?' ['+v.trialRejection+']':'')).join(', ')},
-      {title:'建议',render:(_,r)=>r.results.map(v=>v.suggested?.tools??'保留配置').join(', ')}
+      {title:'原配置回放',render:(_,r)=>r.results.map(v=>label(v.current)+(v.replayValidation?' · '+validationText(v.replayValidation):v.rejection?' ['+v.rejection+']':'')).join(', ')},
+      {title:'比对',render:(_,r)=>r.results.map(v=>v.matches==null?'证据不足':v.matches?'一致':'有差异').join(', ')},
+      {title:'试用解析器 / 结果',render:(_,r)=>r.results.map(v=>v.trial+(v.prefilled?' · 预填推理':'')+' · '+label(v.tested)+(v.trialValidation?' · '+validationText(v.trialValidation):v.trialRejection?' ['+v.trialRejection+']':'')).join(', ')},
+      {title:'建议',render:(_,r)=>r.issue==='parameters'?'核对工具参数与声明':r.results.map(v=>v.suggested?.tools??'保留配置').join(', ')}
     ]}/>;
 }
 const modes={continuous:'连续捕获',once:'单次捕获',task:'按任务捕获',session:'按会话捕获',off:'仅元数据'};

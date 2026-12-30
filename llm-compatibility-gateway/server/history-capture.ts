@@ -122,7 +122,7 @@ export class HistoryCapture {
     const stats=isObject(m.protocolStats)?m.protocolStats:{};
     const finding=stats.invalid?'parameters':stats.truncated?'truncated':stats.unknown?'unknown':stats.leaked?'marker':undefined;
     const trace=(kind:string,value:unknown)=>link(this.key,kind+'/'+(this.principal??id))(value);
-    return record.parse({id,principal:this.principal,finding,time:this.started,model:link(this.key,'model')(model),client:link(this.key,'client')(this.client),
+    return record.parse({id,principal:this.principal,finding,validation:stats.validation,time:this.started,model:link(this.key,'model')(model),client:link(this.key,'client')(this.client),
       session:trace('session',session),requestId:trace('request',runtimeId),
       task:trace('task',m.taskId),attempt:trace('attempt',m.attemptId),
       revision:m.revision,status:m.status??500,upstreamStatus:m.upstreamStatus,error,

@@ -1,3 +1,4 @@
+import {validationRules,argumentTypes} from '../protocol/legacy-tools.js';
 import {z} from 'zod';
 import {identify,nativeParser} from './protocol-observation.js';
 import {declaration,replayField,sample} from './field-replay.js';
@@ -24,6 +25,8 @@ export const record=z.object({
   id:z.string().uuid(),model:ref,session:ref.optional(),task:ref.optional(),attempt:ref.optional(),principal:ref.optional(),client:ref,requestId:ref.optional(),
   time:z.number().int().nonnegative(),revision:z.number().int().nonnegative(),
   status:z.number().int().min(100).max(599),upstreamStatus:z.number().int().min(100).max(599).optional(),
+  validation:z.object({ordinal:z.number().int().positive().safe().optional(),rule:z.string().refine(v=>validationRules.includes(v)),
+    expected:z.enum(argumentTypes).optional(),received:z.enum(argumentTypes).optional()}).strict().optional(),
   finding:z.enum(['parameters','truncated','unknown','marker']).optional(),
   fragmentsExpired:z.boolean().optional(),
   diagnostic:z.object({elapsedMs:z.number().nonnegative(),firstTokenMs:z.number().nonnegative().optional(),
@@ -64,14 +67,16 @@ export function diagnoseRecord(row:RecordView,override?:z.infer<typeof parserNam
     const tested=run(trial,true);
     const actual=output?replayField({...output,protocol:{tools:'openai'}},observed):'no-output';
     const shapesMatch=JSON.stringify(original.arguments)===JSON.stringify(observed.arguments);
-    const same=original.valid&&observed.valid&&shapesMatch&&current===actual;
+    const comparable=complete&&!!output?.complete&&!gateway.limited&&!row.inbound.limited&&!row.forwarded?.limited&&
+      row.outcome==='normal'&&![current,actual].some(v=>['unavailable','incomplete','no-output'].includes(v));
+    const same=comparable?original.valid&&observed.valid&&shapesMatch&&current===actual:null;
     const eligible=complete&&alternative.valid&&row.outcome==='normal'&&!gateway.limited&&!row.inbound.limited&&!row.forwarded?.limited&&detected!=='mixed'&&
       ['stop','tool_calls'].includes(data.frames.at(-1)?.end??'')&&tested.startsWith('calls/');
     return {index,detected,reasoning:separated?'separated':tagged||reason?'unseparated':'unobserved',
-      prefilled,complete,current,trial,tested,actual,rejection:original.rejection,trialRejection:alternative.rejection,matches:same,argumentShapeMatches:shapesMatch,trialArgumentsValid:alternative.valid,
+      prefilled,complete,current,trial,tested,actual,replayValidation:original.validation,trialValidation:alternative.validation,rejection:original.rejection,trialRejection:alternative.rejection,matches:same,argumentShapeMatches:shapesMatch,trialArgumentsValid:alternative.valid,
       suggested:eligible&&!prefilled&&candidate===trial?{tools:trial,...(reasoning?{reasoning}:{})}:undefined};
   });
-  return {id:row.id,status:row.status,issue:row.finding??row.error,limited:upstream.limited||gateway.limited||row.inbound.limited||!!row.forwarded?.limited,
+  return {id:row.id,status:row.status,upstreamStatus:row.upstreamStatus,validation:row.validation,fragmentsExpired:row.fragmentsExpired,issue:row.finding??row.error,limited:upstream.limited||gateway.limited||row.inbound.limited||!!row.forwarded?.limited,
     sse:row.inbound.stream?(upstream.events.at(-1)==='done'?'done':'missing-done'):'json',results};
 }
 export function replayPackage(bytes:Buffer,override?:z.infer<typeof parserName>){

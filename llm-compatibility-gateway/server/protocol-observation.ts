@@ -1,3 +1,4 @@
+import {validationFailures,type ValidationFailure} from '../protocol/legacy-tools.js';
 import type {Protocol} from '../protocol/compat-schema.js';
 import {isObject, type JsonObject} from '../protocol/rules.js';
 import {incompleteEnvelopes,parameterFailures} from '../protocol/native-tools.js';
@@ -29,6 +30,7 @@ export class Observation {
   private failed=false;
   private cut=false;
   private invalid=false;
+  private validation?:ValidationFailure;
   private recognized=false;
   private finished=false;
   private timed=false;
@@ -61,7 +63,8 @@ export class Observation {
     catch(e){
       this.failed=true;
       this.cut ||= incompleteEnvelopes.has(e as object);
-      this.invalid=parameterFailures.has(e as object);
+      this.validation=validationFailures.get(e as object);
+      this.invalid=!!this.validation||parameterFailures.has(e as object);
       throw e;
     }finally{
       this.duration+=performance.now()-start;
@@ -84,7 +87,7 @@ export class Observation {
     const truncated=attempted&&!success&&(this.cut||(!completed&&!this.finished&&!this.failed));
     const unknown=this.seen.size>0&&!this.recognized&&!success&&!this.invalid&&!truncated;
     return {parser:this.parser,attempted,success:attempted&&success,calls:success?this.restored:0,
-      unknown,invalid:this.invalid,truncated,
+      unknown,invalid:this.invalid,truncated,...(this.validation?{validation:this.validation}:{}),
       leaked:this.marker,ms:this.timed?Number(this.duration.toFixed(4)):null};
   }
 }

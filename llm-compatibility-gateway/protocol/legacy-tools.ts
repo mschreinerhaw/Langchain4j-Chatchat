@@ -114,19 +114,43 @@ export function compileTool(entry: JsonObject) {
   }
 }
 
+export const validationRules = ['type','required','additionalProperties','enum','const','pattern','minItems','maxItems','oneOf','anyOf','minimum','maximum','minLength','maxLength','validation','json'];
+export const argumentTypes=['object','array','string','boolean','integer','number','null'] as const;
+export type ValidationFailure={ordinal?:number;rule:string;expected?:typeof argumentTypes[number];received?:typeof argumentTypes[number]};
+function typeDetail(args:unknown,issue:NonNullable<ValidateFunction['errors']>[number]|undefined){
+  if(issue?.keyword!=='type')return {};
+  const expected=argumentTypes.find(t=>t===issue.params.type);
+  if(!expected)return {};
+  let value=args;
+  for(const part of issue.instancePath.split('/').slice(1)){
+    const key=part.replaceAll('~1','/').replaceAll('~0','~');
+    if(value===null||typeof value!=='object'||!Object.hasOwn(value,key))return {};
+    value=(value as JsonObject)[key];
+  }
+  const received=value===null?'null':Array.isArray(value)?'array':typeof value;
+  return {expected,received:argumentTypes.find(t=>t===received)};
+}
+export const validationFailures=new WeakMap<object,ValidationFailure>();
+function rejectedArgs(message:string,rule:string,ordinal?:number,detail:Pick<ValidationFailure,"expected"|"received">={}) {
+  const error=protocolError(message);
+  validationFailures.set(error,{rule,ordinal,...detail});
+  return error;
+}
+
 export function validateTool(validate: ValidateFunction | undefined, text: string, ordinal?: number) {
   if (!validate || '$async' in validate) throw protocolError('上游调用了当前请求未允许的函数');
   let args: unknown;
   try { args = JSON.parse(text); }
-  catch { throw protocolError('上游工具参数不是完整 JSON'); }
+  catch { throw rejectedArgs('上游工具参数不是完整 JSON','json',ordinal); }
   let valid = false;
   try { valid = isObject(args) && validate(args); }
-  catch { /* Validator failure is also a protocol error. */ }
+  catch { throw rejectedArgs('上游工具参数不符合 JSON Schema','validation',ordinal); }
   if (!valid) {
-    const keyword=validate.errors?.[0]?.keyword;
-    const rule=keyword && ['type','required','additionalProperties','enum','const','pattern','minItems','maxItems','oneOf','anyOf','minimum','maximum','minLength','maxLength'].includes(keyword)?keyword:'validation';
+    const issue=isObject(args)?validate.errors?.[0]:undefined;
+    const keyword=isObject(args)?issue?.keyword:'type';
+    const rule=keyword && validationRules.includes(keyword)?keyword:'validation';
     // Do not log Ajv params, paths, messages, values or customer schema names.
-    throw protocolError('上游工具参数不符合 JSON Schema'+(ordinal===undefined?'':' [schema] #'+ordinal+' '+rule));
+    throw rejectedArgs('上游工具参数不符合 JSON Schema'+(ordinal===undefined?'':' [schema] #'+ordinal+' '+rule),rule,ordinal,typeDetail(args,issue));
   }
 }
 

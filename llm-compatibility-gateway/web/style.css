@@ -1,4 +1,8 @@
 :root{color-scheme:light}
+.protocol-help{margin:0 0 20px;padding:12px 16px;border:1px solid #cfe0ef;border-radius:8px;background:#f4f8fd;color:#213c58;line-height:1.7}
+.protocol-help.ant-alert-warning{background:#fff8e6;border-color:#edd599}
+.protocol-option{white-space:normal;line-height:1.55;padding:4px 0}
+.protocol-option div{font-size:13px;font-weight:400;color:#53657c;margin-top:2px}
 .capture-bar{border:1px solid #d9ebe8;background:#f5fbfa;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-radius:9px;flex-wrap:wrap}
 body{margin:0;background:#f3f6fa}
 .shell{min-height:100vh}

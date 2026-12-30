@@ -180,6 +180,10 @@ function App() {
   const { config, version } = revision;
   const trustFile = tls?.certificate?.hasCa ? tls.certificate.selfSigned ? 'gateway-server.crt' : 'gateway-ca.crt' : undefined;
   function applySuggestion(row:Model,suggestion:NonNullable<Model['protocol']>){
+    if(config.services.find(s=>s.id===row.service)?.framework?.startsWith('litellm')){
+      toast.warning('当前服务由 LiteLLM 转换协议。要使用建议的解析器，请先在模型映射中改选直连服务。');
+      return;
+    }
     setHistoryModel(undefined);
     setEditor({kind:'model',key:row.alias,value:{...row,processingMode:'CUSTOM',protocol:{...row.protocol,...suggestion}}});
   }
@@ -283,9 +287,11 @@ function App() {
           const p = { ...service?.protocol, ...row.protocol };
           const native = p.tools && !['openai','legacy-functions'].includes(p.tools) &&
             row.processingMode !== 'DIRECT' && !service?.framework?.startsWith('litellm');
-          return <div>{row.processingMode ?? '沿用现有规则'}
-            {native && <div><strong>{p.tools === 'qwen25' ? 'Qwen2.5 · JSON' : p.tools}</strong>
-              <div><Tag color={p.allowToolText ? 'green' : 'default'}>正文混排 · {p.allowToolText ? '开启' : '关闭'}</Tag>
+          return <div>{service?.framework?.startsWith('litellm')?'由 LiteLLM 转换':
+            row.processingMode==='DIRECT'||(!row.processingMode&&!row.rules.length&&!Object.keys(p).length)?'直接转发':'由网关处理'}
+            {row.shadowAdaptive && <div>同时对比自动识别结果</div>}
+            {native && <div><strong>{parserName(p.tools)}</strong>
+              <div><Tag>{p.allowToolText ? '允许附带说明文字' : '仅接受工具指令'}</Tag>
               {row.protocol?.allowToolText === undefined && <small>继承</small>}</div></div>}
           </div>;
         } },
@@ -397,6 +403,29 @@ function DeleteDialog({ title, dependentModels, close, publishDeletion }: {
   </Modal>;
 }
 
+const parserOptions = [
+            {value:'openai', label:'OpenAI · 标准工具调用'},
+            {value:'legacy-functions', label:'Legacy · function_call'},
+            {value:'qwen25', label:'Qwen2.5 · JSON'},
+            {value:'qwen-json', label:'通用 <tool_call> JSON · Qwen3 等'},
+            {value:'qwen', label:'Qwen Coder / 3.5+ · Function XML'},
+            {value:'deepseek-v3', label:'DeepSeek V3 / R1 · JSON 代码块'},
+            {value:'deepseek-v31', label:'DeepSeek V3.1 · JSON'},
+            {value:'adaptive', label:'V6 · 自适应 JSON / XML / DSML / GLM'},
+            {value:'field-auto', label:'现场兼容 · Function XML / JSON / V4 DSML'},
+            {value:'deepseek-v4-json', label:'DeepSeek V4 · DSML 或 <tool_call> JSON'},
+            {value:'deepseek-v4', label:'DeepSeek V4 · DSML tool_calls'},
+            {value:'deepseek-v41', label:'DeepSeek V4.1 · DSML calls'},
+            {value:'deepseek', label:'DeepSeek V3.2 · DSML'},
+            {value:'glm', label:'GLM · arg_key / arg_value'},
+          ];
+const parserName = (key?:string) => parserOptions.find(o=>o.value===key)?.label ?? key ?? 'OpenAI · 标准工具调用';
+const strategies = [
+  {value:'existing',label:'手动设置或沿用服务配置',hint:'已知模型输出格式时，直接选择对应解析器。清空解析器可沿用关联服务设置。'},
+  {value:'strict',label:'固定格式，拒绝夹带说明文字',hint:'适合只返回工具指令的模型。工具指令前后有解释文字时会拒绝该次调用。'},
+  {value:'adaptive',label:'自动识别工具格式',hint:'同一可信模型会交替输出 JSON、XML 或 DSML 时使用。识别结果会直接用于实际请求。'},
+  {value:'shadow',label:'仅对比，不改变当前结果',hint:'先评估自动识别是否可靠。仍用下方解析器返回结果，自动识别只记录差异，不额外请求模型。'},
+];
 function Edit({ editor, config, close, save }: {
   editor: { kind: 'model' | 'service'; key?: string; value: any }; config: Config;
   close: () => void; save: (value: any) => Promise<void>;
@@ -421,6 +450,25 @@ function Edit({ editor, config, close, save }: {
     initial.protocol?.tools==='adaptive'?'adaptive':initial.protocol?.allowToolText===false && initial.protocol.tools && !['field-auto','deepseek-v4-json'].includes(initial.protocol.tools)?'strict':'existing', parser: initial.protocol?.tools,
     protocolText: Object.keys(protocolFields).length ? json(protocolFields) : '',
     ...(service ? {} : { requestTimeoutMinutes: initial.requestTimeoutMinutes ?? (editor.key ? -1 : 5) }) };
+  const serviceId = Form.useWatch('service', form);
+  const mode = Form.useWatch('processingMode', form);
+  const strategy = Form.useWatch('strategy', form);
+  const parser = Form.useWatch('parser', form);
+  const raw = Form.useWatch('protocolText', form);
+  const linked = config.services.find(item=>item.id===serviceId);
+  const lite = linked?.framework==='litellm'||linked?.framework==='litellm-embedded';
+  const direct = mode==='DIRECT'&&!lite;
+  const blocked = !service && (lite||direct);
+  const effective = parser ?? linked?.protocol?.tools ?? 'openai';
+  const conflict = blocked && (strategy==='shadow'||(lite ? !!raw?.trim() && raw.trim()!=='{}' :
+    !['openai','legacy-functions'].includes(effective)));
+  const shadowUnavailable = ['adaptive','legacy-functions'].includes(effective);
+  const shadowConflict = !service && strategy==='shadow' && shadowUnavailable;
+  const inherited = !parser && linked?.protocol?.tools;
+  function clearOverrides() {
+    form.setFieldsValue({strategy:'existing',parser:undefined,protocolText:''});
+    setError('');
+  }
   const used = new Set(config.models.filter(model => model.alias !== editor.key).map(model => model.alias));
   const modelOptions = clineCatalog.modelIds.filter(id => !used.has(id)).map(id => ({ value: id, label: id }));
   if (!service && editor.key && !clineCatalog.modelIds.includes(editor.key)) {
@@ -429,7 +477,7 @@ function Edit({ editor, config, close, save }: {
   const field = (name: string, label: string, required = true) => <Form.Item name={name} label={label} rules={[{ required }]}><Input /></Form.Item>;
   const count = (name: string, label: string) => <Form.Item name={name} label={label}><InputNumber min={1} style={{ width: '100%' }} /></Form.Item>;
   return <Modal open title={(editor.key ? '编辑' : '新增') + (service ? '上游服务' : '模型映射')} width={700} onCancel={close}
-    onOk={() => form.submit()} okText="验证并发布" cancelText="取消" confirmLoading={busy}>
+    onOk={() => form.submit()} okText="验证并发布" cancelText="取消" confirmLoading={busy} okButtonProps={{disabled:!!conflict||shadowConflict}}>
     {error && <Alert type="error" message={error} showIcon />}
     <Form form={form} layout="vertical" initialValues={initialForm} onValuesChange={change => {
       if (service || !('protocolText' in change)) return;
@@ -503,56 +551,60 @@ function Edit({ editor, config, close, save }: {
           if (framework === 'litellm-embedded' || framework === 'litellm') form.setFieldValue('processingMode', 'FRAMEWORK');
           else if (form.getFieldValue('processingMode') === 'FRAMEWORK') form.setFieldValue('processingMode', undefined);
         }} options={config.services.map(item => ({ value: item.id, label: item.name }))} /></Form.Item>
-        <Form.Item name="processingMode" label="协议处理模式" extra="留空时沿用既有规则。可为单个模型切换处理模式。">
-          <Select allowClear placeholder="沿用现有规则" options={[
-            { value:'DIRECT', label:'DIRECT · 标准透传' },
-            { value:'FRAMEWORK', label:'FRAMEWORK · LiteLLM 供应商适配' },
-            { value:'CUSTOM', label:'CUSTOM · 既有协议兼容规则' },
+        <Form.Item name="processingMode" label="协议处理模式" extra={lite?'由关联服务决定。需要网关解析时，请改选直接连接模型的服务。':
+          '上游已返回标准工具调用时可直接转发。工具指令出现在回答正文时，请选择由网关处理。'}>
+          <Select disabled={lite} allowClear={!lite} placeholder="自动选择（有协议配置或模型规则时由网关处理）" options={lite?
+            [{value:'FRAMEWORK',label:'由 LiteLLM 转换（关联服务已指定）'}]:[
+            {value:'DIRECT',label:'直接转发标准响应'},
+            {value:'CUSTOM',label:'由网关处理工具调用'},
           ]} />
         </Form.Item>
-        <Form.Item name="strategy" label="协议策略" extra="使用现有配置版本发布，配置与审计中可回滚。影子模式仅比较候选 V6，不改变当前下游输出。">
-          <Select onChange={value=>{
+        {blocked && <Alert className="protocol-help" showIcon type={conflict?'warning':'info'}
+          message={lite?'此服务由 LiteLLM 处理工具调用':'直接转发时不解析正文中的工具指令'}
+          description={conflict?<>{direct && inherited?'关联服务指定了原生解析器，请改用网关处理或更换服务。':
+            '当前模型仍有不兼容的协议设置。可恢复原模式，或清除本模型的协议覆盖后再发布。'}
+            {!(direct && inherited)&&<Button type="link" onClick={clearOverrides}>清除本模型的协议覆盖</Button>}</>:
+            lite?'无需选择解析器。若回答中出现工具代码，请先检查 LiteLLM 上游是否返回标准 tool_calls。':
+            '网关不会应用自定义协议规则。如需识别 JSON、XML 等工具指令，请切换到由网关处理。'}/>}
+        <Form.Item hidden={blocked} name="strategy" label="协议策略" extra={shadowConflict?
+          '当前解析器无法对比。请更换解析器或改用手动设置。':strategies.find(o=>o.value===strategy)?.hint}>
+          <Select optionRender={option=><div className="protocol-option"><strong>{option.label}</strong>
+            <div>{option.value==='shadow'&&shadowUnavailable?'请先选择可用于对比的解析器，例如 OpenAI 或 Qwen2.5。':option.data.hint}</div></div>}
+            virtual={false} listHeight={380} onChange={value=>{
             if(value!=='existing')form.setFieldValue('processingMode','CUSTOM');
+            if(value==='existing' && (strategy==='adaptive'||strategy==='strict')){
+              const tools = strategy==='adaptive' ? undefined : parser;
+              form.setFieldValue('parser',tools);
+              patchProtocol({tools,allowToolText:undefined});
+            }
             if(value==='adaptive'){
               form.setFieldValue('parser','adaptive');
               patchProtocol({tools:'adaptive',allowToolText:true});
             }
             if(value==='strict'){
-              const selected=form.getFieldValue('parser');
+              const selected=effective;
               const tools=!selected||['adaptive','field-auto','deepseek-v4-json'].includes(selected)?'openai':selected;
               form.setFieldValue('parser',tools);
               patchProtocol({tools,allowToolText:false});
             }
-          }} options={[
-            {value:'existing',label:'保留原策略 / 继承'},
-            {value:'strict',label:'严格 · 指定单一解析器，禁止正文混排'},
-            {value:'adaptive',label:'自适应 · V6，仅用于可信模板'},
-            {value:'shadow',label:'影子验证 · 当前解析器输出，V6 旁路评估'}
-          ]}/>
+          }} options={strategies.map(o=>({...o,disabled:o.value==='shadow'&&shadowUnavailable}))}/>
         </Form.Item>
-        <Form.Item name="parser" label="工具解析器" extra="留空继承服务配置。选择 OpenAI 可关闭原生解析，也可在配置与审计中回滚版本。">
-          <Select allowClear placeholder="继承服务配置" onChange={value => {
+        <Form.Item hidden={blocked||strategy==='adaptive'} name="parser" label="工具解析器"
+          extra={strategy==='strict'?'只使用指定格式。选择其他策略后才能恢复混排。':'按实际响应格式选择，清空后沿用关联服务的解析器。'}>
+          <Select allowClear={strategy!=='strict'} placeholder="沿用服务设置" onChange={value => {
             if(value==='adaptive')form.setFieldValue('strategy','adaptive');
             else if(form.getFieldValue('strategy')==='adaptive'||(form.getFieldValue('strategy')==='strict'&&['field-auto','deepseek-v4-json'].includes(value)))form.setFieldValue('strategy','existing');
             patchProtocol({tools:value});
             if (value && !['openai','legacy-functions'].includes(value)) form.setFieldValue('processingMode', 'CUSTOM');
-          }} options={[
-            {value:'openai', label:'OpenAI · 标准工具调用'},
-            {value:'legacy-functions', label:'Legacy · function_call'},
-            {value:'qwen25', label:'Qwen2.5 · JSON'},
-            {value:'qwen-json', label:'通用 <tool_call> JSON · Qwen3 等'},
-            {value:'qwen', label:'Qwen Coder / 3.5+ · Function XML'},
-            {value:'deepseek-v3', label:'DeepSeek V3 / R1 · JSON 代码块'},
-            {value:'deepseek-v31', label:'DeepSeek V3.1 · JSON'},
-            {value:'adaptive', label:'V6 · 自适应 JSON / XML / DSML / GLM'},
-            {value:'field-auto', label:'现场兼容 · Function XML / JSON / V4 DSML'},
-            {value:'deepseek-v4-json', label:'DeepSeek V4 · DSML 或 <tool_call> JSON'},
-            {value:'deepseek-v4', label:'DeepSeek V4 · DSML tool_calls'},
-            {value:'deepseek-v41', label:'DeepSeek V4.1 · DSML calls'},
-            {value:'deepseek', label:'DeepSeek V3.2 · DSML'},
-            {value:'glm', label:'GLM · arg_key / arg_value'},
-          ]} />
+          }} options={parserOptions.map(o=>({...o,disabled:(strategy==='shadow'&&['adaptive','legacy-functions'].includes(o.value))||
+            (strategy==='strict'&&['adaptive','field-auto','deepseek-v4-json'].includes(o.value))}))} />
         </Form.Item>
+        {!blocked && <div className="protocol-help" role="status">
+          <strong>发布后</strong>　{!mode&&!initial.rules?.length&&!raw?.trim()&&!Object.keys(linked?.protocol??{}).length?
+            '直接转发标准响应':<>使用 {parserName(effective)}（{parser?'本模型设置':inherited?'继承关联服务':'网关默认'}）</>}
+          {strategy==='shadow'&&'。自动识别仅用于对比'}
+          {strategy==='adaptive'&&'。请只对来源可信的模型启用'}
+        </div>}
         <Row gutter={16}><Col span={12}>{count('contextWindow', '上下文窗口')}</Col><Col span={12}>{count('maxOutput', '最大输出 Token')}</Col></Row>
         <RequestParameters />
         <Form.Item name="requestTimeoutMinutes" label="请求总时限（分钟）"
@@ -565,19 +617,20 @@ function Edit({ editor, config, close, save }: {
           <Form.Item name={['capabilities', name]} label={label}><Select options={Object.entries(capLabels).map(([value, label]) => ({ value, label }))} /></Form.Item>
         </Col>)}</Row>
       </>}
-      {!service && <Form.Item noStyle shouldUpdate>{() => {
+      {!service && !blocked && <Form.Item noStyle shouldUpdate>{() => {
         let p;
         try { p = JSON.parse(form.getFieldValue('protocolText')?.trim() || '{}'); } catch { return null; }
         const inherited = config.services.find(s => s.id === form.getFieldValue('service'))?.protocol;
-        return <Form.Item label="正文混排" extra="仅对可信模型开启。修改配置后点击验证并发布。">
+        if (['openai','legacy-functions'].includes(effective)) return null;
+        return <Form.Item label="工具指令前后能否带说明文字" extra="例如模型先说“我来读取表格”，再给出工具指令。仅对可信模型允许这种格式。">
           <Select aria-label="正文混排" value={p?.allowToolText === undefined ? 'inherit' : p.allowToolText ? 'on' : 'off'}
             disabled={form.getFieldValue('strategy') === 'strict'}
             onChange={v => patchProtocol({allowToolText:v === 'inherit' ? undefined : v === 'on'})}
             options={[{value:'inherit',label:'继承服务配置（'+(inherited?.allowToolText?'开启':'关闭')+'）'},
-              {value:'on',label:'开启正文混排'},{value:'off',label:'关闭正文混排'}]}/>
+              {value:'on',label:'允许附带说明文字'},{value:'off',label:'只接受工具指令'}]}/>
         </Form.Item>;
       }}</Form.Item>}
-      <Form.Item name="protocolText" label="协议适配配置"
+      <Form.Item hidden={blocked} name="protocolText" label="协议适配配置"
         extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值，与工具解析器和正文混排同步。删除字段将继承服务配置。'}>
         <Input.TextArea rows={3} placeholder={'{"tools":"legacy-functions","reasoning":"reasoning-field"}'} />
       </Form.Item>

@@ -40,12 +40,34 @@ public final class TemplateWorkflowMetadata {
      * This resolves capability coverage only; MCP still resolves and authorizes every bound asset.
      */
     public static boolean suppliesBoundDiscovery(ToolMetadata provider, ToolMetadata discovery) {
+        if (!sameService(provider, discovery)) return false;
         if (fixedScope(provider).isEmpty() || fixedScope(discovery).isPresent()) return false;
         var role=com.chatchat.common.tool.ToolWorkflowContract.resolveRole(null, discovery);
         if (role != com.chatchat.common.tool.ToolWorkflowRole.TEMPLATE_DISCOVERY
                 && role != com.chatchat.common.tool.ToolWorkflowRole.ASSET_DISCOVERY) return false;
         String family=assetType(provider);
         return family != null && family.equals(assetType(discovery));
+    }
+
+    // Service identity belongs to the local registry, never to the remote MCP payload.
+    public static boolean sameService(ToolMetadata left, ToolMetadata right) {
+        return Objects.equals(service(left), service(right));
+    }
+
+    private static Object service(ToolMetadata tool) {
+        return tool == null || tool.getMetadata() == null ? null : tool.getMetadata().get("serviceId");
+    }
+
+    public static boolean matchesPublisher(ToolMetadata discovery, ToolMetadata executor) {
+        if (!sameService(discovery, executor)) return false;
+        var provider = publisher(discovery);
+        var target = publisher(executor);
+        Object parent = provider.get("parentRemoteToolName");
+        Object expected = target.get("templateDiscoveryTool");
+        if (parent != null && expected != null && !parent.equals(expected)) return false;
+        Object declared = provider.get("executionTool");
+        Object remote = target.get("remoteToolName");
+        return declared == null || remote == null || declared.equals(remote);
     }
 
     public static boolean assetStages(ToolMetadata tool) {

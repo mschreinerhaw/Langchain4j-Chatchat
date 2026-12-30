@@ -10,6 +10,7 @@ import com.chatchat.agents.runtime.plan.transformation.PlanTransformationWorkspa
 import com.chatchat.agents.runtime.plan.template.TemplateWorkflowPlugin;
 import com.chatchat.agents.runtime.plan.template.TemplateWorkflowPluginRegistry;
 import com.chatchat.agents.runtime.plan.template.TemplateWorkflowTool;
+import com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata;
 import com.chatchat.common.tool.ToolWorkflowContract;
 import com.chatchat.common.tool.ToolWorkflowRole;
 import com.chatchat.common.tool.ToolMetadata;
@@ -551,12 +552,19 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
             if (target == null || target.id() == null) {
                 continue;
             }
-            Set<Integer> requiredIds = node.dependsOnTools().stream()
-                .map(tool -> planStepsByTool.get(semanticToolName(tool)))
-                .filter(Objects::nonNull)
-                .map(InterpretationPlan.Step::id)
-                .filter(Objects::nonNull)
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+            Set<Integer> requiredIds = new LinkedHashSet<>();
+            for (String tool : node.dependsOnTools()) {
+                var source = planStepsByTool.get(semanticToolName(tool));
+                // A fixed publication can have replaced the configured directory during scope narrowing.
+                if (source == null && toolRegistry != null) {
+                    var replacements = steps.stream().filter(InterpretationPlan.Step::mcpToolAction)
+                        .filter(s -> TemplateWorkflowMetadata.suppliesBoundDiscovery(
+                            toolRegistry.getToolMetadata(s.toolName()), toolRegistry.getToolMetadata(tool))).toList();
+                    if (replacements.size() == 1) source = replacements.get(0);
+                }
+                if (source != null && source.id() != null && !target.id().equals(source.id()))
+                    requiredIds.add(source.id());
+            }
             List<Integer> repaired = new ArrayList<>();
             for (Integer dependency : target.dependsOn() == null ? List.<Integer>of() : target.dependsOn()) {
                 InterpretationPlan.Step predecessor = steps.stream()
@@ -642,6 +650,8 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
     /** Selected publisher invariants complement the user's general tool dependencies. */
     private boolean publishedSupplyDependency(InterpretationPlan.Step from, InterpretationPlan.Step to) {
         if (from == null || to == null) return false;
+        if (toolRegistry != null && !TemplateWorkflowMetadata.sameService(
+                toolRegistry.getToolMetadata(from.toolName()), toolRegistry.getToolMetadata(to.toolName()))) return false;
         if (isAssetDiscoveryStep(from) && isTemplateDiscoveryStep(to)
             && fixedTemplateSelectionScope(to.toolName()).isPresent()) {
             String family = templateDiscoveryAssetType(from.toolName());
@@ -769,6 +779,12 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
                 }
             }
             List<InterpretationPlan.Step> compatibleTemplates = templates.stream()
+                .filter(template -> toolRegistry == null
+                    // Role-only legacy plans can retain an explicit edge, never infer a new remote route.
+                    || (toolRegistry.getToolMetadata(executor.toolName()) == null
+                        && executor.dependsOn() != null && executor.dependsOn().contains(template.id()))
+                    || TemplateWorkflowMetadata.matchesPublisher(toolRegistry.getToolMetadata(template.toolName()),
+                        toolRegistry.getToolMetadata(executor.toolName())))
                 .filter(template -> plugin.accepts(workflowTool(template.toolName()), executorTool))
                 .toList();
             List<InterpretationPlan.Step> branchPredecessors = compatibleTemplates.stream()
@@ -786,6 +802,8 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
                 continue;
             }
             List<InterpretationPlan.Step> compatibleAssets = assets.stream()
+                .filter(asset -> toolRegistry == null || TemplateWorkflowMetadata.sameService(
+                    toolRegistry.getToolMetadata(asset.toolName()), toolRegistry.getToolMetadata(executor.toolName())))
                 .filter(asset -> plugin.accepts(workflowTool(asset.toolName()), executorTool))
                 .toList();
             InterpretationPlan.Step asset = bestProtocolPredecessor(template, compatibleAssets);

@@ -9,6 +9,16 @@ import java.util.*;
 public final class PublishedDataAcquisitionPlanner {
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(PublishedDataAcquisitionPlanner.class);
     private final ToolRegistry registry;
+    private final TemplateWorkflowPluginRegistry plugins = TemplateWorkflowPluginRegistry.load();
+
+    public boolean accepts(String discovery, String execution) {
+        if (role(execution) != ToolWorkflowRole.TEMPLATE_EXECUTION
+                || !TemplateWorkflowMetadata.matchesPublisher(registry.getToolMetadata(discovery),
+                    registry.getToolMetadata(execution))) return false;
+        var executor = descriptor(execution);
+        return plugins.resolve(executor).filter(plugin -> plugin.accepts(descriptor(discovery), executor)).isPresent();
+    }
+
     public PublishedDataAcquisitionPlanner(ToolRegistry registry) { this.registry=registry; }
 
     public InterpretationPlan compile(String query,List<String> authorized,List<String> required) {
@@ -21,14 +31,9 @@ public final class PublishedDataAcquisitionPlanner {
         // a second provider for the same configured supply chain.
         selected.removeIf(n->!fixed.contains(n) && fixed.stream().anyMatch(f->
             TemplateWorkflowMetadata.suppliesBoundDiscovery(registry.getToolMetadata(f),registry.getToolMetadata(n))));
-        var plugins = TemplateWorkflowPluginRegistry.load();
         if (configured && selected.size() == 1 && fixed.equals(selected)) {
-            TemplateWorkflowTool provider = descriptor(fixed.get(0));
-            List<String> compatibleExecutors = authorized.stream().distinct().filter(name -> {
-                if (role(name) != ToolWorkflowRole.TEMPLATE_EXECUTION) return false;
-                TemplateWorkflowTool executor = descriptor(name);
-                return plugins.resolve(executor).filter(plugin -> plugin.accepts(provider, executor)).isPresent();
-            }).toList();
+            List<String> compatibleExecutors = authorized.stream().distinct()
+                .filter(name -> accepts(fixed.get(0),name)).toList();
             if (compatibleExecutors.size() != 1) return unavailable("MISSING_OR_AMBIGUOUS_AUTHORIZED_TEMPLATE_EXECUTOR");
             selected.add(compatibleExecutors.get(0));
         }
@@ -43,7 +48,8 @@ public final class PublishedDataAcquisitionPlanner {
         if(metadata!=null && metadata.getParameters()!=null && metadata.getParameters().stream().anyMatch(p->p!=null && "stage".equals(p.getName()) && p.getEnumValues()!=null && Arrays.asList(p.getEnumValues()).contains("asset"))) return unavailable("UNBOUND_STAGED_DISCOVERY");
         TemplateWorkflowTool provider=descriptor(discovery),executor=descriptor(execution);
         var plugin=plugins.resolve(executor).orElse(null);
-        if(plugin==null || !plugin.accepts(provider,executor)) return unavailable("INCOMPATIBLE_EXECUTION_PROTOCOL");
+        if(!TemplateWorkflowMetadata.matchesPublisher(metadata,registry.getToolMetadata(execution))
+                || plugin==null || !plugin.accepts(provider,executor)) return unavailable("INCOMPATIBLE_EXECUTION_PROTOCOL");
         boolean publicationOwnsTargets = TemplateWorkflowMetadata.fixedScope(metadata)
             .filter(scope -> TemplateWorkflowMetadata.templateOwnsTarget(scope.assetType())).isPresent();
         List<String> assetProviders = publicationOwnsTargets ? List.of() : authorized.stream().distinct()

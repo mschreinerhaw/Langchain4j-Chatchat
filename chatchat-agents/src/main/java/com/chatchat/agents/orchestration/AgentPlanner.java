@@ -31,6 +31,7 @@ import com.chatchat.common.tool.ToolDataType;
 import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolWorkflowContract;
 import com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata;
+import com.chatchat.agents.runtime.plan.template.PublishedDataAcquisitionPlanner;
 import com.chatchat.agents.runtime.plan.template.TemplateWorkflowPluginRegistry;
 import com.chatchat.agents.runtime.plan.template.TemplateWorkflowTool;
 import com.chatchat.common.tool.ToolWorkflowRole;
@@ -751,7 +752,7 @@ public class AgentPlanner implements AgentPlanningPort {
                 && workflowRole(tools.iterator().next()) == ToolWorkflowRole.TEMPLATE_DISCOVERY
                 && com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.fixedScope(
                     toolRegistry.getToolMetadata(tools.iterator().next())).isPresent()) {
-            var compiled = new com.chatchat.agents.runtime.plan.template.PublishedDataAcquisitionPlanner(toolRegistry)
+            var compiled = new PublishedDataAcquisitionPlanner(toolRegistry)
                 .compile(context.query(), context.availableTools(), List.copyOf(tools));
             if (compiled == null)
                 return invalidPlannerDecision(null, "NO_AUTHORIZED_DATA_PATH",
@@ -766,6 +767,42 @@ public class AgentPlanner implements AgentPlanningPort {
                 return invalidPlannerDecision(null, "NO_AUTHORIZED_DATA_PATH", "模板与执行器之间的参数绑定未保留。", context);
             return requireAcquisition(validated, context);
         }
+        // Compose only selected fixed publications. Other catalog entries remain optional.
+        var inherited = new LinkedHashMap<String, InterpretationPlan.Step>();
+        var sources = new LinkedHashMap<String,String>();
+        var templateBindings = new LinkedHashMap<String,InterpretationPlan.Binding>();
+        var inheritedDependencies = new LinkedHashMap<String,String>();
+        if (needsData && !metadataOnly && toolRegistry != null) {
+            var compiler = new PublishedDataAcquisitionPlanner(toolRegistry);
+            var executors = tools.stream().filter(name -> workflowRole(name) == ToolWorkflowRole.TEMPLATE_EXECUTION).toList();
+            for (String tool : List.copyOf(tools)) {
+                if (workflowRole(tool) != ToolWorkflowRole.TEMPLATE_DISCOVERY
+                        || TemplateWorkflowMetadata.fixedScope(toolRegistry.getToolMetadata(tool)).isEmpty()) continue;
+                var explicit = executors.stream().filter(name -> compiler.accepts(tool,name)).toList();
+                var chain = compiler.compile(context.query(), context.availableTools(),
+                    explicit.isEmpty() ? List.of(tool) : List.of(tool,explicit.get(0)));
+                if (chain == null || explicit.size() > 1)
+                    return invalidPlannerDecision(null,"NO_AUTHORIZED_DATA_PATH","模板缺少唯一的同服务授权执行路径。",context);
+                var route = chain.steps().stream().filter(InterpretationPlan.Step::mcpToolAction).toList();
+                String target = route.get(route.size()-1).toolName();
+                templateBindings.put(target, chain.plan().bindings().get(0));
+                if (sources.putIfAbsent(target,tool) != null)
+                    return invalidPlannerDecision(null,"NO_AUTHORIZED_DATA_PATH","多个模板来源共享执行器，无法唯一确定参数来源。",context);
+                if (!explicit.isEmpty()) {
+                    // A declared executor still needs a template identity when no dependency was specified.
+                    inheritedDependencies.put(target, tool);
+                    continue;
+                }
+                for (var step : route) {
+                    inherited.put(step.toolName(),step);
+                    tools.add(step.toolName());
+                    for (int predecessor : step.dependsOn()) {
+                        var upstream = route.stream().filter(candidate -> candidate.id() == predecessor).findFirst().orElseThrow();
+                        inheritedDependencies.put(step.toolName(),upstream.toolName());
+                    }
+                }
+            }
+        }
         if (tools.isEmpty() && needsData) {
             return invalidPlannerDecision(null, "NO_MATCHING_AUTHORIZED_CAPABILITY",
                 "No authorized Catalog capability matched the required data.", context);
@@ -774,6 +811,8 @@ public class AgentPlanner implements AgentPlanningPort {
         boolean lean = interpretation.has("asset_keywords") && !interpretation.has("required_data");
         var steps = new ArrayList<Map<String, Object>>();
         var evidence = new ArrayList<Integer>();
+        var stepIds = new LinkedHashMap<String,Integer>();
+        for (String tool : tools) stepIds.put(tool, stepIds.size() + 1);
         Integer previousRequired = null;
         for (String tool : tools) {
             int id = steps.size() + 1;
@@ -794,9 +833,19 @@ public class AgentPlanner implements AgentPlanningPort {
                     && publication.get("reviewedTemplateRelease") instanceof String release && !release.isBlank()) {
                 arguments.put(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, release);
             }
+            var compiledStep = inherited.get(tool);
+            if (compiledStep != null) {
+                arguments.remove("query");
+                arguments.putAll(compiledStep.input());
+            }
             boolean required = context.mandatoryTools().contains(tool);
             List<Integer> predecessors = !hasWorkflow && required && previousRequired != null
                 ? List.of(previousRequired) : List.of();
+            if (inheritedDependencies.containsKey(tool)) {
+                var dependencies = new LinkedHashSet<>(predecessors);
+                dependencies.add(stepIds.get(inheritedDependencies.get(tool)));
+                predecessors = List.copyOf(dependencies);
+            }
             steps.add(Map.of("id", id, "action_type", "mcp_tool", "tool_name", tool,
                 "input", arguments, "depends_on", predecessors));
             evidence.add(id);
@@ -816,6 +865,20 @@ public class AgentPlanner implements AgentPlanningPort {
         if (metadataOnly) optionalCatalogTools.clear();
         var assembled = parseInterpretationPlanDecision(payload, context, false, true, keywords, true, optionalCatalogTools, lean);
         if (plannerPlanInvalid(assembled)) return assembled;
+        if (!sources.isEmpty()) {
+            var graph = assembled.interpretationPlan().plan();
+            var ids = graph.steps().stream().filter(InterpretationPlan.Step::mcpToolAction)
+                .collect(java.util.stream.Collectors.toMap(InterpretationPlan.Step::id, InterpretationPlan.Step::toolName));
+            for (var route : sources.entrySet()) {
+                var expected = templateBindings.get(route.getKey());
+                var links = graph.bindings().stream().filter(b -> route.getKey().equals(ids.get(b.to())))
+                    .filter(b -> expected.inputField().equals(b.inputField())).toList();
+                if (links.size() != 1 || !Boolean.TRUE.equals(links.get(0).required())
+                        || !expected.outputPath().equals(links.get(0).outputPath())
+                        || !route.getValue().equals(ids.get(links.get(0).from())))
+                    return invalidPlannerDecision(null,"NO_AUTHORIZED_DATA_PATH","模板执行参数来源缺失或存在歧义。",context);
+            }
+        }
         if (metadataOnly && assembled.interpretationPlan().steps().stream().filter(InterpretationPlan.Step::mcpToolAction)
                 .anyMatch(step -> workflowRole(step.toolName()) != ToolWorkflowRole.TEMPLATE_DISCOVERY
                     && workflowRole(step.toolName()) != ToolWorkflowRole.ASSET_DISCOVERY))

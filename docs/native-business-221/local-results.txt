@@ -1,0 +1,21 @@
+[INFO] Tests run: 51, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.335 s -- in com.chatchat.agents.orchestration.AgentPlannerDataRequestsTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.067 s -- in com.chatchat.agents.orchestration.analysis.dataset.DataSupplyStatusTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.127 s -- in com.chatchat.agents.orchestration.NativeBusinessDeliveryTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.007 s -- in com.chatchat.agents.orchestration.planning.validation.AgentPlanBudgetPolicyTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.004 s -- in com.chatchat.agents.runtime.plan.AgentWorkflowApprovalPolicyTest
+[INFO] Tests run: 25, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.289 s -- in com.chatchat.agents.runtime.plan.InterpretationPlanOptimizerTest
+[INFO] Tests run: 35, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.150 s -- in com.chatchat.agents.runtime.plan.InterpretationPlanValidatorTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.049 s -- in com.chatchat.agents.runtime.plan.PublishedTemplateSupplyTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.010 s -- in com.chatchat.agents.runtime.plan.ReviewedTemplateParameterProtocolTest
+[INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.061 s -- in com.chatchat.agents.runtime.plan.template.TemplateWorkflowPluginRegistryTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.044 s -- in com.chatchat.agents.runtime.tool.PublishedDataSupplyWorkflowTest
+[INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.658 s -- in com.chatchat.chat.interaction.service.AgentToolPolicyResolverTest
+[INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.314 s -- in com.chatchat.api.runtime.coding.analysis.NativeAnalysisBridgeTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.294 s -- in com.chatchat.api.runtime.coding.nativecline.NativeInterpretationPlanEnhancementTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.005 s -- in com.chatchat.api.runtime.coding.nativecline.NativeReportEvidenceAdmissionTest
+[INFO] Tests run: 15, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.911 s -- in com.chatchat.api.runtime.coding.nativecline.TemplateWorkflowMcpTest
+[INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.502 s -- in com.chatchat.api.runtime.coding.NativeRuntimeMcpControllerTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.250 s -- in com.chatchat.api.runtime.coding.NativeTaskCapabilitiesTest
+[INFO] BUILD SUCCESS
+[INFO] Total time:  23.891 s
+[INFO] Finished at: 2026-12-30T18:47:24+08:00

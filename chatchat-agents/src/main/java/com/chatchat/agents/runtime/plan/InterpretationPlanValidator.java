@@ -195,6 +195,8 @@ public class InterpretationPlanValidator {
                         .suppliesBoundDiscovery(toolRegistry.getToolMetadata(step.toolName()),
                             toolRegistry.getToolMetadata(tool))).toList();
             }
+            // A dependency on an omitted optional node is still checked in the edge pass below.
+            if (matches.isEmpty() && Boolean.FALSE.equals(node.get("required"))) continue;
             if (matches.isEmpty()) {
                 state.error("authoritativeWorkflowDag",
                     "Task " + workflowTaskLabel(taskId) + " requires at least one plan step for configured MCP tool "

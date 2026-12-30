@@ -289,6 +289,142 @@ class AgentPlannerDataRequestsTest {
         assertThat(result.steps().stream().anyMatch(s -> "final_answer".equals(s.actionType()))).isEqualTo(complete);
     }
 
+    // Monitor snapshots supply order and dependency topology only. All tools use simulated metadata.
+    @ParameterizedTest(name = "{0} ({1} observed)")
+    @org.junit.jupiter.params.provider.CsvFileSource(resources="/published-workflow-shapes.csv")
+    void replayPublishedTopology(String shape, int count, String ordered, String links) throws Exception {
+        var names = List.of(ordered.split("[+]"));
+        var registry = businessRegistry("directory","provider","executor");
+        var allowed = new java.util.LinkedHashSet<>(names);
+        allowed.add("executor");
+        var dag = new java.util.ArrayList<Map<String,Object>>();
+        for (int i = 0; i < names.size(); i++) {
+            var depends = new java.util.ArrayList<String>();
+            for (var link : links.split("[+]")) {
+                if (link.equals("-")) continue;
+                var pair = link.split(">");
+                if (Integer.parseInt(pair[0]) == i+1) depends.add(names.get(Integer.parseInt(pair[1])-1));
+            }
+            var name = names.get(i);
+            dag.add(Map.of("tool",name,"required",!name.startsWith("optional"),"dependsOnTools",depends));
+        }
+        var mandatory = names.stream().filter(name -> !name.startsWith("optional")).toList();
+        var ctx = new PlannerValidationContext(mandatory,true,false,null,null,List.copyOf(allowed),"Review",Map.of(),null,dag);
+        var mapper = new ObjectMapper();
+        var result = new AgentPlanner(registry,mapper).assembleInterpretation(mapper.valueToTree(
+            Map.of("user_intent","Review","asset_keywords",List.of(),"data_scope","EXTERNAL")),ctx,List.of());
+        assertThat(result.executionPlan()).as("%s",result.executionPlan().get("interpretationPlanRuntimeIssues"))
+            .containsEntry("interpretationPlanValid",true);
+        var plan = result.interpretationPlan();
+        var steps = plan.steps().stream().filter(InterpretationPlan.Step::mcpToolAction).toList();
+        String provider = mandatory.contains("provider") ? "provider" : "directory";
+        assertThat(steps).extracting(InterpretationPlan.Step::toolName).containsExactlyInAnyOrder(provider,"executor");
+        var source = steps.stream().filter(s -> provider.equals(s.toolName())).findFirst().orElseThrow();
+        var target = steps.stream().filter(s -> "executor".equals(s.toolName())).findFirst().orElseThrow();
+        assertThat(target.dependsOn()).contains(source.id());
+        assertThat(plan.plan().bindings()).anyMatch(b -> source.id().equals(b.from()) && target.id().equals(b.to()));
+    }
+
+    @Test void omittedOptionalToolCannotSatisfyAnExplicitDependency() throws Exception {
+        var registry = businessRegistry("directory","provider","executor");
+        var ctx = new PlannerValidationContext(List.of("provider"),true,false,null,null,
+            List.of("provider","executor"),"Review",Map.of(),null,List.of());
+        var mapper = new ObjectMapper();
+        var plan = new AgentPlanner(registry,mapper).assembleInterpretation(mapper.valueToTree(
+            Map.of("user_intent","Review","asset_keywords",List.of(),"data_scope","EXTERNAL")),ctx,List.of())
+            .interpretationPlan();
+        var dag = List.of(Map.of("tool","optional","required",false),
+            Map.of("tool","executor","required",true,"dependsOnTools",List.of("optional")));
+        assertThat(new InterpretationPlanValidator().validate(plan,registry,Set.of("provider","executor","optional"),
+            dag,"offline").errors().toString()).contains("configured dependency optional");
+    }
+
+    private ToolRegistry simulatedServices() {
+        var registry = businessRegistry("directory", "alpha", "runA");
+        var other = businessRegistry("catalog", "beta", "runB");
+        var names = Set.of("alpha","runA","beta","runB","docs");
+        when(registry.getAllToolNames()).thenReturn(names);
+        for (String tool : names) {
+            when(registry.hasTool(tool)).thenReturn(true);
+            if (tool.equals("docs")) {
+                when(registry.getWorkflowRole(tool)).thenReturn(ToolWorkflowRole.DIRECT);
+                when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder().id(tool)
+                    .dataType("DOCUMENT_SEARCH").metadata(Map.of()).build());
+                continue;
+            }
+            boolean second = tool.equals("beta") || tool.equals("runB");
+            var source = second ? other : registry;
+            var attrs = new java.util.LinkedHashMap<>(source.getToolMetadata(tool).getMetadata());
+            attrs.put("serviceId",second ? "service-b" : "service-a");
+            boolean provider = source.getWorkflowRole(tool)==ToolWorkflowRole.TEMPLATE_DISCOVERY;
+            attrs.put(provider ? "parentRemoteToolName" : "templateDiscoveryTool", "opaque-parent");
+            var role = source.getWorkflowRole(tool);
+            when(registry.getWorkflowRole(tool)).thenReturn(role);
+            when(registry.getToolMetadata(tool)).thenReturn(ToolMetadata.builder().id(tool).metadata(attrs).build());
+        }
+        return registry;
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "alpha,runA,runA", "alpha+docs,runA,runA", "alpha,runB,deny",
+        "alpha,runA+runB,runA", "alpha+beta,runA+runB,runA+runB",
+        "alpha+beta,runA,deny", "alpha+docs,runB,deny", "alpha+runA,runA,runA",
+        "alpha+runB,runB,deny", "beta+alpha,runA+runB,runB+runA", "alpha+beta+runA,runA+runB,runA+runB"
+    })
+    void publishedRoutesStayScoped(String chosen, String granted, String expected) throws Exception {
+        var registry = simulatedServices();
+        var selected = List.of(chosen.split("[+]"));
+        var allowed = java.util.stream.Stream.concat(selected.stream(),List.of(granted.split("[+]")).stream()).distinct().toList();
+        var workflow = selected.stream().map(tool -> Map.of("tool",tool,"required",true)).toList();
+        var ctx = new PlannerValidationContext(selected,true,false,null,null,allowed,"Review",Map.of(),null,workflow);
+        var mapper = new ObjectMapper();
+        var result = new AgentPlanner(registry,mapper).assembleInterpretation(
+            mapper.valueToTree(Map.of("user_intent","Review","asset_keywords",List.of(),"data_scope","EXTERNAL")),ctx,List.of());
+        var audit = result.executionPlan();
+        if ("deny".equals(expected)) {
+            assertThat(audit).containsEntry("interpretationPlanValid",false);
+            return;
+        }
+        assertThat(audit).as("%s",audit.get("interpretationPlanRuntimeIssues")).containsEntry("interpretationPlanValid",true);
+        var plan = result.interpretationPlan();
+        var executors = List.of(expected.split("[+]"));
+        assertThat(audit).containsEntry("plannerEnhancementRequiredExecutors",executors);
+        var names = plan.steps().stream().filter(InterpretationPlan.Step::mcpToolAction)
+            .collect(java.util.stream.Collectors.toMap(InterpretationPlan.Step::id,InterpretationPlan.Step::toolName));
+        assertThat(names.values()).containsAll(selected).doesNotHaveDuplicates();
+        assertThat(names.values().stream().filter(name -> registry.getWorkflowRole(name)==ToolWorkflowRole.TEMPLATE_EXECUTION))
+            .containsExactlyInAnyOrderElementsOf(executors);
+        for (var executor : executors) {
+            var provider = executor.equals("runA") ? "alpha" : "beta";
+            assertThat(plan.plan().bindings().stream().filter(b -> executor.equals(names.get(b.to())))
+                .map(b -> names.get(b.from()))).containsExactly(provider);
+        }
+    }
+
+    @Test void twoSourcesCannotSilentlyShareOneScalarBinding() throws Exception {
+        var registry = simulatedServices();
+        registry.getToolMetadata("beta").getMetadata().put("serviceId","service-a");
+        var ctx = new PlannerValidationContext(List.of("alpha","beta"),true,false,null,null,
+            List.of("alpha","beta","runA"),"Review",Map.of(),null,List.of());
+        var mapper = new ObjectMapper();
+        var decision = new AgentPlanner(registry,mapper).assembleInterpretation(mapper.valueToTree(
+            Map.of("user_intent","Review","asset_keywords",List.of(),"data_scope","EXTERNAL")),ctx,List.of());
+        assertThat(decision.reason()).isEqualTo("NO_AUTHORIZED_DATA_PATH");
+        assertThat(decision.executionPlan()).containsEntry("interpretationPlanValid",false);
+    }
+
+    @Test void sameProtocolAndServiceCannotOverrideParentDeclaration() throws Exception {
+        var registry = simulatedServices();
+        registry.getToolMetadata("runA").getMetadata().put("templateDiscoveryTool","unrelated");
+        var ctx = new PlannerValidationContext(List.of("alpha"),true,false,null,null,List.of("alpha","runA"),
+            "Review",Map.of(),null,List.of());
+        var mapper = new ObjectMapper();
+        assertThat(new AgentPlanner(registry,mapper).assembleInterpretation(mapper.valueToTree(
+            Map.of("user_intent","Review","asset_keywords",List.of(),"data_scope","EXTERNAL")),ctx,List.of())
+            .executionPlan()).containsEntry("interpretationPlanValid",false);
+    }
+
     @Test void missingOrFailedExecutorCannotBorrowUnrelatedEvidence() {
         var ready = Map.<String,Object>of("deliveryComplete",true,"status","DATASET_READY");
         var required = List.of("execute");

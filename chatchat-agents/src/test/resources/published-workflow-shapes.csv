@@ -1,0 +1,6 @@
+# anonymized shape,occurrences,steps in display order,dependencies by 1-based position
+single,38,provider,-
+out-of-order,570,directory+executor+provider+optional,2>3+3>1
+independent,52,directory+optional+provider+optional2+executor,-
+parent-edge,23,directory+executor+provider,2>1
+optional-providers,61,executor+directory+optional+optional2,1>2

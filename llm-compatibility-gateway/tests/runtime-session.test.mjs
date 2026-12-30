@@ -42,6 +42,35 @@ function setup(clients,file=':memory:'){
   }
   return {call,list,policy,take,app,db};
 }
+test('authenticated clients remain searchable before capture and without tenant binding',async()=>{
+  const {app,db,call,list,take,policy}=setup([{id:'ordinary',mode:'ordinary'},{id:'shared',mode:'runtime_managed'},alice]);
+  try{
+    const empty=await list();
+    assert.equal(empty.total,0);
+    assert.equal(empty.exportable,false);
+    assert.deepEqual(empty.clients.map(c=>[c.label,c.bound]),[['ordinary',false],['shared',false],['source',true]]);
+    assert.equal(empty.principals.length,1);
+    const client=empty.clients[0].value;
+    assert.equal((await policy('continuous',{client})).statusCode,200);
+    assert.equal(take('shared'),undefined);
+    const record=take('ordinary');
+    assert.equal(record.client,client);
+    assert.equal((await policy('continuous')).statusCode,200);
+    take('shared');
+    assert.equal((await list({client})).total,1);
+    assert.equal((await list({client})).exportable,true);
+    const one=await call('/export',{scope:'filter',filter:{client}});
+    assert.deepEqual(unpack(one.rawPayload).records.map(r=>r.id),[record.id]);
+    assert.equal((await call('/export',{scope:'session',id:record.id})).statusCode,404);
+    take('ordinary');
+    assert.equal((await list({client})).exportable,false);
+    assert.equal((await call('/export',{scope:'filter',filter:{client}})).statusCode,409);
+    assert.equal((await policy('task',{client,target:'task'})).statusCode,400);
+    take();take();
+    assert.equal((await list({client:empty.clients[2].value,size:1})).exportable,true);
+    assert.equal((await list({size:1})).exportable,false);
+  }finally{await app.close();db.close();}
+});
 test('switch, atomic single claim, target filters, attempt, stale changes and audit',async()=>{
   const {app,call,list,policy,take,db}=setup([alice,identity('other','tenant-secret','alice-secret')]);
   const principal=(await list()).principals[0].value;

@@ -119,6 +119,7 @@ export class CaptureQueue {
     const p=this.policy;
     if(!p){this.drop(id,'worker');return;}
     const principal=this.principals.get(client);
+    if(p.client&&(principal||p.client!==link(this.key,'client')(client)))return;
     if(p.mode==='off'||p.model&&p.model!==model||p.principal&&p.principal!==principal)return;
     if(p.deepUntil&&p.deepUntil<=Date.now())return;
     if(p.mode==='session'||p.mode==='task'){

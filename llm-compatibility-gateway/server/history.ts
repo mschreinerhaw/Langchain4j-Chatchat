@@ -11,7 +11,9 @@ import {limit,pack} from './replay-zip.js';
 import {GatewayError} from './config.js';
 
 const scope=z.enum(['off','once','continuous','task','session']);
+const clientRef=z.string().regex(/^[a-f0-9]{32}$/).optional();
 const rule=z.object({mode:scope,principal:z.string().regex(/^[a-f0-9]{32}$/).optional(),
+  client:clientRef,
   target:z.string().regex(/^[a-f0-9]{32}$/).optional(),model:z.string().min(1).max(240).optional(),
   ...retention,deepUntil:z.number().int().nonnegative().optional(),
   version:z.number().int().nonnegative()}).strict();
@@ -20,6 +22,7 @@ const update=rule.omit({deepUntil:true}).extend({deep:z.boolean().optional(),tar
 type Client={id:string;mode:string;capturePrincipal?:{tenant:string;user:string}};
 const controls=`CREATE TABLE IF NOT EXISTS capture_policy(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT)`;
 const filter=z.object({task:z.string().max(128).optional(),principal:z.string().max(32).optional(),model:z.string().max(240).optional(),request:z.string().max(256).optional(),
+  client:clientRef,
   session:z.string().max(256).optional(),status:z.enum(['normal','error']).optional(),
   from:z.number().int().nonnegative().optional(),to:z.number().int().nonnegative().optional()}).strict();
 const selection=z.discriminatedUnion('scope',[
@@ -90,6 +93,7 @@ export class History {
   private readonly defaults={hours:setting('CAPTURE_HOURS',24,8760),count:setting('CAPTURE_COUNT',1000000,5000000),
     mib:setting('CAPTURE_MIB',10240,1048576)};
   private readonly principals=new Map<string,string>();
+  private readonly clients:{value:string;label:string;bound:boolean}[]=[];
   private readonly choices:{value:string;label:string}[]=[];
   private current():z.infer<typeof rule>{
     if(this.cached)return this.cached;
@@ -106,6 +110,7 @@ export class History {
   claim(client:string,model:string,trace?:Record<string,string>){
     const policy=this.current();
     const principal=this.principals.get(client);
+    if(policy.client&&(principal||policy.client!==link(this.key,'client')(client)))return;
     if(policy.mode==='off'||policy.model&&policy.model!==model||policy.principal&&policy.principal!==principal)return;
     if(policy.mode==='task'||policy.mode==='session'){
       const raw=trace?.[policy.mode+'Id'];
@@ -119,6 +124,8 @@ export class History {
     const {deep,...next}=update.parse(payload);
     if(deep&&next.mode!=='session')throw issue(400,'深度诊断必须限定会话');
     if(next.principal&&!this.choices.some(c=>c.value===next.principal))throw issue(400,'无效的关联范围');
+    if(next.client&&(next.principal||!this.clients.some(c=>c.value===next.client&&!c.bound)))
+      throw issue(400,'客户端范围已变更，请重新选择客户端');
     if(next.mode==='session'||next.mode==='task'){
       if(!next.principal||!next.target)throw issue(400,'请选择已绑定客户端并输入 Runtime 原始 ID');
       next.target=link(this.key,next.mode+'/'+next.principal)(next.target);
@@ -138,7 +145,7 @@ export class History {
       if(!columns.some(c=>c.name===key))this.db.exec('ALTER TABLE history ADD COLUMN '+key+' TEXT');
     }
     this.db.function('capture_ref',(kind,id,value)=>link(key,kind+'/'+id)(value)??null);
-    this.db.exec(controls);
+    this.db.exec(controls+'; CREATE INDEX IF NOT EXISTS history_client_time ON history(client,time)');
     this.disk=new Rolling(this.db,file,key);
     this.db.prepare('INSERT OR IGNORE INTO capture_policy VALUES (1,?)').run(JSON.stringify({...this.defaults,mode:process.env.CAPTURE_MODE==='off'?'off':'continuous',version:0}));
     const old=this.current();
@@ -147,6 +154,7 @@ export class History {
     this.cached=undefined;
     for(const client of clients){
       const p=client.capturePrincipal;
+      this.clients.push({label:client.id,value:link(key,'client')(client.id)!,bound:client.mode==='runtime_managed'&&!!p});
       if(client.mode!=='runtime_managed'||!p)continue;
       const value=link(key,'principal')(JSON.stringify([client.id,p.tenant,p.user]))!;
       this.principals.set(client.id,value);
@@ -174,7 +182,7 @@ export class History {
   }
   private list(f:z.infer<typeof filter>,page=1,size?:number,ids?:string[]){
     const where:string[]=[],args:(string|number)[]=[];
-    for(const [key,value] of Object.entries({model:f.model,principal:f.principal,outcome:f.status})){
+    for(const [key,value] of Object.entries({model:f.model,client:f.client,principal:f.principal,outcome:f.status})){
       if(value){where.push(key+'=?');args.push(value);}
     }
     if(ids){where.push('id IN (SELECT value FROM json_each(?))');args.push(JSON.stringify(ids));}
@@ -200,7 +208,12 @@ export class History {
     const current=size?Math.min(page,Math.max(1,Math.ceil(total/size))):1;
     const rows=this.db.prepare('SELECT '+fields+' FROM history'+clause+' ORDER BY time DESC,rowid DESC LIMIT ? OFFSET ?')
       .all(...args,size??2001,size?(current-1)*size:0) as Row[];
-    return {rows,total,page:current};
+    let exportable=total===1;
+    if(total>1&&total<=2000&&rows[0]?.principal){
+      const all=total===rows.length?rows:this.db.prepare('SELECT client,principal FROM history'+clause).all(...args);
+      exportable=all.every(r=>r.client===rows[0].client&&r.principal===rows[0].principal);
+    }
+    return {rows,total,page:current,exportable};
   }
   private anchor(kind:'task'|'session',id:string){
     const anchor=this.db.prepare('SELECT '+fields+' FROM history WHERE id=?').get(id) as Row|undefined;
@@ -225,7 +238,7 @@ export class History {
       rows=this.group(input.scope,input.id);
     }else rows=this.list(input.filter).rows;
     if(rows.length>1&&(!rows[0].principal||rows.some(r=>r.client!==rows[0].client||r.principal!==rows[0].principal)))
-      throw issue(409,'批量导出需要同一个可信身份范围。请选择一个绑定客户端或单条导出');
+      throw issue(409,'这些记录未绑定同一可信身份，请在每条记录右侧单独导出 ZIP。选择客户端本身不会建立身份绑定。');
     if(!rows.length)throw issue(404,'没有匹配的捕获记录');
     if(rows.length>2000)throw issue(413,'超过 2000 条，请缩小范围');
     let size=0;
@@ -287,7 +300,7 @@ export class History {
     const query=filter.extend({page:z.number().int().positive().optional(),size:z.number().int().min(1).max(100).optional()});
     if(action==='list'){
       const {page=1,size,...criteria}=query.parse(body);
-      return {principals:this.choices,...this.list(criteria,page,size),policy:this.policy,storage:this.stats,
+      return {clients:this.clients,principals:this.choices,...this.list(criteria,page,size),policy:this.policy,storage:this.stats,
         audit:this.db.prepare('SELECT * FROM operations ORDER BY rowid DESC LIMIT 20').all()};
     }
     let count=0,ok=false,digest='';

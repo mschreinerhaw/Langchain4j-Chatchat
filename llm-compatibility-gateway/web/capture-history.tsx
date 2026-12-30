@@ -6,11 +6,11 @@ import type {RecordView,diagnoseRecord} from '../server/replay-package.js';
 import type {Protocol} from '../protocol/compat-schema.js';
 
 type Report=ReturnType<typeof diagnoseRecord>;
-type Entry={pin:number;reason?:string;debug:number;principal?:string;task?:string;attempt?:string;requestId?:string;id:string;time:number;model:string;status:number;session?:string;outcome:string;limited:number};
+type Entry={client:string;pin:number;reason?:string;debug:number;principal?:string;task?:string;attempt?:string;requestId?:string;id:string;time:number;model:string;status:number;session?:string;outcome:string;limited:number};
 type Storage={partial:number;compressed:number;paused:boolean;used:number;count:number;oldest:number;free:number;reserve:number;sessions:number;errors:number;
   lastClean:number;lost:number;queued:number;peak:number;failures:{time:number;id:string;reason:string}[]};
-type Listing={storage:Storage;rows:Entry[];page:number;total:number;principals:{value:string;label:string}[];policy:Policy;audit:unknown[]};
-type Filters={principal?:string;task?:string;model?:string;status?:string;request?:string;session?:string;from?:number;to?:number};
+type Listing={storage:Storage;rows:Entry[];page:number;total:number;exportable:boolean;clients:{value:string;label:string;bound:boolean}[];principals:{value:string;label:string}[];policy:Policy;audit:unknown[]};
+type Filters={client?:string;task?:string;model?:string;status?:string;request?:string;session?:string;from?:number;to?:number};
 type Apply=(model:Model,config:Protocol)=>void;
 const path='/admin/request-capture/history';
 const options=['adaptive','openai','qwen','qwen-json','qwen25','deepseek','deepseek-v3','deepseek-v31','deepseek-v4','deepseek-v4-json','field-auto','deepseek-v41','glm']
@@ -44,7 +44,7 @@ function Reports({rows}:{rows:Report[]}){
     ]}/>;
 }
 const modes={continuous:'连续捕获',once:'单次捕获',task:'按任务捕获',session:'按会话捕获',off:'仅元数据'};
-type Policy=StoredPolicy & {deep?:boolean};
+type Policy=StoredPolicy & {deep?:boolean;scopeClient?:string};
 function bytes(n:number){
   if(n<1024)return n+' B';
   if(n<1048576)return (n/1024).toFixed(1)+' KiB';
@@ -84,6 +84,7 @@ function CaptureSettings({listing,config,refresh}:{listing:Listing;config:Config
       <Tag color={stats.paused?'orange':p.mode==='off'?'default':'green'}>{stats.paused?'磁盘保护 · 暂停写入':p.deepUntil?'深度诊断':modes[p.mode]}</Tag>
       {p.deepUntil&&<span>截至 {new Date(p.deepUntil).toLocaleString()}</span>}
       {p.principal&&<Tag>{listing.principals.find(c=>c.value===p.principal)?.label??'绑定已变更'}</Tag>}
+      {p.client&&<Tag>{listing.clients.find(c=>c.value===p.client)?.label??'客户端已变更'}</Tag>}
       {p.model&&<Tag>{p.model}</Tag>}
       {p.target&&<Tag>目标 · {p.target.slice(0,10)}</Tag>}
       <Typography.Text type="secondary">正常 {p.hours} 小时 · 异常 {p.errorHours} 小时 · SSE {p.sseHours} 小时</Typography.Text>
@@ -106,16 +107,25 @@ function CaptureSettings({listing,config,refresh}:{listing:Listing;config:Config
     {!!stats.failures.length&&<details className="full"><summary>最近丢失的请求</summary>
       {stats.failures.map(f=><div key={f.id}>{new Date(f.time).toLocaleString()}　{f.id}　{f.reason}</div>)}</details>}
     <Modal width={760} open={open} title="历史捕获设置" destroyOnHidden onCancel={()=>setOpen(false)} footer={null}>
-      <Form form={form} layout="vertical" initialValues={{...p,deep:!!p.deepUntil,target:undefined}} clearOnDestroy
+      <Form form={form} layout="vertical" initialValues={{...p,scopeClient:p.principal??p.client,deep:!!p.deepUntil,target:undefined}} clearOnDestroy
         onFinish={async values=>{
           try{
-            await post('/policy',{...values,version:p.version,target:targeted?values.target:undefined});
+            const {scopeClient,...base}=values;
+            const bound=listing.principals.some(c=>c.value===scopeClient);
+            await post('/policy',{...base,principal:bound?scopeClient:undefined,client:bound?undefined:scopeClient,
+              version:p.version,target:targeted?values.target:undefined});
             setOpen(false);await refresh();
           }catch(e){setErr((e as Error).message);}
         }}>
-        <Form.Item name="mode" label="捕获方式"><Radio.Group options={Object.entries(modes).map(([value,label])=>({value,label:label}))}/></Form.Item>
-        <Form.Item name="principal" label="绑定客户端" rules={[{required:targeted,message:'请选择可信客户端'}]}>
-          <Select allowClear placeholder="全部客户端" options={listing.principals}/>
+        <Form.Item name="mode" label="捕获方式" extra={!listing.principals.length?'当前没有绑定租户和用户的 Runtime 客户端，可单次或连续捕获。':undefined}>
+          <Radio.Group onChange={e=>{
+            if(['task','session'].includes(e.target.value)&&!listing.principals.some(c=>c.value===form.getFieldValue('scopeClient')))
+              form.setFieldValue('scopeClient',undefined);
+          }} options={Object.entries(modes).map(([value,label])=>({value,label,
+            disabled:!listing.principals.length&&['task','session'].includes(value)}))}/></Form.Item>
+        <Form.Item name="scopeClient" label={targeted?'绑定客户端':'限定客户端'} rules={[{required:targeted,message:'请选择可信客户端'}]}>
+          <Select allowClear showSearch optionFilterProp="label" placeholder={targeted?'请选择绑定客户端':'全部客户端'}
+            options={targeted?listing.principals:[...listing.principals,...listing.clients.filter(c=>!c.bound)]}/>
         </Form.Item>
         {targeted&&<Form.Item name="target" preserve={false} label={mode==='task'?'Runtime 任务 ID':'Runtime 会话 ID'}
           rules={[{required:true,pattern:/^[A-Za-z0-9_-]{1,128}$/,message:'请输入原始 Runtime ID'}]}>
@@ -147,6 +157,7 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
   const [applied,setApplied]=useState<Filters>({model:only?.alias});
   const [listing,setListing]=useState<Listing>();
   const [ids,setIds]=useState<React.Key[]>([]);
+  const [invalidSelection,setInvalidSelection]=useState(false);
   const [parser,setParser]=useState<string>();
   const [file,setFile]=useState<File>();
   const [timeline,setTimeline]=useState<Entry[]>();
@@ -176,7 +187,7 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
     setReports(undefined);setSource(undefined);
     const result=await post<Listing>('',{...filter,page:1,size:pageSize});
     setApplied(filter);
-    setListing(result);setIds([]);
+    setListing(result);setIds([]);setInvalidSelection(false);
     if(only&&result.rows.length)await review(result.rows[0]);
   });
   const turn=(page:number,size:number)=>work(async()=>{
@@ -200,16 +211,25 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
   const framework=config.services.find(s=>s.id===model?.service)?.framework.startsWith('litellm');
   const first=reports?.[0];
   const suggestion=first?.results.length===1&&!first.limited&&(!first.results[0].current.startsWith('calls/')||first.results[0].reasoning==='unseparated')?first.results[0].suggested:undefined;
+  const dirty=JSON.stringify(filter)!==JSON.stringify(applied);
+  const clientName=(r:Entry)=>listing?.clients.find(c=>c.value===r.client)?.label??('历史客户端 '+r.client.slice(0,8));
+  const hint=dirty?'筛选条件已修改，请先查询历史。':!listing?'':!listing.storage.count
+    ?'当前没有留存报文。请确认业务请求经过网关的 /v1/chat/completions，并检查捕获设置和保留时间。请求实验室与兼容性检测不计入历史捕获。'
+    :!listing.total?'没有符合筛选条件的记录，请调整时间、客户端或模型。'
+    :listing.total>2000?'超过 2000 条，请缩小范围。'
+    :!listing.exportable?'结果含未绑定或不同身份的请求，请使用每行的“导出 ZIP”，或缩小筛选范围。':'';
   return <Space direction="vertical" className="full" size={12}>
     {!only&&listing&&<CaptureSettings listing={listing} config={config} refresh={load}/>}
-    <Typography.Text type="secondary">仅关联同一可信身份下的 Runtime 记录。缺少绑定或标识的请求可单条查看和导出。会话仅含已留存的轮次。</Typography.Text>
+    <Typography.Text type="secondary">单条导出无需绑定。批量导出仅限同一可信身份，按任务或会话导出还需 Runtime 标识。
+      {listing&&'已配置 '+listing.clients.length+' 个客户端，其中 '+listing.principals.length+' 个已绑定。'}</Typography.Text>
     <Space wrap>
       <DatePicker.RangePicker placeholder={['开始时间','结束时间']} showTime onChange={v=>setFilter({...filter,from:v?.[0]?.valueOf(),to:v?.[1]?.valueOf()})}/>
       {!only&&<Select allowClear showSearch aria-label="筛选模型" placeholder="全部模型" style={{width:170}}
         options={config.models.map(m=>({value:m.alias,label:m.alias}))} onChange={model=>setFilter({...filter,model})}/>}
       <Input placeholder="网关或 Runtime 请求 ID" style={{width:195}} allowClear onChange={e=>setFilter({...filter,request:e.target.value.trim()})}/>
-      <Select allowClear placeholder="绑定客户端" aria-label="筛选客户端" style={{width:155}} options={listing?.principals}
-        onChange={principal=>setFilter({...filter,principal})}/>
+      <Select allowClear showSearch optionFilterProp="label" placeholder="全部客户端" aria-label="筛选客户端" style={{width:230}}
+        options={listing?.clients.map(c=>({value:c.value,label:c.label+(c.bound?' · 已绑定':' · 单条导出')}))}
+        onChange={client=>setFilter({...filter,client})}/>
       <Input placeholder="任务 ID 或匿名标识" style={{width:180}} allowClear onChange={e=>setFilter({...filter,task:e.target.value.trim()})}/>
       <Input placeholder="会话 ID 或匿名标识" style={{width:180}} allowClear onChange={e=>setFilter({...filter,session:e.target.value.trim()})}/>
       <Select aria-label="请求状态" placeholder="全部状态" allowClear style={{width:115}} options={[{value:'normal',label:'正常'},{value:'error',label:'异常'}]}
@@ -217,23 +237,26 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
       <Button onClick={load} loading={busy}>查询历史</Button>
     </Space>
     <Space wrap>
-      <Button disabled={busy||!ids.length} onClick={()=>save({scope:'selection',ids})}>导出勾选 ({ids.length})</Button>
-      <Button disabled={busy} onClick={()=>save({scope:'filter',filter})}>按条件导出 ZIP</Button>
+      <Button disabled={busy||!ids.length||invalidSelection||dirty} onClick={()=>save({scope:'selection',ids})}>导出勾选 ({ids.length})</Button>
+      <Button disabled={busy||dirty||!listing?.exportable} onClick={()=>save({scope:'filter',filter:applied})}>按条件导出 ZIP</Button>
       <Select aria-label="离线解析器" style={{width:175}} placeholder="自动推荐解析器" allowClear options={options} value={parser} onChange={setParser}/>
       {!only&&<><label className="file">上传 ZIP 离线验证<input type="file" aria-label="上传回放包" disabled={busy} accept=".zip,application/zip"
         onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f);}}/></label>
         {file&&<Button onClick={()=>upload(file)} disabled={busy}>重新验证上传包</Button>}</>}
     </Space>
     {error&&<Alert type="error" message={error} showIcon/>}
-    {listing&&!listing.rows.length&&only&&<Alert type="info" message="暂无历史记录。可返回模型映射，手动确认发送一次轻量检测。"/>}
+    {hint&&<Alert type="info" message={hint} showIcon/>}
+    {invalidSelection&&<Alert type="warning" message="所选记录未绑定同一可信身份，请只勾选一条或逐条导出。"/>}
     <Table size="small" rowKey="id" scroll={{x:1310}} dataSource={listing?.rows} pagination={{
         current:listing?.page??1,total:listing?.total??0,pageSize,onChange:turn,disabled:busy,
         pageSizeOptions:[5,10,20,50,100],showSizeChanger:true,showQuickJumper:true,
         showTotal:(n,[start,end])=>start+'–'+end+' / 共 '+n+' 条'}}
-      rowSelection={{preserveSelectedRowKeys:true,selectedRowKeys:ids,onChange:setIds}} columns={[
+      rowSelection={{preserveSelectedRowKeys:true,selectedRowKeys:ids,onChange:(keys,rows)=>{
+        setIds(keys);setInvalidSelection(keys.length>1&&(!rows[0]?.principal||rows.some(r=>r?.principal!==rows[0].principal||r?.client!==rows[0].client)));
+      }}} columns={[
         {title:'时间',render:(_,r)=>new Date(r.time).toLocaleString()},
         {title:'模型',dataIndex:'model'},
-        {title:'客户端',render:(_,r)=>listing?.principals.find(c=>c.value===r.principal)?.label??'未绑定'},
+        {title:'客户端',render:(_,r)=><>{clientName(r)}<br/><Tag>{r.principal?'已绑定':'单条导出'}</Tag></>},
         {title:'请求 ID',render:(_,r)=>short(r.id)},
         {title:'任务 ID',render:(_,r)=>short(r.task)},
         {title:'会话 ID',render:(_,r)=>short(r.session)},
@@ -258,7 +281,7 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
         <Button disabled={busy} onClick={()=>pin(timeline[0])}>{timeline[0].pin>Date.now()?'取消保留':'保留当前会话'}</Button>
         <Button type="primary" onClick={()=>save({scope:'session',id:timeline[0].id})}>导出完整会话 ZIP</Button></Space>:null}>
       {timeline?.length&&<>
-        <Typography.Paragraph>客户端 {listing?.principals.find(c=>c.value===timeline[0].principal)?.label}　会话 {timeline[0].session}　共 {timeline.length} 条</Typography.Paragraph>
+        <Typography.Paragraph>客户端 {clientName(timeline[0])}　会话 {timeline[0].session}　共 {timeline.length} 条</Typography.Paragraph>
         <Table size="small" rowKey="id" dataSource={timeline} pagination={{pageSize:8}} columns={[
           {title:'序号',render:(_,r)=>timeline.indexOf(r)+1},
           {title:'开始时间',render:(_,r)=>new Date(r.time).toLocaleString()},

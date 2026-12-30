@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { parametersSchema } from '../protocol/parameters.js';
+import { presetsSchema } from '../protocol/model-limits.js';
 import { ruleSchema, headerName } from '../protocol/rules.js';
 import { profileNames, type Profile } from '../protocol/profiles.js';
 import { seal, unseal } from './credentials.js';
@@ -23,6 +24,7 @@ const timeout = z.number().int().min(100).max(600_000);
 export const profileSchema = z.enum(Object.keys(profileNames) as Profile[]);
 const secret = z.string().max(8192).regex(/^[\x20-\x7e]*$/);
 export const serviceSchema = z.object({
+  offlineLimits:presetsSchema.optional(),
   id: identifier, name: identifier, origin: z.url(), chatPath: path.default('/v1/chat/completions'),
   modelsPath: path.default('/v1/models'),
   framework: z.enum(['openai', 'litellm-embedded', 'litellm', 'vllm', 'sglang', 'ollama', 'xinference', 'lm-studio', 'llama.cpp', 'localai', 'custom']).default('openai'),
@@ -167,6 +169,8 @@ export class Store {
     const services = new Map<string, Service>();
     const allowed = this.allowedOrigins;
     for (const service of config.services) {
+      if(isEmbeddingService(service)&&service.offlineLimits?.some(r=>r.maxOutput))
+        throw new GatewayError(400,'invalid_embedding_limits','向量服务的离线参数库只能设置上下文窗口');
       const base = normalizeUpstreamUrl(service.origin);
       if (!base) throw new GatewayError(400, 'invalid_upstream_url', '请输入有效的 HTTP(S) 上游地址');
       if (!allowNewOrigins && !allowed.has(new URL(base).origin)) {

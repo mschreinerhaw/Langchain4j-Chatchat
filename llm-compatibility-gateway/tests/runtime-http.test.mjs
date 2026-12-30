@@ -215,12 +215,19 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  assert.equal(frames.at(-1).value.count,findings.length);
  assert.deepEqual(frames.filter(x=>x.stage==='finding').map(x=>x.value.test),findings.map(x=>x.test));
  const config = configuration('vendor/new:v2');
+ config.services[0].offlineLimits=[{id:'vendor/new:v2',aliases:['vendor-private'],contextWindow:32768,maxOutput:4096}];
  config.models.push({ alias:'adapted-fixture', contextWindow:65536, maxOutput:4096, capabilities:{tools:'supported'}, upstream:'vendor/new:v2', service:'fixture',
   rules:[{ stage:'request', op:'delete', path:'stream_options' }] });
  const revision = initial.version + 2;
  const change = await fetch(admin + '/admin/config',{ method:'PUT', headers:adminHeaders,
   body:JSON.stringify({ version:revision,config }) });
  assert.equal(change.status,200,await change.text());
+ const limitsReadback=await (await fetch(admin+'/admin/config',{headers:adminHeaders})).json();
+ assert.deepEqual(limitsReadback.config.services[0].offlineLimits,config.services[0].offlineLimits);
+ const invalidLimits=structuredClone(config);
+ invalidLimits.services[0].offlineLimits[0].budget=64000;
+ assert.equal((await fetch(admin+'/admin/config',{method:'PUT',headers:adminHeaders,
+   body:JSON.stringify({version:revision+1,config:invalidLimits})})).status,400);
  const restricted = await (await discover('fixture-limited-key')).json();
  assert.deepEqual(restricted.data.map(m=>m.model_name),['adapted-fixture']);
  assert.equal(restricted.data[0].model_info.max_input_tokens,65536);
@@ -246,7 +253,9 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
   body:JSON.stringify({ version:revision + 1,target:revision }) });
  assert.equal(rollback.status,200);
  assert.deepEqual(await (await discover('fixture-limited-key')).json(),{data:[]});
- assert.ok(!(await rollback.json()).config.models.some(model => model.alias === 'adapted-fixture'));
+ const restored=(await rollback.json()).config;
+ assert.ok(!restored.models.some(model => model.alias === 'adapted-fixture'));
+ assert.equal(restored.services[0].offlineLimits,undefined);
  const capturePath = admin + '/admin/request-capture';
  assert.equal((await fetch(capturePath)).status,401);
  const captureStatus = async (method = 'GET', body, headers = adminHeaders) => {

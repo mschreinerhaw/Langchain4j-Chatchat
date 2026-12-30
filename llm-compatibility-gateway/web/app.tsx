@@ -1,7 +1,8 @@
 import zhCN from 'antd/es/locale/zh_CN.js';
 import {CaptureHistory} from './capture-history.js';
 import { RequestParameters } from './request-parameters.js';
-import { knownModels, recommend, type ListedModel } from '../protocol/model-limits.js';
+import { knownModels, recommend, savePreset, embedding, type Preset, type ListedModel } from '../protocol/model-limits.js';
+import { LimitLibrary } from './limit-library.js';
 import { outputField } from '../protocol/parameters.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -314,9 +315,10 @@ function App() {
       ]} />
     </Card>;
   } else if (page === 'models') {
-    content = <Card extra={<Button type="primary" disabled={!config.services.length}
+    content = <Card extra={<Space><LimitLibrary key={version} config={config} publish={publish} download={download}/>
+      <Button type="primary" disabled={!config.services.length}
       onClick={() => setEditor({ kind: 'model', value: { ...emptyModel, service: config.services[0]?.id,
-        processingMode: config.services[0]?.framework.startsWith('litellm') ? 'FRAMEWORK' : undefined } })}>新增映射</Button>}>
+        processingMode: config.services[0]?.framework.startsWith('litellm') ? 'FRAMEWORK' : undefined } })}>新增映射</Button></Space>}>
       <Table rowKey="alias" dataSource={config.models} scroll={{ x: 960 }} columns={[
         { title: '上游模型 ID → 支持模型', render: (_, row) => <>{row.upstream} → <strong>{row.alias}</strong></> },
         { title: '服务', dataIndex: 'service' },
@@ -400,9 +402,10 @@ function App() {
       </Layout.Content>
     </Layout>
     {editor && <Edit key={editor.kind + (editor.key ?? '')} editor={editor} config={config}
-      close={() => setEditor(undefined)} save={value => publish(editor.kind === 'service'
+      close={() => setEditor(undefined)} save={(value,presets) => publish(editor.kind === 'service'
         ? { ...config, services: editor.key ? config.services.map(row => row.id === editor.key ? value : row) : [...config.services, value] }
-        : { ...config, models: editor.key ? config.models.map(row => row.alias === editor.key ? value : row) : [...config.models, value] })} />}
+        : { ...config, services:presets?config.services.map(s=>s.id===value.service?{...s,offlineLimits:presets}:s):config.services,
+          models: editor.key ? config.models.map(row => row.alias === editor.key ? value : row) : [...config.models, value] })} />}
     {deletion && <DeleteDialog title={'删除 ' + deletion.key} close={() => setDeletion(undefined)}
       dependentModels={deletion.kind === 'service' ? config.models.filter(model => model.service === deletion.key).map(model => model.alias) : []}
       publishDeletion={() => publish(deletion.kind === 'model'
@@ -467,7 +470,7 @@ const strategies = [
 ];
 function Edit({ editor, config, close, save }: {
   editor: { kind: 'model' | 'service'; key?: string; value: any }; config: Config;
-  close: () => void; save: (value: any) => Promise<void>;
+  close: () => void; save: (value: any,presets?:Preset[]) => Promise<void>;
 }) {
   const [form] = Form.useForm();
   const [error, setError] = useState('');
@@ -498,9 +501,11 @@ function Edit({ editor, config, close, save }: {
   const upstream=Form.useWatch('upstream',form);
   const [lookup,setLookup]=useState<{id:string;list:ListedModel[];note:string}>();
   const [reading,setReading]=useState(false);
+  const [remember,setRemember]=useState(false);
+  useEffect(()=>setRemember(false),[serviceId,upstream]);
   const list=lookup?.id===serviceId?lookup?.list:undefined;
   const hint=!service&&linked?recommend(linked,upstream,list):undefined;
-  const choices=linked?(list?.length?list.map(row=>row.id):knownModels(linked)):[];
+  const choices=linked?[...new Set([...(list??[]).map(row=>row.id),...knownModels(linked)])]:[];
   const edited=useRef(new Set<string>());
   const generated=useRef(new Set<string>());
   const managedOutput=useRef<string|undefined>(undefined);
@@ -604,16 +609,27 @@ function Edit({ editor, config, close, save }: {
           if(strategy==='shadow')values.shadowAdaptive=true;
           else values.shadowAdaptive=undefined;
         }
+        let presets:Preset[]|undefined;
+        if (!service&&remember&&linked){
+          if(!values.contextWindow)throw Error('记住参数需要填写上下文窗口');
+          const param=(values.requestParameters??[] as Params).find((p:Params[number])=>outputField(p.name)&&p.mode==='default');
+          if(!embedding(linked)&&param&&!values.maxOutput)throw Error('记住默认预算时请同时填写最大输出');
+          try{
+            presets=savePreset(linked.offlineLimits??[],{id:values.upstream,contextWindow:values.contextWindow,
+              ...(!embedding(linked)?{maxOutput:values.maxOutput,name:param?.name,budget:param?.value}:{})});
+          }catch(e){throw Error('不能记住此参数，请检查型号、别名冲突以及默认预算 ≤ 最大输出 ≤ 上下文。');}
+        }
         await save(service ? { ...initial, ...values, protocol, origin: normalizeUpstreamUrl(values.origin), apiKey: key }
-          : { ...initial, ...values, protocol, displayName: values.displayName?.trim() || undefined });
+          : { ...initial, ...values, protocol, displayName: values.displayName?.trim() || undefined },presets);
       } catch (error) { setError((error as Error).message); }
       finally { setBusy(false); }
     }}>
       <Row gutter={16}><Col span={12}>{service ? field('id', '服务 ID') :
         <Form.Item name="upstream" label="上游模型 ID" rules={[{required:true}]}
           extra={<><Button type="link" size="small" disabled={!linked} loading={reading} onClick={loadModels}>读取上游列表</Button>
-            {lookup&&lookup.id===serviceId?lookup.note:'可输入 ID 或选择参考型号'}</>}>
-          <AutoComplete aria-label="上游模型 ID" placeholder="输入或选择实际上游模型" options={choices.map(value=>({value}))}
+            {lookup&&lookup.id===serviceId?lookup.note:'可离线输入，读取列表为可选操作'}</>}>
+          <AutoComplete aria-label="上游模型 ID" placeholder="输入或选择实际上游模型" options={choices.map(value=>({value,
+            label:value+' · '+(list?.some(m=>m.id===value)?'上游列表':linked?.offlineLimits?.some(r=>r.id===value||r.aliases?.includes(value))?'管理员配置':'内置参考')}))}
             filterOption={(input,option)=>String(option?.value).toLowerCase().includes(input.toLowerCase())}/>
         </Form.Item>}</Col>
         <Col span={12}>{service ? field('name', '服务名称') :
@@ -711,15 +727,18 @@ function Edit({ editor, config, close, save }: {
           {strategy==='adaptive'&&'。请只对来源可信的模型启用'}
         </div>}
         {upstream&&<Alert style={{marginBottom:16}} showIcon type={hint?.referenceOnly?'warning':'info'}
-          message={hint?(hint.reported?'上游报告的限制与推荐预算':hint.referenceOnly?'同名模型参考值，请先核对实际部署上限':'模型参数建议')+' · '+upstream:'暂无匹配的参数建议，请核对上游模型 ID 或读取上游列表'}
+          message={hint?'参数来源 · '+hint.source:'暂无匹配的参数建议，可手动填写并记住本服务的参数'}
           description={hint&&<>
             {[hint.contextWindow&&'上下文 '+hint.contextWindow,hint.maxOutput&&'最大输出 '+hint.maxOutput,
               hint.budget&&'缺失时补充 '+hint.name+' = '+hint.budget].filter(Boolean).join('　')}
-            <br/>{editor.key?'编辑时保留已有配置。':hint.referenceOnly?'仅供参考，未自动填写。':'新建时自动填写，手动修改优先。'}
+            <br/>{hint.referenceOnly?'仅供参考，请核对实际部署上限后再填写。':editor.key?'编辑时保留已有配置。':'新建时自动填写，手动修改优先。'}
             <Button size="small" type="link" onClick={()=>applyHint(true)}>补齐空白项</Button>
           </>}/>}
         <Row gutter={16}><Col span={12}>{count('contextWindow', '上下文窗口')}</Col><Col span={12}>{count('maxOutput', '最大输出 Token')}</Col></Row>
         <RequestParameters />
+        <Form.Item extra="随映射一起发布。仅保存当前服务和上游 ID 的上下文、最大输出和缺失时补充的输出预算。再次保存将替换该条建议。">
+          <Checkbox checked={remember} onChange={e=>setRemember(e.target.checked)}>记住参数，供此服务离线使用</Checkbox>
+        </Form.Item>
         <Form.Item name="requestTimeoutMinutes" label="请求总时限（分钟）"
           extra="填写 -1 表示 Gateway 不设置总时限。调用方取消、连接保护和任务预算仍生效。"
           rules={[{ required: true }, { validator: (_, value) => Number.isInteger(value) && (value === -1 || value >= 1 && value <= 35_791)

@@ -530,6 +530,23 @@
       >
     </div>
     <AppConfirmDialog
+      v-if="discardRequest"
+      title="放弃未保存的修改？"
+      cancel-label="继续编辑"
+      confirm-label="放弃修改"
+      :busy="busy"
+      @cancel="keepEditing"
+      @confirm="confirmDiscard"
+    >
+      <div class="publication-discard">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7.5v5M12 16h.01" />
+        </svg>
+        <p>放弃后，本次对「<strong>{{ form.title?.trim() || '未命名工具' }}</strong>」的修改将丢失，已保存的版本不受影响。</p>
+      </div>
+    </AppConfirmDialog>
+    <AppConfirmDialog
       v-if="deleteRequest"
       title="删除工具"
       :busy="busy"

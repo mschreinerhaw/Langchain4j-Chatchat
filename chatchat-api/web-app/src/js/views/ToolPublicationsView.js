@@ -1,4 +1,4 @@
-import { ref, computed, onMounted, onActivated, onBeforeUnmount, watch } from "vue";
+import { ref, computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, watch } from "vue";
 import { apiRequest, getStoredAuthSession } from "../../services/api.js";
 import { useTransientNotice } from "../utils/useTransientNotice.js";
 import AppConfirmDialog from "../../components/AppConfirmDialog.vue";
@@ -255,9 +255,25 @@ export default {
     const parentName = (name) =>
       parents.value.find((p) => p.toolName === name)?.title || "受控模板能力";
     const dateLabel = (value) => (value ? new Date(value).toLocaleString("zh-CN") : "—");
-    function discard() {
-      return !dirty.value || window.confirm("有尚未保存的工具定义，确认放弃？");
+    const discardRequest = ref(null);
+    function guardDraft(proceed) {
+      return (...args) => {
+        if (discardRequest.value) return;
+        if (!dirty.value) return proceed(...args);
+        if (busy.value) return;
+        discardRequest.value = () => proceed(...args);
+      };
     }
+    function keepEditing() {
+      discardRequest.value = null;
+    }
+    function confirmDiscard() {
+      if (busy.value) return;
+      const proceed = discardRequest.value;
+      keepEditing();
+      return proceed?.();
+    }
+    onDeactivated(keepEditing);
     async function perform(operation, message) {
       busy.value = true;
       failed.value = false;
@@ -301,14 +317,13 @@ export default {
         loaded.value = true;
       });
     }
-    function choose(row) {
-      if (!discard()) return;
+    const choose = guardDraft((row) => {
       selectedId.value = row.id;
       editing.value = false;
       activeTab.value = "overview";
       notice.value = "";
       inputSample.value = "{}";
-    }
+    });
     function chooseVersion(event) {
       const row = versions.value.find((r) => r.id === event.target.value);
       if (row) choose(row);
@@ -341,8 +356,7 @@ export default {
         if (serial === templateSerial) templatesLoading.value = false;
       }
     }
-    function reset() {
-      if (!discard()) return;
+    const reset = guardDraft(() => {
       ++templateSerial;
       templatesLoading.value = false;
       form.value = { logicalId: null, title: "", description: "" };
@@ -359,10 +373,10 @@ export default {
       failed.value = false;
       notice.value = "";
       originalDraft.value = snapshot();
-    }
-    async function startRevision(editCurrent = false) {
+    });
+    const startRevision = guardDraft(async (editCurrent = false) => {
       editCurrent = editCurrent === true;
-      if (!selected.value || !editable || !discard()) return;
+      if (!selected.value || !editable) return;
       const row = selected.value;
       if (editCurrent && !canEditDraft.value) return;
       editingId.value = editCurrent ? row.id : "";
@@ -386,19 +400,19 @@ export default {
       notice.value = "";
       originalDraft.value = snapshot();
       await loadTemplates(false);
-    }
+    });
     async function editDraft() {
       return startRevision(true);
     }
-    function cancel() {
-      if (busy.value || !discard()) return;
+    const cancel = guardDraft(() => {
+      if (busy.value) return;
       ++templateSerial;
       templatesLoading.value = false;
       editing.value = false;
       notice.value = "";
       failed.value = false;
       activeTab.value = "overview";
-    }
+    });
     async function save() {
       if (!editable || busy.value || templatesLoading.value) return;
       if (
@@ -632,6 +646,9 @@ export default {
       startRevision,
       editDraft,
       cancel,
+      discardRequest,
+      keepEditing,
+      confirmDiscard,
       save,
       action,
       test,

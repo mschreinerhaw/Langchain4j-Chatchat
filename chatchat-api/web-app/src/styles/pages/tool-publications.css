@@ -246,3 +246,68 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* AppConfirmDialog is teleported outside the publication workspace. */
+.app-confirm-dialog:has(.publication-discard) {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(436px, calc(100vw - 32px));
+  padding: clamp(18px, 4vw, 26px);
+  border: 1px solid #e1e8f3;
+  border-radius: 16px;
+  box-shadow: 0 20px 64px #12254830, 0 4px 14px #1225480a;
+}
+.app-confirm-dialog:has(.publication-discard)::backdrop {
+  background: rgb(15 30 55 / 42%);
+}
+.app-confirm-dialog:has(.publication-discard) h2 {
+  margin: 0 0 12px 36px;
+  line-height: 26px;
+  color: #182942;
+  font-size: 18px;
+}
+.publication-discard { position: relative; }
+.publication-discard svg {
+  position: absolute;
+  top: -38px;
+  left: 0;
+  width: 26px;
+  height: 26px;
+  color: #b45309;
+  background: #fff4dd;
+  border-radius: 50%;
+}
+.app-confirm-dialog .publication-discard p {
+  padding-left: 36px;
+  color: #51617a;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.publication-discard strong { color: #233854; font-weight: 600; }
+.app-confirm-dialog:has(.publication-discard) footer {
+  margin-top: 22px;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.app-confirm-dialog:has(.publication-discard) button {
+  min-height: 38px;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: 8px;
+}
+.app-confirm-dialog:has(.publication-discard) .app-confirm-danger {
+  background: #c82e40;
+  border-color: #c82e40;
+}
+.app-confirm-dialog:has(.publication-discard) .app-confirm-danger:hover:not(:disabled) {
+  background: #a91f30;
+  border-color: #a91f30;
+}
+@media (max-width: 480px) {
+  .app-confirm-dialog:has(.publication-discard) button { flex: 1; min-height: 44px; padding: 8px; }
+}

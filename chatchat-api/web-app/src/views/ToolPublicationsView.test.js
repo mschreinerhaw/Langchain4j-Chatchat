@@ -72,13 +72,23 @@ it("returns to the tool list and lets users cancel a draft without saving", asyn
   vm.reset();
   await nextTick();
   vm.form.title = "未保存的工具";
-  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const confirm = vi.spyOn(window, "confirm");
   try {
     const cancel = root.querySelector(".publication-editor footer button[type=button]");
     expect(cancel.textContent.trim()).toBe("取消");
     cancel.click();
+    await nextTick();
+    const dialog = document.querySelector(".app-confirm-dialog");
+    expect(dialog.textContent).toContain("未保存的工具");
+    expect(dialog.querySelector("[autofocus]").textContent).toBe("继续编辑");
+    dialog.querySelector("[autofocus]").click();
+    await nextTick();
     expect(vm.editing).toBe(true);
+    expect(vm.form.title).toBe("未保存的工具");
     cancel.click();
+    await nextTick();
+    document.querySelector(".app-confirm-dialog .app-confirm-submit").click();
+    expect(confirm).not.toHaveBeenCalled();
     expect(vm.editing).toBe(false);
     expect(vm.selected.id).toBe(selected);
     expect(apiRequest.mock.calls.some(([, options]) => options?.method)).toBe(false);
@@ -205,6 +215,25 @@ it("keeps the draft when schema validation fails without issuing a write", async
   expect(vm.editing).toBe(true);
   expect(apiRequest.mock.calls.some((c) => c[1]?.method === "POST")).toBe(false);
 });
+it("keeps the draft on Escape and only switches tools after confirmation", async () => {
+  const vm = await mount();
+  await vm.startRevision();
+  vm.form.title = "待修改";
+  const original = vm.selectedId;
+  const next = vm.rows.find(row => row.id !== original);
+  vm.choose(next);
+  await nextTick();
+  document.querySelector(".app-confirm-dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+  await nextTick();
+  expect(vm.selectedId).toBe(original);
+  expect(vm.form.title).toBe("待修改");
+  expect(vm.editing).toBe(true);
+  vm.choose(next);
+  await nextTick();
+  document.querySelector(".app-confirm-submit").click();
+  expect(vm.selectedId).toBe(next.id);
+  expect(vm.editing).toBe(false);
+});
 it("creates a new revision without modifying the immutable source and fully resets a fresh tool", async () => {
   const vm = await mount();
   vm.choose(vm.rows[1]);
@@ -212,10 +241,12 @@ it("creates a new revision without modifying the immutable source and fully rese
   vm.form.title = "新版";
   vm.definition.templateKeys.push("other");
   expect(JSON.parse(vm.rows[1].definitionJson).templateKeys).toEqual(["authorized"]);
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   vm.inputSample = '{"old":true}';
   vm.inputSchema = '{"old":true}';
   vm.reset();
+  expect(vm.form.title).toBe("新版");
+  await nextTick();
+  document.querySelector(".app-confirm-dialog .app-confirm-submit").click();
   expect(vm.form.logicalId).toBeNull();
   expect(vm.inputSample).toBe("{}");
   expect(JSON.parse(vm.inputSchema)).toEqual({ type: "object", properties: {} });

@@ -4,6 +4,7 @@ import { Alert, Button, Card, Descriptions, Form, Input, InputNumber, Modal, Rad
 const states = { trusted:'HTTPS 已验证', http_ready:'HTTP 已连通（明文）', waiting:'等待服务就绪',
   failed:'验证失败，请检查地址、证书名称和信任库', restart_required:'已导入，等待重启生效', unreachable:'无法访问就绪接口' };
 export type TlsStatus = {
+  managedHttp?:boolean; httpPort?:number; httpBind?:string;
   consumers?: { url:string; checkedAt:number; fingerprint?:string; clients:Record<'api'|'mcp',keyof typeof states> };
   enabled: boolean; listener: number; publicPort: number; adminPort: number; apiBaseUrl?: string; httpPublicPort?: number;
   certificate?: { names: string[]; fingerprint: string; validFrom: string; validTo: string;

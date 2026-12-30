@@ -4,7 +4,7 @@ import { RequestParameters } from './request-parameters.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Alert, AutoComplete, Button, Card, Checkbox, Col, ConfigProvider, Descriptions, Form, Input, InputNumber, Layout,
-  Menu, Modal, Radio, Row, Select, Space, Statistic, Table, Tabs, Tag, Typography, message, theme } from 'antd';
+  Menu, Modal, Radio, Row, Select, Space, Statistic, Switch, Table, Tabs, Tag, Typography, message, theme } from 'antd';
 import resetCss from 'antd/dist/reset.css?inline';
 import layoutCss from './style.css?inline';
 import type { Config, Model, Service } from '../server/config.js';
@@ -367,7 +367,7 @@ function App() {
   } else if (page === 'tls') {
     content = <Certificates status={tls} refresh={refreshTls} api={api} />;
   } else if (page === 'integration') {
-    content = <Integration key={json([tls?.apiBaseUrl, tls?.httpPublicPort])} config={config} tls={tls} trustFile={trustFile} />;
+    content = <Integration key={json([tls?.apiBaseUrl, tls?.httpPublicPort])} config={config} tls={tls} trustFile={trustFile} refresh={refreshTls} />;
   } else {
     content = <History key={version} revision={revision} attempt={attempt} restored={async () => { await load(); void toast.success('配置已恢复'); }} />;
   }
@@ -1070,7 +1070,23 @@ function Metrics({ rows, emptyText = '暂无请求日志' }: { rows?: Record<str
   ]} expandable={{ expandedRowRender: row => <Code value={json(row)} /> }} />;
 }
 function baseUrl() { return window.location.protocol + '//' + window.location.hostname + ':18080/v1'; }
-function Integration({ config, tls, trustFile }: { config: Config; tls?: TlsStatus; trustFile?: string }) {
+function Integration({ config, tls, trustFile, refresh }: { config: Config; tls?: TlsStatus; trustFile?: string; refresh:()=>Promise<void> }) {
+  const [changing,setChanging]=useState(false);
+  const [httpError,setHttpError]=useState('');
+  const toggleHttp=(enabled:boolean)=>Modal.confirm({
+    title:enabled?'允许通过 HTTP 访问模型 API？':'关闭 HTTP 接入？',
+    content:enabled?'HTTP 将明文传输 API Key、请求和响应。请仅在可信内网使用。HTTPS 和现有模型地址保持不变。':
+      '关闭后，使用 HTTP 的客户端将无法发起新请求。请先将这些客户端切换到 HTTPS。',
+    okText:enabled?'确认开启':'确认关闭', cancelText:'取消',
+    onOk:async()=>{
+      setChanging(true);setHttpError('');
+      try {
+        await api('tls/http','PATCH',{enabled,confirmPlaintext:enabled});
+        await refresh();
+      } catch(e) { setHttpError((e as Error).message+'。请刷新核对实际状态。'); }
+      finally { setChanging(false); }
+    }
+  });
   const services = new Set(config.services.filter(service => service.enabled).map(service => service.id));
   const models = config.models.filter(model => model.enabled && services.has(model.service));
   const [chosenModel, setChosenModel] = useState(models[0]?.alias ?? '');
@@ -1092,7 +1108,8 @@ function Integration({ config, tls, trustFile }: { config: Config; tls?: TlsStat
   const alias = models.some(model => model.alias === chosenModel) ? chosenModel : models[0]?.alias ?? '';
   const clients = alias ? tls?.clients.filter(client => client.models.includes('*') || client.models.includes(alias)) ?? [] : [];
   const clientId = clients.find(client => client.id === chosenClient)?.id ?? clients[0]?.id;
-  const httpHost = tls?.apiBaseUrl ? new URL(tls.apiBaseUrl).hostname : window.location.hostname;
+  const httpHost = tls?.httpBind && tls.httpBind!=='0.0.0.0' && !tls.httpBind.includes(':') ? tls.httpBind :
+    tls?.apiBaseUrl ? new URL(tls.apiBaseUrl).hostname : window.location.hostname;
   const httpUrl = tls?.httpPublicPort ? 'http://' + httpHost + (tls.httpPublicPort === 80 ? '' : ':' + tls.httpPublicPort) + '/v1' : '';
   const publishedUrl = protocol === 'https' ? tls?.apiBaseUrl ?? '' : httpUrl;
   const draftUrl = draftUrls[protocol] ?? publishedUrl;
@@ -1133,8 +1150,20 @@ function Integration({ config, tls, trustFile }: { config: Config; tls?: TlsStat
   </div>;
   return <Card><Form layout="vertical">
     <ConsumerTrust status={tls}/>
+    {tls?.enabled && <div style={{margin:'16px 0'}}>
+      <Space wrap>
+        <Typography.Text strong>允许 HTTP 接入</Typography.Text>
+        <Switch aria-label="允许 HTTP 接入" checked={!!httpUrl} onChange={toggleHttp} loading={changing}
+          disabled={!tls.managedHttp || running} checkedChildren="开" unCheckedChildren="关"/>
+        <Typography.Text type="secondary">{tls.managedHttp
+          ? '端口 '+tls.httpPort+' · '+(httpUrl?'HTTP、HTTPS 均可使用，HTTP 明文传输':'当前仅开放 HTTPS')+
+            (tls.httpBind==='127.0.0.1'?' · HTTP 仅限网关主机访问':'')
+          :'HTTP 由部署配置控制，请先映射端口并设置 HTTP_MANAGED=true'}</Typography.Text>
+      </Space>
+      {httpError && <Alert type="error" message={httpError}/>}
+    </div>}
     <Row gutter={[16, 0]}>
-      <Col xs={24} lg={6}><Form.Item label="接入协议">
+      <Col xs={24} lg={6}><Form.Item label="接入协议" extra="仅切换下方地址和示例，不修改已接入的客户端。">
         <Radio.Group aria-label="接入协议" disabled={running} value={protocol} onChange={event => { hideKey(); setProtocol(event.target.value); }}>
           <Radio.Button value="http" disabled={!httpUrl}>HTTP</Radio.Button>
           <Radio.Button value="https" disabled={!tls?.apiBaseUrl}>HTTPS</Radio.Button>

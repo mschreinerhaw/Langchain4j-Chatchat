@@ -55,3 +55,7 @@ docker compose ps
   ]
 }
 ```
+
+### HTTP 接入开关
+
+标准 Compose 预留 HTTP 端口，默认绑定 127.0.0.1:18080。需要内网访问时在 .env 指定 HTTP_BIND 为网关内网地址，HTTP_PUBLIC_PORT 为未占用的宿主机端口。首次新增端口映射需重建网关容器。已有安装沿用 ENABLE_HTTP_TEST 作为首次状态。管理员在 HTTPS 管理端「接入配置 → 允许 HTTP 接入」确认切换，状态保存在数据目录 http-access.json，重启后沿用。设置 HTTP_MANAGED=false 可锁定为部署控制。HTTP 明文传输密钥与业务数据，请限制网络访问范围。关闭后停止接收新 HTTP 请求，已开始的请求可完成。HTTPS 管理和 API 保持可用。选择客户端示例协议不更改业务模型地址。

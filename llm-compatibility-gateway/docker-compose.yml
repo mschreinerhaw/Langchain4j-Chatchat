@@ -10,7 +10,12 @@ services:
     init: true
     stop_grace_period: ${GATEWAY_STOP_GRACE_PERIOD:-35s}
     env_file: .env
+    environment:
+      HTTP_MANAGED: "${HTTP_MANAGED:-true}"
+      HTTP_BIND: "${HTTP_BIND:-127.0.0.1}"
+      HTTP_PUBLIC_PORT: "${HTTP_PUBLIC_PORT:-18080}"
     ports:
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PUBLIC_PORT:-18080}:${HTTP_TEST_PORT:-18080}"
       - "${API_BIND:-127.0.0.1}:${HTTPS_PUBLIC_PORT:-8443}:${HTTPS_PORT:-8443}"
       - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PUBLIC_PORT:-18081}:${ADMIN_PORT:-18081}"
     volumes:

@@ -3,7 +3,7 @@ import { isLiteLLM, isEmbeddingService } from './config.js';
 import { timingSafeEqual, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, rename } from 'node:fs/promises';
 import { createServer as createHttp, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createHttps, type Server as HttpsServer } from 'node:https';
 import { isIP } from 'node:net';
@@ -41,8 +41,19 @@ const certificates = process.env.GATEWAY_HTTP_ONLY === 'true' ? undefined
   : new CertificateStore(process.env.TLS_DATA_DIR ?? '/app/certs', settingsValue.key);
 const readPort = (key: string, fallback: number) => z.coerce.number().int().min(1).max(65535).parse(process.env[key] || fallback);
 const httpPort = readPort('HTTP_TEST_PORT', 18080);
-const httpEnabled = !certificates || process.env.ENABLE_HTTP_TEST === 'true';
-const httpPublicPort = httpEnabled ? readPort('HTTP_PUBLIC_PORT', httpPort) : undefined;
+const managedHttp = !!certificates && process.env.HTTP_MANAGED === 'true';
+const httpState = resolve(dataDir,'http-access.json');
+let httpEnabled = !certificates || process.env.ENABLE_HTTP_TEST === 'true';
+if (managedHttp) {
+  try { httpEnabled = JSON.parse(await readFile(httpState,'utf8')).enabled === true; }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      httpEnabled = false;
+      console.error('HTTP disabled: invalid or unreadable http-access.json');
+    }
+  }
+}
+const httpPublicPort = managedHttp || httpEnabled ? readPort('HTTP_PUBLIC_PORT', httpPort) : undefined;
 const apiPort = certificates ? readPort('HTTPS_PORT', 8443) : httpPort;
 const adminPort = readPort('ADMIN_PORT', 18081);
 const apiPublicPort = readPort(certificates ? 'HTTPS_PUBLIC_PORT' : 'HTTP_PUBLIC_PORT', apiPort);
@@ -400,8 +411,36 @@ async function consumerTrust() {
 }
 admin.get('/admin/tls', async () => ({ enabled: Boolean(certificates), listener: apiPort,
   consumers: await consumerTrust(),
-  publicPort: certificates?.publicPort ?? apiPublicPort, adminPort, apiBaseUrl: gatewayUrl(), httpPublicPort, certificate: certificates?.status(),
+  publicPort: certificates?.publicPort ?? apiPublicPort, adminPort, apiBaseUrl: gatewayUrl(), certificate: certificates?.status(),
+  httpPublicPort: httpEnabled ? httpPublicPort : undefined, managedHttp, httpPort: httpPublicPort, httpBind:process.env.HTTP_BIND,
   clients: settingsValue.clients.map(({ id, profile, models }) => ({ id, profile, models })), profiles: profileNames }));
+let changingHttp = false;
+admin.patch('/admin/tls/http', async req => {
+  if (!managedHttp || !(req.raw.socket instanceof TLSSocket))
+    throw new GatewayError(403,'http_not_managed','请使用 HTTPS 管理端，并确认部署时已映射 HTTP 端口');
+  const { enabled, confirmPlaintext } = z.object({enabled:z.boolean(),confirmPlaintext:z.boolean()}).strict().parse(req.body);
+  if (enabled && !confirmPlaintext) throw new GatewayError(400,'http_confirmation','请确认 HTTP 明文传输风险');
+  if (changingHttp || draining) throw new GatewayError(409,'http_busy','网关正在切换状态，请稍后刷新');
+  changingHttp = true;
+  let next:HttpServer|undefined;
+  try {
+    if (enabled && !httpEnabled) next = await openHttp();
+    await writeFile(httpState+'.tmp', JSON.stringify({enabled,changedAt:Date.now()}), {mode:0o600});
+    await rename(httpState+'.tmp',httpState);
+    httpEnabled = enabled;
+    if (next) testServer = next;
+    if (!enabled) {
+      testServer?.close();
+      testServer = undefined;
+    }
+    console.info(JSON.stringify({event:'admin.http-access',enabled,port:httpPublicPort}));
+    return {enabled};
+  } catch (error) {
+    next?.close();
+    throw new GatewayError(500,'http_switch_failed',(error as NodeJS.ErrnoException).code==='EADDRINUSE'
+      ? 'HTTP 监听端口已被占用' : 'HTTP 切换失败，请检查端口及数据目录写入权限');
+  } finally { changingHttp = false; }
+});
 admin.post('/admin/integration/key', async req => {
   if (!(req.raw.socket instanceof TLSSocket)) {
     throw new GatewayError(403, 'https_required', '请通过 HTTPS 管理台查看网关 API Key');
@@ -714,14 +753,25 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => {
 warmEngine();
 await history.ready;
 await api.listen({ host: '0.0.0.0', port: apiPort });
-await admin.listen({ host: '0.0.0.0', port: adminPort });
-if (certificates && httpEnabled) {
-  const listener = createHttp((request, response) => api.routing(request, response));
-  testServer = listener;
+async function openHttp() {
+  const listener = createHttp((request, response) => {
+    if (!httpEnabled || listener !== testServer) return response.writeHead(503,{connection:'close'}).end();
+    api.routing(request, response);
+  });
   listener.requestTimeout = options.requestTimeout;
   await new Promise<void>((resolve, reject) => {
     listener.once('error', reject);
     listener.listen(httpPort, '0.0.0.0', resolve);
   });
+  return listener;
 }
+if (certificates && httpEnabled) {
+  try { testServer = await openHttp(); }
+  catch (error) {
+    if (!managedHttp) throw error;
+    httpEnabled = false;
+    console.error('HTTP listener failed to start, retaining HTTPS');
+  }
+}
+await admin.listen({ host: '0.0.0.0', port: adminPort });
 process.stdout.write(`LLM Compatibility Gateway ${version} ready\n`);

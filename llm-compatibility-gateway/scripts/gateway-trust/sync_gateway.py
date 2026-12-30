@@ -120,7 +120,7 @@ def sync(config):
         else:
             der,pin=b'','http'
             docker('exec',gateway,'node','-e',
-                   "if(process.env.GATEWAY_HTTP_ONLY!=='true'&&process.env.ENABLE_HTTP_TEST!=='true')process.exit(2)")
+                   "const e=process.env;if(e.GATEWAY_HTTP_ONLY!=='true'&&e.ENABLE_HTTP_TEST!=='true'&&e.HTTP_MANAGED!=='true')process.exit(2)")
         for role in ('mcp','api'):
             entry=state.setdefault(role,{})
             try:

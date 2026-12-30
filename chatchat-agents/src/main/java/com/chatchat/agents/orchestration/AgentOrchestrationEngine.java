@@ -988,6 +988,31 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         requestRuntimeAttributes.remove("compiledPublishedDataAcquisition");
         int step = 1;
         runtimeGuard.checkCancelled(cancellationCheck);
+        if (requestRuntimeAttributes.remove(BusinessExecutionMode.OWNER) == BusinessExecutionMode.OPENCODE
+                && BusinessExecutionMode.configured() == BusinessExecutionMode.OPENCODE
+                && authoritativeWorkflowDag.isEmpty() && mandatoryTools.isEmpty()
+                && !requestRuntimeAttributes.containsKey("mcpWorkflow")
+                && !requestRuntimeAttributes.containsKey("agentWorkflow")
+                && pendingConfirmedExecution == null
+                // The Native analysis profile cannot encode finite tool counts or a monetary ceiling.
+                // Keep the governed Java route when a parent limit cannot be carried unchanged.
+                && maxToolCalls == Integer.MAX_VALUE
+                && !runtimeGuard.hasConfiguredMaxSteps(requestRuntimeAttributes)
+                && modelUsage.get("tokenBudget") == null && modelUsage.get("costBudget") == null
+                && !requestRuntimeAttributes.containsKey("__agentMaxModelCalls")
+                && (governedDeadline instanceof java.time.Instant
+                    || !requestRuntimeAttributes.containsKey(AGENT_TIMEOUT_MS_ATTRIBUTE))) {
+            if (nativePlanPort == null) throw new IllegalStateException("Native business port unavailable");
+            metadata.put("orchestrationExecutionMode", "OPENCODE_BUSINESS");
+            var scope = new KernelDataScope(tenantId, userId, requestId, conversationId,
+                stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)), null, Map.of());
+            var report = nativePlanPort.autonomousBusiness(scope, query, requestRuntimeAttributes, metadata,
+                cancellationCheck, event -> recordLifecyclePhase(requestRuntimeAttributes, metadata,
+                    "data_analysis", "OpenCode business analysis", event));
+            runtimeGuard.checkCancelled(cancellationCheck);
+            return answerFinalizer.finishExecution(NativeBusinessDelivery.finish(report, metadata),
+                traces, metadata, observations);
+        }
         long plannedAt = System.currentTimeMillis();
         Set<String> plannerCompletedTools = completedWorkflowToolsFromEvents(
             requestRuntimeAttributes,

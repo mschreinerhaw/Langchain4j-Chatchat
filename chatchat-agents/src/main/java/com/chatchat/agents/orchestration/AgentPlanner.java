@@ -737,6 +737,21 @@ public class AgentPlanner implements AgentPlanningPort {
             PlannerValidationContext context, List<String> selected, Map<String, Map<String, Object>> parameters,
             List<String> keywords) {
         var tools = catalogExecutionTools(context, selected);
+        boolean inherited = false;
+        if (BusinessExecutionMode.configured() == BusinessExecutionMode.PUBLISHED_DAG
+                && tools.size() == 1 && !interpretation.path("required_data").isEmpty()
+                && authoritativeWorkflowNodes(context.authoritativeWorkflowDag()).isEmpty()
+                && context.agentWorkflow() == null && toolRegistry != null) {
+            var published = new com.chatchat.agents.runtime.plan.template.PublishedDataAcquisitionPlanner(toolRegistry)
+                .compile(context.query(), context.availableTools(), List.copyOf(tools));
+            if (published != null) {
+                var chain = published.steps().stream().filter(InterpretationPlan.Step::mcpToolAction).toList();
+                if (chain.size() == 2 && tools.contains(chain.get(0).toolName())
+                        && chain.get(1).dependsOn().contains(chain.get(0).id())) {
+                    inherited = tools.add(chain.get(1).toolName());
+                }
+            }
+        }
         if (tools.isEmpty() && !interpretation.path("required_data").isEmpty()) {
             return invalidPlannerDecision(null, "NO_MATCHING_AUTHORIZED_CAPABILITY",
                 "No authorized Catalog capability matched the required data.", context);
@@ -765,7 +780,7 @@ public class AgentPlanner implements AgentPlanningPort {
                     && publication.get("reviewedTemplateRelease") instanceof String release && !release.isBlank()) {
                 arguments.put(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, release);
             }
-            boolean required = context.mandatoryTools().contains(tool);
+            boolean required = inherited || context.mandatoryTools().contains(tool);
             List<Integer> predecessors = !hasWorkflow && required && previousRequired != null
                 ? List.of(previousRequired) : List.of();
             steps.add(Map.of("id", id, "action_type", "mcp_tool", "tool_name", tool,

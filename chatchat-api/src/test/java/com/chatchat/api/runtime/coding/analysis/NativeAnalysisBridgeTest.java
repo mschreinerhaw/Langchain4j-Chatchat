@@ -32,6 +32,55 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
+    @ParameterizedTest
+    @CsvSource({"visual,REPORT","off,TEXT","off,NONE","off,RESUME"})
+    void autonomousStartsWithoutJavaDatasetAndUsesOnlyObservedReceipts(String mode, String type) {
+        var assets = mock(UserAssetService.class);
+        var coding = mock(NativeCodingTasks.class);
+        var capabilities = mock(NativeTaskCapabilities.class);
+        var bridge = new NativeAnalysisBridge(coding, assets, new CodingInvocationContext(), new ObjectMapper(),
+            new CodingAnalysisProperties());
+        ReflectionTestUtils.setField(bridge, "capabilities", capabilities);
+        var scope = new KernelDataScope("tenant","user","request","conversation","run",null,Map.of());
+        var metadata = new LinkedHashMap<String,Object>(Map.of("modelName","test-model"));
+        Map<String,Object> attributes = Map.of("reportMode",mode,"authorizationAgentId","published");
+        when(assets.store(any(),any(),anyString(),anyString(),anyString(),anyString(),anyString(),any(byte[].class)))
+            .thenAnswer(call -> file(call.getArgument(5), call.getArgument(7)));
+        when(coding.taskIdentity(scope,"autonomous-business-v1")).thenReturn("task");
+        when(coding.usesOpenCode("test-model")).thenReturn(true);
+        when(capabilities.capture(eq(scope),eq("test-model"),eq(attributes),anyMap(),eq(0),eq(0L)))
+            .thenReturn(type.equals("NONE") ? Map.of() :
+                Map.of("businessResources",Map.of("resources",Map.of("template_workflow:catalog","pin"))));
+        if ("NONE".equals(type)) {
+            assertThatThrownBy(() -> bridge.autonomousBusiness(scope,"objective",attributes,metadata,
+                () -> false, ignored -> {})).isInstanceOf(SecurityException.class);
+            verify(coding,never()).submit(any(),any(),any(),any(),any(),any(),any(),any());
+            return;
+        }
+        if ("RESUME".equals(type))
+            when(coding.reattachAnalysis(scope,"task")).thenReturn(java.util.Optional.of(
+                new NativeCodingTasks.Submitted("task","run",null)));
+        when(coding.submit(eq(scope),eq("autonomous-business-v1"),anyList(),anyString(),eq("test-model"),
+            eq(List.of(type)),eq(Map.of()),anyMap())).thenReturn(new NativeCodingTasks.Submitted("task","run",null));
+        String id = "a".repeat(64), hash = "b".repeat(64), citation = "dataset://"+hash+"#snapshot";
+        when(coding.awaitWithBasicReport(eq(scope),eq("task"),any(),any())).thenAnswer(call -> {
+            java.util.function.Consumer<Map<String,Object>> emit = call.getArgument(3);
+            var payload = Map.<String,Object>of("nativeEventType","template.workflow.delivered",
+                "executionId",id,"datasetReference","workflow:"+id,"sha256",hash,"size",21,
+                "rowCount",2,"complete",true,"reportCitation",citation);
+            emit.accept(Map.of("payload",payload));
+            emit.accept(Map.of("payload",payload));
+            return new LinkedHashMap<>(Map.of("terminal",true,"status","COMPLETED","answer",citation,
+                "results",List.of(Map.of("reportMarkdown",citation)), "workflowDatasets", List.of("forged")));
+        });
+        var result = bridge.autonomousBusiness(scope,"objective",attributes,metadata,() -> false,ignored -> {});
+        if ("RESUME".equals(type))
+            verify(coding,never()).submit(any(),any(),any(),any(),any(),any(),any(),any());
+        assertThat(result).containsEntry("deliveredRows",2L);
+        assertThat((List<?>)result.get("workflowDatasets")).hasSize(1);
+        assertThat(result.get("results").toString()).contains("workflow:"+id);
+    }
+
     @org.junit.jupiter.api.Test
     void liveWorkflowCatalogDependsOnTheTaskGrantOnly() {
         var unrelated = Map.of("businessResources",Map.of("resources",Map.of("python_programs:x","pin")));

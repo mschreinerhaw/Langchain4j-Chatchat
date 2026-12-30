@@ -247,6 +247,14 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
         return new Result(status, taskId, artifact.sha256(), plan, calls, tokens, legacy);
     }
     @Override
+    public java.util.Map<String,Object> autonomousBusiness(com.chatchat.common.kernel.KernelDataScope scope,
+            String query, java.util.Map<String,Object> attributes, java.util.Map<String,Object> metadata,
+            java.util.function.BooleanSupplier cancelled,
+            java.util.function.Consumer<java.util.Map<String,Object>> observer) {
+        return analysis.autonomousBusiness(scope, query, attributes, metadata, cancelled, observer);
+    }
+
+    @Override
     public java.util.Map<String, Object> analyzeJavaExecution(com.chatchat.common.kernel.KernelDataScope scope,
             String planningTaskId, String query, java.util.Map<String, Object> attributes,
             java.util.Map<String, Object> metadata, java.util.function.BooleanSupplier cancelled,

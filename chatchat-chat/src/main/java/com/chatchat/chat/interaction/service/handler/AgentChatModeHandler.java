@@ -262,6 +262,15 @@ public class AgentChatModeHandler implements InteractionModeHandler {
         runtimeAttributes.put(com.chatchat.agents.runtime.context.SkillAnalysisContext.ATTRIBUTE, skillContext);
         systemPrompt += com.chatchat.agents.runtime.context.SkillAnalysisContext.prompt(skillContext, "AGENT_RUN");
         runtimeAttributes.put("authorizationAgentId", resolvedSkillId);
+        runtimeAttributes.remove(com.chatchat.agents.orchestration.BusinessExecutionMode.OWNER);
+        if (com.chatchat.agents.orchestration.BusinessExecutionMode.configured()
+                == com.chatchat.agents.orchestration.BusinessExecutionMode.OPENCODE
+                && !runtimeAttributes.containsKey("mcpWorkflow")
+                && !runtimeAttributes.containsKey("authoritativeWorkflowTaskId")
+                && toolPolicyResolver.autonomousCatalog(request, skill, toolPolicy)) {
+            runtimeAttributes.put(com.chatchat.agents.orchestration.BusinessExecutionMode.OWNER,
+                com.chatchat.agents.orchestration.BusinessExecutionMode.OPENCODE);
+        }
         if (request.getToolInput() != null && Boolean.TRUE.equals(request.getToolInput().get("resourceExplorationApproved")))
             runtimeAttributes.put("resourceExplorationApproved", true);
         if (request.getAnalysisDeadline() != null) {

@@ -150,12 +150,7 @@ class AgentPlannerDataRequestsTest {
             validation, List.of("unauthorized"))).isInstanceOf(IllegalArgumentException.class);
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void fixedBusinessDiscoverySatisfiesMandatoryGenericDiscoveryAfterAssembly(boolean configuredDag) throws Exception {
-        String generic = "mcp_chatchat_mcp_server_api_service_query";
-        String fixed = "mcp_chatchat_mcp_server_customer_service_template_query";
-        String executor = "mcp_chatchat_mcp_server_api_template_execute";
+    private ToolRegistry businessRegistry(String generic, String fixed, String executor) {
         var registry = mock(ToolRegistry.class);
         var tools = List.of(generic, fixed, executor);
         when(registry.getAllToolNames()).thenReturn(Set.copyOf(tools));
@@ -193,6 +188,40 @@ class AgentPlannerDataRequestsTest {
                 Map.entry("assetIdentityForbiddenParameterFields", List.of("parameters.endpointId")),
                 Map.entry("requiredExecutionContextFields", Map.of()))
         )).build());
+        return registry;
+    }
+
+    @Test void publishedModeInheritsOnlyOneAuthorizedExecutor() throws Exception {
+        var registry = businessRegistry("directory","discovery","execute");
+        var mapper = new ObjectMapper();
+        var planner = new AgentPlanner(registry, mapper);
+        var input = mapper.readTree("{\"user_intent\":\"Review\",\"required_data\":[\"positions\"]}");
+        try (var modes = org.mockito.Mockito.mockStatic(BusinessExecutionMode.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+            modes.when(BusinessExecutionMode::configured).thenReturn(BusinessExecutionMode.PUBLISHED_DAG);
+            var validation = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
+                List.of("discovery","execute"),"Review",Map.of(),null,List.of());
+            var decision = planner.assembleInterpretation(input,validation,List.of());
+            assertThat(decision.executionPlan()).containsEntry("interpretationPlanValid",true);
+            var steps = decision.interpretationPlan().steps();
+            assertThat(steps.stream().filter(InterpretationPlan.Step::mcpToolAction)
+                .map(InterpretationPlan.Step::toolName)).containsExactly("discovery","execute");
+            assertThat(steps.get(1).dependsOn()).contains(steps.get(0).id());
+            var limited = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
+                List.of("discovery"),"Review",Map.of(),null,List.of());
+            var restricted = planner.assembleInterpretation(input,limited,List.of());
+            if (restricted.interpretationPlan()!=null)
+                assertThat(restricted.interpretationPlan().steps()).noneMatch(step -> "execute".equals(step.toolName()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void fixedBusinessDiscoverySatisfiesMandatoryGenericDiscoveryAfterAssembly(boolean configuredDag) throws Exception {
+        String generic = "mcp_chatchat_mcp_server_api_service_query";
+        String fixed = "mcp_chatchat_mcp_server_customer_service_template_query";
+        String executor = "mcp_chatchat_mcp_server_api_template_execute";
+        var registry = businessRegistry(generic, fixed, executor);
+        var tools = List.of(generic, fixed, executor);
         var workflow = configuredDag ? List.of(Map.of("tool", generic, "required", true),
             Map.of("tool", fixed, "required", true, "dependsOnTools", List.of(generic)),
             Map.of("tool", executor, "required", true, "dependsOnTools", List.of(fixed))) : List.of();

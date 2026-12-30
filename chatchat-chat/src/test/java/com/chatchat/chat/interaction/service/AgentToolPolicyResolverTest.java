@@ -161,6 +161,54 @@ class AgentToolPolicyResolverTest {
         when(agent.workflowConfig()).thenReturn(Map.of("mcpWorkflow", List.of(Map.of("tool", "opaque"))));
         assertThat(resolver.planningSnapshot(InteractionRequest.builder().build(), agent).owner()).isEqualTo(WorkflowEntryPlan.Owner.GOVERNED_RUNTIME);
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints={1,4})
+    void historicalWorkflowShapesStayFixedUntilClonedWithoutSteps(int size) {
+        var registry = mock(ToolRegistry.class);
+        var agent = mock(SkillDefinition.class);
+        var resolver = new AgentToolPolicyResolver(registry,mock(SkillCatalogService.class),mock(McpToolCatalogQueryPort.class));
+        // Sanitized v9/v83 projection. In v83 the executor precedes its prerequisite in storage.
+        var names = size==1 ? List.of("catalog") : List.of("directory","executor","catalog","search");
+        var steps = java.util.stream.IntStream.range(0,size).mapToObj(i -> {
+            var step = new java.util.LinkedHashMap<String,Object>(Map.of(
+                "step",i+1,"tool",names.get(i),"required",i<3,"condition","","confirmation","auto_execute"));
+            if (i==1) step.put("dependsOn",List.of("catalog"));
+            if (i==2) step.put("dependsOn",List.of("directory"));
+            return step;
+        }).toList();
+        when(agent.boundMcpToolNames()).thenReturn(names);
+        when(registry.getToolMetadata("catalog")).thenReturn(ToolMetadata.builder().id("catalog")
+            .metadata(Map.of("workflowContract", com.chatchat.common.tool.ToolWorkflowContract.declaration(
+                com.chatchat.common.tool.ToolWorkflowRole.TEMPLATE_DISCOVERY,"test-template","query"))).build());
+        var policy = new AgentToolPolicyResolver.ToolPolicy(names,List.of(),names,true,false,List.of(),names,
+            Map.of(),List.of(),Map.of());
+        var request = InteractionRequest.builder().build();
+        when(agent.workflowConfig()).thenReturn(Map.of("enabled",true,"steps",steps,
+            "executionStrategy",Map.of("mode","sequential","stopOnError",true,"allowParallel",false,"toolRetryAttempts",3)));
+        assertThat(resolver.autonomousCatalog(request,agent,policy)).isFalse();
+        when(agent.workflowConfig()).thenReturn(Map.of());
+        assertThat(resolver.autonomousCatalog(request,agent,policy)).isTrue();
+        assertThat(resolver.autonomousCatalog(request,agent,new AgentToolPolicyResolver.ToolPolicy(
+            names,List.of(),names,true,false,List.of(),names,Map.of(),List.of(),Map.of("catalog","denied")))).isFalse();
+    }
+
+    @Test void autonomousCatalogRequiresUnrestrictedRequestAndNoFixedSteps() {
+        var registry = mock(ToolRegistry.class);
+        var agent = mock(SkillDefinition.class);
+        when(registry.getToolMetadata("opaque")).thenReturn(ToolMetadata.builder().id("opaque")
+            .metadata(Map.of("workflowContract", com.chatchat.common.tool.ToolWorkflowContract.declaration(
+                com.chatchat.common.tool.ToolWorkflowRole.TEMPLATE_DISCOVERY, "test-template", "query"))).build());
+        var resolver = new AgentToolPolicyResolver(registry, mock(SkillCatalogService.class), mock(McpToolCatalogQueryPort.class));
+        var policy = new AgentToolPolicyResolver.ToolPolicy(List.of("opaque"),List.of(),List.of("opaque"),
+            true,false,List.of(),List.of(),Map.of(),List.of(),Map.of());
+        var request = InteractionRequest.builder().build();
+        assertThat(resolver.autonomousCatalog(request,agent,policy)).isTrue();
+        assertThat(resolver.autonomousCatalog(InteractionRequest.builder().availableTools(List.of("opaque")).build(),
+            agent,policy)).isFalse();
+        when(agent.workflowConfig()).thenReturn(Map.of("steps",List.of(Map.of("tool","opaque"))));
+        assertThat(resolver.autonomousCatalog(request,agent,policy)).isFalse();
+    }
+
     @Test void selectionIsBasedOnConfigurationNotRegistryAvailability() {
         var request = InteractionRequest.builder().build();
         var agent = mock(SkillDefinition.class);

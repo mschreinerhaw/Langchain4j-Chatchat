@@ -637,8 +637,13 @@ public class AgentToolPolicyResolver {
         Map<String, String> skipped = new LinkedHashMap<>();
 
         List<String> selectedCandidates = new ArrayList<>(required);
+        // Limit only the ranking hint. Never truncate the authorized set or required tools.
+        var routing = skill == null ? null : skill.routingSettings();
+        Integer limit = routing == null || !Boolean.TRUE.equals(routing.smartSelectionEnabled())
+            ? null : routing.maxRelevantMcpTools();
         selectedMcpTools.stream()
             .filter(toolName -> !selectedCandidates.contains(toolName))
+            .limit(limit == null || limit <= 0 ? Long.MAX_VALUE : Math.max(0, limit - required.size()))
             .forEach(selectedCandidates::add);
         return new ToolSelection(new ArrayList<>(ordered), selectedCandidates, skipped);
     }
@@ -869,6 +874,20 @@ public class AgentToolPolicyResolver {
                 && (config.enabled() == null || config.enabled())
                 && config.toolName() != null
                 && !config.toolName().isBlank());
+    }
+
+    public boolean autonomousCatalog(InteractionRequest request, SkillDefinition skill, ToolPolicy policy) {
+        if (skill == null || !policy.hasMcpBinding() || !policy.requiredCapabilityGaps().isEmpty()
+                || !policy.requiredTools().isEmpty() || !workflowSteps(skill).isEmpty()
+                || hasNames(request.getAvailableTools())
+                || request.getToolName() != null && !request.getToolName().isBlank()
+                || skill.workflowConfig() != null && Boolean.TRUE.equals(skill.workflowConfig().get("enabled"))
+                || skill.defaultDataAsset() != null && Boolean.TRUE.equals(skill.defaultDataAsset().enabled()))
+            return false;
+        return policy.availableTools().stream().anyMatch(name -> {
+            var tool = toolRegistry.getToolMetadata(name);
+            return tool != null && ToolWorkflowContract.resolveRole(name, tool) == ToolWorkflowRole.TEMPLATE_DISCOVERY;
+        });
     }
 
     public boolean isInteractiveBrowser(ToolPolicy policy, SkillDefinition skill) {

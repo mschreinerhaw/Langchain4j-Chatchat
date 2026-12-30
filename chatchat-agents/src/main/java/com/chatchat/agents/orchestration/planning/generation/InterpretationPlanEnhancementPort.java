@@ -83,6 +83,12 @@ public interface InterpretationPlanEnhancementPort {
         throw new IllegalStateException("Native Catalog parameter binding is unavailable");
     }
 
+    default Map<String,Object> autonomousBusiness(KernelDataScope scope, String query,
+            Map<String,Object> attributes, Map<String,Object> metadata, BooleanSupplier cancelled,
+            Consumer<Map<String,Object>> observer) {
+        throw new IllegalStateException("OpenCode business execution unavailable");
+    }
+
     default java.util.Map<String, Object> analyzeJavaExecution(KernelDataScope scope, String planningTaskId,
             String query, java.util.Map<String, Object> attributes, java.util.Map<String, Object> metadata,
             BooleanSupplier cancelled, java.util.function.Consumer<java.util.Map<String, Object>> observer) {

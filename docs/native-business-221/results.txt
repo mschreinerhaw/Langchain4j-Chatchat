@@ -1,0 +1,18 @@
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.913 s -- in com.chatchat.agents.orchestration.NativeBusinessDeliveryTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.041 s -- in com.chatchat.agents.orchestration.planning.validation.AgentPlanBudgetPolicyTest
+[INFO] Tests run: 27, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.829 s -- in com.chatchat.agents.orchestration.AgentPlannerDataRequestsTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.113 s -- in com.chatchat.agents.runtime.tool.PublishedDataSupplyWorkflowTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s -- in com.chatchat.agents.runtime.plan.AgentWorkflowApprovalPolicyTest
+[INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.160 s -- in com.chatchat.chat.interaction.service.AgentToolPolicyResolverTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.456 s -- in com.chatchat.api.runtime.coding.nativecline.NativeReportEvidenceAdmissionTest
+[INFO] Tests run: 15, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.755 s -- in com.chatchat.api.runtime.coding.nativecline.TemplateWorkflowMcpTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.791 s -- in com.chatchat.api.runtime.coding.nativecline.NativeInterpretationPlanEnhancementTest
+[INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.624 s -- in com.chatchat.api.runtime.coding.analysis.NativeAnalysisBridgeTest
+[INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 4.345 s -- in com.chatchat.api.runtime.coding.NativeRuntimeMcpControllerTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.595 s -- in com.chatchat.api.runtime.coding.NativeTaskCapabilitiesTest
+[INFO] BUILD SUCCESS
+[INFO] Total time:  02:56 min
+[INFO] Finished at: 2026-12-30T17:50:45+08:00
+Additional final answer assertion (NativeBusinessDeliveryTest, repeat, not added to totals)
+[         5 tests successful      ]
+[         0 tests failed          ]

@@ -318,8 +318,29 @@ public final class NativeAnalysisBridge {
         return execute(context,scope,request,objective,schema,sources,observer,visual,null);
     }
 
+    public Map<String,Object> autonomousBusiness(KernelDataScope scope, String query, Map<String,Object> attributes,
+            Map<String,Object> metadata, java.util.function.BooleanSupplier cancelled,
+            java.util.function.Consumer<Map<String,Object>> observer) {
+        var context = new AnalysisCoverageCoordinator.Request(null, query, null, attributes, metadata, cancelled,
+            null, null, null);
+        var sources = new LinkedHashMap<String,Dataset>();
+        try {
+            return execute(context, scope, "autonomous-business-v1", query, Map.of(), sources, observer,
+                VisualReportMode.active(attributes), null, true);
+        } finally {
+            sources.values().forEach(Dataset::close);
+        }
+    }
+
     private Map<String,Object> execute(AnalysisCoverageCoordinator.Request context,KernelDataScope scope,String request,String objective,Map<String,Object> schema,Map<String,Dataset> sources,java.util.function.Consumer<Map<String,Object>> observer,boolean visual,String planningOrigin){
-        if(sources==null||sources.isEmpty())throw new IllegalArgumentException("Authorized data or an explicit supply-status receipt required");
+        return execute(context, scope, request, objective, schema, sources, observer, visual, planningOrigin, false);
+    }
+
+    private Map<String,Object> execute(AnalysisCoverageCoordinator.Request context, KernelDataScope scope,
+            String request, String objective, Map<String,Object> schema, Map<String,Dataset> sources,
+            java.util.function.Consumer<Map<String,Object>> observer, boolean visual, String planningOrigin,
+            boolean autonomous) {
+        if(sources==null||!autonomous && sources.isEmpty())throw new IllegalArgumentException("Authorized data or an explicit supply-status receipt required");
         int suppliedFiles = context.runtimeAttributes().get("nativeOriginalAssetIds") instanceof List<?> original
             ? original.size() : 0;
         // Each dataset uses two files. Reserve space for inventory, objective and history.
@@ -548,8 +569,8 @@ public final class NativeAnalysisBridge {
                 Objects.toString(context.runtimeAttributes().get("authorizationAgentId"), null), context.query(), analysisSdkVersion,
                 programInputs, files.size() + 4 <= SiloCodingWorkspaceService.MAX_INPUT_FILES);
             // A plain answer over verified template snapshots needs no model-generated JSON envelope.
-            boolean workflowText=!visual && submittedSchema.isEmpty() && programs.execution()==null
-                && !workflowSnapshots.isEmpty() && workflowSnapshots.size()==inventory.size();
+            boolean workflowText=!visual && (autonomous || submittedSchema.isEmpty() && programs.execution()==null
+                && !workflowSnapshots.isEmpty() && workflowSnapshots.size()==inventory.size());
             // Ordinary visual analysis uses the signed output inventory. SDK query JSON is not a required row envelope.
             Map<String,Object> frozenSchema=visual && programs.execution()==null ? Map.of()
                 : !workflowText && !visual && submittedSchema.isEmpty()
@@ -566,6 +587,8 @@ public final class NativeAnalysisBridge {
             boolean workflowsAvailable = programs.execution() == null
                 && !Boolean.TRUE.equals(context.runtimeAttributes().get("plannerEnhancementInputOnly"))
                 && com.chatchat.api.runtime.coding.nativecline.TemplateWorkflowDirectory.hasCatalog(capabilitySnapshot);
+            if (autonomous && (!workflowsAvailable || model == null || !coding.usesOpenCode(model)))
+                throw new SecurityException("OpenCode and an authorized template catalog are required");
             boolean useSnapshotGuidance = !workflowsAvailable || inventory.stream().anyMatch(item ->
                 !Objects.toString(item.get("datasetReference"),"").startsWith("runtime-context:"));
             String metadataPath;
@@ -726,7 +749,7 @@ public final class NativeAnalysisBridge {
             instruction += "\nData catalog: " + metadataPath + ". Catalog file paths are relative to the workspace root.";
             if (openCode) {
                 instruction += contextLocation(scope.runId(), inventory);
-                if (workflowsAvailable) instruction += "\nLive business access is separate from local inputs. "
+                if (workflowsAvailable && !autonomous) instruction += "\nLive business access is separate from local inputs. "
                     + "REQUEST_CONTEXT contains instructions and context, not retrieved business rows. "
                     + "analysisPrograms only describes reusable analysis code. NO_BINDING says nothing about system access. "
                     + "For a requested system or export, verify availability with template_workflow_list_templates ({} lists assigned entries, follow nextCursor). "
@@ -755,6 +778,8 @@ public final class NativeAnalysisBridge {
                         + "for headers, counts and metrics together. Avoid calculate_dimension() and max_row.";
                 }
             }
+            if (autonomous && visual)
+                instruction += "\nCite the exact reportCitation for each workflow snapshot used in the analysis.";
             if (workflowText) instruction += "\nReply in Markdown with the exact reportCitation for each snapshot used. No result file is required.";
             else if (nativeText) instruction += "\nGive the analysis in your final Markdown reply. If you generate a report or PNG charts, save the report under output/report and charts under output/chart.";
             if (openCode && programBinding == null && scope.conversationId() != null && !scope.conversationId().isBlank()) {
@@ -819,7 +844,7 @@ public final class NativeAnalysisBridge {
             }
             if(context.cancellationCheck().getAsBoolean())
                 throw new java.util.concurrent.CancellationException("Parent task cancelled");
-            var submitted = directAnalysis ? coding.reattachAnalysis(scope, snapshotTask).orElse(null) : null;
+            var submitted = directAnalysis || autonomous ? coding.reattachAnalysis(scope, snapshotTask).orElse(null) : null;
             if (submitted == null) {
                 Object deadline = context.runtimeAttributes().get(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE);
                 if (deadline instanceof java.time.Instant inherited)
@@ -862,6 +887,7 @@ public final class NativeAnalysisBridge {
                 supplementalRows+=((Number)item.getOrDefault("rowCount",0)).longValue();
             }
             rows+=supplementalRows;
+            if (autonomous) result.remove("workflowDatasets");
             if(!supplemental.isEmpty()) result.put("workflowDatasets",List.copyOf(supplemental.values()));
             if (nativeText && "COMPLETED".equals(result.get("status"))
                     && !Boolean.TRUE.equals(result.get("archivedMarkdownReport"))

@@ -6,7 +6,7 @@ export const analyzeCommand={
   description:'Analyze authorized data and deliver verified results.',
   subagent:false,
   template:[
-    'Analyze the request using the authorized workspace and analysis-core.',
+    'Analyze the request using the authorized workspace.',
     'Plan complex work, adjust to new evidence, and deliver verified results.',
     'Disclose material limitations and separate completed work from unresolved questions.',
     '',

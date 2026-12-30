@@ -25,6 +25,10 @@ Establish what each row represents, the time coverage, and candidate keys for ea
 
 If ambiguity, conflicting units, or uncertain join keys remain, do not guess from column names, infer internal rules from public sources, or force a join. Explain what is missing, which metrics are affected, and what would resolve the gap. Pause only dependent items. Ask the user when necessary and resume when new evidence becomes available.
 
+Track the business question across SQL rewrites. A different filter, grouping or alias can test a calculation but cannot establish an undocumented rule. Check the relevant source declaration and authorized Skills. If the missing evidence is a definition, keep the verified result and mark the dependent metric **unknown (pending clarification)** in the user's language. When available, record a BLOCKED item with `runtime_python_analysis_catalog` using goal, reason, missing, evidence and resume. Keep sensitive details out of notes.
+
+If the definition materially changes the answer and the native `question` tool is available, ask for the missing rule in plain language. Explain its effect, offer a way to leave it unknown and allow a custom answer. Do not repeat a declined question. Treat a reply as a user-supplied assumption for this task. Resume only the affected work and update the item. Without an answer or an interactive tool, disclose the gap and deliver independent findings. New evidence, paging and independent checks remain valid reasons to query.
+
 ## Analyze and verify with DuckDB
 
 For structured data, prefer DuckDB SQL via `runtime_python_analysis_query` using authorized table references. Bind aliases to the actual schema. Filter by period and select required columns before aggregating to the target grain. Use conditional aggregation or CTEs to combine metrics that share definitions and scope.

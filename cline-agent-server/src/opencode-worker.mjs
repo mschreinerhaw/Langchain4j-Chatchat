@@ -437,6 +437,7 @@ export async function openCodeWorker(config, session, observeGuide) {
             process.env.ANALYSIS_DUCK_TEMP_MIB].join(',')] : []),
           ...(fileInspection ? ['--mounted-files'] : []),
           ...(progressDir ? ['--progress-dir',progressDir] : []),
+          ...(progressDir && config.openCodeQuestions === true ? ['--native-questions'] : []),
           ...(progressDir && config.nativeAnalysisText === true ? ['--text-analysis'] : []),
           ...(progressDir && reportSections && !dashboard ? ['--section-report'] : []),
           ...(dashboard ? ['--dashboard',...reportArgs] : []),

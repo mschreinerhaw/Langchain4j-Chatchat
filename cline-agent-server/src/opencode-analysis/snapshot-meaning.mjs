@@ -155,10 +155,18 @@ export function bindRelationships(verified){
 
 const bytes=value=>Buffer.byteLength(JSON.stringify(value));
 export function labelPage(row,name,offset){
-  if(!Object.hasOwn(row.fields,name))return;
-  const {valueLabels,...definition}=row.fields[name];
+  if(!row.observedFields.includes(name))return;
+  const {valueLabels,...definition}=Object.hasOwn(row.fields,name)?row.fields[name]:{};
   const entries=Object.entries(valueLabels??{});
-  const page={alias:row.alias,field:name,definition,valueLabelCount:entries.length,offset,valueLabels:Object.create(null)};
+  // A physical type, title or distribution does not establish a business rule.
+  const meaning=definition.reviewConflict?'CONFLICT':
+    definition.description||definition.statisticDefinition?'DECLARED':'UNKNOWN';
+  const raw=definitions.get(row)?.fields?.[name];
+  const dictionary=entries.length?'DECLARED':
+    raw?.semanticStatus==='DECLARED' && raw.declaration?.valueLabels &&
+    Object.keys(raw.declaration.valueLabels).length?'CHECK_FULL_DEFINITION':'UNKNOWN';
+  const page={alias:row.alias,field:name,definition,meaning,dictionary,
+    valueLabelCount:entries.length,offset,valueLabels:Object.create(null)};
   for(let i=offset;i<entries.length;i++){
     const [code,meaning]=entries[i];
     page.valueLabels[code]=meaning;
@@ -169,6 +177,14 @@ export function labelPage(row,name,offset){
     }
   }
   return page;
+}
+
+// Only the native agent decides whether a missing definition matters for its goal.
+export function clarificationOptions(questions){
+  return {status:'PENDING_DEFINITION',scope:'dependent goals only',
+    record:{tool:'runtime_python_analysis_catalog',itemStatus:'BLOCKED'},
+    ...(questions?{ask:{tool:'question',when:'A missing business definition changes the answer. Ask for the definition, without customer data.'}}:{}),
+    unresolved:'Mark the affected metric unknown / pending clarification. Preserve verified results and continue independent work.'};
 }
 
 export function semanticView(row,detail=false,offset=0){

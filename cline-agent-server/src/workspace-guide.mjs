@@ -41,7 +41,7 @@ export function analysisGuide(manifest,config,cap){
     ...(Number.isInteger(limit)&&limit>=5&&limit<=9&&cap.progress?['## Exploration Budget',budget]:[]),
     '## Available Capabilities',features.filter(Boolean).join(', ')||'See current authorized tools.',
     '## Analysis Planning',
-    ...(cap.review?.experimental?.todo?['Use analysis-core and native todowrite for complex goals. Track evidence, gaps and completion.']:[]),
+    ...(cap.review?.experimental?.todo?['Use native todowrite for complex goals. Track evidence, gaps and completion.']:[]),
     'On the second identical query with unchanged evidence, review and reuse the result. New pages, corrections and independent checks remain valid.',
     '## Delivery Requirements',
     ...(cap.progress?['Use the Analysis SDK first for computation and requested reports. Reuse verified resultTable references. Match the authorized format.']:[]),

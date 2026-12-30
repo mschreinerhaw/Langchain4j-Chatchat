@@ -1,0 +1,66 @@
+{
+  "F4": {
+    "status": "FAILED",
+    "seconds": 568.434,
+    "model": 49,
+    "metered": 49,
+    "input": 2905352,
+    "output": 8244,
+    "events": {
+      "OBSERVATION": 137,
+      "TASK_STARTED": 4,
+      "SESSION_TIMING": 30,
+      "MODEL_REQUEST_STARTED": 49,
+      "TOOL_COMPLETED": 46,
+      "ARTIFACT_SEALED": 3,
+      "ARTIFACT_UPLOADED": 3,
+      "TASK_COMPLETED": 3,
+      "TOOL_STARTED": 51,
+      "MODEL_REQUEST_COMPLETED": 49,
+      "AGENT_PUBLIC_TEXT_PREVIEW": 10,
+      "AGENT_PUBLIC_TEXT": 3,
+      "NODE_STRUCTURE_CHECK": 3,
+      "TASK_CANCELLED": 1,
+      "ERROR_OCCURRED": 5
+    },
+    "duplicates": 0,
+    "ok": 46,
+    "toolsByName": {
+      "write": 3,
+      "read": 14,
+      "runtime_python_analysis_query": 17,
+      "runtime_direct_market_search": 1,
+      "runtime_direct_web_search": 5,
+      "runtime_direct_market_get_history": 2,
+      "skill": 3,
+      "todowrite": 1,
+      "runtime_python_analysis_catalog": 3,
+      "runtime_python_files": 2
+    },
+    "tools": 51,
+    "stopReason": "CANCEL_REQUESTED",
+    "image": "f9ad0bb5219a",
+    "matchedSnapshotFiles": 3,
+    "samples": 87,
+    "avgCpu": 26.4,
+    "peakMiB": 462.1
+  },
+  "Rambient": {
+    "image": "95e77da841a1",
+    "seconds": 13.57,
+    "exit": 0,
+    "verified": true,
+    "requests": 2,
+    "input": 10605,
+    "output": 289
+  },
+  "Rambient2": {
+    "image": "95e77da841a1",
+    "seconds": 10.35,
+    "exit": 0,
+    "verified": true,
+    "requests": 2,
+    "input": 10690,
+    "output": 366
+  }
+}

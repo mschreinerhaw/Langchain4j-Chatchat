@@ -2,6 +2,8 @@
 
 2026-12-30，上海时间。基线 dev 229ca7a78，升级代码 9ab36f419。参见[源码审计和能力矩阵](opencode-270-source.md)。验收未通过。所有模型实验均使用真实 Qwen3.8-27B。协议夹具、独立判分和真实任务分开记录。
 
+**当前部署** 14:58 已在 18100 启用 v2.7.0 最终修复镜像 95e77da841a1。下文的 v2.6.7 回滚为此前演练，见末尾重新部署记录。
+
 ## 构建及隔离验证
 
 - 在线基线由专用 Docker 实例实际执行得到 opencode v2.6.7，Worker 95468699e7fa，API 597a390848b5。不能将历史文档中的镜像当作当前备份。
@@ -105,4 +107,23 @@ E 两次交付、两次均未通过业务校验。F 首次因部署重启中断�
 
 14:32 确认活动任务数为 0，专用守护进程无在途 Worker，按上述步骤回滚。14:33:51 健康检查通过。原 API 镜像 597a390848b5、原 Executor 配置逐字节比对、原专用 Worker 实际输出 opencode v2.6.7、HTTPS、API 和 MCP 启动后的 trusted 状态均已核对。重新认证后成功读取 E 的三个快照匹配记录并下载原 14774 字节归档，长度与 SHA-256 一致。直连及 Symphony 再次请求真实模型均返回 HTTP 200。没有覆盖数据库，没有在回滚后再跑整份证券任务。磁盘 /mnt/disk01 余 21 GiB，/opt 余 40 GiB。校验容器内 JAR 后已清理两份重复构建件。受限备份和脚本 cutover.py、rollback.log、candidate-api.log 保留在 221 的 /mnt/disk01/oc270。此次回滚已执行，不能重复调用依赖旧容器临时名称的脚本。
 
-本次仅确认已覆盖的边界与场景。两包全量测试仍有六项基线失败，A–D 非交互搜索无法完成，F 组没有完成交付。尚未证明所有跨租户路径、后台任务跨压缩与外部作业协同、全库恢复、全功能无退化及性能验收。保留 v2.6.7 在线。候选代码未发布。
+本次仅确认已覆盖的边界与场景。两包全量测试仍有六项基线失败，A–D 非交互搜索无法完成，F 组没有完成交付。尚未证明所有跨租户路径、后台任务跨压缩与外部作业协同、全库恢复、全功能无退化及性能验收。当时恢复 v2.6.7，后续按用户要求重新部署 v2.7.0。
+
+## 重新部署与业务语义修复
+
+按用户确认，先在 14:39 排空业务、切换 API 和 Worker 至 v2.7.0，再在该版本修复。证书同步首次状态为 waiting 并触发重启，14:42 重新确认 API 和 MCP 健康且 trusted，真实直连及网关均为 HTTP 200。14:47 再次确认任务为零，仅替换 Executor 的固定 Worker 镜像，原 API 保持 da8ba97f0a30。新镜像 dev221:oc270-meaning 为 sha256:f9ad0bb5219a1340efc24398db87dcd6e2df2f4e9509ba1d3d5177a748079737，实际执行 --version 返回 opencode v2.7.0。服务器 apply-meaning.py 核对镜像与配置后激活，保留 executor.270.before-meaning。此前 cutover.py 的镜像漂移保护会拒绝新 ID，不能在新配置直接套用旧回滚命令。
+
+- 字段查询区分未观测列和已观测但未声明含义的列。对后者返回成功的目录回执，meaning 与 dictionary 独立。字段标题、物理类型、统计分布不能证明业务定义。声明冲突、需查看完整字典分别标示。
+- 在分析条目阻塞、字段含义或码表缺失及可复用结果的相关回执中给出条件性澄清选项。仅 Java 已授权提问的 Worker 提示原生 question。保留批准范围、原生调度和所有 SDK 工具。analysis-core 按业务问题检查新证据，沿用已有 BLOCKED 条目、原生表单和用户回答；缺少答复时标记未知或待补充，继续独立分析。没有用 SQL 字符串或返回值相同来断定业务语义相同。
+- 221 在本地校验归档与固定基础层上从源码重建，Worker 专项 57 项通过。扩大到 opencode*.test.mjs、semantic-clarification、query-feedback 和 analysis-cycle 共 151 项，隔离容器 root 下全部通过，包含前述测试。没有重写基线失败项。
+- 真实模型专项使用独立合成数据，原题另测。早期只挂文件未成功加载 Skill 的运行不计通过。切换至平台 MCP 分发后，宽泛 CLI 配置下曾调用 classify 遇到外网不可达，另有一次模型把总数 71 算为 57，一次容器名冲突未运行。按 openCodeWorkerPermissions 生成分析权限后，模型加载了已修改的 analysis-core，发出原生问题并接收测试程序给出的自定义口径，返回 71 和 40。这轮 MCP 加载实验与线上内置指引路径不同，后续改用下述原生 instructions 复验。此测试未驱动浏览器，不能证明每种不确定情况都会触发表单。
+
+### F4 与最终修订
+
+[脱敏复测数据](opencode-270-clarification.json)。14:48 在 18100 以原题和原始设置启动 F4。实际 Worker f9ad0bb5219a，三份快照全部匹配。14:57 收到 CANCEL_REQUESTED，任务视图 FAILED、分析节点 TASK_CANCELLED。未确认取消发起方，未自动重提。耗时 568.434 秒，模型请求 49 次，计量输入 2,905,352、输出 8,244 Token。51 次工具调用中 46 次完成，包含 17 次分析查询请求。相同工具与参数摘要重复 0 次，不能据此排除语义相同的 SQL。未观察到 question 调用或 live-results 表单。没有证券报告可供业务核验。容器采样平均 CPU 26.4%，峰值 462.1 MiB。
+
+F4 反馈出现 Unable to load skill analysis-core。原生 Worker 通过 analysisReview 的 instructions 注入内置方法，专业 Skills 由另一路径发现。分析阶段模型回执可见 analysisCoreCount 为 1。/analyze 与工作区指引重复点名可能导致多余加载，删除这两处冗余名称，保留原生 instructions、完整 Skill 和专业 Skills 发现。F4 还出现 SQL 解析、列引用和已有结果文件冲突，未放宽校验。
+
+最终镜像 dev221:oc270-core 使用 221 源码构建，固定 ID sha256:95e77da841a1de84b438fbd8a0ef1e8965216a606938840829183c9d24a8027b。加入 workspace-guide 回归后 159 项通过。coding-agent-node/scripts/verify-opencode-clarification.mjs 使用真实模型和隔离容器的 /io/model、/io/provider.json，按实际 runtime-analysis 选择权限及 instructions，验证系统收到修订内容、原生 question、答复和最终值。两次均通过，分别 13.57 秒、10.35 秒。题目采用合成记录，答复由测试端提供。未覆盖浏览器 UI 或完整证券任务。
+
+14:58 排空任务后运行 apply-core.py 切换 Executor 的固定 Worker ID。API 和 MCP 健康且 trusted，读取在线配置与目标 ID 一致，Worker 实测 opencode v2.7.0，真实直连和 Symphony 返回 200。保留 executor.270.before-core。当前环境按用户要求持续运行 v2.7.0。F4 发生于这次指引精简之前，不能作为最终镜像的完整业务验收。

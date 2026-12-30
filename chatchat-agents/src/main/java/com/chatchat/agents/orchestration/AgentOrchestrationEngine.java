@@ -226,7 +226,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
     private final AnalysisSummaryGovernanceCoordinator summaryGovernanceCoordinator;
     private final FinalSynthesisNode analysisSynthesisCoordinator;
     private final AnalysisCoverageCoordinator analysisCoverageCoordinator;
-    private final AnalysisEvidenceCoordinator analysisEvidenceCoordinator;
+    final AnalysisEvidenceCoordinator analysisEvidenceCoordinator;
     private final ContextEvidenceAggregator contextEvidenceAggregator = new ContextEvidenceAggregator();
     private final AgentToolResultFactExtractor toolResultFactExtractor;
     private final AgentEvidenceGraphService evidenceGraphService;
@@ -998,12 +998,17 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 // Keep the governed Java route when a parent limit cannot be carried unchanged.
                 && maxToolCalls == Integer.MAX_VALUE
                 && !runtimeGuard.hasConfiguredMaxSteps(requestRuntimeAttributes)
-                && modelUsage.get("tokenBudget") == null && modelUsage.get("costBudget") == null
-                && !requestRuntimeAttributes.containsKey("__agentMaxModelCalls")
+                && modelUsage.get("costBudget") == null
                 && (governedDeadline instanceof java.time.Instant
                     || !requestRuntimeAttributes.containsKey(AGENT_TIMEOUT_MS_ATTRIBUTE))) {
             if (nativePlanPort == null) throw new IllegalStateException("Native business port unavailable");
             metadata.put("orchestrationExecutionMode", "OPENCODE_BUSINESS");
+            long calls = com.chatchat.common.runtime.coding.CodingLimit.parse(
+                requestRuntimeAttributes.getOrDefault("__agentMaxModelCalls", -1)).value();
+            long tokens = modelUsage.get("tokenBudget") instanceof Number value ? value.longValue() : -1;
+            if (calls == 0) throw new IllegalStateException("Native model request budget exhausted");
+            metadata.put("nativeBusinessModelCallsLimit",calls);
+            metadata.put("nativeBusinessTokenLimit",tokens);
             var scope = new KernelDataScope(tenantId, userId, requestId, conversationId,
                 stringValue(requestRuntimeAttributes.get(AGENT_RUN_ID_ATTRIBUTE)), null, Map.of());
             var report = nativePlanPort.autonomousBusiness(scope, query, requestRuntimeAttributes, metadata,
@@ -1232,6 +1237,16 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 stringValue(planningAudit.get("plannerEnhancementStatus")));
             metadata.put("executionStatus", failure.outcome().publicStatus());
             metadata.put("planningAdmissionFailed", true);
+            if ("NO_AUTHORIZED_DATA_PATH".equals(decision.reason()) || "TEMPLATE_INFO_SCOPE_CONFLICT".equals(decision.reason())) {
+                String message = String.join(" ", stringList(decision.executionPlan().get("interpretationPlanRuntimeIssues")));
+                metadata.put("executionStatus","FAILED");
+                metadata.put("errorCode",decision.reason());
+                metadata.put("errorMessage",message);
+                metadata.put("failureStage","PLAN_VALIDATION");
+                metadata.put("stopReason","business_not_executed");
+                metadata.put("fatalExecutionBlocked",true);
+                return answerFinalizer.finishExecution(message,traces,metadata,observations);
+            }
             metadata.put("analysisGraphStatus", "FAILED");
             metadata.put("stopReason", failure.outcome().reason());
             metadata.put("interpretationPlanFinalResultProduced", false);
@@ -1252,6 +1267,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         }
         if (Boolean.TRUE.equals(decision.executionPlan().get("runtimeAssembledWorkflow"))) {
             requestRuntimeAttributes.put("runtimeAssembledWorkflow", true);
+            if (Boolean.TRUE.equals(planningAudit.get("plannerEnhancementTemplateInfoOnly")))
+                requestRuntimeAttributes.put("plannerEnhancementInputOnly", true);
             var assetKeywords = stringList(decision.executionPlan().get("plannerEnhancementAssetSearchKeywords"));
             if (!assetKeywords.isEmpty()) requestRuntimeAttributes.put("plannerEnhancementAssetSearchKeywords", assetKeywords);
         }

@@ -307,6 +307,7 @@ public class AgentPlanner implements AgentPlanningPort {
         try {
             var configured = configuredCatalogTools(validation);
             boolean inputOnly = "INPUT_ONLY".equals(interpretation.path("data_scope").asText());
+            boolean inspectOnly = "TEMPLATE_INFO".equals(interpretation.path("data_scope").asText());
             if (inputOnly && (!configured.isEmpty() || requiresExternalEvidence(request, validation))) {
                 return planningFailure(validation, "INPUT_ONLY_WORKFLOW_CONFLICT", result, elapsedMs);
             }
@@ -316,6 +317,8 @@ public class AgentPlanner implements AgentPlanningPort {
                 : !configuredTemplates && (leanInterpretation || !interpretation.path("required_data").isEmpty());
             var candidates = inputOnly || !select ? List.<Map<String, Object>>of()
                 : validation.availableTools().stream().distinct().filter(name -> !configured.contains(name))
+                    .filter(name -> !inspectOnly || workflowRole(name) == ToolWorkflowRole.TEMPLATE_DISCOVERY
+                        || workflowRole(name) == ToolWorkflowRole.ASSET_DISCOVERY)
                     .map(this::catalogTool).toList();
             List<String> chosen = List.of();
             if (!candidates.isEmpty()) {
@@ -501,7 +504,7 @@ public class AgentPlanner implements AgentPlanningPort {
                 return PlanValidationFeedback.passed();
             } catch (java.io.IOException | IllegalArgumentException invalid) {
                 return PlanValidationFeedback.rejected(true, List.of(new PlanValidationFeedback.Issue(
-                    "INVALID_INTERPRETATION", "$", lean ? "Supply user_intent, asset_keywords and data_scope (INPUT_ONLY or EXTERNAL)."
+                    "INVALID_INTERPRETATION", "$", lean ? "Supply user_intent, asset_keywords and data_scope (INPUT_ONLY, TEMPLATE_INFO or EXTERNAL)."
                         : legacy
                         ? "Supply user_intent, asset_keywords and required_data, with optional analysis_requirement."
                         : "Supply user_intent and required_data, with optional analysis_requirement.")));
@@ -565,7 +568,7 @@ public class AgentPlanner implements AgentPlanningPort {
         if (value != null && !legacy && value.has("asset_keywords") && !value.has("required_data")) {
             var terms = value.path("asset_keywords");
             boolean scoped = value.has("data_scope");
-            if (scoped && !Set.of("INPUT_ONLY", "EXTERNAL").contains(value.path("data_scope").asText("")))
+            if (scoped && !Set.of("INPUT_ONLY", "EXTERNAL", "TEMPLATE_INFO").contains(value.path("data_scope").asText("")))
                 throw new IllegalArgumentException("Invalid data_scope");
             if (value.size() != (scoped ? 3 : 2) || !value.path("user_intent").isTextual()
                     || value.path("user_intent").textValue().isBlank()
@@ -737,22 +740,33 @@ public class AgentPlanner implements AgentPlanningPort {
             PlannerValidationContext context, List<String> selected, Map<String, Map<String, Object>> parameters,
             List<String> keywords) {
         var tools = catalogExecutionTools(context, selected);
-        boolean inherited = false;
-        if (BusinessExecutionMode.configured() == BusinessExecutionMode.PUBLISHED_DAG
-                && tools.size() == 1 && !interpretation.path("required_data").isEmpty()
-                && authoritativeWorkflowNodes(context.authoritativeWorkflowDag()).isEmpty()
-                && context.agentWorkflow() == null && toolRegistry != null) {
-            var published = new com.chatchat.agents.runtime.plan.template.PublishedDataAcquisitionPlanner(toolRegistry)
+        String scope = interpretation.path("data_scope").asText("");
+        boolean metadataOnly = "TEMPLATE_INFO".equals(scope);
+        boolean needsData = "EXTERNAL".equals(scope) || !interpretation.path("required_data").isEmpty();
+        if (metadataOnly && (tools.isEmpty() || tools.stream().anyMatch(name ->
+                workflowRole(name) != ToolWorkflowRole.TEMPLATE_DISCOVERY && workflowRole(name) != ToolWorkflowRole.ASSET_DISCOVERY)))
+            return invalidPlannerDecision(null, "TEMPLATE_INFO_SCOPE_CONFLICT",
+                "Template inspection permits discovery only.", context);
+        if (needsData && tools.size() == 1 && toolRegistry != null
+                && workflowRole(tools.iterator().next()) == ToolWorkflowRole.TEMPLATE_DISCOVERY
+                && com.chatchat.agents.runtime.plan.template.TemplateWorkflowMetadata.fixedScope(
+                    toolRegistry.getToolMetadata(tools.iterator().next())).isPresent()) {
+            var compiled = new com.chatchat.agents.runtime.plan.template.PublishedDataAcquisitionPlanner(toolRegistry)
                 .compile(context.query(), context.availableTools(), List.copyOf(tools));
-            if (published != null) {
-                var chain = published.steps().stream().filter(InterpretationPlan.Step::mcpToolAction).toList();
-                if (chain.size() == 2 && tools.contains(chain.get(0).toolName())
-                        && chain.get(1).dependsOn().contains(chain.get(0).id())) {
-                    inherited = tools.add(chain.get(1).toolName());
-                }
-            }
+            if (compiled == null)
+                return invalidPlannerDecision(null, "NO_AUTHORIZED_DATA_PATH",
+                    "业务取数缺少唯一可用且已授权的模板执行器。", context);
+            // Pass the compiler's typed graph through the same budget, approval, optimization and validation pipeline.
+            var projection = objectMapper.convertValue(compiled,
+                new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
+            var validated = validateAssembledPlan(projection, context, false, true, keywords, true, Set.of(),
+                interpretation.has("asset_keywords") && !interpretation.has("required_data"), false, compiled);
+            if (plannerPlanInvalid(validated)) return validated;
+            if (!validated.interpretationPlan().plan().bindings().containsAll(compiled.plan().bindings()))
+                return invalidPlannerDecision(null, "NO_AUTHORIZED_DATA_PATH", "模板与执行器之间的参数绑定未保留。", context);
+            return requireAcquisition(validated, context);
         }
-        if (tools.isEmpty() && !interpretation.path("required_data").isEmpty()) {
+        if (tools.isEmpty() && needsData) {
             return invalidPlannerDecision(null, "NO_MATCHING_AUTHORIZED_CAPABILITY",
                 "No authorized Catalog capability matched the required data.", context);
         }
@@ -780,7 +794,7 @@ public class AgentPlanner implements AgentPlanningPort {
                     && publication.get("reviewedTemplateRelease") instanceof String release && !release.isBlank()) {
                 arguments.put(com.chatchat.common.tool.TemplateToolNames.EXPECTED_RELEASE, release);
             }
-            boolean required = inherited || context.mandatoryTools().contains(tool);
+            boolean required = context.mandatoryTools().contains(tool);
             List<Integer> predecessors = !hasWorkflow && required && previousRequired != null
                 ? List.of(previousRequired) : List.of();
             steps.add(Map.of("id", id, "action_type", "mcp_tool", "tool_name", tool,
@@ -799,7 +813,36 @@ public class AgentPlanner implements AgentPlanningPort {
             "review", Map.of("self_check", Map.of("tool_sufficiency", tools.isEmpty(), "missing_steps", List.of())));
         var optionalCatalogTools = new LinkedHashSet<>(selected);
         optionalCatalogTools.removeAll(catalogExecutionTools(context, List.of()));
-        return parseInterpretationPlanDecision(payload, context, false, true, keywords, true, optionalCatalogTools, lean);
+        if (metadataOnly) optionalCatalogTools.clear();
+        var assembled = parseInterpretationPlanDecision(payload, context, false, true, keywords, true, optionalCatalogTools, lean);
+        if (plannerPlanInvalid(assembled)) return assembled;
+        if (metadataOnly && assembled.interpretationPlan().steps().stream().filter(InterpretationPlan.Step::mcpToolAction)
+                .anyMatch(step -> workflowRole(step.toolName()) != ToolWorkflowRole.TEMPLATE_DISCOVERY
+                    && workflowRole(step.toolName()) != ToolWorkflowRole.ASSET_DISCOVERY))
+            return invalidPlannerDecision(null, "TEMPLATE_INFO_SCOPE_CONFLICT", "仅查询模板信息时不能执行业务接口。", context);
+        if (metadataOnly) {
+            var audit = new LinkedHashMap<>(assembled.executionPlan());
+            audit.put("plannerEnhancementTemplateInfoOnly",true);
+            return planWithAudit(assembled,audit);
+        }
+        if (needsData && tools.stream().anyMatch(name -> workflowRole(name) == ToolWorkflowRole.TEMPLATE_DISCOVERY)
+                && (tools.stream().noneMatch(name -> workflowRole(name) == ToolWorkflowRole.DIRECT)
+                    || tools.stream().anyMatch(name -> workflowRole(name) == ToolWorkflowRole.TEMPLATE_EXECUTION)))
+            return requireAcquisition(assembled, context);
+        return assembled;
+    }
+
+    private AgentDecision requireAcquisition(AgentDecision decision, PlannerValidationContext context) {
+        var plan = decision.interpretationPlan();
+        var executors = plan.steps().stream().filter(InterpretationPlan.Step::mcpToolAction)
+            .filter(step -> workflowRole(step.toolName()) == ToolWorkflowRole.TEMPLATE_EXECUTION)
+            .map(InterpretationPlan.Step::toolName).distinct().toList();
+        if (executors.isEmpty() || !context.availableTools().containsAll(executors))
+            return invalidPlannerDecision(null, "NO_AUTHORIZED_DATA_PATH",
+                "业务计划只有发现步骤，未找到授权的取数路径。", context);
+        var audit = new LinkedHashMap<>(decision.executionPlan());
+        audit.put("plannerEnhancementRequiredExecutors", executors);
+        return planWithAudit(decision, audit);
     }
 
     InterpretationPlan pruneUnusedCatalogDiscovery(InterpretationPlan plan, Set<String> optionalCatalogTools) {
@@ -1155,6 +1198,13 @@ public class AgentPlanner implements AgentPlanningPort {
         boolean normalized = !normalizedPayload.equals(payload);
         payload = normalizedPayload;
         InterpretationPlan interpretationPlan = objectMapper.convertValue(payload, InterpretationPlan.class);
+        return validateAssembledPlan(payload, validationContext, clineOwnsExecution, dataRequests, assetKeywords,
+            runtimeAssembly, optionalCatalogTools, lean, normalized, interpretationPlan);
+    }
+
+    private AgentDecision validateAssembledPlan(Map<String,Object> payload, PlannerValidationContext validationContext,
+            boolean clineOwnsExecution, boolean dataRequests, List<String> assetKeywords, boolean runtimeAssembly,
+            Set<String> optionalCatalogTools, boolean lean, boolean normalized, InterpretationPlan interpretationPlan) {
         AgentPlanBudgetPolicy.ApplyResult budgetResult = AgentPlanBudgetPolicy.apply(
             interpretationPlan,
             validationContext == null ? null : validationContext.budgetCaps()

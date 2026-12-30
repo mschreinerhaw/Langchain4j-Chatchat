@@ -407,6 +407,15 @@ public class InterpretationPlanOptimizer implements BuiltInPlanPassOperations {
                 .filter(asset -> sameProtocolTool(asset.toolName(), template.toolName()))
                 .anyMatch(asset -> dependsOnTransitively(template.id(), asset.id(), steps, new LinkedHashSet<>()));
             if (hasAssetPredecessor) continue;
+            // Do not invent an asset lookup for a redundant, unscoped generic query
+            // that the single fixed authority below will replace. Preserve explicit stages and filters.
+            String family = templateDiscoveryAssetType(template.toolName());
+            if (family != null && fixedTemplateSelectionScope(template.toolName()).isEmpty()
+                    && (template.input() == null || template.input().keySet().stream().allMatch("query"::equals))
+                    && steps.stream().filter(this::isTemplateDiscoveryStep)
+                        .filter(s -> fixedTemplateSelectionScope(s.toolName()).isPresent())
+                        .filter(s -> family.equals(templateDiscoveryAssetType(s.toolName()))).count() == 1)
+                continue;
             Map<String, Object> assetInput = new LinkedHashMap<>(template.input() == null ? Map.of() : template.input());
             assetInput.put("stage", "asset");
             // Template identifiers cannot narrow or authorize an asset discovery request.

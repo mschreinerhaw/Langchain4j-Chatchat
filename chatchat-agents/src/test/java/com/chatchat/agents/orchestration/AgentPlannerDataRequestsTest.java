@@ -12,6 +12,14 @@ import com.chatchat.common.tool.ToolMetadata;
 import com.chatchat.common.tool.ToolWorkflowContract;
 import com.chatchat.common.tool.ToolWorkflowRole;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.chatchat.agents.runtime.plan.InterpretationPlanRuntime;
+import com.chatchat.agents.runtime.plan.InterpretationPlanOptimizer;
+import com.chatchat.agents.runtime.plan.InterpretationPlanValidator;
+import com.chatchat.agents.runtime.plan.InterpretationExecutionProtocol;
+import com.chatchat.agents.runtime.tool.ToolRuntimeService;
+import com.chatchat.agents.runtime.tool.ToolRuntimeExecution;
+import com.chatchat.agents.runtime.tool.ToolRuntimeRequest;
+import com.chatchat.common.tool.ToolOutput;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -191,27 +199,125 @@ class AgentPlannerDataRequestsTest {
         return registry;
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans={true,false})
+    void defaultInheritsBindingsEvenForPublishedDiscoveryWorkflow(boolean fixed) throws Exception {
+        assertThat(BusinessExecutionMode.parse("PUBLISHED_DAG")).isEqualTo(BusinessExecutionMode.JAVA_DAG);
+        var registry = businessRegistry("directory","discovery","execute");
+        var mapper = new ObjectMapper();
+        var runtime = new AgentPlanner(registry, mapper);
+        var dag = fixed ? List.of(Map.of("tool","discovery","required",true)) : List.of();
+        var validation = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
+            List.of("discovery","execute"),"Review",Map.of(),null,dag);
+        var input = mapper.readTree("""
+            {"user_intent":"Review","asset_keywords":[],"data_scope":"EXTERNAL"}
+            """);
+        var decision = runtime.assembleInterpretation(input,validation,List.of());
+        assertThat(decision.executionPlan()).containsEntry("interpretationPlanValid",true);
+        var plan = decision.interpretationPlan();
+        assertThat(plan.plan().bindings()).anyMatch(b -> b.from()==1 && b.to()==2 && b.required());
+        assertThat(plan.steps().stream().filter(InterpretationPlan.Step::mcpToolAction)
+            .map(InterpretationPlan.Step::toolName)).containsExactly("discovery","execute");
+        var denied = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
+            List.of("discovery"),"Review",Map.of(),null,dag);
+        assertThat(runtime.assembleInterpretation(input,denied,List.of()).executionPlan())
+            .containsEntry("interpretationPlanValid",false);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)input).put("data_scope","TEMPLATE_INFO");
+        var info = runtime.assembleInterpretation(input,validation,List.of());
+        assertThat(info.executionPlan()).containsEntry("interpretationPlanValid",true);
+        assertThat(info.interpretationPlan().steps()).noneMatch(step -> "execute".equals(step.toolName()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans={true,false})
+    void discoveryOnlyWorkflowReachesBindingAndChecksBeforeFinal(boolean complete) throws Exception {
+        var registry = businessRegistry("directory","discovery","execute");
+        var mapper = new ObjectMapper();
+        var runtime = new AgentPlanner(registry,mapper);
+        var dag = List.of(Map.of("tool","discovery","required",true));
+        var allowed = List.of("discovery","execute");
+        var validation = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
+            allowed,"Review",Map.of(),null,dag);
+        var input = mapper.readTree("""
+            {"user_intent":"Review","asset_keywords":[],"data_scope":"EXTERNAL"}
+            """);
+        var plan = runtime.assembleInterpretation(input,validation,List.of()).interpretationPlan();
+        var service = mock(ToolRuntimeService.class);
+        var calls = new java.util.ArrayList<String>();
+        when(service.execute(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> {
+            ToolRuntimeRequest request = invocation.getArgument(0);
+            String name = request.getToolName();
+            calls.add(name);
+            if ("execute".equals(name)) {
+                assertThat(request.getToolInput().getParameters().toString()).contains("year","2025","sample");
+            }
+            return new ToolRuntimeExecution(ToolOutput.success("discovery".equals(name)
+                ? Map.of("period","2025","templates",java.util.stream.IntStream.range(0,10)
+                    .mapToObj(i -> Map.of("templateId",i==4?"sample":"other-"+i,"executionTool","execute",
+                        "parameterSchema",Map.of("type","object","required",List.of("year"),
+                            "properties",Map.of("year",Map.of("type","string"))))).toList())
+                : Map.of("records",List.of(Map.of("value",1)),"sourceComplete",complete,"complete",complete)),
+                registry.getToolMetadata(name),null,"success",Map.of());
+        });
+        var engine = new InterpretationPlanRuntime(service,new InterpretationPlanValidator(),
+            new InterpretationPlanOptimizer(registry),null,
+            review -> new InterpretationPlanRuntime.StepReview(true,"selected",
+                "discovery".equals(review.step().toolName())?Map.of("selectedTemplateIds",List.of("sample"),
+                    "publishedSupplyCounts",Map.of("requiredTemplateCount",1)):Map.of()),
+            request -> {
+                calls.add("bind");
+                return new InterpretationPlanRuntime.DagDecision(InterpretationExecutionProtocol.VERSION,"execute_step",
+                    List.of(2),"bind",null,Map.of("parameterProtocols",List.of(Map.of(
+                        "protocol_version",InterpretationExecutionProtocol.TEMPLATE_PARAMETER_PROTOCOL_VERSION,
+                        "step_id",2,"template_id","sample","unresolved_parameters",List.of(),
+                        "arguments",Map.of("year",Map.of("value","2025","source","tool_result",
+                            "evidence",Map.of("step_id",1,"output_path","$.period")))))));
+            });
+        when(service.resolveOutputForEvidenceReview(org.mockito.ArgumentMatchers.any(ToolOutput.class))).thenCallRealMethod();
+        var host = new AgentOrchestrationEngine(mock(dev.langchain4j.model.chat.ChatModel.class),registry,
+            service,mapper,new com.chatchat.common.config.ModelsConfig());
+        engine.setFinalEvidenceCheck(steps -> {
+            calls.add("check");
+            var supply = InterpretationAnalysisSession.acquisitionStatus(host,Map.of(),steps,List.of("execute"));
+            assertThat(supply).containsEntry("deliveryComplete",complete);
+            return supply;
+        });
+        var result = engine.execute(new InterpretationPlanRuntime.ExecutionRequest(plan,registry,allowed,
+            "tenant","request","session","user",Map.of("requireTemplateParameterProtocol",true,"authoritativeWorkflowDag",dag)));
+        assertThat(calls).as("%s: %s",result.status(),result.errorMessage()).containsExactly("discovery","bind","execute","check");
+        assertThat(result.success()).isEqualTo(complete);
+        assertThat(result.steps().stream().anyMatch(s -> "final_answer".equals(s.actionType()))).isEqualTo(complete);
+    }
+
+    @Test void missingOrFailedExecutorCannotBorrowUnrelatedEvidence() {
+        var ready = Map.<String,Object>of("deliveryComplete",true,"status","DATASET_READY");
+        var required = List.of("execute");
+        assertThat(InterpretationAnalysisSession.enforceReceipts(List.of(),required,ready))
+            .containsEntry("status","NOT_EXECUTED").containsEntry("deliveryComplete",false);
+        var failed = new InterpretationPlanRuntime.StepExecution(2,"mcp_tool","execute",false,null,"failed",null,null,1);
+        assertThat(InterpretationAnalysisSession.enforceReceipts(List.of(failed),required,ready))
+            .containsEntry("status","EXECUTION_FAILED").containsEntry("deliveryComplete",false);
+    }
+
     @Test void publishedModeInheritsOnlyOneAuthorizedExecutor() throws Exception {
         var registry = businessRegistry("directory","discovery","execute");
         var mapper = new ObjectMapper();
         var planner = new AgentPlanner(registry, mapper);
         var input = mapper.readTree("{\"user_intent\":\"Review\",\"required_data\":[\"positions\"]}");
-        try (var modes = org.mockito.Mockito.mockStatic(BusinessExecutionMode.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
-            modes.when(BusinessExecutionMode::configured).thenReturn(BusinessExecutionMode.PUBLISHED_DAG);
-            var validation = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
-                List.of("discovery","execute"),"Review",Map.of(),null,List.of());
-            var decision = planner.assembleInterpretation(input,validation,List.of());
-            assertThat(decision.executionPlan()).containsEntry("interpretationPlanValid",true);
-            var steps = decision.interpretationPlan().steps();
-            assertThat(steps.stream().filter(InterpretationPlan.Step::mcpToolAction)
-                .map(InterpretationPlan.Step::toolName)).containsExactly("discovery","execute");
-            assertThat(steps.get(1).dependsOn()).contains(steps.get(0).id());
-            var limited = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
-                List.of("discovery"),"Review",Map.of(),null,List.of());
-            var restricted = planner.assembleInterpretation(input,limited,List.of());
-            if (restricted.interpretationPlan()!=null)
-                assertThat(restricted.interpretationPlan().steps()).noneMatch(step -> "execute".equals(step.toolName()));
-        }
+        assertThat(BusinessExecutionMode.parse("PUBLISHED_DAG")).isEqualTo(BusinessExecutionMode.JAVA_DAG);
+        var validation = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
+            List.of("discovery","execute"),"Review",Map.of(),null,List.of());
+        var decision = planner.assembleInterpretation(input,validation,List.of());
+        assertThat(decision.executionPlan()).containsEntry("interpretationPlanValid",true);
+        var steps = decision.interpretationPlan().steps();
+        assertThat(steps.stream().filter(InterpretationPlan.Step::mcpToolAction)
+            .map(InterpretationPlan.Step::toolName)).containsExactly("discovery","execute");
+        assertThat(steps.get(1).dependsOn()).contains(steps.get(0).id());
+        var limited = new PlannerValidationContext(List.of("discovery"),true,false,null,null,
+            List.of("discovery"),"Review",Map.of(),null,List.of());
+        var restricted = planner.assembleInterpretation(input,limited,List.of());
+        if (restricted.interpretationPlan()!=null)
+            assertThat(restricted.interpretationPlan().steps()).noneMatch(step -> "execute".equals(step.toolName()));
     }
 
     @ParameterizedTest

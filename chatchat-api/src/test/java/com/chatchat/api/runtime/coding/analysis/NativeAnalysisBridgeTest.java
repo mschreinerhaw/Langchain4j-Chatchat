@@ -33,7 +33,7 @@ import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
     @ParameterizedTest
-    @CsvSource({"visual,REPORT","off,TEXT","off,NONE","off,RESUME"})
+    @CsvSource({"visual,REPORT","off,TEXT","off,NONE","off,RESUME","off,BOUNDED"})
     void autonomousStartsWithoutJavaDatasetAndUsesOnlyObservedReceipts(String mode, String type) {
         var assets = mock(UserAssetService.class);
         var coding = mock(NativeCodingTasks.class);
@@ -57,6 +57,13 @@ class NativeAnalysisBridgeTest {
             verify(coding,never()).submit(any(),any(),any(),any(),any(),any(),any(),any());
             return;
         }
+        if ("BOUNDED".equals(type)) {
+            metadata.put("nativeBusinessModelCallsLimit",4L);
+            metadata.put("nativeBusinessTokenLimit",20000L);
+            when(coding.submitBoundedAnalysis(eq(scope),eq("autonomous-business-v1"),anyList(),anyString(),
+                eq("test-model"),eq(List.of("TEXT")),anyMap(),eq(4L),eq(20000L)))
+                .thenReturn(new NativeCodingTasks.Submitted("task","run",null));
+        }
         if ("RESUME".equals(type))
             when(coding.reattachAnalysis(scope,"task")).thenReturn(java.util.Optional.of(
                 new NativeCodingTasks.Submitted("task","run",null)));
@@ -74,6 +81,7 @@ class NativeAnalysisBridgeTest {
                 "results",List.of(Map.of("reportMarkdown",citation)), "workflowDatasets", List.of("forged")));
         });
         var result = bridge.autonomousBusiness(scope,"objective",attributes,metadata,() -> false,ignored -> {});
+        if ("BOUNDED".equals(type)) verify(coding,never()).reattachAnalysis(any(),any());
         if ("RESUME".equals(type))
             verify(coding,never()).submit(any(),any(),any(),any(),any(),any(),any(),any());
         assertThat(result).containsEntry("deliveredRows",2L);

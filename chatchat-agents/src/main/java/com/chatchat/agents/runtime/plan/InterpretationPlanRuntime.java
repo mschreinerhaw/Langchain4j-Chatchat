@@ -167,6 +167,11 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
     private final DagExecutionController dagExecutionController;
     private final StepInputEnricher stepInputEnricher;
     private NodeAttemptStore nodeAttemptStore;
+    private java.util.function.Function<List<StepExecution>,Map<String,Object>> finalEvidenceCheck;
+
+    public void setFinalEvidenceCheck(java.util.function.Function<List<StepExecution>,Map<String,Object>> check) {
+        this.finalEvidenceCheck = check;
+    }
     private boolean journalWritesEnabled = true;
     private final McpToolRouter mcpToolRouter = new McpToolRouter();
 
@@ -577,6 +582,16 @@ public class InterpretationPlanRuntime extends AbstractRuntimeWorkflow<Interpret
                 decisionValidation.steps(),
                 decision
             );
+            if (finalEvidenceCheck != null && selected.stream().anyMatch(InterpretationPlan.Step::finalAnswerAction)) {
+                var supply = finalEvidenceCheck.apply(List.copyOf(completed.values()));
+                if (!Boolean.TRUE.equals(supply.get("deliveryComplete"))) {
+                    return withDiagnosticRun(ExecutionResult.failed("BUSINESS_EVIDENCE_BLOCKED",
+                        "Business data unavailable before final_answer: " + supply.get("status"),
+                        executions, Map.of("executionTraceId", executionTraceId, "dataSupply", supply,
+                            "protocolVersion", InterpretationExecutionProtocol.VERSION), null, elapsed(startedAt)),
+                        executableRequest, remaining);
+                }
+            }
             if (semanticBranch.required() && "SEMANTIC_BRANCH_ARBITRATION".equals(decisionPurpose)) {
                 Set<Integer> selectedStepIds = selected.stream()
                     .map(InterpretationPlan.Step::id)

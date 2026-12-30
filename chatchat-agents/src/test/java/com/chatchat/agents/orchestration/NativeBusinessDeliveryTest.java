@@ -74,8 +74,10 @@ class NativeBusinessDeliveryTest {
             var result = engine.executeAgent("analysis","tenant",List.of("catalog"),"system","model",List.of(),
                 List.of(),"agent","request","conversation","user",0,List.of(),false,
                 Map.of(BusinessExecutionMode.OWNER,BusinessExecutionMode.OPENCODE,"__agentRunId","run",
+                    "__agentMaxModelCalls",4,"__agentTokenBudget",20000L,
                     com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE,java.time.Instant.now().plusSeconds(30)));
             assertThat(result.metadata()).containsEntry("executionStatus","SUCCESS")
+                .containsEntry("nativeBusinessModelCallsLimit",4L).containsEntry("nativeBusinessTokenLimit",20000L)
                 .containsEntry("orchestrationExecutionMode","OPENCODE_BUSINESS");
             assertThat(result.answer()).contains("workflow:"+id);
             verify(port).autonomousBusiness(any(),any(),any(),any(),any(),any());

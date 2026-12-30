@@ -201,6 +201,10 @@ final class InterpretationAnalysisSession {
                         host.planToolExecutionPort,
                         host.planDagControlPort);
         runtime.setNodeAttemptStore(host.nodeAttemptStore);
+        var requiredExecutors = stringList(metadata.get("plannerEnhancementRequiredExecutors"));
+        if (!requiredExecutors.isEmpty()) {
+            runtime.setFinalEvidenceCheck(steps -> acquisitionStatus(host,runtimeAttributes,steps,requiredExecutors));
+        }
         AgentPlanPipelineContinuation resumedPipeline = host.planExecutionBridge.resumedPipeline();
         initialPipelinePlan = resumedPipeline == null ? plan : resumedPipeline.initialPlan();
         resumedRewriteCount = resumedPipeline == null ? 0 : resumedPipeline.rewriteCount();
@@ -311,6 +315,36 @@ final class InterpretationAnalysisSession {
             metadata.put("confirmationRequired", true);
             completion = host.answerFinalizer.finishExecution("", traces, metadata, observations);
             return END;
+        }
+        var requiredExecutors = stringList(metadata.get("plannerEnhancementRequiredExecutors"));
+        if (!requiredExecutors.isEmpty() && !firstResult.success()
+                && ("BUSINESS_EVIDENCE_BLOCKED".equals(firstResult.status())
+                    || "STEP_FAILED".equals(firstResult.status()) && firstResult.steps().stream()
+                        .anyMatch(step -> !step.success() && step.toolName() != null
+                            && (requiredExecutors.contains(step.toolName())
+                                || DiscoveryEvidencePolicy.discovery(host.toolRegistry.getWorkflowRole(step.toolName())))))) {
+            var supply = firstResult.metadata() != null && firstResult.metadata().get("dataSupply") instanceof Map<?,?> saved
+                ? saved : acquisitionStatus(host,runtimeAttributes,firstResult.steps(),requiredExecutors);
+            metadata.put("dataSupply",supply);
+            String status = String.valueOf(supply.get("status"));
+            if ("DATASET_READY".equals(status)) status = "INCOMPLETE_DATA";
+            String message = switch (status) {
+                case "PARAMETER_INVALID" -> "参数解析失败，必填字段缺失或未通过校验。";
+                case "SELECTION_FAILED" -> "未能从已授权的候选模板中完成选择。";
+                case "DISCOVERY_FAILED" -> "业务目录或模板查询失败，未进入执行阶段。";
+                case "NOT_EXECUTED" -> "模板已发现，但缺少业务执行回执。";
+                default -> "业务接口执行失败或返回数据不完整，已停止生成结论。";
+            };
+            metadata.put("executionStatus","FAILED");
+            if (supply.get("failures") instanceof List<?> failures && !failures.isEmpty()
+                    && failures.get(0) instanceof Map<?,?> detail) {
+                if (detail.get("stepId") instanceof Number id) message += " 步骤 " + id + "。";
+                if (detail.get("code") instanceof String code && code.matches("[A-Z0-9_]{1,96}"))
+                    message += " " + code;
+            }
+            metadata.put("failureStage",status);
+            metadata.put("stopReason","business_evidence_blocked");
+            return finishWithoutEvidence("business_evidence_blocked","BUSINESS_"+status,message);
         }
         if ("RESOURCE_PREFLIGHT_FAILED".equals(firstResult.status())) {
             return finishWithoutEvidence("resource_preflight_failed", "RESOURCE_PREFLIGHT_FAILED",
@@ -501,6 +535,41 @@ final class InterpretationAnalysisSession {
                         cancellationCheck,
                         stopReason);
         return END;
+    }
+
+    static Map<String,Object> acquisitionStatus(AgentOrchestrationEngine host, Map<String,Object> runtimeAttributes,
+            List<InterpretationPlanRuntime.StepExecution> steps, List<String> required) {
+        var receipts = steps.stream().filter(step -> step.toolName() != null
+            && (required.contains(step.toolName())
+                || DiscoveryEvidencePolicy.discovery(host.toolRegistry.getWorkflowRole(step.toolName())))).toList();
+        var execution = new InterpretationPlanRuntime.ExecutionResult("CHECKING",true,false,null,null,receipts,Map.of(),0);
+        var projection = host.analysisEvidenceCoordinator.project(execution,runtimeAttributes);
+        try {
+            var supply = com.chatchat.agents.orchestration.analysis.dataset.DataSupplyStatus.describe(
+                execution,projection.datasets(),projection.excludedDatasets());
+            return enforceReceipts(steps,required,supply);
+        } finally {
+            projection.datasets().forEach(dataset -> dataset.close());
+        }
+    }
+
+    static Map<String,Object> enforceReceipts(List<InterpretationPlanRuntime.StepExecution> steps,
+            List<String> required, Map<String,Object> supply) {
+        if ("PARAMETER_INVALID".equals(supply.get("status")) || "SELECTION_FAILED".equals(supply.get("status")))
+            return supply;
+        for (String name : required) {
+            var receipts = steps.stream().filter(step -> name.equals(step.toolName())).toList();
+            if (receipts.isEmpty() || receipts.stream().anyMatch(step -> !step.success() || step.output()==null)) {
+                var failure = new java.util.LinkedHashMap<>(supply);
+                boolean discoveryFailed = receipts.isEmpty() && steps.stream().anyMatch(step -> !step.success());
+                failure.put("status",discoveryFailed ? "DISCOVERY_FAILED"
+                    : receipts.isEmpty() ? "NOT_EXECUTED" : "EXECUTION_FAILED");
+                failure.put("deliveryComplete",false);
+                failure.put("missingExecutor",name);
+                return failure;
+            }
+        }
+        return supply;
     }
 
     private Phase finishWithoutEvidence(String stopReason, String errorCode, String message) {

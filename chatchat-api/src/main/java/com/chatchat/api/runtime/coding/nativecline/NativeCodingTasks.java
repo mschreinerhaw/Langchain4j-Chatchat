@@ -138,6 +138,23 @@ public final class NativeCodingTasks {
     private Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,List<String> artifactTypes,
             Map<String,Object> schema,Map<String,Object> capabilities,Integer maxDurationSeconds,
             List<com.chatchat.api.assets.SiloCodingWorkspaceService.FrozenInput> frozen){
+        return submit(scope,requestId,files,instruction,model,artifactTypes,schema,capabilities,maxDurationSeconds,
+            frozen,-1,-1);
+    }
+
+    public Submitted submitBoundedAnalysis(KernelDataScope scope, String requestId, List<String> files,
+            String instruction, String model, List<String> artifactTypes, Map<String,Object> capabilities,
+            long calls, long tokens) {
+        if (!CodingRuntimeContext.isNativeAnalysis(capabilities) || calls==0 || tokens==0)
+            throw new IllegalArgumentException("Invalid Native analysis budget");
+        CodingLimit.validate(calls);
+        CodingLimit.validate(tokens);
+        return submit(scope,requestId,files,instruction,model,artifactTypes,Map.of(),capabilities,null,List.of(),calls,tokens);
+    }
+
+    private Submitted submit(KernelDataScope scope,String requestId,List<String> files,String instruction,String model,
+            List<String> artifactTypes,Map<String,Object> schema,Map<String,Object> capabilities,Integer maxDurationSeconds,
+            List<com.chatchat.api.assets.SiloCodingWorkspaceService.FrozenInput> frozen,long calls,long tokens){
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.SUBMIT);
         identity.require(scope,com.chatchat.agents.runtime.coding.CodingTaskAccess.Action.READ);
         if(maxDurationSeconds!=null&&(maxDurationSeconds<1||maxDurationSeconds>3600))
@@ -215,7 +232,7 @@ public final class NativeCodingTasks {
             && !runtimeContext.containsKey(CodingRuntimeContext.NODE_ARTIFACT_CONTRACT)
             && !ReportPresentation.composable(runtimeContext);
         var budget=new CodingTaskContract.Budget("native-budget:"+task, deadline,
-            generic?genericMaxModelCalls:-1,generic?genericMaxModelTokens:-1,-1,
+            generic?genericMaxModelCalls:calls,generic?genericMaxModelTokens:tokens,-1,
             Boolean.TRUE.equals(runtimeContext.get(CodingRuntimeContext.SOURCE_ONLY_WORKSPACE))?0:-1,
             "unlimited","USD",-1,3L*1024*1024*1024,64L*1024*1024);
         var contract=frozen.isEmpty()
@@ -270,7 +287,7 @@ public final class NativeCodingTasks {
         String objective = "Read input/data/0/planning-context.json and write output/interpretation_plan.json. "
             + (lean
                 ? "Write exactly three JSON fields. user_intent: describe the requested result and which facts it needs. "
-                    + "data_scope: one exact string. Choose \"EXTERNAL\" if any requested fact needs lookup or verification, "
+                    + "data_scope: one exact string. Choose \"TEMPLATE_INFO\" for catalog or schema inspection only, never for business records. Choose \"EXTERNAL\" for facts needing lookup, "
                     + "including current values. Identifiers and filters locate facts; "
                     + "they do not supply their values. A restriction to one source still permits lookup there. "
                     + "Choose \"INPUT_ONLY\" for supplied evidence alone, no lookup needed, or explicit offline-only requests. "

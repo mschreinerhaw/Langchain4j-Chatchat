@@ -236,7 +236,7 @@ final class NativeInterpretationPlanEnhancement implements InterpretationPlanEnh
                     ? com.chatchat.agents.protocol.ModelProtocolJson.strictTreeReader(
                         new com.fasterxml.jackson.databind.ObjectMapper()).readTree(content)
                     : normalized;
-                if (verified == null || !java.util.Set.of("INPUT_ONLY", "EXTERNAL")
+                if (verified == null || !java.util.Set.of("INPUT_ONLY", "EXTERNAL", "TEMPLATE_INFO")
                         .contains(verified.path("data_scope").asText("")))
                     return new Result("UNVERIFIED_DATA_SCOPE", taskId, null, null, calls, tokens);
             } catch (java.io.IOException invalid) {

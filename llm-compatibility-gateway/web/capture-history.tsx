@@ -15,10 +15,39 @@ type Apply=(model:Model,config:Protocol)=>void;
 const path='/admin/request-capture/history';
 const options=['adaptive','openai','qwen','qwen-json','qwen25','deepseek','deepseek-v3','deepseek-v31','deepseek-v4','deepseek-v4-json','field-auto','deepseek-v41','glm']
   .map(value=>({label:value==='adaptive'?'V6 自适应':value==='field-auto'?'现场兼容 · 试用正文混排':value,value}));
+class HistoryUnavailable extends Error {}
+
+// Only the list POST is replayed. Never retry a surrounding pin, export or diagnosis.
+async function readHistory(body:unknown,signal:AbortSignal):Promise<Listing>{
+  const payload=JSON.stringify(body);
+  for(const delay of [0,300,900]){
+    if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+    signal.throwIfAborted();
+    const timeout=AbortSignal.timeout(10000);
+    let response:Response|undefined;
+    try{
+      response=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},
+        body:payload,signal:AbortSignal.any([signal,timeout])});
+      if([502,503,504].includes(response.status)){
+        await response.body?.cancel();
+        continue;
+      }
+      return await decode<Listing>(response);
+    }catch(e){
+      signal.throwIfAborted();
+      if(response&&!response.ok)throw e;
+      if(!(e instanceof TypeError)&&!timeout.aborted)throw e;
+    }
+  }
+  throw new HistoryUnavailable('请求日志暂时无法加载，已自动重试 2 次。请检查网络后重试。');
+}
 async function post<T>(action:string,body:unknown):Promise<T>{
   const zip=body instanceof File;
   const res=await fetch(path+action,{method:'POST',headers:{'content-type':zip?'application/zip':'application/json'},
     body:zip?body:JSON.stringify(body)});
+  return decode<T>(res,action);
+}
+async function decode<T>(res:Response,action?:string):Promise<T>{
   if(res.status===401)window.dispatchEvent(new Event('gateway-logout'));
   if(!res.ok)throw Error((await res.json()).error?.message??'请求失败');
   if(action==='/export')return await res.blob() as T;
@@ -165,7 +194,7 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
   const view=(r:Entry)=>work(async()=>setDetail(await post<RecordView>('/detail',{id:r.id})));
   const pin=(r:Entry)=>work(async()=>{
     await post('/pin',{id:r.id,keep:!(r.pin>Date.now())});
-    setListing(await post<Listing>('',{...applied,page:listing?.page??1,size:pageSize}));
+    setListing(await readHistory({...applied,page:listing?.page??1,size:pageSize},controller.current.signal));
     const current=(await post<{rows:Entry[]}>('/timeline',{id:r.id})).rows;
     setTimeline(previous=>previous?.[0].id===r.id?current:previous);
   });
@@ -174,9 +203,16 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
   const [source,setSource]=useState<Entry>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
-  async function work(fn:()=>Promise<void>){
-    setError('');setBusy(true);
-    try{await fn();}catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  const controller=React.useRef(new AbortController());
+  const [retry,setRetry]=useState<()=>void>();
+  async function work(fn:()=>Promise<void>,repeat?:()=>void){
+    const {signal}=controller.current;
+    setError('');setRetry(undefined);setBusy(true);
+    try{await fn();}catch(e){
+      if(signal.aborted)return;
+      setError((e as Error).message);
+      if(e instanceof HistoryUnavailable)setRetry(()=>repeat);
+    }finally{if(!signal.aborted)setBusy(false);}
   }
   async function review(row:Entry,trial=parser){
     setReports(undefined);setSource(undefined);
@@ -185,16 +221,20 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
   }
   const load=()=>work(async()=>{
     setReports(undefined);setSource(undefined);
-    const result=await post<Listing>('',{...filter,page:1,size:pageSize});
+    const result=await readHistory({...filter,page:1,size:pageSize},controller.current.signal);
     setApplied(filter);
     setListing(result);setIds([]);setInvalidSelection(false);
     if(only&&result.rows.length)await review(result.rows[0]);
-  });
+  },()=>void load());
   const turn=(page:number,size:number)=>work(async()=>{
-    const result=await post<Listing>('',{...applied,page:size===pageSize?page:1,size});
+    const result=await readHistory({...applied,page:size===pageSize?page:1,size},controller.current.signal);
     setListing(result);setPageSize(size);
-  });
-  useEffect(()=>{void load();},[]);
+  },()=>void turn(page,size));
+  useEffect(()=>{
+    const current=controller.current=new AbortController();
+    void load();
+    return ()=>current.abort();
+  },[]);
   const save=(body:unknown)=>work(async()=>{
     const blob=await post<Blob>('/export',body);
     const a=document.createElement('a');
@@ -244,10 +284,13 @@ export function CaptureHistory({config,apply,only}:{config:Config;apply:Apply;on
         onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f);}}/></label>
         {file&&<Button onClick={()=>upload(file)} disabled={busy}>重新验证上传包</Button>}</>}
     </Space>
-    {error&&<Alert type="error" message={error} showIcon/>}
+    {error&&<Alert type="error" message={error} showIcon
+      description={retry&&listing?'下方保留上次查询结果。':undefined}
+      action={retry&&<Button size="small" onClick={retry}>重试查询</Button>}/>}
     {hint&&<Alert type="info" message={hint} showIcon/>}
     {invalidSelection&&<Alert type="warning" message="所选记录未绑定同一可信身份，请只勾选一条或逐条导出。"/>}
-    <Table size="small" rowKey="id" scroll={{x:1310}} dataSource={listing?.rows} pagination={{
+    <Table size="small" rowKey="id" scroll={{x:1310}} dataSource={listing?.rows} loading={busy&&!listing}
+      locale={!listing&&error?{emptyText:'请求日志加载失败'}:undefined} pagination={{
         current:listing?.page??1,total:listing?.total??0,pageSize,onChange:turn,disabled:busy,
         pageSizeOptions:[5,10,20,50,100],showSizeChanger:true,showQuickJumper:true,
         showTotal:(n,[start,end])=>start+'–'+end+' / 共 '+n+' 条'}}

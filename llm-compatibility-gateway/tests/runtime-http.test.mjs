@@ -156,10 +156,24 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  const deadlineMetrics = (await (await fetch(admin + '/admin/overview',{ headers:adminHeaders })).json()).metrics;
  assert.ok(deadlineMetrics.some(row => row.requestId === 'during-request' && row.terminationComponent === 'runtime_deadline'));
  for (const direct of [false, true]) {
-  const response = await fetch(admin + '/admin/lab', { method:'POST', headers:adminHeaders,
+  const id=crypto.randomUUID();
+  const send=()=>fetch(admin + '/admin/lab', { method:'POST', headers:{...adminHeaders,'x-lab-attempt':id},
    body:JSON.stringify({ alias, direct, body:{ model:direct ? 'vendor/new:v2' : alias, messages:[{ role:'user', content:'slow' }] } }) });
+  const response=await send();
   const stages = (await response.text()).trim().split('\n').map(JSON.parse);
+  assert.equal(stages[0].stage,'accepted');
   assert.equal(stages.find(row => row.stage === 'result').value.status,200);
+  const statusUrl=admin+'/admin/lab/status/'+id;
+  assert.equal((await fetch(statusUrl)).status,401);
+  const receipt=await (await fetch(statusUrl,{headers:adminHeaders})).json();
+  assert.equal(receipt.status,200);
+  assert.equal(receipt.requestId,response.headers.get('x-request-id'));
+  assert.equal(Boolean(receipt.gatewayRequestId),!direct);
+  assert.ok(!JSON.stringify(receipt).includes('slow'));
+  assert.equal((await send()).status,409);
+  const other=await fetch(admin+'/admin/login',{method:'POST',headers:json,body:JSON.stringify({password:'fixture-admin-password'})});
+  const isolated=await fetch(statusUrl,{headers:{cookie:other.headers.get('set-cookie').split(';')[0]}});
+  assert.deepEqual(await isolated.json(),{stage:'unknown'});
  }
  const controller = new AbortController();
  const pending = fetch(api + '/v1/chat/completions', { method:'POST', signal:controller.signal,

@@ -255,7 +255,7 @@ api.post('/v1/chat/completions', async (req, reply) => {
       const socket = req.raw.socket;
       await lab.trace('client', redact(body, [...suppliedSecrets, service.apiKey ?? '']));
       await lab.trace('transport', { protocol: socket instanceof TLSSocket ? socket.getProtocol() : 'HTTP',
-        verified: socket instanceof TLSSocket, authenticated: true, profile });
+        verified: socket instanceof TLSSocket, authenticated: true, profile, gatewayRequestId:req.id });
     }
     const invoke = (route: {model: typeof model; service: typeof service}) => {
       metrics.routedModel = route.model.alias;
@@ -554,6 +554,22 @@ admin.post('/admin/upstream/models', async (req, reply) => {
   try { return redact(await upstreamModels(service, client.abort.signal), [...suppliedSecrets, service.apiKey ?? '']); }
   catch (error) { throw translate(error); }
 });
+// Short-lived, session-scoped receipts. Never cache request/response bodies or credentials.
+type LabReceipt = { requestId:string; gatewayRequestId?:string; stage:string; status?:number;
+  code?:string; disconnected?:boolean; expires:number };
+const labReceipts = new Map<string,LabReceipt>();
+function receiptKey(req:FastifyRequest, id:string) {
+  return createHash('sha256').update(session(req)).update(id).digest('hex');
+}
+const receiptTtl = 10 * 60_000;
+setInterval(()=>{
+  for (const [key,item] of labReceipts) if (item.expires <= Date.now()) labReceipts.delete(key);
+},60_000).unref();
+admin.get('/admin/lab/status/:id', async req=>{
+  const id=z.string().uuid().parse((req.params as {id:string}).id);
+  const item=labReceipts.get(receiptKey(req,id));
+  return item && item.expires>Date.now() ? item : {stage:'unknown'};
+});
 admin.post('/admin/lab', async (req, reply) => {
   const input = z.object({ alias: z.string().optional(), service: z.string().optional(), direct: z.boolean().default(false),
     profile: profileSchema.default('generic'), path: z.string().optional(), body: z.record(z.string(), z.unknown()),
@@ -571,11 +587,30 @@ admin.post('/admin/lab', async (req, reply) => {
   const identity = eligible.find(client => client.profile === input.profile) ?? eligible[0];
   if (!input.direct && (!identity || input.body.model !== model?.alias)) throw invalid('需要有权访问此映射的客户端且请求 model 必须与所选别名一致');
   if (!input.direct && labRequests.size >= 16) throw new GatewayError(429, 'lab_busy', '实验室并发请求过多');
+  const attempt=z.string().uuid().optional().parse(req.headers['x-lab-attempt']);
+  const receipt:LabReceipt={requestId:req.id,stage:'accepted',expires:Date.now()+receiptTtl};
+  if(attempt){
+    const key=receiptKey(req,attempt);
+    if((labReceipts.get(key)?.expires??0)>Date.now()) throw new GatewayError(409,'duplicate_lab_request','请求已受理，请查询原请求状态');
+    if(labReceipts.size>=1024) labReceipts.delete(labReceipts.keys().next().value!);
+    labReceipts.set(key,receipt);
+  }
   const client = downstream(reply);
   client.start('application/x-ndjson; charset=utf-8');
   const startedAt = performance.now();
-  const trace = async (stage: string, value: unknown) => client.write(JSON.stringify({ stage, ms: Math.round(performance.now() - startedAt), value }) + '\n');
+  const trace = async (stage: string, value: unknown) => {
+    receipt.expires=Date.now()+receiptTtl;
+    if(stage!=='client' && stage!=='compatibility') receipt.stage=stage;
+    if(stage==='transport' && isObject(value) && typeof value.gatewayRequestId==='string')
+      receipt.gatewayRequestId=value.gatewayRequestId;
+    if(stage==='result' && isObject(value)){
+      if(typeof value.status==='number') receipt.status=value.status;
+      if(isObject(value.error) && typeof value.error.code==='string') receipt.code=value.error.code;
+    }
+    await client.write(JSON.stringify({ stage, ms: Math.round(performance.now() - startedAt), value }) + '\n');
+  };
   try {
+    if(attempt) await trace('accepted',{requestId:req.id});
     if (input.direct) {
       const result = await proxy({ body: input.body, model: { ...target, upstream: target.upstream }, service, direct: true, mode: 'diagnostic',
         headers: input.headers, signal: client.abort.signal, secrets: suppliedSecrets, metrics: {}, trace,
@@ -602,7 +637,10 @@ admin.post('/admin/lab', async (req, reply) => {
         verified: false, authenticated: false, profile: input.profile });
       await trace('result', { status: failure.status, ...errorBody(failure) });
     }
-  } finally { client.end(); }
+  } finally {
+    if(client.abort.signal.aborted) receipt.disconnected=true;
+    client.end();
+  }
 });
 admin.post('/admin/protocol-probe', async (req,reply) => {
   if(checking) throw new GatewayError(429,'check_in_progress','已有检测任务正在运行');

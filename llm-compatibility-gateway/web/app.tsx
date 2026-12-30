@@ -57,25 +57,60 @@ async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> 
   return data;
 }
 
-async function stream(path: string, body: unknown, signal: AbortSignal, receive: (record: Trace) => void) {
-  const response = await fetch('/admin/' + path, { method: 'POST', headers, body: JSON.stringify(body), signal });
+class StreamInterrupted extends Error {}
+async function stream(path: string, body: unknown, signal: AbortSignal, receive: (record: Trace) => void, attempt?:string) {
+  const response = await fetch('/admin/' + path, { method: 'POST',
+    headers:attempt?{...headers,'x-lab-attempt':attempt}:headers, body: JSON.stringify(body), signal })
+    .catch(()=>{ throw new StreamInterrupted('浏览器未收到管理接口的响应头'); });
   if (!response.ok) {
     if (response.status === 401) window.dispatchEvent(new Event('gateway-logout'));
-    throw new Error((await response.json()).error?.message ?? '请求失败');
+    const failure=(await response.json().catch(()=>null))?.error;
+    throw new Error(['管理接口 HTTP '+response.status,failure?.message||'请检查管理端访问地址和反向代理',failure?.code,
+      response.headers.get('x-request-id')].filter(Boolean).join(' · '));
   }
-  const reader = response.body!.getReader();
+  if(!response.body) throw new StreamInterrupted('管理接口返回空响应');
+  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
+  let complete = false;
+  const consume=(line:string)=>{
+    if(!line.trim())return;
+    let record:Trace;
+    try { record=JSON.parse(line); } catch { throw new StreamInterrupted('管理接口返回的数据不完整或格式不正确'); }
+    if(!record || typeof record.stage!=='string') throw new StreamInterrupted('管理接口返回了未知格式');
+    if(record.stage==='result')complete=true;
+    receive(record);
+  };
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(()=>{ throw new StreamInterrupted('接收管理接口响应时连接中断'); });
       if (done) break;
       pending += decoder.decode(value, { stream: true });
       const records = pending.split('\n');
       pending = records.pop()!;
-      for (const line of records) if (line) receive(JSON.parse(line));
+      for (const line of records) consume(line);
     }
+    consume(pending+decoder.decode());
+    if(attempt&&!complete) throw new StreamInterrupted('连接已结束，但没有收到实验结果');
   } finally { reader.releaseLock(); }
+}
+
+const labSteps:Record<string,string>={
+  accepted:'管理端已接收',client:'正在检查请求',transport:'网关接口已响应',
+  upstream_request:'网关已发起上游请求',upstream_response:'已收到上游响应',gateway:'已生成网关响应',result:'实验已结束'
+};
+async function labStatus(id:string,signal:AbortSignal) {
+  try {
+    const response=await fetch('/admin/lab/status/'+id,{cache:'no-store',signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])});
+    if(response.status===401)return '管理会话已过期，请重新登录后查看请求日志。';
+    if(!response.ok) return '状态查询返回 HTTP '+response.status+'，请检查管理端代理及访问权限。';
+    const r=await response.json();
+    if(r.stage==='unknown')return '管理端可访问，当前会话未查到受理记录。请检查浏览器或代理是否拦截了 POST /admin/lab。记录保留约 10 分钟。';
+    return [labSteps[r.stage]||'已受理',r.status&&'HTTP '+r.status,r.code,r.disconnected&&'管理连接已断开',
+      '管理请求 ID '+r.requestId,r.gatewayRequestId&&'网关请求 ID '+r.gatewayRequestId].filter(Boolean).join(' · ');
+  } catch {
+    return '无法查询受理状态。请检查 '+location.origin+' 的网络、HTTPS 证书和代理连接。';
+  }
 }
 
 function download(filename: string, data: unknown) {
@@ -729,6 +764,7 @@ function Lab({ config, apiBaseUrl, trustFile }: { config: Config; apiBaseUrl: st
   const selected = config.services.find(item => item.id === service);
   const current = direct ? records.direct : records.gateway;
   const state = current.findLast(record => record.stage === 'result');
+  const accepted = current.find(record=>record.stage==='accepted');
   const transport = current.find(record => record.stage === 'transport');
   const compatibility = current.findLast(record => record.stage === 'compatibility');
   const first = current.find(record => record.stage === 'upstream_response');
@@ -736,17 +772,30 @@ function Lab({ config, apiBaseUrl, trustFile }: { config: Config; apiBaseUrl: st
   const bodyAt = (key: string) => current.find(row => row.stage === key)?.value;
   const format = (record: Trace) => json(record.value);
   const run = async () => {
+    if(abort.current) return;
+    let extra,body;
+    try { extra=JSON.parse(requestHeaders); } catch {setError('附加请求头 JSON 格式错误');return;}
+    try { body=JSON.parse(raw); } catch {setError('请求 JSON 格式错误');return;}
+    // randomUUID requires a secure context. Keep HTTP-only isolated deployments working.
+    const attempt=crypto.randomUUID?.() ?? 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,letter=>{
+      const byte=crypto.getRandomValues(new Uint8Array(1))[0];
+      return (letter==='x'?byte&15:(byte&3)|8).toString(16);
+    });
     setError(''); setBusy(true); setRecords(old => ({ ...old, [mode]: [] }));
     const controller = new AbortController();
     abort.current = controller;
     try {
-      await stream('lab', { alias, service, direct, path, profile, headers: JSON.parse(requestHeaders), body: JSON.parse(raw) },
+      await stream('lab', { alias, service, direct, path, profile, headers: extra, body },
         controller.signal, trace => setRecords(old => {
           const rows: Trace[] = old[direct ? 'direct' : 'gateway'];
           if (rows.length >= 500 && !['result', 'compatibility'].includes(trace.stage)) return old;
           return { ...old, [mode]: [...rows, trace] };
-        }));
-    } catch (error) { setError(controller.signal.aborted ? '请求已取消' : (error as Error).message); }
+        }),attempt);
+    } catch (error) {
+      const detail=error instanceof StreamInterrupted && !controller.signal.aborted?
+        '。'+await labStatus(attempt,controller.signal)+' 请先核对请求日志，系统未自动重发。':'';
+      setError(controller.signal.aborted ? '请求已取消' : (error as Error).message+detail);
+    }
     finally { if (abort.current === controller) abort.current = null; setBusy(false); }
   };
   const setModel = (value: string) => {
@@ -814,10 +863,12 @@ function Lab({ config, apiBaseUrl, trustFile }: { config: Config; apiBaseUrl: st
         <Button onClick={() => { try { setRaw(json(JSON.parse(raw))); } catch { setError('请求 JSON 无效'); } }}>格式化</Button>
       </Space>
     </Card>
+    {busy && <Alert type="info" message={labSteps[current.at(-1)?.stage??'']??'正在连接管理端'} showIcon />}
     {error && <Alert type="warning" message={error} showIcon />}
+    {accepted && <Typography.Text copyable={{text:accepted.value.requestId}}>管理请求 ID {accepted.value.requestId}</Typography.Text>}
     {state && <Alert showIcon type={state.value.status >= 400 ? 'error' : 'success'}
       message={'HTTP ' + state.value.status + ' · 总耗时 ' + state.ms + ' ms' + (first ? ' · 首个响应 ' + first.ms + ' ms' : '')}
-      description={state.value.error?.message} />}
+      description={[state.value.error?.message,state.value.error?.code,transport?.value.gatewayRequestId&&'网关请求 ID '+transport.value.gatewayRequestId].filter(Boolean).join(' · ')} />}
     {(transport || compatibility) && <Row gutter={[16, 16]}>
       {transport && <Col xs={24} xl={12}><Card title="HTTPS 连接及认证"><Code value={json(transport.value)} /></Card></Col>}
       {compatibility && <Col xs={24} xl={12}><Card title="客户端协议兼容性">{compatibility.value?.nativeToolRequest === false && <Alert type="info" message="本次请求未携带工具，仅验证普通对话。请在请求日志中选择实际工具请求进行离线诊断。" />}<Code value={json(compatibility.value)} /></Card></Col>}

@@ -72,6 +72,7 @@ function Reports({rows}:{rows:Report[]}){
     text:'正文',incomplete:'不完整',rejected:'已拒绝',unavailable:'不可用','no-output':'无输出'} as Record<string,string>)[value]??value;
   return <Table size="small" rowKey="id" dataSource={rows} scroll={{x:1450}}
     expandable={{expandedRowRender:r=><>
+      {r.normalizedCalls&&<p>网关对 {r.normalizedCalls} 个工具调用的参数做了类型转换，转换后通过完整声明校验。此项不代表工具已执行。</p>}
       {r.issue==='parameters'&&<p>现场参数校验失败。{validationText(r.validation)||'这条记录没有保存具体校验规则。'} 请核对工具声明与对应调用的参数。脱敏回放只保留部分约束。</p>}
       {r.sse==='missing-done'&&<p>{r.fragmentsExpired?'原始分片已过期。':'未记录流结束标记。校验提前拒绝也可能中止读取，仅凭此项无法确认上游截断。'}</p>}
       <Json value={r}/></>}} columns={[
@@ -79,7 +80,7 @@ function Reports({rows}:{rows:Report[]}){
       {title:'HTTP / 结束',render:(_,r)=><>{r.status}{r.upstreamStatus?'（上游 '+r.upstreamStatus+'）':''} · {r.fragmentsExpired?'分片已过期':label(r.sse)}{r.limited?' · 部分':''}</>},
       {title:'线索',render:(_,r)=>validationText(r.validation)||(r.issue?({parameters:'参数校验失败',truncated:'截断',unknown:'未识别标记',marker:'正文含工具标记',http:'上游 HTTP 错误',protocol:'协议错误',cancelled:'取消',other:'其他错误'})[r.issue]:'—')},
       {title:'识别 / 推理',render:(_,r)=>r.results.map(v=>label(v.detected)+' · '+label(v.reasoning)).join(', ')||r.issue||'无输出'},
-      {title:'网关记录',render:(_,r)=>r.results.map(v=>label(v.actual)).join(', ')},
+      {title:'网关记录',render:(_,r)=><>{r.results.map(v=>label(v.actual)).join(', ')}{r.normalizedCalls?' · 已规范化 '+r.normalizedCalls+' 个调用':''}</>},
       {title:'原配置回放',render:(_,r)=>r.results.map(v=>label(v.current)+(v.replayValidation?' · '+validationText(v.replayValidation):v.rejection?' ['+v.rejection+']':'')).join(', ')},
       {title:'比对',render:(_,r)=>r.results.map(v=>v.matches==null?'证据不足':v.matches?'一致':'有差异').join(', ')},
       {title:'试用解析器 / 结果',render:(_,r)=>r.results.map(v=>v.trial+(v.prefilled?' · 预填推理':'')+' · '+label(v.tested)+(v.trialValidation?' · '+validationText(v.trialValidation):v.trialRejection?' ['+v.trialRejection+']':'')).join(', ')},

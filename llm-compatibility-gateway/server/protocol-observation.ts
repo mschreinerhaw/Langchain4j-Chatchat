@@ -1,7 +1,7 @@
 import {validationFailures,type ValidationFailure} from '../protocol/legacy-tools.js';
 import type {Protocol} from '../protocol/compat-schema.js';
 import {isObject, type JsonObject} from '../protocol/rules.js';
-import {incompleteEnvelopes,parameterFailures} from '../protocol/native-tools.js';
+import {incompleteEnvelopes,parameterFailures,normalizedCalls} from '../protocol/native-tools.js';
 
 type Parser = NonNullable<Protocol['tools']>;
 export function identify(text:string): Parser|'unknown'|undefined {
@@ -25,6 +25,7 @@ export class Observation {
   private seen=new Set<number>();
   private standard=new Set<number>();
   private restored=0;
+  private normalized=0;
   private marker=false;
   private duration=0;
   private failed=false;
@@ -74,6 +75,7 @@ export class Observation {
       const item=choice?.[field];
       if(!item)continue;
       const id=choice.index??0;
+      this.normalized+=normalizedCalls.get(choice)??0;
       if(this.scan(id,'out',item.content))this.marker=true;
       if(this.seen.has(id)&&!this.standard.has(id)&&Array.isArray(item.tool_calls))
         this.restored+=item.tool_calls.length;
@@ -87,6 +89,7 @@ export class Observation {
     const truncated=attempted&&!success&&(this.cut||(!completed&&!this.finished&&!this.failed));
     const unknown=this.seen.size>0&&!this.recognized&&!success&&!this.invalid&&!truncated;
     return {parser:this.parser,attempted,success:attempted&&success,calls:success?this.restored:0,
+      ...(this.normalized?{normalizedCalls:this.normalized}:{}),
       unknown,invalid:this.invalid,truncated,...(this.validation?{validation:this.validation}:{}),
       leaked:this.marker,ms:this.timed?Number(this.duration.toFixed(4)):null};
   }

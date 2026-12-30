@@ -20,7 +20,7 @@ node replay/history-matrix.mjs
 node replay/check.mjs
 node replay/field-json.mjs
 node replay/http.mjs
-node --test tests/field.test.mjs tests/history.test.mjs tests/runtime-session.test.mjs
+node --test tests/normalize.test.mjs tests/field.test.mjs tests/history.test.mjs tests/runtime-session.test.mjs
 node replay/field.mjs "$@"
 if [ -d excel-once ]; then
   node replay/audit.mjs excel-once

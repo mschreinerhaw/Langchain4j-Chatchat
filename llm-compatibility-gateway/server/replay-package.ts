@@ -25,6 +25,7 @@ export const record=z.object({
   id:z.string().uuid(),model:ref,session:ref.optional(),task:ref.optional(),attempt:ref.optional(),principal:ref.optional(),client:ref,requestId:ref.optional(),
   time:z.number().int().nonnegative(),revision:z.number().int().nonnegative(),
   status:z.number().int().min(100).max(599),upstreamStatus:z.number().int().min(100).max(599).optional(),
+  normalizedCalls:z.number().int().positive().safe().optional(),
   validation:z.object({ordinal:z.number().int().positive().safe().optional(),rule:z.string().refine(v=>validationRules.includes(v)),
     expected:z.enum(argumentTypes).optional(),received:z.enum(argumentTypes).optional()}).strict().optional(),
   finding:z.enum(['parameters','truncated','unknown','marker']).optional(),
@@ -76,7 +77,7 @@ export function diagnoseRecord(row:RecordView,override?:z.infer<typeof parserNam
       prefilled,complete,current,trial,tested,actual,replayValidation:original.validation,trialValidation:alternative.validation,rejection:original.rejection,trialRejection:alternative.rejection,matches:same,argumentShapeMatches:shapesMatch,trialArgumentsValid:alternative.valid,
       suggested:eligible&&!prefilled&&candidate===trial?{tools:trial,...(reasoning?{reasoning}:{})}:undefined};
   });
-  return {id:row.id,status:row.status,upstreamStatus:row.upstreamStatus,validation:row.validation,fragmentsExpired:row.fragmentsExpired,issue:row.finding??row.error,limited:upstream.limited||gateway.limited||row.inbound.limited||!!row.forwarded?.limited,
+  return {id:row.id,status:row.status,upstreamStatus:row.upstreamStatus,normalizedCalls:row.normalizedCalls,validation:row.validation,fragmentsExpired:row.fragmentsExpired,issue:row.finding??row.error,limited:upstream.limited||gateway.limited||row.inbound.limited||!!row.forwarded?.limited,
     sse:row.inbound.stream?(upstream.events.at(-1)==='done'?'done':'missing-done'):'json',results};
 }
 export function replayPackage(bytes:Buffer,override?:z.infer<typeof parserName>){

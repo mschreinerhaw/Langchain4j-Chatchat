@@ -2,7 +2,7 @@ import {forbiddenIntent} from './tool-lead.js';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { compileTool, validateTool } from './legacy-tools.js';
+import { compileTool, validateTool, validationFailures } from './legacy-tools.js';
 import { isObject, type JsonObject } from './rules.js';
 import { protocolError } from './sse.js';
 
@@ -11,6 +11,7 @@ type Decoder = { feed(text: string, end: boolean): string };
 type Output = {content:string; reasoning:string; calls:Call[]};
 type State = { thoughtTail?: string; thoughtMarker?: boolean; background?: boolean; decoder?: Decoder; format?: Format; pending: string; json?: JsonStrings; literal?: boolean; emitted: number; raw: string; bytes: number; prose: boolean; standard: boolean; ended: boolean };
 const require = createRequire(import.meta.url);
+export const normalizedCalls=new WeakMap<object,number>();
 export const convertedChoices=new WeakSet<object>();
 export const incompleteEnvelopes=new WeakSet<object>();
 export const parameterFailures = new WeakSet<object>();
@@ -65,6 +66,36 @@ class JsonStrings {
     }
     return output+fragment.slice(start);
   }
+}
+
+// Only direct, explicitly typed properties. Never infer a type from a default,
+// enum, reference or conditional branch. Ajv still validates the entire result.
+function simpleDeclaration(value:unknown):value is JsonObject {
+  return isObject(value)&&!['$ref','$dynamicRef','$recursiveRef','oneOf','anyOf','allOf','not',
+    'if','then','else','dependencies','dependentSchemas','patternProperties','discriminator'].some(k=>Object.hasOwn(value,k));
+}
+
+function normalizeScalars(schema:unknown,text:string):string|undefined {
+  if(!simpleDeclaration(schema)||schema.type!=='object'||!isObject(schema.properties))return;
+  const args:unknown=strictJson(text);
+  if(!isObject(args))return;
+  let changed=false;
+  for(const [key,value] of Object.entries(args)){
+    if(typeof value!=='string'||!Object.hasOwn(schema.properties,key))continue;
+    const field=schema.properties[key];
+    if(!simpleDeclaration(field))continue;
+    if(field.type==='boolean'&&/^(true|false)$/i.test(value)){
+      args[key]=value.toLowerCase()==='true';
+    }else if((field.type==='integer'||field.type==='number')&&value.length<=32&&/^-?(0|[1-9]\d*)(\.\d+)?$/.test(value)){
+      const n=Number(value);
+      // Reject noncanonical forms, loss of precision, negative zero and unsafe integers.
+      if(String(n)!==value||Math.abs(n)>Number.MAX_SAFE_INTEGER||
+         (field.type==='integer'&&!Number.isSafeInteger(n)))continue;
+      args[key]=n;
+    }else continue;
+    changed=true;
+  }
+  return changed?JSON.stringify(args):undefined;
 }
 
 export class NativeTools {
@@ -325,8 +356,12 @@ export class NativeTools {
       nativeRejections.set(failure,'envelope/'+cause);
       throw failure;
     }
-    this.validateCalls(calls);
-    item.tool_calls = calls.map(([name,args],i) => ({
+    const normalize=this.format==='adaptive'&&!state.background&&
+      (state.format==='qwen'||state.format==='qwen-json'||state.format==='glm');
+    const checked=this.validateCalls(calls,normalize);
+    const changed=checked.filter((call,i)=>call[1]!==calls[i][1]).length;
+    if(changed)normalizedCalls.set(choice,changed);
+    item.tool_calls = checked.map(([name,args],i) => ({
       ...(stream ? {index:i} : {}), id:'call_'+randomUUID(),type:'function',function:{name,arguments:args}
     }));
     convertedChoices.add(choice);
@@ -334,16 +369,26 @@ export class NativeTools {
     if (!stream && !item.content) item.content = null;
   }
 
-  validateCalls(calls:Call[]) {
+  validateCalls(calls:Call[],normalize=false) {
     if (calls.length > 1 && this.request.parallel_tool_calls === false) throw fail('parallel');
     const selection = this.request.tool_choice;
     const previous: unknown[] = [];
-    calls.forEach(([name,args],i) => {
+    return calls.map(([name,args,flag],i):Call => {
       const entry = this.declarations.get(name);
       if (!entry) throw fail('undeclared');
       if (selection != null && selection !== 'auto' && selection !== 'required' &&
           !(isObject(selection) && selection.type === 'function' && isObject(selection.function) && selection.function.name === name)) throw fail('selection');
-      try { validateTool(compileTool(entry),args,i+1); }
+      try {
+        const validate=compileTool(entry);
+        try { validateTool(validate,args,i+1); }
+        catch(error){
+          if(!normalize||!isObject(error)||validationFailures.get(error)?.rule!=='type')throw error;
+          const candidate=normalizeScalars(entry.parameters,args);
+          if(candidate===undefined)throw error;
+          validateTool(validate,candidate,i+1);
+          args=candidate;
+        }
+      }
       catch (error) {
         if (isObject(error)) parameterFailures.add(error);
         throw error;
@@ -351,6 +396,7 @@ export class NativeTools {
       const signature = [name,JSON.parse(args)];
       if (previous.some(other=>isDeepStrictEqual(other,signature))) throw fail('duplicate');
       previous.push(signature);
+      return [name,args,flag];
     });
   }
 

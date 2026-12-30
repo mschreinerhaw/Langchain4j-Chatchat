@@ -47,7 +47,7 @@ async function start(){
   return new OpenCodeSessionApi(native.request);
 }
 try {
-  await writeFile(workspace+'/AGENTS.md','Workspace revision guide-first-724');
+  await writeFile(workspace+'/AGENTS.md','Workspace revision guide-first-724',{flag:'wx'});
   let api=await start();
   await api.create({id,title:'Resume test',model:{providerID:'runtime',id:model}},signal);
   const first='msg_'+'1'.repeat(32);

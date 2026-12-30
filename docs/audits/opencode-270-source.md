@@ -35,3 +35,7 @@ node test/probe-opencode-length.mjs
 node test/probe-opencode-length.mjs --complete-length
 node test/probe-opencode-length.mjs --parallel
 ```
+
+迁移复验使用 `sh scripts/verify-opencode-migration.sh <旧镜像> <新镜像>`。两个镜像分别加载自身的版本检查代码。临时卷中的目录先无 Git 标记，然后新增 Git 仓库与离线 remote。旧会话按 ID 读取时可暂时返回旧项目 ID，新位置解析后重新读取，旧会话已绑定到新项目，重启后原 Shell 记录仍只有一条。禁止缓存首次读到的项目 ID 作为跨任务授权依据。
+
+真实中断复验使用 coding-agent-node/scripts/verify-opencode-resume.mjs。仅限临时工作区，在 Worker 内提供已授权的 /io/model Unix 转发和 /io/provider.json 配置。上游响应后调用 interrupt，核实 interrupted，再重启、恢复原会话并核对消息唯一性。旧指引仍在 system 历史中，新修订随本轮 user 内容传递，模型应返回新修订。脚本会写入临时工作区 AGENTS.md。

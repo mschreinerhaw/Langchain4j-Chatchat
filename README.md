@@ -70,12 +70,12 @@ flowchart TD
 
 ## 3. 原生 Agent 接入
 
-| 执行引擎 | main 代码基线 | 接入方式 |
+| 执行引擎 | 本分支代码基线 | 接入方式 |
 | --- | --- | --- |
 | OpenCode | 2.7.0 | 固定版本原生二进制，使用任务作用域内的原生 Server HTTP API、Session 和事件接口 |
 | Cline | standalone v4.1.28；Node SDK 0.2.2 | 保留现有原生及 SDK 兼容路径 |
 
-OpenCode 版本见 [原生 Session API 适配器](coding-agent-node/src/opencode-session-api.js)及 [Worker 构建脚本](scripts/build-native-opencode-worker.sh)。Cline 版本见 [upstream-pin.json](cline-agent-server/upstream-pin.json) 和 [Node 依赖](coding-agent-node/package.json)。
+OpenCode 版本见 [原生 Session API 适配器](coding-agent-node/src/opencode-session-api.js)及 [Worker 构建脚本](scripts/build-native-opencode-worker.sh)。升级范围见 [2.7.0 源码审计](docs/audits/opencode-270-source.md)。Cline 版本见 [upstream-pin.json](cline-agent-server/upstream-pin.json) 和 [Node 依赖](coding-agent-node/package.json)。
 
 平台通过受控模型代理提供模型访问，通过授权任务工作区提供数据和工具。不得以平台自建循环替代原生工具调用、上下文压缩和 Session 恢复。引擎能力开放以授权、隔离策略和对应验收证据为准，不以 API 存在作为生产可用证明。
 

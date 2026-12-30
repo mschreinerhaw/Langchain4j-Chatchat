@@ -1,0 +1,728 @@
+{
+  "A": {
+    "seconds": 734.26,
+    "exit": 1,
+    "model": 44,
+    "metered": 44,
+    "input": 951340,
+    "output": 23548,
+    "tools": 43,
+    "ok": 34,
+    "counts": {
+      "glob": 1,
+      "shell": 27,
+      "read": 5,
+      "websearch": 6,
+      "execute": 1,
+      "write": 3
+    },
+    "duplicates": 2,
+    "webCancelled": 6,
+    "end": {
+      "stop": 1,
+      "tool_calls": 40,
+      "length": 3
+    },
+    "statuses": {
+      "200": 44
+    },
+    "errors": [
+      "Cancelled a request for input this run cannot answer: Web Search"
+    ],
+    "artifacts": {},
+    "checkpointRequests": 0,
+    "samples": 121,
+    "avgCpu": 3.0,
+    "peakMiB": 340.1,
+    "duplicatesByTool": {
+      "write": 2
+    },
+    "longestIdenticalSequence": 3
+  },
+  "B": {
+    "seconds": 363.87,
+    "exit": 1,
+    "model": 35,
+    "metered": 35,
+    "input": 744679,
+    "output": 13651,
+    "tools": 34,
+    "ok": 25,
+    "counts": {
+      "shell": 16,
+      "read": 5,
+      "todowrite": 3,
+      "websearch": 9,
+      "write": 1
+    },
+    "duplicates": 0,
+    "webCancelled": 9,
+    "end": {
+      "stop": 2,
+      "tool_calls": 33
+    },
+    "statuses": {
+      "200": 35
+    },
+    "errors": [
+      "Cancelled a request for input this run cannot answer: Web Search"
+    ],
+    "artifacts": {
+      ".md": 1,
+      ".py": 5
+    },
+    "checkpointRequests": 0,
+    "samples": 64,
+    "avgCpu": 5.0,
+    "peakMiB": 303.8,
+    "duplicatesByTool": {},
+    "longestIdenticalSequence": 1
+  },
+  "C": {
+    "seconds": 800.29,
+    "exit": 1,
+    "model": 323,
+    "metered": 323,
+    "input": 9819255,
+    "output": 22901,
+    "tools": 321,
+    "ok": 54,
+    "counts": {
+      "glob": 2,
+      "read": 5,
+      "websearch": 267,
+      "execute": 1,
+      "shell": 46
+    },
+    "duplicates": 301,
+    "webCancelled": 267,
+    "end": {
+      "stop": 2,
+      "tool_calls": 321
+    },
+    "statuses": {
+      "200": 323
+    },
+    "errors": [
+      "Cancelled a request for input this run cannot answer: Web Search"
+    ],
+    "artifacts": {},
+    "checkpointRequests": 0,
+    "samples": 132,
+    "avgCpu": 11.2,
+    "peakMiB": 496.8,
+    "duplicatesByTool": {
+      "websearch": 261,
+      "shell": 40
+    },
+    "longestIdenticalSequence": 8
+  },
+  "D": {
+    "seconds": 1714.78,
+    "exit": 1,
+    "model": 234,
+    "metered": 234,
+    "input": 10919316,
+    "output": 78519,
+    "tools": 232,
+    "ok": 20,
+    "counts": {
+      "shell": 15,
+      "read": 5,
+      "websearch": 210,
+      "write": 2
+    },
+    "duplicates": 18,
+    "webCancelled": 210,
+    "end": {
+      "stop": 2,
+      "tool_calls": 230,
+      "length": 2
+    },
+    "statuses": {
+      "200": 234
+    },
+    "errors": [
+      "Cancelled a request for input this run cannot answer: Web Search"
+    ],
+    "artifacts": {
+      ".md": 1
+    },
+    "checkpointRequests": 0,
+    "samples": 324,
+    "avgCpu": 4.7,
+    "peakMiB": 352.8,
+    "duplicatesByTool": {
+      "websearch": 18
+    },
+    "longestIdenticalSequence": 4
+  },
+  "L": {
+    "seconds": 133.08,
+    "exit": 0,
+    "model": 27,
+    "metered": 26,
+    "input": 182503,
+    "output": 7158,
+    "tools": 18,
+    "ok": 18,
+    "counts": {
+      "todowrite": 3,
+      "read": 5,
+      "shell": 6,
+      "subagent": 2,
+      "write": 1,
+      "edit": 1
+    },
+    "duplicates": 0,
+    "webCancelled": 0,
+    "end": {
+      "stop": 4,
+      "tool_calls": 22
+    },
+    "statuses": {
+      "200": 27
+    },
+    "errors": [],
+    "artifacts": {
+      ".txt": 4,
+      ".json": 1,
+      ".md": 1
+    },
+    "checkpointRequests": 0,
+    "samples": 23,
+    "avgCpu": 10.3,
+    "peakMiB": 368.8
+  },
+  "Lstress": {
+    "seconds": 110.44,
+    "exit": 0,
+    "model": 23,
+    "metered": 22,
+    "input": 135569,
+    "output": 5508,
+    "tools": 12,
+    "ok": 12,
+    "counts": {
+      "todowrite": 4,
+      "read": 4,
+      "shell": 1,
+      "subagent": 2,
+      "write": 1
+    },
+    "duplicates": 0,
+    "webCancelled": 0,
+    "end": {
+      "stop": 8,
+      "tool_calls": 14
+    },
+    "statuses": {
+      "200": 23
+    },
+    "errors": [],
+    "artifacts": {
+      ".md": 1
+    },
+    "checkpointRequests": 13,
+    "samples": 19,
+    "avgCpu": 10.0,
+    "peakMiB": 291.1
+  },
+  "E": {
+    "status": "SUCCEEDED",
+    "seconds": 733.376,
+    "model": 46,
+    "metered": 46,
+    "input": 2259319,
+    "output": 20970,
+    "events": {
+      "MODEL_REQUEST_STARTED": 46,
+      "MODEL_REQUEST_COMPLETED": 46,
+      "TOOL_STARTED": 46,
+      "TOOL_COMPLETED": 39,
+      "ERROR_OCCURRED": 8,
+      "OBSERVATION": 142,
+      "COMMAND_STARTED": 3,
+      "COMMAND_COMPLETED": 2,
+      "TASK_STARTED": 4,
+      "SESSION_TIMING": 28,
+      "AGENT_PUBLIC_TEXT_PREVIEW": 20,
+      "AGENT_PUBLIC_TEXT": 4,
+      "ARTIFACT_SEALED": 4,
+      "ARTIFACT_UPLOADED": 4,
+      "TASK_COMPLETED": 4,
+      "NODE_STRUCTURE_CHECK": 3
+    },
+    "duplicates": 1,
+    "ok": 39,
+    "toolsByName": {
+      "read": 13,
+      "shell": 1,
+      "todowrite": 2,
+      "runtime_direct_web_search": 2,
+      "runtime_direct_web_fetch": 5,
+      "write": 7,
+      "runtime_python_analysis_query": 6,
+      "runtime_python_execute": 3,
+      "skill": 4,
+      "edit": 2,
+      "runtime_browser_test": 1
+    },
+    "tools": 46,
+    "duplicatesByTool": {
+      "read": 1
+    },
+    "longestIdenticalSequence": 1,
+    "matchedSnapshotFiles": 3
+  },
+  "E2": {
+    "status": "SUCCEEDED",
+    "seconds": 545.985,
+    "model": 50,
+    "metered": 50,
+    "input": 2634882,
+    "output": 16595,
+    "events": {
+      "SESSION_TIMING": 28,
+      "OBSERVATION": 138,
+      "MODEL_REQUEST_STARTED": 50,
+      "MODEL_REQUEST_COMPLETED": 50,
+      "TOOL_STARTED": 50,
+      "TOOL_COMPLETED": 42,
+      "AGENT_PUBLIC_TEXT_PREVIEW": 20,
+      "AGENT_PUBLIC_TEXT": 4,
+      "TASK_COMPLETED": 4,
+      "TASK_STARTED": 4,
+      "ARTIFACT_SEALED": 4,
+      "ARTIFACT_UPLOADED": 4,
+      "NODE_STRUCTURE_CHECK": 3,
+      "ERROR_OCCURRED": 8,
+      "COMMAND_STARTED": 1,
+      "COMMAND_COMPLETED": 1
+    },
+    "duplicates": 0,
+    "ok": 42,
+    "toolsByName": {
+      "read": 14,
+      "write": 3,
+      "runtime_python_execute": 1,
+      "todowrite": 2,
+      "runtime_direct_market_get_history": 6,
+      "runtime_direct_web_search": 1,
+      "runtime_python_analysis_query": 13,
+      "runtime_python_files": 2,
+      "skill": 1,
+      "shell": 2,
+      "runtime_direct_market_search": 1,
+      "runtime_direct_market_resolve_security": 1,
+      "runtime_python_frontend_generate_report": 2,
+      "runtime_browser_test": 1
+    },
+    "tools": 50,
+    "duplicatesByTool": {},
+    "longestIdenticalSequence": 1,
+    "matchedSnapshotFiles": 3
+  },
+  "F": {
+    "status": "CANCELLED",
+    "seconds": 39.504,
+    "model": null,
+    "metered": 0,
+    "input": 0,
+    "output": 0,
+    "events": {
+      "OBSERVATION": 2,
+      "TASK_CANCELLED": 1
+    },
+    "duplicates": 0,
+    "ok": null,
+    "toolsByName": {},
+    "tools": 0,
+    "duplicatesByTool": {},
+    "longestIdenticalSequence": 0,
+    "matchedSnapshotFiles": 0
+  },
+  "F2": {
+    "status": "FAILED",
+    "seconds": 1237.926,
+    "model": 82,
+    "metered": 81,
+    "input": 6985002,
+    "output": 38262,
+    "events": {
+      "TOOL_STARTED": 80,
+      "MODEL_REQUEST_STARTED": 82,
+      "ERROR_OCCURRED": 35,
+      "MODEL_REQUEST_COMPLETED": 82,
+      "TOOL_COMPLETED": 46,
+      "OBSERVATION": 178,
+      "COMMAND_STARTED": 4,
+      "COMMAND_COMPLETED": 3,
+      "SESSION_TIMING": 30,
+      "TASK_CANCELLED": 1,
+      "TASK_STARTED": 4,
+      "AGENT_PUBLIC_TEXT_PREVIEW": 12,
+      "AGENT_PUBLIC_TEXT": 4,
+      "NODE_STRUCTURE_CHECK": 3,
+      "ARTIFACT_SEALED": 3,
+      "ARTIFACT_UPLOADED": 3,
+      "TASK_COMPLETED": 3
+    },
+    "duplicates": 36,
+    "ok": 46,
+    "samples": 196,
+    "avgCpu": 9.8,
+    "peakMiB": 432.5,
+    "toolsByName": {
+      "runtime_python_execute": 28,
+      "runtime_python_frontend_generate_report": 6,
+      "runtime_python_analysis_query": 18,
+      "skill": 2,
+      "runtime_python_analysis_catalog": 1,
+      "runtime_python_files": 1,
+      "runtime_direct_market_search": 1,
+      "runtime_direct_market_get_history": 3,
+      "runtime_direct_market_resolve_security": 2,
+      "runtime_direct_web_search": 4,
+      "read": 11,
+      "write": 3
+    },
+    "tools": 80,
+    "duplicatesByTool": {
+      "read": 1,
+      "runtime_python_analysis_query": 6,
+      "runtime_python_execute": 24,
+      "runtime_python_frontend_generate_report": 5
+    },
+    "longestIdenticalSequence": 5,
+    "matchedSnapshotFiles": 3
+  },
+  "F3": {
+    "status": "FAILED",
+    "seconds": 932.39,
+    "model": 82,
+    "metered": 81,
+    "input": 5824382,
+    "output": 23808,
+    "events": {
+      "OBSERVATION": 171,
+      "TASK_STARTED": 4,
+      "SESSION_TIMING": 30,
+      "MODEL_REQUEST_STARTED": 82,
+      "TOOL_STARTED": 79,
+      "TOOL_COMPLETED": 78,
+      "AGENT_PUBLIC_TEXT_PREVIEW": 15,
+      "AGENT_PUBLIC_TEXT": 3,
+      "ARTIFACT_SEALED": 3,
+      "ARTIFACT_UPLOADED": 3,
+      "TASK_COMPLETED": 3,
+      "MODEL_REQUEST_COMPLETED": 82,
+      "NODE_STRUCTURE_CHECK": 3,
+      "ERROR_OCCURRED": 1,
+      "TASK_CANCELLED": 1
+    },
+    "duplicates": 2,
+    "ok": 78,
+    "samples": 130,
+    "avgCpu": 18.7,
+    "peakMiB": 421.0,
+    "toolsByName": {
+      "write": 3,
+      "read": 13,
+      "runtime_python_analysis_query": 50,
+      "runtime_direct_market_resolve_security": 1,
+      "runtime_direct_market_get_history": 3,
+      "skill": 2,
+      "runtime_direct_web_search": 1,
+      "runtime_direct_web_fetch": 2,
+      "execute": 1,
+      "shell": 1,
+      "todowrite": 1,
+      "runtime_direct_market_search": 1
+    },
+    "tools": 79,
+    "duplicatesByTool": {
+      "read": 1,
+      "runtime_python_analysis_query": 1
+    },
+    "longestIdenticalSequence": 2,
+    "matchedSnapshotFiles": 3
+  },
+  "offline": {
+    "profiles": {
+      "deepseek": {
+        "independent": 99,
+        "exact": 1980,
+        "runs": 1980
+      },
+      "deepseek-v4": {
+        "independent": 74,
+        "exact": 1480,
+        "runs": 1480
+      },
+      "deepseek-v41": {
+        "independent": 74,
+        "exact": 1480,
+        "runs": 1480
+      },
+      "qwen": {
+        "independent": 73,
+        "exact": 1460,
+        "runs": 1460
+      },
+      "deepseek-v3": {
+        "independent": 73,
+        "exact": 1460,
+        "runs": 1460
+      },
+      "deepseek-v31": {
+        "independent": 73,
+        "exact": 1460,
+        "runs": 1460
+      },
+      "qwen25": {
+        "independent": 72,
+        "exact": 1440,
+        "runs": 1440
+      },
+      "qwen-json": {
+        "independent": 72,
+        "exact": 1440,
+        "runs": 1440
+      }
+    },
+    "summary": {
+      "official/deepseek": {
+        "passed": 520,
+        "total": 520
+      },
+      "official/deepseek-v4": {
+        "passed": 40,
+        "total": 40
+      },
+      "official/deepseek-v41": {
+        "passed": 40,
+        "total": 40
+      },
+      "oss/qwen": {
+        "passed": 20,
+        "total": 20
+      },
+      "oss/deepseek-v3": {
+        "passed": 20,
+        "total": 20
+      },
+      "oss/deepseek": {
+        "passed": 20,
+        "total": 20
+      },
+      "oss/deepseek-v31": {
+        "passed": 20,
+        "total": 20
+      },
+      "synthetic/qwen25": {
+        "passed": 1440,
+        "total": 1440
+      },
+      "synthetic/qwen-json": {
+        "passed": 1440,
+        "total": 1440
+      },
+      "synthetic/qwen": {
+        "passed": 1440,
+        "total": 1440
+      },
+      "synthetic/deepseek-v3": {
+        "passed": 1440,
+        "total": 1440
+      },
+      "synthetic/deepseek-v31": {
+        "passed": 1440,
+        "total": 1440
+      },
+      "synthetic/deepseek": {
+        "passed": 1440,
+        "total": 1440
+      },
+      "synthetic/deepseek-v4": {
+        "passed": 1440,
+        "total": 1440
+      },
+      "synthetic/deepseek-v41": {
+        "passed": 1440,
+        "total": 1440
+      },
+      "public-standard": {
+        "passed": 3,
+        "total": 3
+      },
+      "prefilled": {
+        "passed": 24,
+        "total": 24
+      },
+      "mixed": {
+        "passed": 32,
+        "total": 32
+      },
+      "large": {
+        "passed": 64,
+        "total": 64
+      },
+      "issue59218": {
+        "passed": 24,
+        "total": 24
+      },
+      "special-strings": {
+        "passed": 186,
+        "total": 186
+      },
+      "markdown-text": {
+        "passed": 24,
+        "total": 24
+      },
+      "issue57541": {
+        "passed": 24,
+        "total": 24
+      },
+      "safety": {
+        "passed": 128,
+        "total": 128
+      },
+      "malformed": {
+        "passed": 16,
+        "total": 16
+      },
+      "truncated": {
+        "passed": 2099,
+        "total": 2099
+      },
+      "no-tool": {
+        "passed": 8,
+        "total": 8
+      },
+      "field": {
+        "passed": 8,
+        "total": 8
+      },
+      "mixed-standard": {
+        "passed": 8,
+        "total": 8
+      },
+      "reasoning": {
+        "passed": 7,
+        "total": 7
+      },
+      "partial-batch": {
+        "passed": 16,
+        "total": 16
+      },
+      "issue35563": {
+        "passed": 743,
+        "total": 743
+      },
+      "issue38924": {
+        "passed": 6,
+        "total": 6
+      },
+      "issue24566": {
+        "passed": 3,
+        "total": 3
+      },
+      "issue48702": {
+        "passed": 3,
+        "total": 3
+      },
+      "quoted-number": {
+        "passed": 3,
+        "total": 3
+      },
+      "limit": {
+        "passed": 3,
+        "total": 3
+      }
+    },
+    "errors": {},
+    "standard": {
+      "syntheticSSE": 404,
+      "nonstream": 4,
+      "blocked": 645,
+      "realStandard": 1
+    },
+    "http": [
+      {
+        "adaptive": 16,
+        "ms": 128.32705799999985,
+        "upstream": 16
+      },
+      {
+        "adaptive": 32,
+        "ms": 317.4712580000005,
+        "upstream": 32
+      },
+      {
+        "adaptive": 80,
+        "ms": 413.7786550000001,
+        "upstream": 80
+      }
+    ],
+    "derived": {
+      "source": "synthetic-qwen-xml-from-real-standard-calls",
+      "rounds": [
+        {
+          "round": 1,
+          "calls": 1,
+          "attempts": 11,
+          "exact": 11
+        },
+        {
+          "round": 2,
+          "calls": 1,
+          "attempts": 11,
+          "exact": 11
+        },
+        {
+          "round": 3,
+          "calls": 1,
+          "attempts": 11,
+          "exact": 11
+        },
+        {
+          "round": 4,
+          "calls": 1,
+          "attempts": 11,
+          "exact": 11
+        },
+        {
+          "round": 5,
+          "calls": 1,
+          "attempts": 11,
+          "exact": 11
+        },
+        {
+          "round": 6,
+          "calls": 2,
+          "attempts": 11,
+          "exact": 11
+        },
+        {
+          "round": 7,
+          "calls": 2,
+          "attempts": 11,
+          "exact": 11
+        },
+        {
+          "round": 8,
+          "calls": 1,
+          "attempts": 11,
+          "exact": 11
+        },
+        {
+          "round": 9,
+          "calls": 1,
+          "attempts": 11,
+          "exact": 11
+        }
+      ]
+    }
+  }
+}

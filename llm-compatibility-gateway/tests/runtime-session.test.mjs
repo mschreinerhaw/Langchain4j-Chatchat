@@ -43,7 +43,7 @@ function setup(clients,file=':memory:'){
   return {call,list,policy,take,app,db};
 }
 test('authenticated clients remain searchable before capture and without tenant binding',async()=>{
-  const {app,db,call,list,take,policy}=setup([{id:'ordinary',mode:'ordinary'},{id:'shared',mode:'runtime_managed'},alice]);
+  const {app,call,list,take,policy}=setup([{id:'ordinary',mode:'ordinary'},{id:'shared',mode:'runtime_managed'},alice]);
   try{
     const empty=await list();
     assert.equal(empty.total,0);
@@ -69,7 +69,7 @@ test('authenticated clients remain searchable before capture and without tenant 
     take();take();
     assert.equal((await list({client:empty.clients[2].value,size:1})).exportable,true);
     assert.equal((await list({size:1})).exportable,false);
-  }finally{await app.close();db.close();}
+  }finally{await app.close();}
 });
 test('switch, atomic single claim, target filters, attempt, stale changes and audit',async()=>{
   const {app,call,list,policy,take,db}=setup([alice,identity('other','tenant-secret','alice-secret')]);

@@ -205,6 +205,15 @@ test('real Gateway HTTP routes pin configuration and correlate Runtime requests'
  const saved = (await (await fetch(admin + '/admin/overview',{ headers:adminHeaders })).json()).checks.find(row => row.model === alias);
  assert.equal(saved.profile,'cline');
  assert.ok(saved.findings.every(finding => finding.evidence === undefined));
+ const runCheck = version => fetch(admin+'/admin/check',{method:'POST',headers:adminHeaders,
+  body:JSON.stringify({alias,profile:'cline',events:true,version})});
+ assert.equal((await runCheck(saved.version+1)).status,409);
+ const progress=await runCheck(saved.version);
+ const frames=(await progress.text()).trim().split('\n').map(line=>JSON.parse(line));
+ assert.equal(frames[0].stage,'accepted');
+ assert.equal(frames.at(-1).stage,'result');
+ assert.equal(frames.at(-1).value.count,findings.length);
+ assert.deepEqual(frames.filter(x=>x.stage==='finding').map(x=>x.value.test),findings.map(x=>x.test));
  const config = configuration('vendor/new:v2');
  config.models.push({ alias:'adapted-fixture', contextWindow:65536, maxOutput:4096, capabilities:{tools:'supported'}, upstream:'vendor/new:v2', service:'fixture',
   rules:[{ stage:'request', op:'delete', path:'stream_options' }] });

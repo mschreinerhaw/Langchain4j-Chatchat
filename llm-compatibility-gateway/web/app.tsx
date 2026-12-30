@@ -91,6 +91,7 @@ async function stream(path: string, body: unknown, signal: AbortSignal, receive:
       for (const line of records) consume(line);
     }
     consume(pending+decoder.decode());
+    if(path==='check'&&!complete) throw new StreamInterrupted('未收到体检完成确认，请刷新查看已保存的结果');
     if(attempt&&!complete) throw new StreamInterrupted('连接已结束，但没有收到实验结果');
   } finally { reader.releaseLock(); }
 }
@@ -351,7 +352,7 @@ function App() {
   } else if (page === 'lab') {
     content = <Lab config={config} apiBaseUrl={tls?.apiBaseUrl ?? baseUrl()} trustFile={trustFile} />;
   } else if (page === 'checks') {
-    content = <Checks config={config} previous={status?.checks ?? []} refresh={refresh} />;
+    content = <Checks config={config} version={revision.version} previous={status?.checks ?? []} refresh={refresh} />;
   } else if (page === 'logs') {
     content = <Space direction="vertical" size={16} className="full">
       <RequestCapturePanel apply={applySuggestion} config={config} clients={tls?.clients ?? []} />
@@ -891,37 +892,105 @@ function payload(value: any) {
   return raw;
 }
 
-function Checks({ config, previous, refresh }: { config: Config; previous: Check[]; refresh: () => Promise<void> }) {
-  const [alias, setAlias] = useState(config.models[0]?.alias ?? '');
-  const [profile, setProfile] = useState<Profile>('generic');
-  const [results, setResults] = useState<Finding[]>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
-  const report = results ?? previous.find(check => check.model === alias && (check.profile ?? 'generic') === profile)?.findings ?? [];
+function Checks({ config, previous, refresh, version }: { config: Config; previous: Check[]; refresh: () => Promise<void>; version:number }) {
+  const services=config.services.filter(s=>s.enabled&&!/\/embeddings\/?$/.test(s.chatPath));
+  const models=config.models.filter(m=>m.enabled&&services.some(s=>s.id===m.service));
+  const options=models.map(m=>({value:m.alias,label:[m.displayName,m.alias].filter((x,i,a)=>x&&a.indexOf(x)===i).join(' · ')+' / '+(services.find(s=>s.id===m.service)?.name||m.service)}));
+  const [alias,setAlias]=useState(models[0]?.alias??'');
+  const [baseline,setBaseline]=useState<string>();
+  const [profile,setProfile]=useState<Profile>('generic');
+  const [runs,setRuns]=useState<Check[]>([]);
+  const [active,setActive]=useState('');
+  const [progress,setProgress]=useState('');
+  const [error,setError]=useState('');
+  const [confirm,setConfirm]=useState(false);
+  const controller=useRef<AbortController|null>(null);
+  useEffect(()=>()=>controller.current?.abort(),[]);
+  const busy=!!active;
+  const ids=baseline?[alias,baseline]:[alias];
+  const valid=ids.every(id=>options.some(o=>o.value===id))&&alias!==baseline;
+  const reports=ids.map(id=>runs.find(r=>r.model===id)??previous.find(r=>r.model===id&&(r.profile??'generic')===profile));
+  const report=reports[0]?.findings??[];
+  const tests=[...new Set(reports.flatMap(r=>r?.findings.map(f=>f.test)??[]))];
+  const rows=tests.map(test=>({test,items:reports.map(r=>r?.findings.find(f=>f.test===test))}));
+  const comparable=reports.every(r=>r?.time&&r.version===version);
+  const reset=()=>{setError('');setRuns([]);setProgress('');};
+  const run=async()=>{
+    if(controller.current||!valid)return;
+    reset();setConfirm(false);
+    const ctrl=new AbortController();
+    controller.current=ctrl;
+    const current=ids.map(model=>({model,version,profile,time:'',findings:[] as Finding[]}));
+    const update=()=>setRuns(current.map(r=>({...r,findings:[...r.findings]})));
+    update();
+    let index=0;
+    try {
+      for(const entry of current){
+        ctrl.signal.throwIfAborted();
+        index++;
+        setActive(entry.model);setProgress('正在连接管理接口');
+        await stream('check',{alias:entry.model,profile,events:true,version},ctrl.signal,row=>{
+          if(row.stage==='error')throw new Error(row.value.reason);
+          if(row.stage==='accepted')setProgress('网关已受理，等待上游响应');
+          if(row.stage==='heartbeat')setProgress('检测中，已等待 '+Math.round(row.ms/1000)+' 秒');
+          if(row.stage==='finding'){entry.findings.push(row.value);setProgress('已检查 '+entry.findings.length+' 项 · '+row.value.test);update();}
+          if(row.stage==='result'){
+            if(row.value.count!==entry.findings.length)throw new StreamInterrupted('返回项数不完整');
+            entry.time=row.value.time;update();
+          }
+        });
+      }
+      await refresh().catch(()=>setError('体检已完成，历史列表刷新失败，请刷新页面。'));
+    } catch(e){
+      setError((current[index-1]?.model??'')+' · '+(ctrl.signal.aborted?'已取消':(e as Error).message)+
+        (!ctrl.signal.aborted&&e instanceof StreamInterrupted?'。管理连接异常，请检查登录状态、网关与代理日志。无法据此判断模型兼容性。':'')+
+        (index<ids.length?' 后续模型未发起检测。':''));
+    } finally {controller.current=null;setActive('');}
+  };
+  const summary=(r?:Check)=>r?.time?'v'+r.version+' · '+new Date(r.time).toLocaleString()+' · 通过 '+r.findings.filter(f=>f.status==='PASS').length+'/'+r.findings.length:
+    r?.model===active?'正在检测':r?.findings.length?'未完成':'暂无本次结果';
+  const statusTag=(status:string)=><Tag color={{ PASS:'green',FAIL:'red',WARNING:'orange',UNSUPPORTED:'gold' }[String(status)]}>{status}</Tag>;
+  const exportReport=()=>{
+    const clean=reports.map(r=>r&&({...r,complete:!!r.time,findings:r.findings.map(({evidence,...f})=>f)}));
+    download('gateway-check.json',baseline?{profile,version,comparable,reports:clean}:{alias,profile,version:reports[0]?.version,time:reports[0]?.time,complete:!!reports[0]?.time,results:clean[0]?.findings});
+  };
   return <Space direction="vertical" size={16} className="full">
-    <Card><Space wrap><ModelSelect config={config} value={alias} change={value => { controller.current?.abort(); setAlias(value); setResults(undefined); }} />
-      <Select aria-label="兼容配置" value={profile} disabled={busy} options={profileOptions} onChange={value => { setProfile(value); setResults(undefined); }} />
-      <Button type="primary" disabled={!alias || busy} onClick={async () => {
-        setBusy(true); setError(''); setResults([]);
-        controller.current = new AbortController();
-        try { await stream('check', { alias, profile }, controller.current.signal, row => setResults(items => [...(items ?? []), row.value])); await refresh(); }
-        catch (error) { setError(controller.current.signal.aborted ? '检测已取消' : (error as Error).message); }
-        finally { setBusy(false); }
-      }}>{busy ? '检测中' : '运行体检'}</Button>
-      <Button disabled={!busy} onClick={() => controller.current?.abort()}>取消</Button>
-      <Button disabled={!report.length} onClick={() => download('gateway-check.json', { alias, profile, results: report.map(({ evidence: _evidence, ...item }) => item) })}>导出报告</Button>
-    </Space></Card>
-    {error && <Alert message={error} type="warning" showIcon />}
-    <Card title="检测明细"><Table rowKey="test" dataSource={report} pagination={false} expandable={{
+    <Card>
+      <Form layout="vertical"><Row gutter={16}>
+        <Col xs={24} lg={9}><Form.Item label="待测模型"><Select aria-label="待测模型" showSearch optionFilterProp="label" options={options} value={alias||undefined} disabled={busy}
+          onChange={id=>{reset();setAlias(id);if(id===baseline)setBaseline(undefined);}} /></Form.Item></Col>
+        <Col xs={24} lg={9}><Form.Item label="对照模型（可选）"><Select aria-label="对照模型" showSearch optionFilterProp="label" allowClear placeholder="选择云端标准模型或本地私有模型"
+          options={options.filter(o=>o.value!==alias)} value={baseline} disabled={busy} onChange={id=>{reset();setBaseline(id);}}/></Form.Item></Col>
+        <Col xs={24} lg={6}><Form.Item label="统一兼容配置"><Select aria-label="兼容配置" value={profile} disabled={busy} options={profileOptions} onChange={v=>{reset();setProfile(v);}}/></Form.Item></Col>
+      </Row></Form>
+      <Space wrap>
+        <Button type="primary" disabled={!valid||busy} onClick={()=>setConfirm(true)}>{busy?'检测中':baseline?'运行对比':'运行体检'}</Button>
+        <Button disabled={!busy} onClick={()=>controller.current?.abort()}>取消</Button>
+        <Button disabled={!tests.length||busy} onClick={exportReport}>导出报告</Button>
+        <Typography.Text type="secondary">选择模型可查看已有结果。运行时使用固定测试内容，按各自网关映射依次检测，不发送客户会话。</Typography.Text>
+      </Space>
+      <Modal open={confirm} title="确认运行兼容性检测" onCancel={()=>setConfirm(false)} onOk={run} okText="开始检测" cancelText="取消">
+        <p>{ids.join(' → ')}</p>每个模型会收到多次真实请求，可能产生费用。仅查看历史结果无需调用模型。
+      </Modal>
+    </Card>
+    {busy&&<Alert type="info" showIcon message={active+' · '+progress}/>}
+    {error&&<Alert message={error} type="warning" showIcon/>}
+    {!busy&&tests.length>0&&!comparable&&<Alert type="warning" showIcon message="结果缺失、未完成或与当前配置版本不同，仅供参考。"/>}
+    {baseline?<Card title="逐项对比" extra={comparable?'结果不同 '+rows.filter(r=>r.items[0]?.status!==r.items[1]?.status).length+' 项':undefined}>
+      <Table rowKey="test" pagination={false} dataSource={rows} scroll={{x:820}} locale={{emptyText:'暂无相同兼容配置的体检结果'}}
+        expandable={{rowExpandable:r=>r.items.some(f=>!!f?.evidence?.length),expandedRowRender:r=><Row gutter={12}>{ids.map((id,i)=><Col span={12} key={id}>{id}<Code value={json(r.items[i]?.evidence??[])}/></Col>)}</Row>}}
+        columns={[{title:'检测项',dataIndex:'test',width:190},...ids.map((id,i)=>({key:id,title:<>{id}<br/><Typography.Text type="secondary">{summary(reports[i])}</Typography.Text></>,
+          render:(_:unknown,r:typeof rows[number])=>{
+            const f=r.items[i];
+            return f?<>{statusTag(f.status)}{f.httpStatus&&'HTTP '+f.httpStatus}<div>{f.reason}</div>{f.status!=='PASS'&&<Typography.Text type="secondary">{f.suggestion}</Typography.Text>}</>:'未检测';
+          }}))]}/>
+    </Card>:<Card title={'检测明细 · '+summary(reports[0])}><Table rowKey="test" dataSource={report} pagination={false} locale={{emptyText:'尚无体检结果'}} expandable={{
       rowExpandable: item => Boolean(item.evidence?.length), expandedRowRender: item => <Code value={json(item.evidence)} />,
     }} columns={[
-      { title: '检测项', dataIndex: 'test' }, { title: '结果', dataIndex: 'status', render: status =>
-        <Tag color={{ PASS: 'green', FAIL: 'red', WARNING: 'orange', UNSUPPORTED: 'gold' }[String(status)]}>{status}</Tag> },
+      { title: '检测项', dataIndex: 'test' }, { title: '结果', dataIndex: 'status', render: statusTag },
       { title: 'HTTP', dataIndex: 'httpStatus' }, { title: '原因', dataIndex: 'reason' },
       { title: '建议', dataIndex: 'suggestion' }, { title: '本地影响', dataIndex: 'clineImpact' },
-    ]} /></Card>
+    ]} /></Card>}
     {previous.length > 0 && <Card title="模型检测对比"><Table rowKey="model" dataSource={previous} columns={[
       { title: '模型', dataIndex: 'model' }, { title: '配置版本', dataIndex: 'version' }, { title: '兼容配置', dataIndex: 'profile' },
       ...['PASS', 'FAIL', 'WARNING', 'UNSUPPORTED', 'UNVERIFIED'].map(status => ({

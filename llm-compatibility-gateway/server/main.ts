@@ -712,21 +712,37 @@ admin.post('/admin/protocol-probe', async (req,reply) => {
 });
 admin.post('/admin/check', async (req, reply) => {
   if (checking) throw new GatewayError(429, 'check_in_progress', '已有体检任务正在运行');
-  const { alias, profile } = z.object({ alias: z.string(), profile: profileSchema.default('generic') }).parse(req.body);
+  const { alias, profile, events, version } = z.object({ alias: z.string(), profile: profileSchema.default('generic'),
+    events:z.boolean().default(false),version:z.number().int().optional() }).parse(req.body);
   const snapshot = store.snapshot;
+  if (version !== undefined && version !== snapshot.version) throw new GatewayError(409,'config_changed','配置已更新，请刷新后按同一版本检测');
   const model = snapshot.config.models.find(item => item.alias === alias);
   const service = snapshot.config.services.find(item => item.id === model?.service);
   if (!model || !service) throw invalid('模型映射不存在');
+  if (!model.enabled || !service.enabled || isEmbeddingService(service)) throw invalid('请选择已启用的对话模型及服务');
   checking = true;
   const client = downstream(reply);
+  const start = Date.now();
+  const frame = (stage:string,value:unknown) => client.write(JSON.stringify({stage,value,ms:Date.now()-start})+'\n');
+  let heartbeat:ReturnType<typeof setInterval>|undefined;
   try {
     client.start('application/x-ndjson; charset=utf-8');
+    reply.raw.flushHeaders();
+    if (events) {
+      await frame('accepted',{alias,profile,version:snapshot.version});
+      heartbeat=setInterval(()=>{
+        if (!reply.raw.writableNeedDrain && !client.abort.signal.aborted)
+          void frame('heartbeat',{}).catch(()=>client.abort.abort());
+      },10000);
+    }
     const results = await diagnose(withProfile(model, profile), service, client.abort.signal, suppliedSecrets,
-      async finding => client.write(JSON.stringify({ value: finding }) + '\n'));
+      finding => frame('finding',finding));
+    client.abort.signal.throwIfAborted();
     store.saveCheck(alias, snapshot.version, results, profile);
+    if(events) await frame('result',{count:results.length,time:new Date().toISOString()});
   } catch (error) {
-    if (!client.abort.signal.aborted) await client.write(JSON.stringify({ value: { test: '诊断', status: 'FAIL', reason: translate(error).message } }) + '\n');
-  } finally { checking = false; if (client.started) client.end(); }
+    if (!client.abort.signal.aborted) await frame('error',{test:'诊断',status:'FAIL',reason:translate(error).message});
+  } finally { clearInterval(heartbeat); checking = false; if (client.started) client.end(); }
 });
 
 await admin.register(staticFiles, { root: fileURLToPath(new URL('../web/', import.meta.url)), index: 'index.html', cacheControl: false });

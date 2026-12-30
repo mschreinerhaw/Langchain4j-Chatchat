@@ -1,0 +1,6 @@
+[
+ {"format":"qwen","raw":"<tool_call>\n<function=lookup>\n<parameter=city>\n上海\n</parameter>\n</function>\n</tool_call>","expected":[["lookup",{"city":"上海"}]]},
+ {"format":"qwen","raw":"<think>分析</think>\n\n<tool_call>\n<function=python>\n<parameter=code>\nfor i in range(3):\n    print('中文', i < 2)\n</parameter>\n<parameter=options>\n{\"items\":[1,true,null,{\"k\":\"行\"}]}\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=lookup>\n<parameter=city>\n北京\n</parameter>\n</function>\n</tool_call>","expected":[["python",{"code":"for i in range(3):\n    print('中文', i < 2)","options":{"items":[1,true,null,{"k":"行"}]}}],["lookup",{"city":"北京"}]],"reasoning":"分析"},
+ {"format":"deepseek","raw":"\n\n<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"lookup\">\n<｜DSML｜parameter name=\"city\" string=\"true\">深圳</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜function_calls>","expected":[["lookup",{"city":"深圳"}]]},
+ {"format":"glm","raw":"<tool_call>lookup<arg_key>city</arg_key><arg_value>成都</arg_value></tool_call>","expected":[["lookup",{"city":"成都"}]]}
+]

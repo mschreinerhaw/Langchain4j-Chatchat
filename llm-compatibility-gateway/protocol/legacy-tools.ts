@@ -10,9 +10,33 @@ const toolName = /^[A-Za-z0-9_-]{1,64}$/;
 const legacyLimit = 65_536;
 const requestError = (message: string) => new GatewayError(422, 'unsupported_tool_protocol', message);
 const schemaOptions = { strict:false, addUsedSchema:false, validateFormats:false };
-const schemaEngine = new Ajv(schemaOptions);
-const schema2019 = new Ajv2019(schemaOptions);
-const schema2020 = new Ajv2020(schemaOptions);
+// Ajv retains generated functions in the compiler scope even after removeSchema.
+// Bound each dialect's whole compiler generation, including unsuccessful builds.
+function validators(create:()=>Ajv) {
+  let engine:Ajv|undefined, attempts=0, bytes=0;
+  const compiled=new Map<string,ValidateFunction>();
+  return (key:string,size:number)=>{
+    const hit=compiled.get(key);
+    if(hit)return hit;
+    if(!engine||attempts>=64||bytes+size>524288){
+      compiled.clear();
+      engine=create();
+      attempts=bytes=0;
+    }
+    attempts++;
+    bytes+=size;
+    // Compile a private copy of the exact JSON key. Never cache a request or its arguments.
+    const schema=JSON.parse(key);
+    try{
+      const validate=engine.compile(schema);
+      compiled.set(key,validate);
+      return validate;
+    }finally{engine.removeSchema(schema);}
+  };
+}
+const schemaEngine=validators(()=>new Ajv(schemaOptions));
+const schema2019=validators(()=>new Ajv2019(schemaOptions));
+const schema2020=validators(()=>new Ajv2020(schemaOptions));
 
 export function legacyRequest(body: JsonObject): JsonObject {
   const requested = Array.isArray(body.tools) ? body.tools : [];
@@ -72,6 +96,40 @@ export function legacyRequest(body: JsonObject): JsonObject {
   return { ...rest, messages, ...(functions.length ? { functions } : {}), ...(selection !== undefined ? { function_call:selection } : {}) };
 }
 
+export function compileTool(entry: JsonObject) {
+  const schema = (entry.parameters ?? { type:'object' }) as JsonObject;
+  const dialect = typeof schema.$schema === 'string' ? schema.$schema.replace(/#$/, '') : undefined;
+  const engine = dialect === 'https://json-schema.org/draft/2020-12/schema' ? schema2020
+    : dialect === 'https://json-schema.org/draft/2019-09/schema' ? schema2019 : schemaEngine;
+  try {
+    const key=JSON.stringify(schema,(_key,value)=>{
+      if(typeof value==='number'&&!Number.isFinite(value))throw Error();
+      return value;
+    });
+    const size=Buffer.byteLength(key);
+    if(size>legacyLimit)throw requestError('工具 JSON Schema 超过适配上限');
+    return engine(key,size);
+  } catch {
+    throw requestError('无法校验工具 JSON Schema');
+  }
+}
+
+export function validateTool(validate: ValidateFunction | undefined, text: string, ordinal?: number) {
+  if (!validate || '$async' in validate) throw protocolError('上游调用了当前请求未允许的函数');
+  let args: unknown;
+  try { args = JSON.parse(text); }
+  catch { throw protocolError('上游工具参数不是完整 JSON'); }
+  let valid = false;
+  try { valid = isObject(args) && validate(args); }
+  catch { /* Validator failure is also a protocol error. */ }
+  if (!valid) {
+    const keyword=validate.errors?.[0]?.keyword;
+    const rule=keyword && ['type','required','additionalProperties','enum','const','pattern','minItems','maxItems','oneOf','anyOf','minimum','maximum','minLength','maxLength'].includes(keyword)?keyword:'validation';
+    // Do not log Ajv params, paths, messages, values or customer schema names.
+    throw protocolError('上游工具参数不符合 JSON Schema'+(ordinal===undefined?'':' [schema] #'+ordinal+' '+rule));
+  }
+}
+
 export class LegacyToolResponse {
   private readonly id = randomUUID().replaceAll('-', '');
   private readonly validators = new Map<string, ValidateFunction>();
@@ -82,16 +140,7 @@ export class LegacyToolResponse {
     const selected = isObject(request.function_call) ? request.function_call.name : undefined;
     for (const entry of request.functions as JsonObject[]) {
       if (selected !== undefined && entry.name !== selected) continue;
-      const schema = (entry.parameters ?? { type:'object' }) as JsonObject;
-      const dialect = typeof schema.$schema === 'string' ? schema.$schema.replace(/#$/, '') : undefined;
-      const engine = dialect === 'https://json-schema.org/draft/2020-12/schema' ? schema2020
-        : dialect === 'https://json-schema.org/draft/2019-09/schema' ? schema2019 : schemaEngine;
-      try {
-        if (Buffer.byteLength(JSON.stringify(schema)) > legacyLimit) throw requestError('工具 JSON Schema 超过适配上限');
-        this.validators.set(String(entry.name), engine.compile(schema));
-      } catch {
-        throw requestError('无法校验工具 JSON Schema');
-      } finally { engine.removeSchema(schema); }
+      this.validators.set(String(entry.name), compileTool(entry));
     }
   }
 
@@ -120,15 +169,7 @@ export class LegacyToolResponse {
       return;
     }
     if (!call) throw protocolError('上游报告工具调用结束但缺少调用内容');
-    const validate = this.validators.get(call.name);
-    if (!validate) throw protocolError('上游调用了当前请求未允许的函数');
-    let args: unknown;
-    try { args = JSON.parse(call.text); }
-    catch { throw protocolError('上游工具参数不是完整 JSON'); }
-    let valid = false;
-    try { valid = isObject(args) && validate(args); }
-    catch { /* Validator failure is also a protocol error. */ }
-    if (!valid) throw protocolError('上游工具参数不符合 JSON Schema');
+    validateTool(this.validators.get(call.name), call.text);
     this.arguments.delete(id);
     const normalized = { id:`call_${this.id}_${id}`, type:'function', function:{ name:call.name, arguments:call.text } };
     message.tool_calls = [Object.hasOwn(choice, 'delta') ? { index:0, ...normalized } : normalized];

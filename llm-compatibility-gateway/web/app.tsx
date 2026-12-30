@@ -1,3 +1,5 @@
+import zhCN from 'antd/es/locale/zh_CN.js';
+import {CaptureHistory} from './capture-history.js';
 import { RequestParameters } from './request-parameters.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,7 +18,8 @@ import type { TrafficRange, TrafficTrend } from '../server/traffic.js';
 import clineCatalog from './cline-models.json' with { type: 'json' };
 
 type Revision = { version: number; config: Config; allowedOrigins?: string[]; apiBaseUrl?: string };
-type Overview = { overview: Record<string, string | number | null>; metrics: Record<string, unknown>[]; checks: Check[]; traffic: TrafficTrend };
+type ProbeResult = Awaited<ReturnType<typeof import('../server/protocol-probe.js').protocolProbe>>;
+type Overview = { protocol:ReturnType<typeof import('../server/protocol-observation.js').protocolSummary>; overview: Record<string, string | number | null>; metrics: Record<string, unknown>[]; checks: Check[]; traffic: TrafficTrend };
 type Check = { model: string; time: string; version: number; profile?: Profile; findings: Finding[] };
 type Finding = { test: string; status: string; reason: string; httpStatus?: number; suggestion?: string; clineImpact?: string; evidence?: unknown[] };
 type Trace = { stage: string; ms: number; value: any };
@@ -134,8 +137,10 @@ function App() {
   const refreshId = useRef(0);
   const [tls, setTls] = useState<TlsStatus>();
   const [error, setError] = useState('');
+  const [historyModel,setHistoryModel]=useState<Model>();
   const [editor, setEditor] = useState<{ kind: 'model' | 'service'; key?: string; value: any }>();
   const [deletion, setDeletion] = useState<{ kind: 'model' | 'service'; key: string }>();
+  const [modal,dialogs]=Modal.useModal();
   const [toast, context] = message.useMessage();
   const refresh = async () => {
     const id = ++refreshId.current;
@@ -151,7 +156,7 @@ function App() {
   useEffect(() => {
     const logout = () => {
       refreshId.current++;
-      setRevision(undefined); setStatus(undefined); setTls(undefined); setEditor(undefined);
+      setHistoryModel(undefined);setRevision(undefined); setStatus(undefined); setTls(undefined); setEditor(undefined);
       setDeletion(undefined);
     };
     window.addEventListener('gateway-logout', logout);
@@ -174,11 +179,49 @@ function App() {
   if (!revision) return <Login onLogin={load} />;
   const { config, version } = revision;
   const trustFile = tls?.certificate?.hasCa ? tls.certificate.selfSigned ? 'gateway-server.crt' : 'gateway-ca.crt' : undefined;
+  function applySuggestion(row:Model,suggestion:NonNullable<Model['protocol']>){
+    setHistoryModel(undefined);
+    setEditor({kind:'model',key:row.alias,value:{...row,processingMode:'CUSTOM',protocol:{...row.protocol,...suggestion}}});
+  }
+  function detect(row:Model){
+    modal.confirm({title:'协议兼容性检测 · '+row.alias,
+      content:'将通过通用配置向主上游发送一次流式请求，可能产生费用。不会执行工具、重试或发布配置。',
+      okText:'发送一次',cancelText:'取消',
+      onOk:()=>attempt(async()=>{
+        const r=await api<ProbeResult>('protocol-probe','POST',{alias:row.alias,version});
+        const content=<Space direction="vertical">
+          <span>上游协议　{r.detected}　结束原因　{r.finish??'未收到'}</span>
+          <span>推理分离　{{separated:'已分离',unobserved:'未观察到推理',unseparated:'未确认分离'}[r.reasoning as 'separated'|'unobserved'|'unseparated']}</span>
+          <span>当前配置　{r.current?'已恢复唯一预期调用':'未验证通过'}</span>
+          {r.error&&<Alert type="warning" message={r.error}/>}
+          <span>{r.limited?'响应超出检测上限':r.framework?'由 LiteLLM 处理':r.suggested?
+            '本次响应回放建议 '+JSON.stringify(r.suggested):'证据不足，保留原配置'}</span>
+          <span>仅代表本次响应。预填后仍须核对规则并发布。</span>
+        </Space>;
+        const title='协议检测结果 · '+row.alias;
+        if(!r.suggested||r.current&&r.reasoning!=='unseparated')modal.info({title,content});
+        else modal.confirm({title,content,okText:'预填配置',cancelText:'保留原配置',
+          onOk:()=>applySuggestion(row,r.suggested!)});
+      })});
+  }
   const publish = async (next: Config) => {
     const saved = await api<Revision>('config', 'PUT', { version, config: next });
     setRevision(saved); setEditor(undefined);
     void refresh().catch(() => {});
-    void toast.success('已发布配置 v' + saved.version);
+    if (editor?.kind !== 'model') { void toast.success('已发布配置 v' + saved.version); return; }
+    try {
+      const actual = await api<Revision>('config');
+      const matches = actual.version === saved.version && next.models.every(expected => {
+        const row = actual.config.models.find(m => m.alias === expected.alias);
+        return row && row.protocol?.tools === expected.protocol?.tools &&
+          row.protocol?.allowToolText === expected.protocol?.allowToolText;
+      });
+      setRevision(prev => !prev || prev.version <= actual.version ? actual : prev);
+      if (matches) void toast.success('已发布配置 v' + saved.version + '，解析器与正文混排已回读核对');
+      else modal.warning({title:'发布后配置不一致',content:'请刷新模型映射，核对版本、解析器和正文混排后再使用。'});
+    } catch {
+      modal.warning({title:'已发布，未能回读配置',content:'请刷新模型映射确认配置，无需重复发布。'});
+    }
   };
   const remove = (kind: 'service' | 'model', key: string) => setDeletion({ kind, key });
   const go = (next: Page) => { setError(''); setPage(next); };
@@ -235,7 +278,17 @@ function App() {
       <Table rowKey="alias" dataSource={config.models} scroll={{ x: 960 }} columns={[
         { title: '上游模型 ID → 支持模型', render: (_, row) => <>{row.upstream} → <strong>{row.alias}</strong></> },
         { title: '服务', dataIndex: 'service' },
-        { title: '协议处理', render: (_, row) => row.processingMode ?? '沿用现有规则' },
+        { title: '协议处理', render: (_, row) => {
+          const service = config.services.find(s => s.id === row.service);
+          const p = { ...service?.protocol, ...row.protocol };
+          const native = p.tools && !['openai','legacy-functions'].includes(p.tools) &&
+            row.processingMode !== 'DIRECT' && !service?.framework?.startsWith('litellm');
+          return <div>{row.processingMode ?? '沿用现有规则'}
+            {native && <div><strong>{p.tools === 'qwen25' ? 'Qwen2.5 · JSON' : p.tools}</strong>
+              <div><Tag color={p.allowToolText ? 'green' : 'default'}>正文混排 · {p.allowToolText ? '开启' : '关闭'}</Tag>
+              {row.protocol?.allowToolText === undefined && <small>继承</small>}</div></div>}
+          </div>;
+        } },
         { title: '上下文 / 输出', render: (_, row) => (row.contextWindow ?? '—') + ' / ' + (row.maxOutput ?? '—') },
         { title: '能力配置', render: (_, row) => <Space wrap>{Object.entries(capNames).map(([key, label]) =>
           <Tag key={key}>{label} · {capLabels[row.capabilities[key as keyof Model['capabilities']] ?? 'unverified']}</Tag>)}</Space> },
@@ -245,6 +298,8 @@ function App() {
         { title: '状态', render: (_, row) => <Tag color={row.enabled ? 'green' : 'default'}>{row.enabled ? '启用' : '停用'}</Tag> },
         { title: '操作', render: (_, row) => <Space>
           <Button size="small" onClick={() => setEditor({ kind: 'model', key: row.alias, value: row })}>编辑</Button>
+          <Button size="small" onClick={()=>setHistoryModel(row)}>历史协议诊断</Button>
+          <Button size="small" disabled={!row.enabled} onClick={()=>detect(row)}>手动轻量检测</Button>
           <Button size="small" danger onClick={() => remove('model', row.alias)}>删除</Button>
         </Space> },
       ]} />
@@ -257,7 +312,14 @@ function App() {
     content = <Checks config={config} previous={status?.checks ?? []} refresh={refresh} />;
   } else if (page === 'logs') {
     content = <Space direction="vertical" size={16} className="full">
-      <RequestCapturePanel config={config} clients={tls?.clients ?? []} />
+      <RequestCapturePanel apply={applySuggestion} config={config} clients={tls?.clients ?? []} />
+      <Card title="协议监控 · 最近 1000 条请求">
+        <Table size="small" rowKey="model" scroll={{x:1050}} dataSource={status?.protocol}
+          columns={Object.entries({model:'模型',requests:'观测请求',attempts:'原生解析请求',calls:'恢复调用',rate:'请求成功率',
+            unknown:'未识别',invalid:'参数失败',truncated:'截断拒绝',p95:'P95 毫秒',leaked:'正文标记',shadow:'影子请求',different:'输出差异',rejected:'候选拒绝',incomplete:'未完成'})
+            .map(([dataIndex,title])=>({dataIndex,title,render:(value:unknown)=>value==null?'—':String(value)+(dataIndex==='rate'?'%':'')}))}/>
+        <Typography.Text type="secondary">按最终路由统计。耗时为每次原生解析请求累计的协议处理时间。正文标记包含代码示例等线索。</Typography.Text>
+      </Card>
       <Card extra={<Button onClick={() => attempt(refresh)}>刷新</Button>}><Metrics rows={status?.metrics} /></Card>
     </Space>;
   } else if (page === 'tls') {
@@ -268,7 +330,11 @@ function App() {
     content = <History key={version} revision={revision} attempt={attempt} restored={async () => { await load(); void toast.success('配置已恢复'); }} />;
   }
   return <Layout className="shell">
-    {context}
+    {context}{dialogs}
+    <Modal width="90%" open={!!historyModel} title="优先诊断最近的捕获报文" footer={null}
+      destroyOnHidden onCancel={()=>setHistoryModel(undefined)}>
+      {historyModel&&<CaptureHistory config={config} only={historyModel} apply={applySuggestion}/>}
+    </Modal>
     <Layout.Sider width={220} breakpoint="lg" collapsedWidth={60} className="sidebar">
       <div className="brand"><div className="brand-mark">G</div><strong>LLM 兼容网关</strong></div>
       <Menu theme="dark" mode="inline" selectedKeys={[page]} onClick={({ key }) => go(key as Page)}
@@ -340,7 +406,20 @@ function Edit({ editor, config, close, save }: {
   const [busy, setBusy] = useState(false);
   const service = editor.kind === 'service';
   const initial = { ...editor.value, apiKey: undefined };
-  const initialForm = { ...initial, protocolText: initial.protocol ? json(initial.protocol) : '',
+  const protocolFields = { ...initial.protocol };
+  function patchProtocol(change: Record<string, unknown>) {
+    const value = form.getFieldValue('protocolText')?.trim();
+    try {
+      const p = value ? JSON.parse(value) : {};
+      if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error();
+      const text = json({ ...p, ...change });
+      form.setFieldValue('protocolText', text === '{}' ? '' : text);
+      setError('');
+    } catch { setError('请先修正协议适配配置中的 JSON 对象，再调整解析器或正文混排。'); }
+  }
+  const initialForm = { ...initial, strategy: !service && 'shadowAdaptive' in initial && initial.shadowAdaptive?'shadow':
+    initial.protocol?.tools==='adaptive'?'adaptive':initial.protocol?.allowToolText===false && initial.protocol.tools && !['field-auto','deepseek-v4-json'].includes(initial.protocol.tools)?'strict':'existing', parser: initial.protocol?.tools,
+    protocolText: Object.keys(protocolFields).length ? json(protocolFields) : '',
     ...(service ? {} : { requestTimeoutMinutes: initial.requestTimeoutMinutes ?? (editor.key ? -1 : 5) }) };
   const used = new Set(config.models.filter(model => model.alias !== editor.key).map(model => model.alias));
   const modelOptions = clineCatalog.modelIds.filter(id => !used.has(id)).map(id => ({ value: id, label: id }));
@@ -352,11 +431,32 @@ function Edit({ editor, config, close, save }: {
   return <Modal open title={(editor.key ? '编辑' : '新增') + (service ? '上游服务' : '模型映射')} width={700} onCancel={close}
     onOk={() => form.submit()} okText="验证并发布" cancelText="取消" confirmLoading={busy}>
     {error && <Alert type="error" message={error} showIcon />}
-    <Form form={form} layout="vertical" initialValues={initialForm} onFinish={async ({ protocolText, ...values }) => {
+    <Form form={form} layout="vertical" initialValues={initialForm} onValuesChange={change => {
+      if (service || !('protocolText' in change)) return;
+      try {
+        const p = JSON.parse(change.protocolText.trim() || '{}');
+        if (p && typeof p === 'object' && !Array.isArray(p)) {
+          form.setFieldValue('parser', p.tools);
+          if (p.tools === 'adaptive') form.setFieldValue('strategy','adaptive');
+          else if (form.getFieldValue('strategy') === 'adaptive' || (form.getFieldValue('strategy') === 'strict' && p.allowToolText !== false)) form.setFieldValue('strategy','existing');
+          if (p.tools && !['openai','legacy-functions'].includes(p.tools)) form.setFieldValue('processingMode','CUSTOM');
+        }
+      } catch { /* Allow incomplete JSON while editing. */ }
+    }} onFinish={async ({ protocolText, parser, strategy, ...values }) => {
       setBusy(true); setError('');
       try {
         const key = values.clearKey ? '' : values.apiKey || undefined;
-        const protocol = protocolText?.trim() ? JSON.parse(protocolText) : undefined;
+        let protocol = protocolText?.trim() ? JSON.parse(protocolText) : undefined;
+        if (protocol !== undefined && (!protocol || typeof protocol !== 'object' || Array.isArray(protocol)))
+          throw Error('协议适配配置必须是 JSON 对象');
+        if (!service && protocol?.tools !== parser) throw Error('工具解析器与 JSON 不一致，请重新选择解析器。');
+        if (!service) {
+          if(strategy==='adaptive')protocol={...protocol,tools:'adaptive',allowToolText:protocol?.allowToolText??true};
+          else if(strategy==='strict')protocol={...protocol,tools:parser??'openai',allowToolText:false};
+          else if(parser)protocol={...protocol,tools:parser};
+          if(strategy==='shadow')values.shadowAdaptive=true;
+          else values.shadowAdaptive=undefined;
+        }
         await save(service ? { ...initial, ...values, protocol, origin: normalizeUpstreamUrl(values.origin), apiKey: key }
           : { ...initial, ...values, protocol, displayName: values.displayName?.trim() || undefined });
       } catch (error) { setError((error as Error).message); }
@@ -410,6 +510,49 @@ function Edit({ editor, config, close, save }: {
             { value:'CUSTOM', label:'CUSTOM · 既有协议兼容规则' },
           ]} />
         </Form.Item>
+        <Form.Item name="strategy" label="协议策略" extra="使用现有配置版本发布，配置与审计中可回滚。影子模式仅比较候选 V6，不改变当前下游输出。">
+          <Select onChange={value=>{
+            if(value!=='existing')form.setFieldValue('processingMode','CUSTOM');
+            if(value==='adaptive'){
+              form.setFieldValue('parser','adaptive');
+              patchProtocol({tools:'adaptive',allowToolText:true});
+            }
+            if(value==='strict'){
+              const selected=form.getFieldValue('parser');
+              const tools=!selected||['adaptive','field-auto','deepseek-v4-json'].includes(selected)?'openai':selected;
+              form.setFieldValue('parser',tools);
+              patchProtocol({tools,allowToolText:false});
+            }
+          }} options={[
+            {value:'existing',label:'保留原策略 / 继承'},
+            {value:'strict',label:'严格 · 指定单一解析器，禁止正文混排'},
+            {value:'adaptive',label:'自适应 · V6，仅用于可信模板'},
+            {value:'shadow',label:'影子验证 · 当前解析器输出，V6 旁路评估'}
+          ]}/>
+        </Form.Item>
+        <Form.Item name="parser" label="工具解析器" extra="留空继承服务配置。选择 OpenAI 可关闭原生解析，也可在配置与审计中回滚版本。">
+          <Select allowClear placeholder="继承服务配置" onChange={value => {
+            if(value==='adaptive')form.setFieldValue('strategy','adaptive');
+            else if(form.getFieldValue('strategy')==='adaptive'||(form.getFieldValue('strategy')==='strict'&&['field-auto','deepseek-v4-json'].includes(value)))form.setFieldValue('strategy','existing');
+            patchProtocol({tools:value});
+            if (value && !['openai','legacy-functions'].includes(value)) form.setFieldValue('processingMode', 'CUSTOM');
+          }} options={[
+            {value:'openai', label:'OpenAI · 标准工具调用'},
+            {value:'legacy-functions', label:'Legacy · function_call'},
+            {value:'qwen25', label:'Qwen2.5 · JSON'},
+            {value:'qwen-json', label:'通用 <tool_call> JSON · Qwen3 等'},
+            {value:'qwen', label:'Qwen Coder / 3.5+ · Function XML'},
+            {value:'deepseek-v3', label:'DeepSeek V3 / R1 · JSON 代码块'},
+            {value:'deepseek-v31', label:'DeepSeek V3.1 · JSON'},
+            {value:'adaptive', label:'V6 · 自适应 JSON / XML / DSML / GLM'},
+            {value:'field-auto', label:'现场兼容 · Function XML / JSON / V4 DSML'},
+            {value:'deepseek-v4-json', label:'DeepSeek V4 · DSML 或 <tool_call> JSON'},
+            {value:'deepseek-v4', label:'DeepSeek V4 · DSML tool_calls'},
+            {value:'deepseek-v41', label:'DeepSeek V4.1 · DSML calls'},
+            {value:'deepseek', label:'DeepSeek V3.2 · DSML'},
+            {value:'glm', label:'GLM · arg_key / arg_value'},
+          ]} />
+        </Form.Item>
         <Row gutter={16}><Col span={12}>{count('contextWindow', '上下文窗口')}</Col><Col span={12}>{count('maxOutput', '最大输出 Token')}</Col></Row>
         <RequestParameters />
         <Form.Item name="requestTimeoutMinutes" label="请求总时限（分钟）"
@@ -422,8 +565,20 @@ function Edit({ editor, config, close, save }: {
           <Form.Item name={['capabilities', name]} label={label}><Select options={Object.entries(capLabels).map(([value, label]) => ({ value, label }))} /></Form.Item>
         </Col>)}</Row>
       </>}
+      {!service && <Form.Item noStyle shouldUpdate>{() => {
+        let p;
+        try { p = JSON.parse(form.getFieldValue('protocolText')?.trim() || '{}'); } catch { return null; }
+        const inherited = config.services.find(s => s.id === form.getFieldValue('service'))?.protocol;
+        return <Form.Item label="正文混排" extra="仅对可信模型开启。修改配置后点击验证并发布。">
+          <Select aria-label="正文混排" value={p?.allowToolText === undefined ? 'inherit' : p.allowToolText ? 'on' : 'off'}
+            disabled={form.getFieldValue('strategy') === 'strict'}
+            onChange={v => patchProtocol({allowToolText:v === 'inherit' ? undefined : v === 'on'})}
+            options={[{value:'inherit',label:'继承服务配置（'+(inherited?.allowToolText?'开启':'关闭')+'）'},
+              {value:'on',label:'开启正文混排'},{value:'off',label:'关闭正文混排'}]}/>
+        </Form.Item>;
+      }}</Form.Item>}
       <Form.Item name="protocolText" label="协议适配配置"
-        extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值。留空继承上游服务配置。'}>
+        extra={service ? '服务默认值，模型可覆盖。支持 tools、reasoning、images、usage、usageEvent 和 doneEvent。' : '模型覆盖值，与工具解析器和正文混排同步。删除字段将继承服务配置。'}>
         <Input.TextArea rows={3} placeholder={'{"tools":"legacy-functions","reasoning":"reasoning-field"}'} />
       </Form.Item>
       <Form.Item name="enabled" valuePropName="checked"><Checkbox>启用</Checkbox></Form.Item>
@@ -611,7 +766,7 @@ function Lab({ config, apiBaseUrl, trustFile }: { config: Config; apiBaseUrl: st
       description={state.value.error?.message} />}
     {(transport || compatibility) && <Row gutter={[16, 16]}>
       {transport && <Col xs={24} xl={12}><Card title="HTTPS 连接及认证"><Code value={json(transport.value)} /></Card></Col>}
-      {compatibility && <Col xs={24} xl={12}><Card title="客户端协议兼容性"><Code value={json(compatibility.value)} /></Card></Col>}
+      {compatibility && <Col xs={24} xl={12}><Card title="客户端协议兼容性">{compatibility.value?.nativeToolRequest === false && <Alert type="info" message="本次请求未携带工具，仅验证普通对话。请在请求日志中选择实际工具请求进行离线诊断。" />}<Code value={json(compatibility.value)} /></Card></Col>}
     </Row>}
     <Row gutter={[16, 16]}>{Object.entries(stages).map(([key, label]) => <Col xs={24} xl={12} key={key}><Card title={label}>
       {current.filter(record => record.stage === key).length ? <Code value={current.filter(record => record.stage === key)
@@ -671,6 +826,8 @@ function Checks({ config, previous, refresh }: { config: Config; previous: Check
   </Space>;
 }
 type CaptureStatus = {
+  rows?:{id:string;alias:string;clientId:string;capturedAt:string;expiresAt:number;result?:{status?:number;elapsedMs?:number};exportable:boolean}[];
+  exportable?:boolean;
   state: 'idle' | 'armed' | 'captured';
   alias?: string;
   clientId?: string;
@@ -683,7 +840,11 @@ type CaptureStatus = {
   };
 };
 
-function RequestCapturePanel({ config, clients }: { config: Config; clients: TlsStatus['clients'] }) {
+function RequestCapturePanel({ config, clients,apply }: {apply:React.ComponentProps<typeof CaptureHistory>['apply']; config: Config; clients: TlsStatus['clients'] }) {
+  const [tab,setTab]=useState('history');
+  const [selected,setSelected]=useState<string>();
+  const [page,setPage]=useState(1);
+  const [size,setSize]=useState(5);
   const [alias, setAlias] = useState('');
   const [clientId, setClientId] = useState<string>();
   const [status, setStatus] = useState<CaptureStatus>({ state: 'idle' });
@@ -692,45 +853,80 @@ function RequestCapturePanel({ config, clients }: { config: Config; clients: Tls
   const operation = useRef(0);
   const pending = useRef(false);
   useEffect(() => {
+    if(tab!=='preview'){
+      setStatus({state:'idle'});
+      return;
+    }
     let visible = true;
+    let loading=false;
     const load = async () => {
-      if (pending.current) return;
+      if (pending.current||loading) return;
+      loading=true;
       const sequence = operation.current;
       try {
-        const value = await api<CaptureStatus>('request-capture');
-        if (visible && sequence === operation.current) setStatus(value);
+        const value = await api<CaptureStatus>('request-capture'+(selected?'?id='+selected:''));
+        if(visible&&sequence===operation.current){
+          setStatus(value);
+          if(selected&&!value.evidence)setSelected(undefined);
+          setPage(p=>Math.min(p,Math.max(1,Math.ceil((value.rows?.length??0)/size))));
+        }
       } catch (error) {
         if (visible && sequence === operation.current) setError((error as Error).message);
-      }
+      } finally {loading=false;}
     };
     void load();
     const timer = setInterval(load, 2000);
     return () => { visible = false; clearInterval(timer); };
-  }, []);
+  }, [tab,selected,size]);
   async function change(method: 'POST' | 'DELETE') {
     operation.current++;
     pending.current = true;
     setError('');
     setBusy(true);
     try {
+      setSelected(undefined);setPage(1);
       setStatus(await api<CaptureStatus>('request-capture', method, method === 'POST' ? { alias, clientId } : undefined));
     } catch (error) { setError((error as Error).message); }
     finally { pending.current = false; setBusy(false); }
   }
-  const evidence = status.evidence;
-  return <Card title="捕获请求">
-    <Space direction="vertical" className="full">
-      <Typography.Text type="secondary">捕获两分钟内下一条匹配的真实模型请求。正文、图片、工具实参和密钥已遮蔽，结果仅在本会话保留五分钟。</Typography.Text>
+  const evidence = selected&&status.evidence?.gatewayRequestId!==selected?undefined:status.evidence;
+  const preview=<Space direction="vertical" className="full" size={14}>
+      <Typography.Text type="secondary">每次捕获两分钟内下一条匹配请求。正文、图片、工具实参和密钥已遮蔽。每条仅在本会话保留五分钟，最多 50 条。</Typography.Text>
       <Space wrap>
         <ModelSelect config={config} value={alias} change={value => { setAlias(value); setClientId(undefined); }} disabled={busy} />
         <Select aria-label="客户端" value={clientId} allowClear placeholder="全部客户端" onChange={setClientId} disabled={busy}
           style={{ minWidth: 170 }} options={clients.filter(client => client.models.includes('*') || client.models.includes(alias))
             .map(client => ({ value: client.id, label: client.id }))} />
         <Button type="primary" disabled={!alias || busy} onClick={() => void change('POST')}>捕获下一条</Button>
-        <Button disabled={status.state === 'idle' || busy} onClick={() => void change('DELETE')}>清除</Button>
+        <Button disabled={!evidence||!status.exportable||busy} onClick={async()=>{
+          try{
+            const data=await api('request-capture/export?id='+evidence!.gatewayRequestId);
+            download('protocol-'+Date.now()+'.json',data);
+          }catch(e){setError((e as Error).message);}
+        }}>导出脱敏协议结构</Button>
+        {evidence?.result&&!status.exportable&&<span>无可导出响应、格式不支持或超过采集上限</span>}
+        <Button disabled={status.state === 'idle' || busy} onClick={() => void change('DELETE')}>清除全部预览</Button>
       </Space>
       {error && <Alert type="warning" message={error} showIcon />}
       {status.state === 'armed' && <Alert type="info" showIcon message={`等待 ${status.alias}${status.clientId ? ' · ' + status.clientId : ''} 的请求`} />}
+      <Table size="small" rowKey="id" dataSource={status.rows??[]} scroll={{x:900}}
+        locale={{emptyText:'暂无临时预览，请选择模型后点击「捕获下一条」'}}
+        pagination={{current:page,pageSize:size,showSizeChanger:true,pageSizeOptions:[5,10,20,50],
+          showQuickJumper:true,showTotal:(n,[a,b])=>a+'–'+b+' / 共 '+n+' 条',
+          onChange:(p,s)=>{
+            const next=s===size?p:1;
+            setPage(next);setSize(s);setSelected(status.rows?.[(next-1)*s]?.id);
+          }}}
+        columns={[
+          {title:'捕获时间',render:(_,r)=>new Date(r.capturedAt).toLocaleString()},
+          {title:'模型',dataIndex:'alias'},{title:'客户端',dataIndex:'clientId'},
+          {title:'请求 ID',render:(_,r)=><Typography.Text copyable={{text:r.id}}>{r.id.slice(0,8)}</Typography.Text>},
+          {title:'状态',render:(_,r)=>r.result?.status??'处理中'},
+          {title:'耗时 ms',render:(_,r)=>r.result?.elapsedMs??'—'},
+          {title:'过期时间',render:(_,r)=>new Date(r.expiresAt).toLocaleTimeString()},
+          {title:'操作',render:(_,r)=><Button size="small" type={evidence?.gatewayRequestId===r.id?'primary':'default'}
+            onClick={()=>setSelected(r.id)}>查看预览</Button>}
+        ]}/>
       {evidence && <>
         <Descriptions size="small" items={[
           { key: 'gateway', label: 'Gateway 请求 ID', children: evidence.gatewayRequestId },
@@ -741,7 +937,7 @@ function RequestCapturePanel({ config, clients }: { config: Config; clients: Tls
           { key: 'result', label: '结果', children: evidence.result ? [evidence.result.status, evidence.result.error].filter(Boolean).join(' · ') : '处理中' },
         ]} />
         <Tabs items={[
-          { key: 'inbound', label: '收到的 Cline 请求', children: <Code value={json(evidence.inbound.body)} /> },
+          { key: 'inbound', label: '收到的客户端请求', children: <Code value={json(evidence.inbound.body)} /> },
           { key: 'forwarded', label: '转发给模型', children: evidence.forwarded
             ? <><Typography.Text type="secondary">{evidence.forwarded.origin + evidence.forwarded.path}</Typography.Text>
               <Code value={json(evidence.forwarded.body)} /></> : <Typography.Text type="secondary">等待转发或已在网关校验阶段结束。</Typography.Text> },
@@ -750,7 +946,12 @@ function RequestCapturePanel({ config, clients }: { config: Config; clients: Tls
         ]} />
         {(evidence.inbound.truncated || evidence.forwarded?.truncated) && <Typography.Text type="secondary">请求结构过长，部分字段已截断。</Typography.Text>}
       </>}
-    </Space>
+    </Space>;
+  return <Card styles={{body:{paddingTop:6}}}>
+    <ConfigProvider locale={'default' in zhCN?zhCN.default:zhCN}><Tabs activeKey={tab} onChange={setTab} items={[
+      {key:'history',label:'捕获请求',children:<CaptureHistory config={config} apply={apply}/>},
+      {key:'preview',label:'临时请求预览',children:preview}
+    ]}/></ConfigProvider>
   </Card>;
 }
 
@@ -920,11 +1121,12 @@ function Integration({ config, tls, trustFile }: { config: Config; tls?: TlsStat
   </Card></Card>;
 }
 function History({ revision, attempt, restored }: { revision: Revision; attempt: (fn: () => Promise<void>) => Promise<void>; restored: () => Promise<void> }) {
+  const [modal,dialogs]=Modal.useModal();
   const [rows, setRows] = useState<{ version: number; time: string; action: string }[]>([]);
   useEffect(() => { void attempt(async () => setRows(await api('history'))); }, [revision.version]);
   const restore = async (file: File) => {
     const backup = JSON.parse(await file.text());
-    Modal.confirm({ title: '发布导入的配置', onOk: () => attempt(async () => {
+    modal.confirm({ title: '发布导入的配置', onOk: () => attempt(async () => {
       await api('restore', 'POST', { version: revision.version, config: backup.config }); await restored();
     }) });
   };
@@ -932,14 +1134,14 @@ function History({ revision, attempt, restored }: { revision: Revision; attempt:
     <label className="file"><span>导入配置</span><input type="file" aria-label="导入配置" accept=".json,application/json" onChange={event => {
       const file = event.target.files?.[0]; if (file) void attempt(() => restore(file)); event.target.value = '';
     }} /></label></Space>}>
-    <Table rowKey="version" dataSource={rows} columns={[
+    {dialogs}<Table rowKey="version" dataSource={rows} columns={[
       { title: '版本', dataIndex: 'version' }, { title: '时间', dataIndex: 'time' }, { title: '操作', dataIndex: 'action' },
       { title: '管理', render: (_, row) => <Space>
         <Button size="small" onClick={() => attempt(async () => {
           const before = await api<Revision>('history/' + row.version);
-          Modal.info({ title: '与当前配置的字段差异', width: 850, content: <Diff before={before.config} after={revision.config} /> });
+          modal.info({ title: '与当前配置的字段差异', width: 850, content: <Diff before={before.config} after={revision.config} /> });
         })}>差异</Button>
-        <Button size="small" disabled={row.version === revision.version} onClick={() => Modal.confirm({
+        <Button size="small" disabled={row.version === revision.version} onClick={() => modal.confirm({
           title: '将配置 v' + row.version + ' 作为新版本发布',
           onOk: () => attempt(async () => { await api('rollback', 'POST', { version: revision.version, target: row.version }); await restored(); }),
         })}>回滚</Button>

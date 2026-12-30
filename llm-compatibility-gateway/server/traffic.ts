@@ -25,7 +25,7 @@ export function trafficStart(range: TrafficRange, now: number) {
   return now - trafficRanges[range] * 60_000;
 }
 
-export function summarizeTraffic(rows: TrafficSample[], range: TrafficRange, now: number) {
+export function summarizeTraffic(rows: Iterable<TrafficSample>, range: TrafficRange, now: number) {
   const from = trafficStart(range, now);
   const interval = (now - from) / bucketCount;
   const buckets = Array.from({ length: bucketCount }, emptyCounts);

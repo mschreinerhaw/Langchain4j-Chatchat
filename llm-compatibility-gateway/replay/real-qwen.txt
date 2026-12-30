@@ -1,0 +1,21 @@
+{"request":{"model":"qwen3.8-27b","stream":true,"return_token_ids":true,"enable_thinking":false,"max_tokens":256,"messages":[{"role":"user","content":"Call lookup once with city set to Shanghai."}],"tools":[{"type":"function","function":{"name":"lookup","description":"Look up a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}],"tool_choice":"auto"},"status":200}
+data: {"model":"qwen3.8-27b","id":"chatcmpl-fixture","created":1798460678,"object":"chat.completion.chunk","usage":null,"choices":[{"logprobs":null,"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_fixture","type":"function","function":{"name":"lookup","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1798460678,"model":"qwen3.8-27b","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":""}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1798460678,"model":"qwen3.8-27b","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":"{\"city\": "}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1798460678,"model":"qwen3.8-27b","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":"\"Shanghai"}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1798460678,"model":"qwen3.8-27b","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":"\""}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1798460678,"model":"qwen3.8-27b","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":"}"}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1798460678,"model":"qwen3.8-27b","choices":[{"index":0,"delta":{"tool_calls":[{"type":"function","index":0,"function":{"arguments":""}}]},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1798460678,"model":"qwen3.8-27b","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls","logprobs":null}],"usage":null}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1798460678,"model":"qwen3.8-27b","choices":[],"usage":{"prompt_tokens":285,"total_tokens":312,"completion_tokens":27,"prompt_tokens_details":{"cached_tokens":0,"text_tokens":285},"completion_tokens_details":{}}}
+
+data: [DONE]
+

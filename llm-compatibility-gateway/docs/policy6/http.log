@@ -1,0 +1,8 @@
+{"adaptive":16,"ms":193.87528500000008,"upstream":16}
+{"adaptive":32,"ms":335.8476219999993,"upstream":32}
+{"adaptive":80,"ms":454.24576100000013,"upstream":80}
+Shadow -> publish -> rollback: exactly three upstream requests
+12 rejected streams, zero tool deltas, zero retries
+Missing DONE: zero native calls forwarded
+Field XML/JSON/DSML with lead-in via HTTP: 6/6, no retries
+{"probes":6,"repeated":0,"memory":[],"field":"calls/t2,t1/reasoning","barrier":[{"concurrency":16,"ms":154.62988599999994},{"concurrency":32,"ms":228.8493729999998},{"concurrency":80,"ms":449.53120999999965}],"steady":{"concurrency":16,"passed":128,"ms":493.7472399999997},"aborted":2,"multiTurn":true,"upstreamRequests":263,"rollback":true}

@@ -1,0 +1,7 @@
+# dist and native/gateway.node are built from source on the target host.
+ARG BASE
+FROM ${BASE}
+COPY --chown=node:node dist/ /app/dist/
+COPY --chown=node:node engine/worker.py /app/engine/
+COPY --chown=node:node native/gateway.node /app/native/gateway.node
+RUN node -e "new (require('./native/gateway.node').Decoder)('qwen','[]')"

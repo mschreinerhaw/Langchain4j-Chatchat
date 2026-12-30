@@ -1,0 +1,283 @@
+{
+  "source": "real-excel",
+  "rounds": [
+    {
+      "i": 1,
+      "chunks": 23,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "shell"
+      ],
+      "usage": {
+        "prompt_tokens": 6587,
+        "total_tokens": 6665,
+        "completion_tokens": 78,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "text_tokens": 6587
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 13
+        }
+      }
+    },
+    {
+      "i": 2,
+      "chunks": 44,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "shell"
+      ],
+      "usage": {
+        "prompt_tokens": 6775,
+        "total_tokens": 6932,
+        "completion_tokens": 157,
+        "prompt_tokens_details": {
+          "cached_tokens": 6656,
+          "text_tokens": 6775
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 41
+        }
+      }
+    },
+    {
+      "i": 3,
+      "chunks": 188,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "shell"
+      ],
+      "usage": {
+        "prompt_tokens": 7436,
+        "total_tokens": 7996,
+        "completion_tokens": 560,
+        "prompt_tokens_details": {
+          "cached_tokens": 6656,
+          "text_tokens": 7436
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 208
+        }
+      }
+    },
+    {
+      "i": 4,
+      "chunks": 563,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "write"
+      ],
+      "usage": {
+        "prompt_tokens": 8169,
+        "total_tokens": 9922,
+        "completion_tokens": 1753,
+        "prompt_tokens_details": {
+          "cached_tokens": 6656,
+          "text_tokens": 8169
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 292
+        }
+      }
+    },
+    {
+      "i": 5,
+      "chunks": 12,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "shell"
+      ],
+      "usage": {
+        "prompt_tokens": 9944,
+        "total_tokens": 9985,
+        "completion_tokens": 41,
+        "prompt_tokens_details": {
+          "cached_tokens": 8320,
+          "text_tokens": 9944
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 5
+        }
+      }
+    },
+    {
+      "i": 6,
+      "chunks": 161,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "read",
+        "shell"
+      ],
+      "usage": {
+        "prompt_tokens": 10115,
+        "total_tokens": 10543,
+        "completion_tokens": 428,
+        "prompt_tokens_details": {
+          "cached_tokens": 9984,
+          "text_tokens": 10115
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 182
+        }
+      }
+    },
+    {
+      "i": 7,
+      "chunks": 162,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "edit",
+        "edit"
+      ],
+      "usage": {
+        "prompt_tokens": 11192,
+        "total_tokens": 11699,
+        "completion_tokens": 507,
+        "prompt_tokens_details": {
+          "cached_tokens": 9984,
+          "text_tokens": 11192
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 206
+        }
+      }
+    },
+    {
+      "i": 8,
+      "chunks": 83,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "shell"
+      ],
+      "usage": {
+        "prompt_tokens": 11735,
+        "total_tokens": 11924,
+        "completion_tokens": 189,
+        "prompt_tokens_details": {
+          "cached_tokens": 11648,
+          "text_tokens": 11735
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 118
+        }
+      }
+    },
+    {
+      "i": 9,
+      "chunks": 17,
+      "finish": "tool_calls",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [
+        "read"
+      ],
+      "usage": {
+        "prompt_tokens": 12052,
+        "total_tokens": 12101,
+        "completion_tokens": 49,
+        "prompt_tokens_details": {
+          "cached_tokens": 11648,
+          "text_tokens": 12052
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 20
+        }
+      }
+    },
+    {
+      "i": 10,
+      "chunks": 147,
+      "finish": "stop",
+      "tokenIds": false,
+      "nativeTag": false,
+      "tools": [],
+      "usage": {
+        "prompt_tokens": 12704,
+        "total_tokens": 13184,
+        "completion_tokens": 480,
+        "prompt_tokens_details": {
+          "cached_tokens": 11648,
+          "text_tokens": 12704
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 114
+        }
+      }
+    }
+  ],
+  "uniqueCalls": 11,
+  "tools": [
+    {
+      "name": "shell",
+      "status": "completed",
+      "exit": 0
+    },
+    {
+      "name": "shell",
+      "status": "completed",
+      "exit": 0
+    },
+    {
+      "name": "shell",
+      "status": "completed",
+      "exit": 0
+    },
+    {
+      "name": "write",
+      "status": "completed"
+    },
+    {
+      "name": "shell",
+      "status": "completed",
+      "exit": 0
+    },
+    {
+      "name": "read",
+      "status": "completed"
+    },
+    {
+      "name": "shell",
+      "status": "completed",
+      "exit": 0
+    },
+    {
+      "name": "edit",
+      "status": "completed"
+    },
+    {
+      "name": "edit",
+      "status": "completed"
+    },
+    {
+      "name": "shell",
+      "status": "completed",
+      "exit": 0
+    },
+    {
+      "name": "read",
+      "status": "completed"
+    }
+  ],
+  "retries": 0,
+  "errors": 0,
+  "finish": "stop",
+  "input": "0a286e9e68cff825c7a02466d1c09121fe70c3112d22da020ce8b7d5426a75ee",
+  "report": "38f9fe9e2ed8c2789fec0026d70e74e4befabc9478fafc63bca796cc9432dc2c"
+}

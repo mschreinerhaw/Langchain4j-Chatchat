@@ -1,0 +1,7 @@
+**
+!dist/
+!dist/**
+!native/
+!native/gateway.node
+!engine/
+!engine/worker.py

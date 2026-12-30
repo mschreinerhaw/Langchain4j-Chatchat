@@ -1,0 +1,561 @@
+{
+  "decisions": {
+    "reject-incomplete": 12,
+    "review-schema": 3,
+    "missing-terminal": 23
+  },
+  "history": [
+    {
+      "id": "0e7ab6dd",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "2b1e63e2",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "2f5a0fb4",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "474f6ff5",
+      "decision": "review-schema",
+      "kind": "qwen",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "792fb47f",
+      "decision": "review-schema",
+      "kind": "qwen",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "7d80a966",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "8bf667f5",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "999e960b",
+      "decision": "review-schema",
+      "kind": "qwen",
+      "done": false,
+      "end": "stop",
+      "original": "schema",
+      "candidate": "schema"
+    },
+    {
+      "id": "a8300686",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "b1793d81",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "b8fcd0e4",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "d694280a",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "e53f5b77",
+      "decision": "reject-incomplete",
+      "kind": "unknown",
+      "done": false,
+      "original": "prose",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "014d58a4",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "089b5ca5",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "1cd46f59",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "1e577404",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "2c99ff72",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "2ec5f92e",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "39b72297",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "3f8b3358",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "42912a14",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "5126f2ee",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "54bfa8db",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "65007e50",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "69ed2850",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "6f631300",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "a757d5f2",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "b0eb5a6d",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "b3c8bb89",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "ccdc0161",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "d44e674e",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "tool_calls",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "082b78e7",
+      "decision": "reject-incomplete",
+      "kind": "none",
+      "done": false,
+      "original": "decoder",
+      "candidate": "unfinished"
+    },
+    {
+      "id": "17a78cdd",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "prose",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "56cd0320",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "prose",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "97f4d21d",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "prose",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "c45d8a08",
+      "decision": "missing-terminal",
+      "kind": "qwen-json",
+      "done": false,
+      "end": "stop",
+      "original": "prose",
+      "candidate": "tool_calls"
+    },
+    {
+      "id": "d087d080",
+      "decision": "reject-incomplete",
+      "kind": "qwen",
+      "done": false,
+      "original": "decoder",
+      "candidate": "unfinished"
+    }
+  ],
+  "synthetic": {
+    "representatives": 5,
+    "profiles": {
+      "qwen-json": {
+        "plain": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "labels": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "localized": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "inline": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "example": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "quoted": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "code": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "negation": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "truncated": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "duplicate": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        }
+      },
+      "qwen": {
+        "plain": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "labels": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "localized": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "inline": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "example": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "quoted": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "code": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "negation": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "truncated": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "duplicate": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        }
+      },
+      "deepseek-v4": {
+        "plain": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "labels": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "localized": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "inline": {
+          "positive": true,
+          "total": 15,
+          "exact": 15,
+          "blocked": 0,
+          "unexpected": 0
+        },
+        "example": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "quoted": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "code": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "negation": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "truncated": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        },
+        "duplicate": {
+          "positive": false,
+          "total": 15,
+          "exact": 0,
+          "blocked": 15,
+          "unexpected": 0
+        }
+      }
+    },
+    "gate": "passed-samples"
+  }
+}

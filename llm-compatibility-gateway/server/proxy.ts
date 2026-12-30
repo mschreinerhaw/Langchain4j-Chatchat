@@ -1,3 +1,6 @@
+import {convertedChoices} from '../protocol/native-tools.js';
+import {Shadow} from './shadow.js';
+import {Observation} from './protocol-observation.js';
 import { isLiteLLM } from './config.js';
 import { applyParameters } from '../protocol/parameters.js';
 import { performance } from 'node:perf_hooks';
@@ -104,7 +107,7 @@ function parseObject(text: string): JsonObject {
 }
 
 function adapt(raw: JsonObject, model: Model, stage: 'response' | 'sse', direct: boolean,
-  response: ResponseProtocol, eventName?: string) {
+  response: ResponseProtocol, observation: Observation, eventName?: string) {
   if (raw.error != null) throw new GatewayError(502, 'upstream_error_event', '上游返回了错误对象');
   let data = raw;
   if (!direct) {
@@ -113,7 +116,7 @@ function adapt(raw: JsonObject, model: Model, stage: 'response' | 'sse', direct:
     if (data.model !== undefined && typeof data.model !== 'string') throw protocolError('上游 model 字段无效');
     if (data.model !== undefined) data.model = model.alias;
   }
-  response.normalize(data, stage === 'sse', eventName);
+  observation.normalize(data,stage==='sse',()=>response.normalize(data, stage === 'sse', eventName));
   if (!Array.isArray(data.choices) || (stage === 'response' && !data.choices.length)
     || data.choices.some(choice => !isObject(choice) || !isObject(choice[stage === 'response' ? 'message' : 'delta']))) {
     throw protocolError('上游 choices、message 或 delta 结构不符合 Chat Completions');
@@ -138,7 +141,12 @@ function hasEffectiveOutput(delta: JsonObject) {
 export async function proxy(options: {
   body: JsonObject; model: Model; service: Service; signal: AbortSignal;
   writer: StreamWriter; trace?: Trace; direct?: boolean; headers?: JsonObject; secrets?: string[];
-  onForward?: (body: JsonObject, upstreamModel: string, origin: string, path: string) => void;
+  history?:Pick<import('./history-capture.js').HistoryCapture,'start'|'event'>&{
+    raw:(frame:JsonObject,stream:boolean,encoded:string)=>void;
+    output:(frame:JsonObject,stream:boolean,encoded?:string)=>void;
+  };
+  onFrame?: (frame: JsonObject, stream: boolean) => void;
+  onForward?: (body: JsonObject, upstreamModel: string, origin: string, path: string, protocol: Protocol) => void;
   onUpstreamError?: (record: JsonObject) => Promise<void>;
   metrics: JsonObject; mode?: 'ordinary' | 'runtime_managed' | 'diagnostic'; probe?: boolean;
 }) {
@@ -160,6 +168,9 @@ export async function proxy(options: {
   const secrets = [...(options.secrets ?? []), service.apiKey ?? ''];
   const report: Trace = async (stage, value) => { if (trace) await trace(stage, redact(value, secrets)); };
   let failureBody: unknown;
+  let observation: Observation | undefined;
+  let shadow:Shadow|undefined;
+  let completedResponse=false;
   try {
     await report('client', body);
     const configured = { ...service.protocol, ...model.protocol };
@@ -174,13 +185,16 @@ export async function proxy(options: {
     metrics.requestBytes = Buffer.byteLength(JSON.stringify(payload));
     metrics.messageCount = Array.isArray(payload.messages) ? payload.messages.length : 0;
     metrics.toolCount = Array.isArray(payload.tools) ? payload.tools.length : 0;
-    const response = new ResponseProtocol(protocol, payload);
+    if(model.shadowAdaptive && engine==='CUSTOM')shadow=new Shadow(protocol,payload);
+    const response = shadow??new ResponseProtocol(protocol, payload);
+    observation=new Observation(protocol.tools);
     metrics.usageStatus = 'UNKNOWN';
     const stream = payload.stream === true;
     const requestHeaders = outgoingHeaders(service, activeModel, stream, direct, headers);
     const timeout = options.probe ? diagnosticTimeouts() : undefined;
     upstream = openUpstream(service, 'chat', signal, requestHeaders, payload, timeout);
-    options.onForward?.(payload, model.upstream, upstream.url.origin, upstream.url.pathname);
+    options.history?.start(payload,protocol);
+    options.onForward?.(payload, model.upstream, upstream.url.origin, upstream.url.pathname,protocol);
     await report('upstream_request', { url: upstream.url.href, headers: { ...requestHeaders,
       ...(service.apiKey ? { [service.authHeader]: '[REDACTED]' } : {}) }, body: payload });
     const result = await upstream.response;
@@ -197,6 +211,7 @@ export async function proxy(options: {
           readText(result.body, 24_000, upstream.stopFirstTimer).catch(() => ''),
           new Promise<string>(resolve => timer.addEventListener('abort', () => resolve(''), { once:true })),
         ]);
+        options.history?.event('error',raw);
         try { failureBody = JSON.parse(raw); } catch { /* Only structured fields go to disk. */ }
         await report('upstream_response', { status, body: failureBody ?? raw });
       }
@@ -213,13 +228,18 @@ export async function proxy(options: {
     if (!stream) {
       const rawText = await readText(result.body, bounds.responseBytes, upstream.stopFirstTimer);
       if (trace) await report('upstream_response', { status, body: rawText });
-      const raw = parseObject(rawText);
+      let raw:JsonObject;
+      try{raw=parseObject(rawText);}catch(e){options.history?.event('invalid',rawText);throw e;}
+      options.history?.raw(raw,false,rawText);
       if (raw.error != null) failureBody = raw;
-      const data = adapt(raw, activeModel, 'response', direct, response);
+      options.onFrame?.(raw,false);
+      const data = adapt(raw, activeModel, 'response', direct, response,observation);
       response.assertFinished();
       recordUsage(metrics, data.usage, viaFramework);
       if (hideUsage) litellmUsageBoundary(data);
+      options.history?.output(data,false);
       await report('gateway', { status, body: data });
+      completedResponse=true;
       return { status, data };
     }
     if (!/^text\/event-stream(?:\s*;|$)/i.test(String(result.headers['content-type']))) {
@@ -236,15 +256,21 @@ export async function proxy(options: {
       if (!started) { writer.start(status); started = true; }
       await writer.write(event, signal);
     };
+    // Native calls are atomic. A stop frame can precede an upstream error
+    // or EOF, so retain it (and subsequent usage frames) until verified DONE.
+    const pending:Array<()=>Promise<void>>=[];
+    let buffered=0;
+    const flush=async()=>{for(const write of pending)await write();pending.length=0;};
     for await (const event of readEvents(result.body, bounds.eventBytes, bounds.streamBytes)) {
       metrics.firstSseEventMs ??= Math.round(performance.now() - start);
       const eventName = event.other.filter(line => line.startsWith('event:')).at(-1)?.slice(6).trim();
       const terminal = Boolean(eventName && eventName === protocol.doneEvent);
       if (eventName === 'error') {
+        options.history?.event('error',event.data);
         try { failureBody = JSON.parse(event.data ?? ''); } catch { /* Skip unstructured text. */ }
         throw new GatewayError(502, 'upstream_error_event', '上游发送了 SSE 错误事件');
       }
-      if (event.data === undefined && !terminal) { await send(eventText(event)); continue; }
+      if (event.data === undefined && !terminal) { options.history?.event('metadata');await send(eventText(event)); continue; }
       await report('upstream_response', { status, event: event.data, fields: event.other });
       if (terminal || event.data?.trim() === '[DONE]') {
         if (metrics.firstTokenMs === undefined || unfinished.size || (terminal && !completed))
@@ -258,17 +284,23 @@ export async function proxy(options: {
           const usage = response.normalize(marker, true, eventName);
           if (!viaFramework && isObject(usage.usage)) {
             recordUsage(metrics, usage.usage);
+            await flush();
             await send(eventText({ other:[], data:JSON.stringify({ choices:[], usage:usage.usage }) }));
           }
         }
+        await flush();
+        options.history?.event('done');
         await report('gateway', { status, event: '[DONE]' });
         await send(eventText({ other:terminal ? event.other.filter(line => !line.startsWith('event:')) : event.other, data:'[DONE]' }));
         done = true;
         break;
       }
-      const raw = parseObject(event.data!);
+      let raw:JsonObject;
+      try{raw=parseObject(event.data!);}catch(e){options.history?.event('invalid',event.data);throw e;}
+      options.history?.raw(raw,true,event.data!);
       if (raw.error != null) failureBody = raw;
-      const data = adapt(raw, activeModel, 'sse', direct, response, eventName);
+      options.onFrame?.(raw,true);
+      const data = adapt(raw, activeModel, 'sse', direct, response,observation,eventName);
       recordUsage(metrics, data.usage, viaFramework);
       if (hideUsage) {
         litellmUsageBoundary(data);
@@ -293,11 +325,21 @@ export async function proxy(options: {
         if (fingerprint === lastUsageFrame) continue;
         lastUsageFrame = fingerprint;
       }
-      await report('gateway', { status, event: data, fields: event.other });
-      const other = eventName && eventName === protocol.usageEvent ? event.other.filter(line => !line.startsWith('event:')) : event.other;
-      await send(eventText({ other, data: JSON.stringify(data) }));
+      const encoded=JSON.stringify(data);
+      const write=async()=>{
+        options.history?.output(data,true,encoded);
+        await report('gateway', { status, event: data, fields: event.other });
+        const other = eventName && eventName === protocol.usageEvent ? event.other.filter(line => !line.startsWith('event:')) : event.other;
+        await send(eventText({ other, data: encoded }));
+      };
+      if(pending.length || choices.some(c=>convertedChoices.has(c))){
+        buffered+=Buffer.byteLength(encoded)+Buffer.byteLength(event.data??'');
+        if(pending.length>=64 || buffered>8*1024*1024)throw protocolError('等待 SSE 结束时工具响应超过缓存限制');
+        pending.push(write);
+      }else await write();
     }
     if (!done) throw protocolError('上游在 SSE 结束标记前断开');
+    completedResponse=true;
     return { status, data: undefined };
   } catch (error) {
     if (signal.aborted) {
@@ -321,6 +363,7 @@ export async function proxy(options: {
     }
     throw error;
   } finally {
+    if(observation)metrics.protocolStats={...observation.summary(completedResponse),...(shadow?{shadow:shadow.outcome(completedResponse)}:{})};
     clearTimeout(timer);
     try { await upstream?.close(); }
     finally {

@@ -45,6 +45,7 @@ export const modelSchema = z.object({
   sseEnd: z.enum(['require_done', 'done_on_finished_eof']).default('require_done'),
   protocol: protocolSchema.optional(),
   processingMode: processingModeSchema.optional(),
+  shadowAdaptive: z.boolean().optional(),
   fallbackAliases: z.array(identifier).max(3).optional(),
   capabilities: z.object({ tools: capability.default('unverified'), reasoning: capability.default('unverified'),
     vision: capability.default('unverified'), streaming: capability.default('unverified'),
@@ -64,6 +65,7 @@ export type Config = z.infer<typeof configSchema>;
 export type Snapshot = { version: number; config: Config };
 type Row = { version: number; payload: string };
 const clientsSchema = z.array(z.object({ id: identifier, key: z.string().min(16), models: z.array(z.string()).min(1),
+  capturePrincipal:z.object({tenant:identifier,user:identifier}).strict().optional(),
   profile: profileSchema.default('generic'), mode: z.enum(['ordinary', 'runtime_managed']).default('ordinary') })).min(1);
 type Client = z.infer<typeof clientsSchema>[number];
 const envInt = (name: string, fallback: number, min: number, max: number) =>
@@ -132,6 +134,7 @@ export class Store {
     `);
     // Keep the base schema version compatible with builds that only read environment-approved origins.
     this.db.exec('CREATE TABLE IF NOT EXISTS upstream_origins (origin TEXT PRIMARY KEY)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS metrics_time ON metrics(time)');
     this.approvedOrigins = new Set(this.db.prepare('SELECT origin FROM upstream_origins').all().map(row => String(row.origin)));
     this.current = this.getRevision();
     this.validate(this.current.config, false);
@@ -185,11 +188,15 @@ export class Store {
       if ((model.processingMode === 'FRAMEWORK') !== (isLiteLLM(service)))
         throw new GatewayError(422, 'framework_service_required', 'FRAMEWORK 模型与 LiteLLM 服务必须配对配置');
       const protocol = { ...service.protocol, ...model.protocol };
+      if (model.shadowAdaptive && (isLiteLLM(service)||model.processingMode==='DIRECT'||protocol.tools==='legacy-functions'||protocol.tools==='adaptive'))
+        throw new GatewayError(422,'shadow_conflict','影子验证需使用 CUSTOM 和原活动解析器，不能选择候选解析器自身');
       const rules = [...model.rules, ...Object.values(model.profileRules).flat()];
       if (isLiteLLM(service) && (Object.keys(protocol).length
         || model.sseEnd !== 'require_done'
         || rules.some(rule => rule.stage === 'response' || rule.stage === 'sse')))
         throw new GatewayError(422, 'framework_protocol_conflict', 'LiteLLM 负责协议转换，此模式仅支持追加请求和请求头规则');
+      if (protocol.tools && !['openai','legacy-functions'].includes(protocol.tools) && model.processingMode === 'DIRECT')
+        throw new GatewayError(422, 'native_protocol_conflict', '原生工具解析需要 CUSTOM 模式');
       if (protocol.doneEvent && protocol.doneEvent === protocol.usageEvent)
         throw new GatewayError(400, 'conflicting_sse_events', 'SSE 用量事件与结束事件不能相同');
     }
@@ -240,24 +247,13 @@ export class Store {
   history() { return this.db.prepare('SELECT version,time,action FROM revisions ORDER BY version DESC LIMIT 100').all(); }
   record(id: string, metadata: object) {
     this.db.prepare('INSERT INTO metrics VALUES (?,?,?)').run(id, new Date().toISOString(), JSON.stringify(metadata));
-    this.db.prepare('DELETE FROM metrics WHERE rowid <= (SELECT rowid FROM metrics ORDER BY rowid DESC LIMIT 1 OFFSET 4999) - 1').run();
   }
   metrics() {
     return this.db.prepare('SELECT id,time,metadata FROM metrics ORDER BY rowid DESC LIMIT 1000').all()
       .map(row => ({ id: row.id, time: row.time, ...JSON.parse(String(row.metadata)) }));
   }
   traffic(range: TrafficRange, now = Date.now()) {
-    const samples = this.db.prepare(`
-      SELECT time, json_extract(metadata, '$.status') AS status,
-        json_extract(metadata, '$.elapsedMs') AS elapsedMs,
-        json_extract(metadata, '$.firstTokenMs') AS firstTokenMs
-      FROM metrics WHERE time BETWEEN ? AND ?
-    `).all(new Date(trafficStart(range, now)).toISOString(), new Date(now).toISOString());
-    return summarizeTraffic(samples.map(row => ({
-      time: String(row.time), status: Number(row.status),
-      elapsedMs: typeof row.elapsedMs === 'number' ? row.elapsedMs : null,
-      firstTokenMs: typeof row.firstTokenMs === 'number' ? row.firstTokenMs : null,
-    })), range, now);
+    return readTraffic(this.db,range,now);
   }
   saveCheck(model: string, version: number, findings: object[], profile: Profile) {
     // Old releases continue to read the findings array after an image rollback.
@@ -271,4 +267,21 @@ export class Store {
         return { ...row, profile: findings[0]?.profile ?? 'generic', findings };
       });
   }
+}
+
+export function readTraffic(db:DatabaseSync,range:TrafficRange,now=Date.now()){
+  const samples = db.prepare(`
+    SELECT time, json_extract(metadata, '$.status') AS status,
+      json_extract(metadata, '$.elapsedMs') AS elapsedMs,
+      json_extract(metadata, '$.firstTokenMs') AS firstTokenMs
+    FROM metrics WHERE time BETWEEN ? AND ?
+  `).iterate(new Date(trafficStart(range, now)).toISOString(), new Date(now).toISOString());
+  function* records(){
+    for(const row of samples)yield {
+      time: String(row.time), status: Number(row.status),
+      elapsedMs: typeof row.elapsedMs === 'number' ? row.elapsedMs : null,
+      firstTokenMs: typeof row.firstTokenMs === 'number' ? row.firstTokenMs : null,
+    };
+  }
+  return summarizeTraffic(records(),range,now);
 }

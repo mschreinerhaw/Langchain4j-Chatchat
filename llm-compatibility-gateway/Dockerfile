@@ -1,9 +1,15 @@
+FROM rust:1.101-slim-bookworm AS parser
+WORKDIR /src
+COPY native/ ./
+RUN cargo build --release --locked && cp target/release/libgateway_native.so /gateway.node
+
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npm test && npm run build && npm prune --omit=dev --no-audit --no-fund
+COPY --from=parser /gateway.node native/gateway.node
+RUN npm test && npm run build && node replay/check.mjs && npm prune --omit=dev --no-audit --no-fund
 
 FROM python:3.12-slim-bookworm AS runtime
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
@@ -21,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
 COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
+COPY --from=parser /gateway.node /app/native/gateway.node
 USER node
 COPY tests/embedded.test.mjs ./tests/embedded.test.mjs
 RUN node --test tests/embedded.test.mjs

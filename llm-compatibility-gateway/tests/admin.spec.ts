@@ -1,5 +1,20 @@
 import { expect, test } from '@playwright/test';
 
+test('login stays centered without external stylesheets', async ({ page }) => {
+  await page.route('**/*.css', route => route.abort());
+  for (const width of [1908, 390]) {
+    await page.setViewportSize({ width, height: 961 });
+    await page.goto('/');
+    const card = page.locator('.login-card');
+    await expect(card).toBeVisible();
+    await expect(page.locator('main.login')).toHaveCSS('display', 'grid');
+    const box = (await card.boundingBox())!;
+    expect(box.width).toBe(Math.min(420, width - 48));
+    expect(Math.abs(box.x * 2 + box.width - width)).toBeLessThan(2);
+    expect(Math.abs(box.y * 2 + box.height - 961)).toBeLessThan(2);
+  }
+});
+
 test('admin can delete an upstream after removing its model mappings', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('管理员密码').fill('fixture-admin-password');

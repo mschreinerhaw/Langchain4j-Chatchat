@@ -10,7 +10,7 @@
     "skipLibCheck": true,
     "jsx": "react-jsx",
     "resolveJsonModule": true,
-    "types": ["node"]
+    "types": ["node", "vite/client"]
   },
   "include": ["server/**/*.ts", "adapters/**/*.ts", "protocol/**/*.ts", "web/**/*.ts", "web/**/*.tsx"]
 }

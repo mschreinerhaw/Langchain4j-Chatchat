@@ -5,8 +5,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Alert, AutoComplete, Button, Card, Checkbox, Col, ConfigProvider, Descriptions, Form, Input, InputNumber, Layout,
   Menu, Modal, Radio, Row, Select, Space, Statistic, Table, Tabs, Tag, Typography, message, theme } from 'antd';
-import 'antd/dist/reset.css';
-import './style.css';
+import resetCss from 'antd/dist/reset.css?inline';
+import layoutCss from './style.css?inline';
 import type { Config, Model, Service } from '../server/config.js';
 import type { Rule } from '../protocol/rules.js';
 import { profileNames, type Profile } from '../protocol/profiles.js';
@@ -1149,6 +1149,10 @@ function History({ revision, attempt, restored }: { revision: Revision; attempt:
     ]} />
   </Card>;
 }
+// Keep both styles available even when a separate stylesheet request fails.
+const adminStyles = document.createElement('style');
+adminStyles.textContent = resetCss + '\n' + layoutCss;
+document.head.append(adminStyles);
 createRoot(document.getElementById('root')!).render(<ConfigProvider button={{ autoInsertSpace: false }} theme={{
   algorithm: theme.defaultAlgorithm, token: { colorPrimary: '#087c71', colorText: '#17283b',
     colorBgLayout: '#f3f6fa', borderRadius: 8, fontFamily: 'system-ui, "Microsoft YaHei", sans-serif' },

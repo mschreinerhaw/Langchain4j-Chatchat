@@ -1268,7 +1268,7 @@ async function loadDetail(){
 
  renderProgress();
  $('overview').append(facts([['执行引擎',engineName(result.engineType)],['创建时间',date(out.createdAt)],['启动时间',date(out.startedAt)],['已执行时间',elapsed(out)],['本回合请求',number(out.usage?.consumed?.modelCalls)]]));
- if(out.status==='FAILED'&&out.summary)$('overview').append(text('p',out.summary,'error'));
+ if(out.status==='FAILED'&&out.summary)$('overview').append(text('p',diagnosticText(out.summary),'error'));
  const delivery={ARCHIVED:'已归档',PARTIAL_ARCHIVE:'部分归档',PARTIALLY_ARCHIVED:'已归档部分产物',PARTIAL_ARCHIVE_FAILED:'部分产物归档失败',PENDING:'等待交付',NOT_ARCHIVED:'未归档',NOT_APPLICABLE:'不适用'};
  $('overview').append(facts([['原生回合',verdict==='COMPLETED'?'已完成':verdict==='FAILED'?'执行失败':'尚无完成回执'],
   ['技术交付',delivery[result.formalArtifactDeliveryStatus]||'未记录']]));
@@ -1470,13 +1470,13 @@ function expandedErrors(container){
  return new Set([...container.querySelectorAll('details[data-error-key][open]')].map(element=>element.dataset.errorKey));
 }
 function appendError(container,row,id,expanded){
- const message=originalErrorText(row);
+ const message=diagnosticText(originalErrorText(row));
  if(!message)return;
  const key=JSON.stringify([selected?.runId,selected?.taskId,id]);
  const details=document.createElement('details');
  details.dataset.errorKey=key;
  details.open=expanded.has(key);
- details.append(text('summary','错误','error'),text('pre',message,'error'));
+ details.append(text('summary','错误','error'),Object.assign(document.createElement('pre'),{className:'error',textContent:message}));
  container.append(details);
 }
 function distinctModelReceipts(value){
@@ -2054,6 +2054,51 @@ function renderDiagnosis(){
  if(follow)list.scrollTop=list.scrollHeight;
  else if(list.scrollTop!==top)list.scrollTop=top;
 }
+// Only use the authorized projection. Never attach the final failure to an earlier attempt.
+function diagnosticText(value){
+ if(typeof value!=='string')return '';
+ return value.trim()
+  .replace(/\bBearer\s+[\w.~+\/=-]+/gi,'Bearer [REDACTED]')
+  .replace(/((?:password|passwd|secret|api[_-]?key|(?:access[_-]?|refresh[_-]?)?token|authorization|cookie)["']?\s*[:=]\s*)[^\r\n]+/gi,'$1[REDACTED]')
+  .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/gi,'$1[REDACTED]@');
+}
+function modelFailureDetails(box,row,id,expanded){
+ const message=diagnosticText(originalErrorText(row));
+ if(!message){
+  box.append(text('p','未记录模型错误正文，请按请求 ID 核对网关日志。','muted'));
+  return;
+ }
+ box.append(text('p',message.length>180?message.slice(0,180)+'…':message,'failure-reason'));
+ appendError(box,row,id,expanded);
+}
+function failureDetails(box,row,final=false){
+ const task=final||row.nativeEventType==='task.failed';
+ const command=row.type==='COMMAND_FAILED'||row.nativeEventType==='command.completed';
+ const reason=[row.workbench?.error,row.errorSummary,task?row.summary:null]
+  .map(diagnosticText).find(value=>value&&value!==row.nativeEventType&&value!==row.type&&value!=='task.failed');
+ const stage=row.executionStage||row.phase||(final?'任务结束':task?'Agent 执行':command?'命令执行':row.tool?'工具调用':null);
+ const items=[['发生时间',row.nativeOccurredAt||row.occurredAt||row.finishedAt],['阶段',stage],
+  ['错误码',row.errorCode||row.reasonCode],['HTTP 状态',row.httpStatus],['模型',row.providerModel||row.model],
+  ['请求 ID',row.requestId],['网关请求 ID',row.gatewayRequestId],['工具调用 ID',row.toolCallId],
+  ['会话 ID',row.sessionId||row.nativeSessionId],['执行代次',row.executionEpoch],
+  ['原生事件 ID',row.nativeEventId],['追踪 ID',row.traceId],['任务 ID',row.taskId||selected.taskId],
+  ['运行 ID',row.runId||selected.runId]].filter(([,v])=>v!=null&&v!=='');
+ if(reason){
+  if(task&&/\bempty-response\b/i.test(reason)){
+   box.append(text('p',/after two continuations/i.test(reason)?
+    '模型响应为空，两次续写后仍未收到有效内容。':'模型响应为空，未收到有效内容。','failure-label'));
+   box.append(text('p','请核对本次请求的响应正文、推理内容、工具调用和流结束标记。','muted'));
+  }
+  box.append(Object.assign(document.createElement('p'),{className:'failure-reason',textContent:reason}));
+ }else if(row.nativeEventType!=='tool.failed'||!row.detailAssetId){
+  box.append(text('p',final?'任务未记录具体停止原因，请核对下方失败回执。':
+   '该事件未记录具体原因，请按事件序号和时间核对执行记录。','muted'));
+ }
+ if(items.length)box.append(facts(items.map(([k,v])=>[k,k==='发生时间'?date(v):v])));
+ box.classList.add('failure-detail');
+ return reason;
+}
+
 function renderRepairs(){
  if(!selected)return;const openErrors=expandedErrors($('repairs'));$('repairs').replaceChildren();const rows=diagnosticEvents();
  const starts=new Map();
@@ -2068,7 +2113,15 @@ function renderRepairs(){
   if(!gaps.has(key))gaps.set(key,{code:row.analysisItemReason,state:row.analysisItemStatus,tool:row.tool,events:[]});
   gaps.get(key).events.push(row.sequence);
  }
- const errors=rows.filter(row=>row.type==='ERROR_OCCURRED'||row.nativeEventType==='tool.failed'||row.type==='COMMAND_FAILED').filter(row=>{
+ const outcome=selected.outcome;
+ const stopped=['FAILED','BUDGET_EXCEEDED'].includes(outcome?.status);
+ if(stopped){
+  const box=document.createElement('article');
+  box.append(text('strong',outcome.status==='BUDGET_EXCEEDED'?'任务预算耗尽':'任务停止原因','error'));
+  failureDetails(box,outcome,true);
+  $('repairs').append(box);
+ }
+ const errors=rows.filter(row=>row.nativeEventType==='task.failed'||row.type==='ERROR_OCCURRED'||row.nativeEventType==='tool.failed'||row.type==='COMMAND_FAILED').filter(row=>{
   const code=String(row.workbench?.error||row.errorSummary||'').match(/\b(TASK_SEARCH_QUOTA|ANALYSIS_ITEM_BLOCKED|ANALYSIS_ITEM_SKIPPED)\b/)?.[1];
   if(!code)return true;
   const key=JSON.stringify([row.taskId,row.sessionId,row.tool,code]);
@@ -2088,13 +2141,13 @@ function renderRepairs(){
   box.append(text('p',modelErrorDetail(row).includes('RUNTIME_TASK_STOPPED')?'任务已停止，模型请求随之中止':`模型调用失败 · ${row.providerModel||row.model||row.selectedModel||'未提供'} · ${modelErrorDetail(row)}`,'error'));
   box.append(facts([['发生时间',date(row.finishedAt||row.startedAt)],['请求 ID',row.requestId||row.operationId],
    ['上游请求 ID',row.providerRequestId],['Gateway 请求 ID',row.gatewayRequestId],['Agent 会话',row.sessionId]]));
-  appendError(box,row,row.requestId||row.operationId,openErrors);
+  modelFailureDetails(box,row,row.requestId||row.operationId,openErrors);
   $('repairs').append(box);
  }
  const clineErrors=receiptRows(selected.clineModelErrors);
  for(const row of clineErrors){
   const box=document.createElement('article');
-  appendError(box,row,`event:${row.sequence}`,openErrors);
+  modelFailureDetails(box,row,`event:${row.sequence}`,openErrors);
   box.append(facts([['原始错误码',row.code],['发生时间',date(row.occurredAt)],['Agent 会话',row.sessionId],['事件序号',row.sequence]]));
   $('repairs').append(box);
  }
@@ -2108,8 +2161,7 @@ function renderRepairs(){
   const later=recovery?.rechecked.get(error.sequence);
   const title=retry?'同项重试已恢复 · 成功回执 #'+retry:later?'同页后续检查通过 #'+later+' · 未确认原检查项恢复':'执行异常';
   box.append(text('p',title+' · 失败事件 #'+error.sequence+' · '+(error.tool||error.nativeEventType||error.type),retry||later?'muted':'error'));
-  const reason=error.workbench?.error||error.errorSummary;
-  if(reason)box.append(text('p',reason));
+  const reason=failureDetails(box,error);
   if(error.nativeEventType==='command.completed'){
    const python=String(error.command||'').includes('/opencode-python-entry.py');
    const info=[python?'Python \u5de5\u5177\u6267\u884c\u56de\u6267':'\u547d\u4ee4\u6267\u884c\u56de\u6267',error.exitCode!=null?'\u9000\u51fa\u7801 '+error.exitCode:null,
@@ -2151,7 +2203,7 @@ function renderRepairs(){
   $('repairs').append(box);
  }
  if(selected.engineType==='OPENCODE'&&!candidate&&(diagnosisHistory?.generation!==detailGeneration||diagnosisHistory.loading||diagnosisHistory.error||rows.length<Number(selected.outcome?.lastEventSequence)))return;
- if(!gaps.size&&!errors.length&&!repairs.length&&!reruns.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length&&errors.length)$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
+ if(!stopped&&!gaps.size&&!errors.length&&!repairs.length&&!reruns.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length&&errors.some(row=>row.nativeEventType==='command.completed'||row.type==='COMMAND_FAILED'))$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
 }
 async function loadFiles(){
  if(!selected)return;const key=selected.runId+'\0'+selected.taskId,result=await request(route('/artifacts'));if(!selected||key!==selected.runId+'\0'+selected.taskId)return;

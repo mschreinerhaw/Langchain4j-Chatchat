@@ -567,3 +567,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .receipt-list>details{padding:6px 8px;border-bottom:1px solid #edf1f7;overflow-wrap:anywhere}
 .receipt-list>details>summary{cursor:pointer;line-height:1.55}
 .receipt-list>details[open]{background:#f7faff}
+
+#repairs .failure-detail{padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#repairs .failure-detail>p{margin:6px 0}
+#repairs .failure-label{font-weight:600}
+#repairs .failure-reason{white-space:pre-wrap;overflow-wrap:anywhere;max-height:15em;overflow:auto;padding:10px 12px;background:#f3f6fa;color:#243448;border-left:3px solid #b54a35}
+#repairs .failure-detail .facts{margin-top:10px;gap:8px 16px;font-size:13px}

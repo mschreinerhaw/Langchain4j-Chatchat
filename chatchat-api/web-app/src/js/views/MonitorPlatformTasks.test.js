@@ -199,3 +199,50 @@ it('pairs archived SQL with its own failed receipt and keeps tool text inert', a
   expect(window.fetch).toHaveBeenCalledTimes(1);
  }finally{window.close();}
 });
+
+it('shows each task failure separately from the final stop reason and keeps redacted identifiers searchable',()=>{
+ const {window}=new JSDOM(monitorFile('index.html'),{url:'http://localhost/monitor/',runScripts:'outside-only'});
+ try{
+  window.eval(monitorFile('app.js')+';window.showFailures=(task,rows)=>{selected=task; events=new Map(rows.map(r=>[r.sequence,r]));renderRepairs();};');
+  const task={taskId:'t',runId:'r',outcome:{status:'FAILED',reasonCode:'AGENT_RUNTIME_FAILED',
+    summary:'Native Worker stopped without a committed delivery, Worker exit code 0'}};
+  const row={nativeEventType:'task.failed',type:'ERROR_OCCURRED',occurredAt:'2026-12-29T10:01:55Z'};
+  window.showFailures(task,[
+   {...row,sequence:52,sessionId:'first',summary:'OpenCode failed upstream_error HTTP 503 — <img src=x> Bearer hiddenValue'},
+   {...row,sequence:108,sessionId:'next',summary:'OpenCode failed empty-response — Response remained empty after two continuations',traceId:'trace-108'}
+  ]);
+  const pane=window.document.querySelector('#repairs');
+  const [final,first,second]=pane.querySelectorAll('article');
+  expect(final.textContent).toContain('AGENT_RUNTIME_FAILED');
+  expect(final.textContent).toContain('Worker exit code 0');
+  expect(first.textContent).toContain('失败事件 #52');
+  expect(first.textContent).toContain('HTTP 503');
+  expect(first.textContent).not.toContain('empty-response');
+  expect(first.textContent).not.toContain('hiddenValue');
+  expect(second.textContent).toContain('两次续写');
+  expect(second.textContent).toContain('trace-108');
+  expect(second.textContent).not.toContain('HTTP 503');
+  expect(pane.querySelector('img')).toBeNull();
+  expect(pane.textContent).not.toContain('失败—修改');
+  window.showFailures({taskId:'another',runId:'r2',outcome:{status:'FAILED'}},[{...row,sequence:2,summary:'task.failed'}]);
+  expect(pane.textContent).toContain('该事件未记录具体原因');
+  expect(pane.textContent).not.toContain('empty-response');
+  expect(pane.textContent).not.toContain('暂无已记录');
+  window.showFailures({taskId:'clean',runId:'r3',outcome:{status:'COMPLETED'}},[]);
+  expect(pane.textContent).toContain('暂无已记录');
+ }finally{window.close();}
+});
+
+it('displays terminal failures without event rows and the matching model receipt without exposing credentials',()=>{
+ const {window}=new JSDOM(monitorFile('index.html'),{url:'http://localhost/monitor/',runScripts:'outside-only'});
+ try{
+  window.eval(monitorFile('app.js')+';window.showFailures=task=>{selected=task;renderRepairs();};');
+  window.showFailures({taskId:'t',runId:'r',outcome:{status:'BUDGET_EXCEEDED',summary:'Time limit reached'},
+   modelReceipts:[{status:'FAILED',requestId:'req-1',gatewayRequestId:'gw-2',httpStatus:502,
+    providerErrorMessage:'upstream disconnected api_key=privateValue',providerErrorMessageTruncated:true}]});
+  const pane=window.document.querySelector('#repairs');
+  for(const expected of ['任务预算耗尽','Time limit reached','req-1','gw-2','HTTP 502','upstream disconnected','消息已截断'])
+   expect(pane.textContent).toContain(expected);
+  expect(pane.textContent).not.toContain('privateValue');
+ }finally{window.close();}
+});

@@ -1,13 +1,31 @@
 import { useState } from 'react';
 import { Alert, Button, Card, Descriptions, Form, Input, InputNumber, Modal, Radio, Space, Tag, Typography } from 'antd';
 
+const states = { trusted:'HTTPS 已验证', http_ready:'HTTP 已连通（明文）', waiting:'等待服务就绪',
+  failed:'验证失败，请检查地址、证书名称和信任库', restart_required:'已导入，等待重启生效', unreachable:'无法访问就绪接口' };
 export type TlsStatus = {
+  consumers?: { url:string; checkedAt:number; fingerprint?:string; clients:Record<'api'|'mcp',keyof typeof states> };
   enabled: boolean; listener: number; publicPort: number; adminPort: number; apiBaseUrl?: string; httpPublicPort?: number;
   certificate?: { names: string[]; fingerprint: string; validFrom: string; validTo: string;
     daysLeft: number; warning: boolean; expired: boolean; hasCa: boolean; selfSigned?: boolean };
   clients: { id: string; profile: string; models: string[] }[];
   profiles: Record<string, string>;
 };
+
+export function ConsumerTrust({status}:{status?:TlsStatus}) {
+  const report=status?.consumers;
+  if (!report) return <Alert type="info" showIcon message="尚无 API 和 MCP 接入检查记录。请确认部署时已启用网关证书同步。" />;
+  const age=Date.now()-report.checkedAt;
+  const https=report.url.startsWith('https:');
+  const warning=age>240000 || age < -60000 ? '检查记录已过期或系统时间不一致' :
+    https && (!report.fingerprint || report.fingerprint!==status?.certificate?.fingerprint.replace(/:/g,'').toLowerCase())
+      ? '当前证书尚未验证' : '';
+  const ok=https && !warning && Object.values(report.clients).every(x=>x==='trusted');
+  return <Alert className="consumer-trust" showIcon type={ok?'success':'warning'}
+    message={'服务端接入检查 · '+report.url}
+    description={<>{warning || ('API　'+states[report.clients.api]+'　 •　MCP　'+states[report.clients.mcp])}
+      <br />{new Date(report.checkedAt).toLocaleString()}　仅检查 Java 服务到网关的连接，不含浏览器信任、模型授权及推理。</>} />;
+}
 
 const fileContent = async (file?: File) => {
   if (!file) return undefined;
@@ -50,9 +68,10 @@ export function Certificates({ status, refresh, api }: { status?: TlsStatus; ref
     <input aria-label={label} type="file" accept={accept} onChange={e => setFiles({ ...files, [key]: e.target.files?.[0] })} />
   </Form.Item>;
   if (!status) return <Card loading />;
-  if (!status.enabled) return <Alert message="当前实例在 HTTP 测试模式下运行" type="warning" showIcon />;
+  if (!status.enabled) return <><Alert message="当前实例在 HTTP 测试模式下运行" type="warning" showIcon /><ConsumerTrust status={status}/></>;
   const cert = status.certificate!;
   return <Space direction="vertical" size={16} className="full">
+    <ConsumerTrust status={status}/>
     <Card title="当前服务器证书" extra={<Tag color={cert.expired ? 'red' : cert.warning ? 'orange' : 'green'}>
       {cert.expired ? '已过期' : '剩余 ' + cert.daysLeft + ' 天'}
     </Tag>}>

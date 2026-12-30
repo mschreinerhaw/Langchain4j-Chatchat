@@ -3,6 +3,7 @@ import { isLiteLLM, isEmbeddingService } from './config.js';
 import { timingSafeEqual, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { createServer as createHttp, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { createServer as createHttps, type Server as HttpsServer } from 'node:https';
 import { isIP } from 'node:net';
@@ -386,7 +387,19 @@ const tlsStore = () => {
   if (!certificates) throw new GatewayError(409, 'tls_disabled', '当前只启用了 HTTP 测试模式');
   return certificates;
 };
+const clientState = z.enum(['trusted','http_ready','waiting','failed','restart_required','unreachable']);
+async function consumerTrust() {
+  try {
+    const raw = await readFile(resolve(dataDir,'consumer-trust.json'),'utf8');
+    return z.object({
+      url:z.string().max(300).regex(/^https?:\/\/[a-zA-Z0-9.:\[\]-]+:\d+\/v1$/),
+      checkedAt:z.number().int().positive(), fingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      clients:z.object({api:clientState,mcp:clientState})
+    }).parse(JSON.parse(raw));
+  } catch { return undefined; }
+}
 admin.get('/admin/tls', async () => ({ enabled: Boolean(certificates), listener: apiPort,
+  consumers: await consumerTrust(),
   publicPort: certificates?.publicPort ?? apiPublicPort, adminPort, apiBaseUrl: gatewayUrl(), httpPublicPort, certificate: certificates?.status(),
   clients: settingsValue.clients.map(({ id, profile, models }) => ({ id, profile, models })), profiles: profileNames }));
 admin.post('/admin/integration/key', async req => {

@@ -12,7 +12,7 @@ import type { Rule } from '../protocol/rules.js';
 import { profileNames, type Profile } from '../protocol/profiles.js';
 import { normalizeUpstreamUrl, upstreamEndpoint } from '../protocol/origin.js';
 import { integrationBase, integrationCurl } from '../protocol/integration.js';
-import { Certificates, type TlsStatus } from './tls.js';
+import { Certificates, ConsumerTrust, type TlsStatus } from './tls.js';
 import { TrafficCharts } from './traffic.js';
 import type { TrafficRange, TrafficTrend } from '../server/traffic.js';
 import clineCatalog from './cline-models.json' with { type: 'json' };
@@ -1132,6 +1132,7 @@ function Integration({ config, tls, trustFile }: { config: Config; tls?: TlsStat
     <Code value={value} />
   </div>;
   return <Card><Form layout="vertical">
+    <ConsumerTrust status={tls}/>
     <Row gutter={[16, 0]}>
       <Col xs={24} lg={6}><Form.Item label="接入协议">
         <Radio.Group aria-label="接入协议" disabled={running} value={protocol} onChange={event => { hideKey(); setProtocol(event.target.value); }}>

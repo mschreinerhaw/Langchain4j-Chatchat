@@ -96,6 +96,7 @@ const latency=ms=>typeof ms==='number'&&ms>=0&&ms<1000?number(Math.round(ms))+' 
 const elapsed=row=>{const start=Date.parse(row.startedAt||row.createdAt),end=row.endedAt?Date.parse(row.endedAt):Date.now();return Number.isFinite(start)&&Number.isFinite(end)?duration(Math.max(0,end-start)):'—';};
 const notice=message=>{$('notice').textContent=agentLabel(message)||'';};
 function signOut(message){
+ if($('stop-confirm').open)dismissStop();
  feedbackState=undefined;
  studio='';legacyStudioCache=null;platformMode=!candidate;page=0;++listGeneration;
  pageGroup='all';platformPage=1;
@@ -2401,10 +2402,35 @@ async function refreshPendingStops(){
   }
  }finally{checkingStops=false;}
 }
-async function stopTasks(rows){
- if(stopBusy||candidate||!rows.length)return;
- const names=rows.map(row=>taskTitle(row.name||row.taskId).slice(0,80)+' ['+row.taskId.slice(-12)+']').join('\n');
- if(!window.confirm('停止所选 '+rows.length+' 个任务？将终止任务执行，保留历史记录及已有产物。\n\n'+names))return;
+const stopDialog=$('stop-confirm');
+let pendingStop=null;
+function dismissStop(){
+ pendingStop=null;
+ stopDialog.close();
+ $('stop-targets').replaceChildren();
+}
+stopDialog.oncancel=event=>{event.preventDefault();dismissStop();};
+$('stop-dismiss').onclick=dismissStop;
+function stopTasks(rows){
+ if(stopBusy||candidate||!rows.length||stopDialog.open)return;
+ $('stop-title').textContent=rows.length===1?'确认停止此任务？':'确认停止这 '+rows.length+' 个任务？';
+ $('stop-targets').replaceChildren(...rows.map(row=>{
+  const item=document.createElement('li');
+  const name=taskTitle(row.name||row.taskId);
+  item.append(text('strong',name),text('code','ID · '+row.taskId.slice(-12)));
+  item.title=name+' · '+row.taskId;
+  return item;
+ }));
+ pendingStop={account:token,rows:rows.map(row=>({...row}))};
+ stopDialog.showModal();
+ $('stop-targets').scrollTop=0;
+}
+$('stop-accept').onclick=async()=>{
+ const pending=pendingStop;
+ if(!pending||!stopDialog.open)return;
+ dismissStop();
+ if(stopBusy||candidate||!token||pending.account!==token)return;
+ const {rows}=pending;
  const accountToken=token;stopBusy=true;updateSelection();let index=0;
  stopBatch=new Map(rows.map(row=>[taskKey(row),{...row,state:'submitting'}]));
  const batch=stopBatch;renderStopBatch();

@@ -581,3 +581,44 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 #repairs .failure-label{font-weight:600}
 .failure-reason{white-space:pre-wrap;overflow-wrap:anywhere;max-height:15em;overflow:auto;padding:10px 12px;background:#f3f6fa;color:#243448;border-left:3px solid #b54a35}
 #repairs .failure-detail .facts{margin-top:10px;gap:8px 16px;font-size:13px}
+
+#stop-confirm {
+  box-sizing: border-box;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: clamp(18px, 4vw, 26px);
+  border: 1px solid #e1e8f3;
+  border-radius: 16px;
+  background: #fff;
+  color: #182942;
+  box-shadow: 0 20px 64px #12254830, 0 4px 14px #1225480a;
+}
+#stop-confirm::backdrop { background: rgb(15 30 55 / 42%); }
+#stop-confirm .stop-heading { display: flex; gap: 10px; align-items: center; }
+#stop-confirm .stop-heading svg { width: 26px; height: 26px; color: #b45309; background: #fff4dd; border-radius: 50%; }
+#stop-title { margin: 0; font-size: 18px; line-height: 1.45; }
+#stop-help { margin: 12px 0 16px; color: #51617a; font-size: 14px; line-height: 1.7; }
+#stop-targets {
+  margin: 0;
+  padding: 0 14px;
+  max-height: min(32dvh, 238px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 1px solid #dfe7f3;
+  background: #f6f9ff;
+  border-radius: 10px;
+}
+#stop-targets li { padding: 11px 0; display: grid; gap: 4px; }
+#stop-targets li + li { border-top: 1px solid #dfe7f3; }
+#stop-targets strong { font-weight: 600; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+#stop-targets code { color: #566987; font-size: 12px; }
+#stop-confirm .stop-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 22px; }
+#stop-confirm button { min-width: 86px; min-height: 38px; padding: 8px 16px; border-radius: 8px; font-weight: 500; }
+#stop-accept { background: #c82e40; color: white; border-color: #c82e40; }
+#stop-accept:hover { background: #a91f30; border-color: #a91f30; }
+#stop-confirm :focus-visible { outline: 2px solid #306ae5; outline-offset: 2px; }
+@media(max-width:480px) {
+  #stop-confirm button { flex: 1; min-height: 44px; padding: 8px; }
+}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=monitor-failure-3"><script src="/monitor/workbench.js?v=workbench-12" defer></script><script src="/monitor/app.js?v=monitor-agent-161" defer></script></head>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent 任务监控</title><link rel="stylesheet" href="/monitor/style.css?v=monitor-failure-4"><script src="/monitor/workbench.js?v=workbench-12" defer></script><script src="/monitor/app.js?v=monitor-agent-162" defer></script></head>
 <body><header class="top"><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 17h6l4-10 5 18 3-8h6"/></svg><strong>Runtime OS</strong><span>任务监控</span></div>
 <div class="account-tools"><span id="account"></span><button id="logout" hidden>退出登录</button></div></header>
 <main><p id="notice" role="status" aria-live="polite"></p>
@@ -101,6 +101,20 @@
 </div>
 </section>
 </section>
+<dialog id="stop-confirm" aria-labelledby="stop-title" aria-describedby="stop-help">
+  <div class="stop-heading">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/>
+    </svg>
+    <h2 id="stop-title">确认停止任务？</h2>
+  </div>
+  <p id="stop-help">停止后，任务将不再继续执行。历史记录和已生成的产物会保留。</p>
+  <ul id="stop-targets" aria-label="待停止的任务" tabindex="0"></ul>
+  <div class="stop-actions">
+    <button id="stop-dismiss" type="button" autofocus>取消</button>
+    <button id="stop-accept" type="button">确认停止</button>
+  </div>
+</dialog>
 <dialog id="follow-up" aria-labelledby="follow-title" aria-describedby="follow-help">
 <form id="follow-up-form">
   <header class="follow-header">

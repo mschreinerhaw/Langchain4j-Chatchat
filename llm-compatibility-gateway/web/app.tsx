@@ -1,6 +1,8 @@
 import zhCN from 'antd/es/locale/zh_CN.js';
 import {CaptureHistory} from './capture-history.js';
 import { RequestParameters } from './request-parameters.js';
+import { knownModels, recommend, type ListedModel } from '../protocol/model-limits.js';
+import { outputField } from '../protocol/parameters.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Alert, AutoComplete, Button, Card, Checkbox, Col, ConfigProvider, Descriptions, Form, Input, InputNumber, Layout,
@@ -493,6 +495,54 @@ function Edit({ editor, config, close, save }: {
   const parser = Form.useWatch('parser', form);
   const raw = Form.useWatch('protocolText', form);
   const linked = config.services.find(item=>item.id===serviceId);
+  const upstream=Form.useWatch('upstream',form);
+  const [lookup,setLookup]=useState<{id:string;list:ListedModel[];note:string}>();
+  const [reading,setReading]=useState(false);
+  const list=lookup?.id===serviceId?lookup?.list:undefined;
+  const hint=!service&&linked?recommend(linked,upstream,list):undefined;
+  const choices=linked?(list?.length?list.map(row=>row.id):knownModels(linked)):[];
+  const edited=useRef(new Set<string>());
+  const generated=useRef(new Set<string>());
+  const managedOutput=useRef<string|undefined>(undefined);
+  type Params=NonNullable<Model['requestParameters']>;
+  function applyHint(explicit:boolean){
+    const use=explicit||!hint?.referenceOnly?hint:undefined;
+    for(const k of ['contextWindow','maxOutput'] as const){
+      if(!explicit&&edited.current.has(k))continue;
+      if(!generated.current.has(k)&&form.getFieldValue(k)!=null)continue;
+      if(use?.[k]!=null||generated.current.has(k)){
+        form.setFieldValue(k,use?.[k]);
+        if(use?.[k]!=null)generated.current.add(k);else generated.current.delete(k);
+        edited.current.delete(k);
+      }
+    }
+    if(!explicit&&edited.current.has('budget'))return;
+    const params:Params=form.getFieldValue('requestParameters')??[];
+    const old=params.find(p=>p&&outputField(p.name));
+    if(old&&json(old)!==managedOutput.current)return;
+    const keep=params.filter(p=>!p||!outputField(p.name));
+    managedOutput.current=undefined;
+    if(use?.budget){
+      const value=Math.min(use.budget,form.getFieldValue('maxOutput')??Infinity,form.getFieldValue('contextWindow')??Infinity);
+      const param:Params[number]={name:use.name==='max_tokens'?'max_tokens':'max_completion_tokens',mode:'default',value};
+      managedOutput.current=json(param);
+      edited.current.delete('budget');
+      form.setFieldValue('requestParameters',[...keep,param]);
+    }else if(old)form.setFieldValue('requestParameters',keep);
+  }
+  useEffect(()=>{
+    if(!service&&linked&&(!editor.key||generated.current.size||managedOutput.current))applyHint(false);
+  },[serviceId,upstream,list]);
+  async function loadModels(){
+    if(!linked)return;
+    setReading(true);
+    try{
+      const res=await api<{status:number;data?:{data?:ListedModel[]}}>('upstream/models','POST',{id:linked.id});
+      const items=Array.isArray(res.data?.data)?res.data.data.filter(x=>typeof x?.id==='string'&&x.id):[];
+      setLookup({id:linked.id,list:items,note:items.length?'已读取 '+items.length+' 个上游模型':'未获取模型列表（HTTP '+res.status+'），可手动输入 ID'});
+    }catch(e){setLookup({id:linked.id,list:[],note:(e as Error).message});}
+    finally{setReading(false);}
+  }
   const lite = linked?.framework==='litellm'||linked?.framework==='litellm-embedded';
   const direct = mode==='DIRECT'&&!lite;
   const blocked = !service && (lite||direct);
@@ -517,6 +567,15 @@ function Edit({ editor, config, close, save }: {
     onOk={() => form.submit()} okText="验证并发布" cancelText="取消" confirmLoading={busy} okButtonProps={{disabled:!!conflict||shadowConflict}}>
     {error && <Alert type="error" message={error} showIcon />}
     <Form form={form} layout="vertical" initialValues={initialForm} onValuesChange={change => {
+      for(const k of ['contextWindow','maxOutput'])if(k in change){
+        edited.current.add(k);generated.current.delete(k);
+      }
+      if('requestParameters' in change && managedOutput.current){
+        const rows:Params=form.getFieldValue('requestParameters')??[];
+        if(!rows.some(p=>json(p)===managedOutput.current)){
+          edited.current.add('budget');managedOutput.current=undefined;
+        }
+      }
       if (service || !('protocolText' in change)) return;
       try {
         const p = JSON.parse(change.protocolText.trim() || '{}');
@@ -530,6 +589,9 @@ function Edit({ editor, config, close, save }: {
     }} onFinish={async ({ protocolText, parser, strategy, ...values }) => {
       setBusy(true); setError('');
       try {
+        if(!service){
+          for(const key of ['contextWindow','maxOutput'])if(values[key]===null)values[key]=undefined;
+        }
         const key = values.clearKey ? '' : values.apiKey || undefined;
         let protocol = protocolText?.trim() ? JSON.parse(protocolText) : undefined;
         if (protocol !== undefined && (!protocol || typeof protocol !== 'object' || Array.isArray(protocol)))
@@ -547,7 +609,13 @@ function Edit({ editor, config, close, save }: {
       } catch (error) { setError((error as Error).message); }
       finally { setBusy(false); }
     }}>
-      <Row gutter={16}><Col span={12}>{service ? field('id', '服务 ID') : field('upstream', '上游模型 ID')}</Col>
+      <Row gutter={16}><Col span={12}>{service ? field('id', '服务 ID') :
+        <Form.Item name="upstream" label="上游模型 ID" rules={[{required:true}]}
+          extra={<><Button type="link" size="small" disabled={!linked} loading={reading} onClick={loadModels}>读取上游列表</Button>
+            {lookup&&lookup.id===serviceId?lookup.note:'可输入 ID 或选择参考型号'}</>}>
+          <AutoComplete aria-label="上游模型 ID" placeholder="输入或选择实际上游模型" options={choices.map(value=>({value}))}
+            filterOption={(input,option)=>String(option?.value).toLowerCase().includes(input.toLowerCase())}/>
+        </Form.Item>}</Col>
         <Col span={12}>{service ? field('name', '服务名称') :
           <Form.Item name="alias" label="支持模型" rules={[{ required: true }]} extra="支持输入自定义的网关对外模型 ID。">
             <AutoComplete aria-label="支持模型" options={modelOptions} placeholder="输入或选择网关模型 ID"
@@ -642,6 +710,14 @@ function Edit({ editor, config, close, save }: {
           {strategy==='shadow'&&'。自动识别仅用于对比'}
           {strategy==='adaptive'&&'。请只对来源可信的模型启用'}
         </div>}
+        {upstream&&<Alert style={{marginBottom:16}} showIcon type={hint?.referenceOnly?'warning':'info'}
+          message={hint?(hint.reported?'上游报告的限制与推荐预算':hint.referenceOnly?'同名模型参考值，请先核对实际部署上限':'模型参数建议')+' · '+upstream:'暂无匹配的参数建议，请核对上游模型 ID 或读取上游列表'}
+          description={hint&&<>
+            {[hint.contextWindow&&'上下文 '+hint.contextWindow,hint.maxOutput&&'最大输出 '+hint.maxOutput,
+              hint.budget&&'缺失时补充 '+hint.name+' = '+hint.budget].filter(Boolean).join('　')}
+            <br/>{editor.key?'编辑时保留已有配置。':hint.referenceOnly?'仅供参考，未自动填写。':'新建时自动填写，手动修改优先。'}
+            <Button size="small" type="link" onClick={()=>applyHint(true)}>补齐空白项</Button>
+          </>}/>}
         <Row gutter={16}><Col span={12}>{count('contextWindow', '上下文窗口')}</Col><Col span={12}>{count('maxOutput', '最大输出 Token')}</Col></Row>
         <RequestParameters />
         <Form.Item name="requestTimeoutMinutes" label="请求总时限（分钟）"

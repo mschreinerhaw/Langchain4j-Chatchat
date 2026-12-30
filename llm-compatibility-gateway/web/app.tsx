@@ -1073,20 +1073,17 @@ function baseUrl() { return window.location.protocol + '//' + window.location.ho
 function Integration({ config, tls, trustFile, refresh }: { config: Config; tls?: TlsStatus; trustFile?: string; refresh:()=>Promise<void> }) {
   const [changing,setChanging]=useState(false);
   const [httpError,setHttpError]=useState('');
-  const toggleHttp=(enabled:boolean)=>Modal.confirm({
-    title:enabled?'允许通过 HTTP 访问模型 API？':'关闭 HTTP 接入？',
-    content:enabled?'HTTP 将明文传输 API Key、请求和响应。请仅在可信内网使用。HTTPS 和现有模型地址保持不变。':
-      '关闭后，使用 HTTP 的客户端将无法发起新请求。请先将这些客户端切换到 HTTPS。',
-    okText:enabled?'确认开启':'确认关闭', cancelText:'取消',
-    onOk:async()=>{
+  const [pendingHttp,toggleHttp]=useState<boolean>();
+  const confirmHttp=async()=>{
+      if (pendingHttp===undefined || changing) return;
+      const enabled=pendingHttp;
       setChanging(true);setHttpError('');
       try {
         await api('tls/http','PATCH',{enabled,confirmPlaintext:enabled});
         await refresh();
       } catch(e) { setHttpError((e as Error).message+'。请刷新核对实际状态。'); }
-      finally { setChanging(false); }
-    }
-  });
+      finally { setChanging(false);toggleHttp(undefined); }
+  };
   const services = new Set(config.services.filter(service => service.enabled).map(service => service.id));
   const models = config.models.filter(model => model.enabled && services.has(model.service));
   const [chosenModel, setChosenModel] = useState(models[0]?.alias ?? '');
@@ -1151,6 +1148,12 @@ function Integration({ config, tls, trustFile, refresh }: { config: Config; tls?
   return <Card><Form layout="vertical">
     <ConsumerTrust status={tls}/>
     {tls?.enabled && <div style={{margin:'16px 0'}}>
+      <Modal open={pendingHttp!==undefined} title={pendingHttp?'允许通过 HTTP 访问模型 API？':'关闭 HTTP 接入？'}
+        onCancel={()=>{if (!changing) toggleHttp(undefined);}} onOk={confirmHttp} confirmLoading={changing}
+        cancelText="取消" okText={pendingHttp?'确认开启':'确认关闭'}>
+        {pendingHttp?'HTTP 将明文传输 API Key、请求和响应。请仅在可信内网使用。HTTPS 和现有模型地址保持不变。':
+          '关闭后，使用 HTTP 的客户端将无法发起新请求。请先将这些客户端切换到 HTTPS。'}
+      </Modal>
       <Space wrap>
         <Typography.Text strong>允许 HTTP 接入</Typography.Text>
         <Switch aria-label="允许 HTTP 接入" checked={!!httpUrl} onChange={toggleHttp} loading={changing}

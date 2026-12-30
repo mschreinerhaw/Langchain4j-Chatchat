@@ -24,7 +24,7 @@ function admin(path,method='GET',body) {
       let text='';
       res.on('data',b=>text+=b).on('end',()=>{
         if(res.headers['set-cookie']) cookie=res.headers['set-cookie'][0].split(';')[0];
-        resolve({status:res.status,data:JSON.parse(text)});
+        resolve({status:res.statusCode,data:JSON.parse(text)});
       });
     });
     req.on('error',reject).end(JSON.stringify(body));

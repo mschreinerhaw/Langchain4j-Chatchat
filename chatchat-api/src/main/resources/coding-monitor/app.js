@@ -110,7 +110,11 @@ async function request(path,{body,raw=false}={}){
  const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
  if(response.status===401){signOut('登录状态已失效，请重新认证。');throw Error('请重新登录');}
  if(raw){if(!response.ok)throw Error(response.status===403?'无权访问此文件':`读取失败 (${response.status})`);return response;}
- const value=await response.json();if(!response.ok||value.code&&value.code!==200)throw Error(value.message||`请求失败 (${response.status})`);return value.data??value;
+ let value;
+ try{value=await response.json();}catch{throw Error('接口未返回有效 JSON · HTTP '+response.status);}
+ if(!response.ok||value?.code&&value.code!==200)
+  throw Object.assign(Error(diagnosticText(value?.message)||'请求失败 (HTTP '+response.status+')'),{httpStatus:response.status,apiCode:value?.code});
+ return value?.data??value;
 }
 async function authenticate(){const user=await request('/api/v1/enterprise/auth/me');tenantId=user.tenantId||'';$('account').textContent=user.displayName||user.username||'已登录';$('login').hidden=true;$('logout').hidden=false;await showList();}
 $('login-form').onsubmit=async event=>{event.preventDefault();notice('');const form=event.currentTarget;try{const user=await request('/api/v1/enterprise/auth/login',{body:{username:form.username.value,password:form.password.value}});form.password.value='';if(!user.token)throw Error('Java 服务未返回登录凭据');token=user.token;sessionStorage.setItem(storage,token);await authenticate();}catch(error){notice(error.message);}};
@@ -677,6 +681,11 @@ async function openPlatformTask(task){
  $('platform-task-overview').append(inputHeading($('platform-task-overview'),task.taskId,taskTitle(task.question),task.question),text('p',task.taskId));
  await refreshPlatformTask(view);
 }
+function platformError(event,payload){
+ if(!event.errorCode&&!['ERROR','RUNTIME_FAILED','RUN_FAILED','TASK_FAILED'].includes(event.type))return '';
+ return [payload.payload?.errorMessage,payload.errorMessage,event.errorMessage,payload.message]
+  .map(diagnosticText).find(Boolean)||'未记录错误详情，请按事件序号查询任务日志。';
+}
 function platformPayload(event){
  try{return JSON.parse(event.payload)||{};}catch{return {};}
 }
@@ -751,7 +760,10 @@ async function refreshPlatformTask(view){
    const kind=trace?.codingEventType||payload.phase||event.type;
    const label=labels[kind]||({QUESTION:'任务提交',ROUTE_SELECTED:'已确定任务类型',COMPLETE:'任务结束',
      ERROR:'执行错误',REQUEST_SENT:'已发送模型请求',GENERATING:'模型正在生成答复'})[kind]||kind;
-   newRows.push(text('li',`${date(event.createTime)} · ${label}${event.errorCode?' · '+event.errorCode:''}`));
+   const item=text('li',`${date(event.createTime)} · ${label}${event.errorCode?' · '+event.errorCode:''}`);
+   const reason=platformError(event,payload);
+   if(reason)item.append(text('p','#'+event.sequence+' · '+reason,'failure-reason'));
+   newRows.push(item);
   }
   $('platform-task-events').append(...newRows);
   $('platform-task-more').hidden=rows.length<platformEventPage&&view.cursor>=task.lastEventSequence;
@@ -787,7 +799,7 @@ function renderPlatformTask(task,view){
  };
  group('任务信息',values.slice(2,7));
  group('执行与模型用量',values.slice(7));
- if(task.errorMessage)overview.append(text('h2','异常信息'),text('p',task.errorMessage,'platform-task-result problem'));
+ if(task.errorMessage)overview.append(text('h2','异常信息'),text('p',diagnosticText(task.errorMessage),'platform-task-result problem'));
  if(task.answerSummary)overview.append(text('h2','结果摘要'),text('p',task.answerSummary,'platform-task-result'));
  if(view.codingTasks?.size)overview.append(text('h2','关联执行任务'));
  for(const coding of view.codingTasks?.values()||[]){
@@ -1191,6 +1203,7 @@ function toolFeedback(host,start,end,{failure=false,receiptTitle,prefetch=false}
 }
 
 const workbench=window.createAgentWorkbench?.({
+ failureReason:row=>eventFailureReason(row,selected),
  toolFeedback,
  request,route,notice,agentLabel,inputHeading,loadOlder:()=> $('history').click(),download:downloadFile
 });
@@ -1414,6 +1427,8 @@ function renderTimeline(){
    labels[displayStatus]||displayStatus,typeof row.durationMs==='number'?latency(row.durationMs):null,
    row.toolCallId?'Tool '+row.toolCallId:null,row.requestId?'请求 '+row.requestId:null
   ].filter(Boolean).join(' · '),'event-meta muted'));
+  const reason=eventFailureReason(row,selected);
+  if(reason)body.append(text('p',reason,'failure-reason'));
   const details=document.createElement('details');details.dataset.sequence=String(row.sequence);details.open=expanded.has(details.dataset.sequence);
   details.append(text('summary','事件 #'+row.sequence+' · '+(row.nativeEventType||'Runtime')));
   details.append(facts([['事件 ID',row.eventId],['Task ID',row.taskId],['Run ID',row.runId],
@@ -1594,7 +1609,7 @@ function renderModels(value,taskReasoning){
   }
   const total=usage.totalTokens;
   const state=row.status||row.state||'STARTED',status=text('td',state);
-  if(state==='FAILED'){
+  if(state==='FAILED'||row.httpStatus>=400){
    status.append(text('small',modelErrorDetail(row)));
    appendError(status,row,row.requestId||row.operationId,openErrors);
    const timing=row.responseTiming;
@@ -1617,6 +1632,11 @@ function renderExecutions(value){
   box.append(text('summary','Python 回执'+(id?' · '+id:'')),facts([['开始',date(row.startedAt)],['结束',date(row.finishedAt)],
    ['状态',row.status],['耗时',duration(row.durationMs??row.durationMillis)],['Shell 退出码',row.exitCode],
    ['Python 异常',row.exceptionSummary?'已记录':'—']]));
+  if(row.exceptionSummary||row.exitCode!=null&&Number(row.exitCode)!==0||row.status==='FAILED'){
+   box.open=true;
+   const reason=diagnosticText(row.exceptionSummary)||diagnosticText(row.errorSummary)||'未记录具体异常，请检查该次执行的标准错误输出。';
+   box.append(text('p',reason,'failure-reason'));
+  }
   if(candidate&&row.detailAssetId)box.append(detailButton(row.detailAssetId,'查看原始命令回执'));
   for(const stream of ['stdout','stderr'])if(row[stream+'AssetId'])box.append(detailButton(row[stream+'AssetId'],stream));
   for(const source of row.sourceSnapshots||[])if(source.assetId)box.append(detailButton(source.assetId,source.path||'源码'));
@@ -1645,12 +1665,12 @@ async function loadDiagnosisHistory(){
    for(const row of page)state.rows.set(row.sequence,row);
    before=Math.min(...page.map(row=>row.sequence));
   }
- }catch{state.error=true;}
+ }catch(error){state.error=[diagnosticText(error.message)||'接口未返回详细原因',error.httpStatus&&'HTTP '+error.httpStatus,error.apiCode].filter(Boolean).join(' · ');}
  finally{
   state.loading=false;
   if(selected&&generation===detailGeneration){
    refreshWorkbenchEvents();
-   if(state.error&&!$('pane-workbench')?.hidden)notice('历史事件加载未完成，可点击加载更早事件重试');
+   if(state.error&&!$('pane-workbench')?.hidden)notice('历史事件加载未完成，可点击加载更早事件重试。'+state.error);
    renderDiagnosis();renderRepairs();
   }
  }
@@ -1965,7 +1985,8 @@ function renderDiagnosis(){
  const total=evidence.length+receipts.length;
  status.hidden=!incomplete&&!!total;
  if(incomplete){
-  status.textContent=(history?.error||history&&!history.loading&&missing)?
+  status.textContent=history?.error?'历史事件读取失败，重新打开结果诊断可重试。'+history.error:
+   (history&&!history.loading&&missing)?
    '事件读取不完整，请重新打开结果诊断重试。':'正在核对完整任务事件…';
   // Keep the last complete snapshot while history catches up.
   header.inert=list.inert=true;
@@ -2071,15 +2092,31 @@ function modelFailureDetails(box,row,id,expanded){
  box.append(text('p',message.length>180?message.slice(0,180)+'…':message,'failure-reason'));
  appendError(box,row,id,expanded);
 }
+function eventFailureReason(row,task){
+ if(row.type==='MODEL_REQUEST_COMPLETED'&&row.requestId&&row.observedStatus!=='SUCCEEDED'){
+  const matches=failedModelReceipts(task?.modelReceipts).filter(r=>r.requestId===row.requestId&&
+   (!r.taskId||r.taskId===task.taskId)&&(!r.runId||r.runId===task.runId)&&
+   (!r.sessionId||!row.sessionId||r.sessionId===row.sessionId)&&
+   (!r.nativeSessionId||!row.nativeSessionId||r.nativeSessionId===row.nativeSessionId));
+  if(matches.length===1)return [modelErrorDetail(matches[0]),diagnosticText(originalErrorText(matches[0]))].filter(Boolean).join(' · ');
+ }
+ if(!['task.failed','tool.failed'].includes(row.nativeEventType)&&
+    !['ERROR_OCCURRED','COMMAND_FAILED','TASK_FAILED'].includes(row.type))return '';
+ // A command summary may be a full command line. Only expose a traceback summary.
+ const summary=row.nativeEventType==='task.failed'||row.type==='TASK_FAILED'||row.nativeEventType==='model.request.rejected'||row.source==='JAVA_NATIVE_CONTROL'||
+  (row.nativeEventType==='command.completed'&&/^[\w.]+(?:Error|Exception):/.test(row.summary||''))?row.summary:null;
+ return [row.workbench?.error,row.errorSummary,summary].map(diagnosticText)
+  .find(v=>v&&v!==row.nativeEventType&&v!==row.type&&v!=='task.failed')||'';
+}
 function failureDetails(box,row,final=false){
  const task=final||row.nativeEventType==='task.failed';
  const command=row.type==='COMMAND_FAILED'||row.nativeEventType==='command.completed';
- const reason=[row.workbench?.error,row.errorSummary,task?row.summary:null]
-  .map(diagnosticText).find(value=>value&&value!==row.nativeEventType&&value!==row.type&&value!=='task.failed');
- const stage=row.executionStage||row.phase||(final?'任务结束':task?'Agent 执行':command?'命令执行':row.tool?'工具调用':null);
+ const reason=final?diagnosticText(row.summary)||diagnosticText(row.errorSummary):eventFailureReason(row,selected);
+ const stage=row.executionStage||row.phase||(row.nativeEventType==='model.request.rejected'?'模型请求准入':final?'任务结束':task?'Agent 执行':command?'命令执行':row.tool?'工具调用':null);
  const items=[['发生时间',row.nativeOccurredAt||row.occurredAt||row.finishedAt],['阶段',stage],
   ['错误码',row.errorCode||row.reasonCode],['HTTP 状态',row.httpStatus],['模型',row.providerModel||row.model],
   ['请求 ID',row.requestId],['网关请求 ID',row.gatewayRequestId],['工具调用 ID',row.toolCallId],
+  ['是否已发往上游',row.providerDispatched===false?'否':row.providerDispatched===true?'是':null],
   ['会话 ID',row.sessionId||row.nativeSessionId],['执行代次',row.executionEpoch],
   ['原生事件 ID',row.nativeEventId],['追踪 ID',row.traceId],['任务 ID',row.taskId||selected.taskId],
   ['运行 ID',row.runId||selected.runId]].filter(([,v])=>v!=null&&v!=='');
@@ -2115,13 +2152,23 @@ function renderRepairs(){
  }
  const outcome=selected.outcome;
  const stopped=['FAILED','BUDGET_EXCEEDED'].includes(outcome?.status);
+ const deliveryFailed=['ARCHIVE_FAILED','PARTIAL_ARCHIVE_FAILED'].includes(selected.formalArtifactDeliveryStatus);
+ if(deliveryFailed){
+  const box=document.createElement('article');
+  box.append(text('strong','交付归档失败 · '+selected.formalArtifactDeliveryStatus,'error'));
+  box.append(text('p',diagnosticText(selected.archiveError)||'未记录归档错误详情，请按任务 ID 核对归档日志和文件登记。','failure-reason'));
+  box.append(facts([['任务 ID',selected.taskId],['运行 ID',selected.runId]]));
+  $('repairs').append(box);
+ }
+ if(diagnosisHistory?.generation===detailGeneration&&diagnosisHistory.error)
+  $('repairs').append(text('p','历史记录不完整，仅展示已加载的事件。'+diagnosisHistory.error,'error'));
  if(stopped){
   const box=document.createElement('article');
   box.append(text('strong',outcome.status==='BUDGET_EXCEEDED'?'任务预算耗尽':'任务停止原因','error'));
   failureDetails(box,outcome,true);
   $('repairs').append(box);
  }
- const errors=rows.filter(row=>row.nativeEventType==='task.failed'||row.type==='ERROR_OCCURRED'||row.nativeEventType==='tool.failed'||row.type==='COMMAND_FAILED').filter(row=>{
+ const errors=rows.filter(row=>row.nativeEventType==='task.failed'||row.nativeEventType==='model.request.rejected'||row.type==='ERROR_OCCURRED'||row.nativeEventType==='tool.failed'||row.type==='COMMAND_FAILED').filter(row=>{
   const code=String(row.workbench?.error||row.errorSummary||'').match(/\b(TASK_SEARCH_QUOTA|ANALYSIS_ITEM_BLOCKED|ANALYSIS_ITEM_SKIPPED)\b/)?.[1];
   if(!code)return true;
   const key=JSON.stringify([row.taskId,row.sessionId,row.tool,code]);
@@ -2203,7 +2250,7 @@ function renderRepairs(){
   $('repairs').append(box);
  }
  if(selected.engineType==='OPENCODE'&&!candidate&&(diagnosisHistory?.generation!==detailGeneration||diagnosisHistory.loading||diagnosisHistory.error||rows.length<Number(selected.outcome?.lastEventSequence)))return;
- if(!stopped&&!gaps.size&&!errors.length&&!repairs.length&&!reruns.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length&&errors.some(row=>row.nativeEventType==='command.completed'||row.type==='COMMAND_FAILED'))$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
+ if(!stopped&&!deliveryFailed&&!gaps.size&&!errors.length&&!repairs.length&&!reruns.length&&!modelErrors.length&&!clineErrors.length)$('repairs').append(text('p','暂无已记录的异常或修复证据。'));else if(!repairs.length&&errors.some(row=>row.nativeEventType==='command.completed'||row.type==='COMMAND_FAILED'))$('repairs').append(text('p','尚未建立经核验的失败—修改—再次执行关联。'));
 }
 async function loadFiles(){
  if(!selected)return;const key=selected.runId+'\0'+selected.taskId,result=await request(route('/artifacts'));if(!selected||key!==selected.runId+'\0'+selected.taskId)return;

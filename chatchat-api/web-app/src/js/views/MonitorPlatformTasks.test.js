@@ -246,3 +246,45 @@ it('displays terminal failures without event rows and the matching model receipt
   expect(pane.textContent).not.toContain('privateValue');
  }finally{window.close();}
 });
+
+it('shows admission and Python causes, while shielding credentials, commands and earlier attempts',()=>{
+ const {window}=new JSDOM(monitorFile('index.html'),{url:'http://localhost/monitor/',runScripts:'outside-only'});
+ try{
+  window.eval(monitorFile('app.js')+`;window.diagnose=(rows,task)=>{
+   selected=task;events=new Map(rows.map(r=>[r.sequence,r]));renderTimeline();renderRepairs();
+   renderExecutions([{recordId:'py1',exitCode:0,exceptionSummary:'ValueError: bad column password=secret123'}]);
+  };window.cause=eventFailureReason;window.platformError=platformError;`);
+  const admission={sequence:3,nativeEventType:'model.request.rejected',type:'ERROR_OCCURRED',summary:'INPUT_TOO_LARGE',providerDispatched:false};
+  const task={runId:'run',taskId:'task',outcome:{status:'COMPLETED'},formalArtifactDeliveryStatus:'PARTIAL_ARCHIVE_FAILED'};
+  window.diagnose([admission,{sequence:4,nativeEventType:'command.completed',type:'ERROR_OCCURRED',summary:'python -c private_script'}],task);
+  const read=id=>window.document.getElementById(id).textContent;
+  for(const id of ['repairs','timeline']){
+   expect(read(id)).toContain('INPUT_TOO_LARGE');
+   expect(read(id)).not.toContain('private_script');
+  }
+  expect(read('repairs')).toContain('交付归档失败');
+  expect(read('repairs')).not.toContain('任务停止原因');
+  expect(read('executions')).toContain('ValueError: bad column');
+  expect(read('executions')).not.toContain('secret123');
+  expect(window.platformError({type:'RUNTIME_FAILED'},{payload:{errorMessage:'No delivery'}})).toBe('No delivery');
+  expect(window.platformError({type:'COMPLETE'},{message:'private answer'})).toBe('');
+  const event={type:'MODEL_REQUEST_COMPLETED',requestId:'request-1',sessionId:'first'};
+  const receipt={status:'FAILED',requestId:'request-1',sessionId:'second',providerErrorMessage:'other session'};
+  expect(window.cause(event,{...task,modelReceipts:[receipt]})).toBe('');
+  expect(window.cause(event,{...task,modelReceipts:[{...receipt,sessionId:'first',providerErrorMessage:'rate limited'}]})).toContain('rate limited');
+ }finally{window.close();}
+});
+
+it('reports a failed page of history without implying complete diagnosis',async()=>{
+ const {window}=new JSDOM(monitorFile('index.html'),{url:'http://localhost/monitor/',runScripts:'outside-only'});
+ try{
+  window.fetch=vi.fn(async()=>({ok:false,status:503,json:async()=>({message:'history unavailable Bearer abcxyz'})}));
+  window.eval(monitorFile('app.js')+';window.loadEvents=()=>{selected={runId:"r",taskId:"t",engineType:"OPENCODE",outcome:{lastEventSequence:12}};return loadDiagnosisHistory();};');
+  await window.loadEvents();
+  const text=window.document.querySelector('#repairs').textContent;
+  expect(text).toContain('history unavailable');
+  expect(text).toContain('HTTP 503');
+  expect(text).not.toContain('abcxyz');
+  expect(text).not.toContain('暂无已记录');
+ }finally{window.close();}
+});

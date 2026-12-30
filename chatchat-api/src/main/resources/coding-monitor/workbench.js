@@ -1,6 +1,6 @@
 'use strict';
 
-window.createAgentWorkbench = function ({request, route, toolFeedback, notice, loadOlder, download, inputHeading, agentLabel=value=>value}) {
+window.createAgentWorkbench = function ({request, route, toolFeedback, failureReason, notice, loadOlder, download, inputHeading, agentLabel=value=>value}) {
  const byId = id => document.getElementById('wb-' + id);
  const host = document.getElementById('workbench');
  const el = (tag, value, cls) => {
@@ -442,7 +442,7 @@ window.createAgentWorkbench = function ({request, route, toolFeedback, notice, l
    } else {
     const browser = (row.tool || row.summary)==='runtime_browser_test';
     const toolTitle = browser ? (row.toolCallId?.startsWith('delivery-browser-')?'交付前离线渲染':'浏览器验收') : row.tool || (row.toolCallId ? '工具' : undefined);
-    const title = ({'session.created':'Agent 会话已创建','worker.ready':'执行环境已就绪','task.accepted':'任务已接收',
+    const title = ({'task.failed':'Agent 执行失败','session.created':'Agent 会话已创建','worker.ready':'执行环境已就绪','task.accepted':'任务已接收',
       'runtime.tool.catalog':'工具目录已加载','runtime.tool.completed':'运行时工具已返回'})[label] ||
      (label === 'turn.completed' ? '原生回合完成' :
      label?.startsWith('skill.') ? 'Skill · ' + (row.name || row.skillId || label) :
@@ -520,6 +520,10 @@ window.createAgentWorkbench = function ({request, route, toolFeedback, notice, l
     if (patch && label === 'tool.completed') {
      for (const path of details.paths || []) if (safePath(path)) patchFiles.push({path,patch,sequence:row.sequence});
     }
+   }
+   if(!view.error){
+    const reason=failureReason?.(row);
+    if(reason)card.append(el('p',reason,'failure-reason'));
    }
    card.dataset.sequence = row.sequence;
    card.append(el('small', [when, '#'+row.sequence].filter(Boolean).join(' · '), 'wb-muted'));

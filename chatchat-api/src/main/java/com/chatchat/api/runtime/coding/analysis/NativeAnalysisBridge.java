@@ -846,13 +846,13 @@ public final class NativeAnalysisBridge {
                 throw new java.util.concurrent.CancellationException("Parent task cancelled");
             long calls = context.metadata().get("nativeBusinessModelCallsLimit") instanceof Number n ? n.longValue() : -1;
             long tokens = context.metadata().get("nativeBusinessTokenLimit") instanceof Number n ? n.longValue() : -1;
-            boolean bounded = autonomous && (calls != -1 || tokens != -1);
+            Object parentDeadline = context.runtimeAttributes().get(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE);
+            boolean bounded = autonomous && (calls != -1 || tokens != -1 || parentDeadline instanceof java.time.Instant);
             // Bounded resumes must pass NativeSiloTaskService's immutable contract & parent-limit check.
-            var submitted = directAnalysis || autonomous && !bounded
+            var submitted = (directAnalysis || autonomous) && !bounded
                 ? coding.reattachAnalysis(scope, snapshotTask).orElse(null) : null;
             if (submitted == null) {
-                Object deadline = context.runtimeAttributes().get(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE);
-                if (deadline instanceof java.time.Instant inherited)
+                if (parentDeadline instanceof java.time.Instant inherited)
                     capabilitySnapshot.put(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE, inherited);
                 submitted = bounded
                     ? coding.submitBoundedAnalysis(scope,request,files,instruction,model,types,capabilitySnapshot,calls,tokens)

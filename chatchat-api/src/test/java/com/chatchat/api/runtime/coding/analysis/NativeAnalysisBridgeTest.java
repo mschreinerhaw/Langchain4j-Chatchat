@@ -33,7 +33,7 @@ import static org.mockito.Mockito.*;
 
 class NativeAnalysisBridgeTest {
     @ParameterizedTest
-    @CsvSource({"visual,REPORT","off,TEXT","off,NONE","off,RESUME","off,BOUNDED"})
+    @CsvSource({"visual,REPORT","off,TEXT","off,NONE","off,RESUME","off,BOUNDED","off,DEADLINE"})
     void autonomousStartsWithoutJavaDatasetAndUsesOnlyObservedReceipts(String mode, String type) {
         var assets = mock(UserAssetService.class);
         var coding = mock(NativeCodingTasks.class);
@@ -43,7 +43,10 @@ class NativeAnalysisBridgeTest {
         ReflectionTestUtils.setField(bridge, "capabilities", capabilities);
         var scope = new KernelDataScope("tenant","user","request","conversation","run",null,Map.of());
         var metadata = new LinkedHashMap<String,Object>(Map.of("modelName","test-model"));
-        Map<String,Object> attributes = Map.of("reportMode",mode,"authorizationAgentId","published");
+        String deadlineKey = com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE;
+        var limit = java.time.Instant.now().plusSeconds(60);
+        Map<String,Object> attributes = new LinkedHashMap<>(Map.of("reportMode",mode,"authorizationAgentId","published"));
+        if ("DEADLINE".equals(type)) attributes.put(deadlineKey,limit);
         when(assets.store(any(),any(),anyString(),anyString(),anyString(),anyString(),anyString(),any(byte[].class)))
             .thenAnswer(call -> file(call.getArgument(5), call.getArgument(7)));
         when(coding.taskIdentity(scope,"autonomous-business-v1")).thenReturn("task");
@@ -56,6 +59,11 @@ class NativeAnalysisBridgeTest {
                 () -> false, ignored -> {})).isInstanceOf(SecurityException.class);
             verify(coding,never()).submit(any(),any(),any(),any(),any(),any(),any(),any());
             return;
+        }
+        if ("DEADLINE".equals(type)) {
+            when(coding.submitBoundedAnalysis(eq(scope),eq("autonomous-business-v1"),anyList(),anyString(),
+                eq("test-model"),eq(List.of("TEXT")),argThat(m -> limit.equals(m.get(deadlineKey))),eq(-1L),eq(-1L)))
+                .thenReturn(new NativeCodingTasks.Submitted("task","run",null));
         }
         if ("BOUNDED".equals(type)) {
             metadata.put("nativeBusinessModelCallsLimit",4L);
@@ -81,7 +89,7 @@ class NativeAnalysisBridgeTest {
                 "results",List.of(Map.of("reportMarkdown",citation)), "workflowDatasets", List.of("forged")));
         });
         var result = bridge.autonomousBusiness(scope,"objective",attributes,metadata,() -> false,ignored -> {});
-        if ("BOUNDED".equals(type)) verify(coding,never()).reattachAnalysis(any(),any());
+        if ("BOUNDED".equals(type) || "DEADLINE".equals(type)) verify(coding,never()).reattachAnalysis(any(),any());
         if ("RESUME".equals(type))
             verify(coding,never()).submit(any(),any(),any(),any(),any(),any(),any(),any());
         assertThat(result).containsEntry("deliveredRows",2L);

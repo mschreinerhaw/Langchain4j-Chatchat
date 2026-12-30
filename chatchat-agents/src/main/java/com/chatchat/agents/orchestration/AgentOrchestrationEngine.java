@@ -735,7 +735,15 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         List<String> tools = availableTools == null ? List.of() : availableTools;
         Map<String, Object> deadlineSeed = new LinkedHashMap<>(
             runtimeAttributes == null ? Map.of() : runtimeAttributes);
+        Object owner = deadlineSeed.remove(BusinessExecutionMode.OWNER);
         Object governedDeadline = deadlineSeed.get(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE);
+        java.time.Instant nativeDeadline = governedDeadline instanceof java.time.Instant t ? t : null;
+        if (owner == BusinessExecutionMode.OPENCODE && BusinessExecutionMode.configured() == BusinessExecutionMode.OPENCODE) {
+            // Snapshot the parent deadline before the user-managed planner clears Java's relative timeout.
+            long absolute = runtimeGuard.runtimeLong(deadlineSeed.get(AGENT_DEADLINE_AT_ATTRIBUTE), 0);
+            long relative = runtimeGuard.runtimeLong(deadlineSeed.get(AGENT_TIMEOUT_MS_ATTRIBUTE), 0);
+            nativeDeadline = BusinessExecutionMode.earliestDeadline(nativeDeadline, absolute, relative, java.time.Instant.now());
+        }
         if (governedDeadline instanceof java.time.Instant deadline) {
             deadlineSeed.put(AGENT_DEADLINE_AT_ATTRIBUTE, deadline.toEpochMilli());
         } else if (agentPlanner.usesUserManagedPlanning()) {
@@ -903,6 +911,8 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
 
         AgentPlanPipelineContinuation continuation = planExecutionBridge.resumedPipeline();
         if (continuation != null) {
+            var resumedMetadata = new LinkedHashMap<>(continuation.metadata());
+            recordBusinessRoute(requestId, resumedMetadata, BusinessExecutionMode.Reason.RESUME_DAG);
             return executeInterpretationPlanPipeline(
                 continuation.currentPlan(),
                 activeChatModel,
@@ -916,7 +926,7 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 new LinkedHashMap<>(continuation.runtimeAttributes()),
                 new ArrayList<>(continuation.traces()),
                 new ArrayList<>(continuation.observations()),
-                new LinkedHashMap<>(continuation.metadata()),
+                resumedMetadata,
                 documentIds,
                 documentTags,
                 webSearchResultLimit,
@@ -965,6 +975,17 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
             tools,
             workflowStateTracker.attributesWithCompletedTools(runtimeAttributes, completedWorkflowTools)
         );
+        var route = BusinessExecutionMode.route(owner,
+            !authoritativeWorkflowDag.isEmpty() || requestRuntimeAttributes.containsKey("mcpWorkflow")
+                || requestRuntimeAttributes.containsKey("agentWorkflow")
+                || requestRuntimeAttributes.containsKey("authoritativeWorkflowTaskId"),
+            pendingConfirmedExecution != null || requestRuntimeAttributes.containsKey("mcpPendingToolExecution")
+                || requestRuntimeAttributes.containsKey("mcpConfirmation"),
+            !mandatoryTools.isEmpty(),
+            maxToolCalls != Integer.MAX_VALUE || runtimeGuard.runtimeLong(
+                requestRuntimeAttributes.get(AGENT_MAX_TOOL_CALLS_ATTRIBUTE), -1) >= 0,
+            runtimeGuard.hasConfiguredMaxSteps(requestRuntimeAttributes), modelUsage.get("costBudget") != null);
+        recordBusinessRoute(requestId, metadata, route);
         if (pendingConfirmedExecution != null) {
             traces.add(pendingConfirmedExecution.trace());
             observations.add("Confirmed pending " + pendingConfirmedExecution.observation());
@@ -988,19 +1009,12 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
         requestRuntimeAttributes.remove("compiledPublishedDataAcquisition");
         int step = 1;
         runtimeGuard.checkCancelled(cancellationCheck);
-        if (requestRuntimeAttributes.remove(BusinessExecutionMode.OWNER) == BusinessExecutionMode.OPENCODE
-                && BusinessExecutionMode.configured() == BusinessExecutionMode.OPENCODE
-                && authoritativeWorkflowDag.isEmpty() && mandatoryTools.isEmpty()
-                && !requestRuntimeAttributes.containsKey("mcpWorkflow")
-                && !requestRuntimeAttributes.containsKey("agentWorkflow")
-                && pendingConfirmedExecution == null
-                // The Native analysis profile cannot encode finite tool counts or a monetary ceiling.
-                // Keep the governed Java route when a parent limit cannot be carried unchanged.
-                && maxToolCalls == Integer.MAX_VALUE
-                && !runtimeGuard.hasConfiguredMaxSteps(requestRuntimeAttributes)
-                && modelUsage.get("costBudget") == null
-                && (governedDeadline instanceof java.time.Instant
-                    || !requestRuntimeAttributes.containsKey(AGENT_TIMEOUT_MS_ATTRIBUTE))) {
+        if (route == BusinessExecutionMode.Reason.NATIVE_ELIGIBLE) {
+            if (nativeDeadline != null) {
+                if (!nativeDeadline.isAfter(java.time.Instant.now()))
+                    throw new IllegalStateException("Native business deadline exhausted");
+                requestRuntimeAttributes.put(com.chatchat.common.runtime.coding.AnalysisExecutionDeadline.ATTRIBUTE, nativeDeadline);
+            }
             if (nativePlanPort == null) throw new IllegalStateException("Native business port unavailable");
             metadata.put("orchestrationExecutionMode", "OPENCODE_BUSINESS");
             long calls = com.chatchat.common.runtime.coding.CodingLimit.parse(
@@ -4229,6 +4243,15 @@ class AgentOrchestrationEngine implements AgentRunExecutor, ResumableAgentRunExe
                 + activatedSkills.size() + " 个 Knowledge Skill、"
                 + selectedDomainSkills.size() + " 个领域技能。",
             "knowledge_skills", appliedEvent);
+    }
+
+    private static void recordBusinessRoute(String requestId, Map<String,Object> metadata, BusinessExecutionMode.Reason reason) {
+        String selected = reason == BusinessExecutionMode.Reason.NATIVE_ELIGIBLE ? "OPENCODE" : "JAVA_DAG";
+        metadata.put("businessExecutionRequested", BusinessExecutionMode.configured().name());
+        metadata.put("businessExecutionSelected", selected);
+        metadata.put("businessExecutionReason", reason.name());
+        log.info("[{}] Business execution requested={} selected={} reason={}", requestId,
+            BusinessExecutionMode.configured(), selected, reason);
     }
 
 }

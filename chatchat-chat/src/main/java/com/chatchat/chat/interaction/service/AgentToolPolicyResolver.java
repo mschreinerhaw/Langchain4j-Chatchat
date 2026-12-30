@@ -1,5 +1,6 @@
 package com.chatchat.chat.interaction.service;
 
+import com.chatchat.agents.orchestration.BusinessExecutionMode.Reason;
 import com.chatchat.agents.tool.ToolRegistry;
 import com.chatchat.chat.interaction.model.InteractionRequest;
 import com.chatchat.chat.skills.catalog.SkillCatalogService;
@@ -877,17 +878,24 @@ public class AgentToolPolicyResolver {
     }
 
     public boolean autonomousCatalog(InteractionRequest request, SkillDefinition skill, ToolPolicy policy) {
-        if (skill == null || !policy.hasMcpBinding() || !policy.requiredCapabilityGaps().isEmpty()
-                || !policy.requiredTools().isEmpty() || !workflowSteps(skill).isEmpty()
-                || hasNames(request.getAvailableTools())
-                || request.getToolName() != null && !request.getToolName().isBlank()
-                || skill.workflowConfig() != null && Boolean.TRUE.equals(skill.workflowConfig().get("enabled"))
-                || skill.defaultDataAsset() != null && Boolean.TRUE.equals(skill.defaultDataAsset().enabled()))
-            return false;
+        return catalogDecision(request,skill,policy) == Reason.NATIVE_ELIGIBLE;
+    }
+
+    public Reason catalogDecision(InteractionRequest request, SkillDefinition skill, ToolPolicy policy) {
+        if (skill == null || !policy.hasMcpBinding()) return Reason.NO_AUTHORIZED_CATALOG;
+        if (!workflowSteps(skill).isEmpty()
+                || skill.workflowConfig() != null && Boolean.TRUE.equals(skill.workflowConfig().get("enabled")))
+            return Reason.FIXED_WORKFLOW;
+        if (!policy.requiredCapabilityGaps().isEmpty()) return Reason.MISSING_CAPABILITY;
+        if (!policy.requiredTools().isEmpty()) return Reason.REQUIRED_TOOL;
+        if (hasNames(request.getAvailableTools())
+                || request.getToolName() != null && !request.getToolName().isBlank()) return Reason.REQUEST_TOOL_SCOPE;
+        if (skill.defaultDataAsset() != null && Boolean.TRUE.equals(skill.defaultDataAsset().enabled()))
+            return Reason.DEFAULT_ASSET;
         return policy.availableTools().stream().anyMatch(name -> {
             var tool = toolRegistry.getToolMetadata(name);
             return tool != null && ToolWorkflowContract.resolveRole(name, tool) == ToolWorkflowRole.TEMPLATE_DISCOVERY;
-        });
+        }) ? Reason.NATIVE_ELIGIBLE : Reason.NO_TEMPLATE_DISCOVERY;
     }
 
     public boolean isInteractiveBrowser(ToolPolicy policy, SkillDefinition skill) {

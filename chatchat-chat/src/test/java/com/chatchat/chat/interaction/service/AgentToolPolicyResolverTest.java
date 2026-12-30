@@ -205,7 +205,10 @@ class AgentToolPolicyResolverTest {
         assertThat(resolver.autonomousCatalog(request,agent,policy)).isTrue();
         assertThat(resolver.autonomousCatalog(InteractionRequest.builder().availableTools(List.of("opaque")).build(),
             agent,policy)).isFalse();
+        when(agent.workflowConfig()).thenReturn(Map.of("steps",List.of(),"enabled",false));
+        assertThat(resolver.catalogDecision(request,agent,policy).name()).isEqualTo("NATIVE_ELIGIBLE");
         when(agent.workflowConfig()).thenReturn(Map.of("steps",List.of(Map.of("tool","opaque"))));
+        assertThat(resolver.catalogDecision(request,agent,policy).name()).isEqualTo("FIXED_WORKFLOW");
         assertThat(resolver.autonomousCatalog(request,agent,policy)).isFalse();
     }
 

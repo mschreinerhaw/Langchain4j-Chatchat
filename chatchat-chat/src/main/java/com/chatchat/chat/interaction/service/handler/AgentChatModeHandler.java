@@ -1,5 +1,6 @@
 package com.chatchat.chat.interaction.service.handler;
 
+import com.chatchat.agents.orchestration.BusinessExecutionMode;
 import com.chatchat.agents.orchestration.AgentOrchestrator;
 import com.chatchat.agents.runtime.context.AgentRoleAnalysisContext;
 import com.chatchat.agents.runtime.AgentRunRequest;
@@ -262,14 +263,14 @@ public class AgentChatModeHandler implements InteractionModeHandler {
         runtimeAttributes.put(com.chatchat.agents.runtime.context.SkillAnalysisContext.ATTRIBUTE, skillContext);
         systemPrompt += com.chatchat.agents.runtime.context.SkillAnalysisContext.prompt(skillContext, "AGENT_RUN");
         runtimeAttributes.put("authorizationAgentId", resolvedSkillId);
-        runtimeAttributes.remove(com.chatchat.agents.orchestration.BusinessExecutionMode.OWNER);
-        if (com.chatchat.agents.orchestration.BusinessExecutionMode.configured()
-                == com.chatchat.agents.orchestration.BusinessExecutionMode.OPENCODE
-                && !runtimeAttributes.containsKey("mcpWorkflow")
-                && !runtimeAttributes.containsKey("authoritativeWorkflowTaskId")
-                && toolPolicyResolver.autonomousCatalog(request, skill, toolPolicy)) {
-            runtimeAttributes.put(com.chatchat.agents.orchestration.BusinessExecutionMode.OWNER,
-                com.chatchat.agents.orchestration.BusinessExecutionMode.OPENCODE);
+        runtimeAttributes.remove(BusinessExecutionMode.OWNER);
+        if (BusinessExecutionMode.configured() == BusinessExecutionMode.OPENCODE) {
+            var reason = runtimeAttributes.containsKey("mcpWorkflow")
+                    || runtimeAttributes.containsKey("authoritativeWorkflowTaskId")
+                ? BusinessExecutionMode.Reason.FIXED_WORKFLOW
+                : toolPolicyResolver.catalogDecision(request, skill, toolPolicy);
+            runtimeAttributes.put(BusinessExecutionMode.OWNER,
+                reason == BusinessExecutionMode.Reason.NATIVE_ELIGIBLE ? BusinessExecutionMode.OPENCODE : reason);
         }
         if (request.getToolInput() != null && Boolean.TRUE.equals(request.getToolInput().get("resourceExplorationApproved")))
             runtimeAttributes.put("resourceExplorationApproved", true);
@@ -918,10 +919,10 @@ public class AgentChatModeHandler implements InteractionModeHandler {
         if (workflowConfig == null || workflowConfig.isEmpty()) {
             return false;
         }
-        return workflowConfig.get("steps") instanceof List<?>
+        return workflowConfig.get("steps") instanceof List<?> steps && !steps.isEmpty()
             || workflowConfig.get("workflow") != null
-            || workflowConfig.get("toolDependencies") instanceof Map<?, ?>
-            || workflowConfig.get("parallelSteps") instanceof List<?>;
+            || workflowConfig.get("toolDependencies") instanceof Map<?, ?> dependencies && !dependencies.isEmpty()
+            || workflowConfig.get("parallelSteps") instanceof List<?> parallel && !parallel.isEmpty();
     }
 
     private String appendDefaultDataAssetPolicy(String systemPrompt, SkillDefinition skill) {

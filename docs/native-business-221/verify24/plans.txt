@@ -1,0 +1,8 @@
+PLAN version=historical fixed=true release=9 valid=true tools=[customer_service_template_query] bindings=[]
+PLAN version=historical fixed=true release=83 valid=true tools=[customer_service_template_query, api_template_execute] bindings=[1->2]
+PLAN version=historical fixed=false release=9 valid=true tools=[customer_service_template_query] bindings=[]
+PLAN version=historical fixed=false release=83 valid=true tools=[customer_service_template_query] bindings=[]
+PLAN version=current fixed=true release=9 valid=true tools=[customer_service_template_query, api_template_execute] bindings=[1->2]
+PLAN version=current fixed=true release=83 valid=true tools=[customer_service_template_query, api_template_execute] bindings=[1->2]
+PLAN version=current fixed=false release=9 valid=true tools=[customer_service_template_query, api_template_execute] bindings=[1->2]
+PLAN version=current fixed=false release=83 valid=true tools=[customer_service_template_query, api_template_execute] bindings=[1->2]

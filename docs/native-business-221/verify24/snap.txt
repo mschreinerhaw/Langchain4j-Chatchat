@@ -1,0 +1,6 @@
+scope-mismatch rejected, missing-field rejected, unknown-id rejected, accepted rows=2
+TASK_SNAPSHOT match PASS, empty/ambiguous/changed/mutated blocked at reuse, no external runtime
+scope-mismatch rejected, missing-field rejected, unknown-id rejected, accepted rows=37
+TASK_SNAPSHOT match PASS, empty/ambiguous/changed/mutated blocked at reuse, no external runtime
+scope-mismatch rejected, missing-field rejected, unknown-id rejected, accepted rows=20
+TASK_SNAPSHOT match PASS, empty/ambiguous/changed/mutated blocked at reuse, no external runtime

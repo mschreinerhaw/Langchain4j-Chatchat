@@ -48,6 +48,16 @@ test('Code Mode is available only with an authorized interactive resource catalo
   assert(!permissions.some(rule=>rule.action==='shell'&&rule.effect==='allow'));
   const silent=openCodeWorkerPermissions({...eligible,openCodeQuestions:false},'runtime-analysis');
   assert.equal(silent.codeMode,true);
+  assert(!permissions.some(p=>p.action==='opencode_api'));
+  const granted=openCodeWorkerPermissions({...eligible,toolPermissions:[...eligible.toolPermissions,'skills'],
+    openCodeOciShell:true},'runtime-analysis');
+  assert.deepEqual(granted.permissions.filter(p=>p.action==='opencode_api'),
+    [{action:'opencode_api',resource:'GET /api/skill',effect:'allow'}]);
+  assert(granted.permissions.some(p=>p.action==='external_directory'&&p.effect==='deny'));
+  for(const child of Object.values(granted.profiles).filter(p=>p.mode==='subagent')){
+    assert.equal(child.permissions[0].effect,'deny');
+    assert(!child.permissions.some(p=>p.action==='opencode_api'));
+  }
   assert(!silent.permissions.some(rule=>rule.action==='question'));
   assert.equal(openCodeWorkerPermissions(eligible,'runtime-planning').codeMode,false);
 });

@@ -60,7 +60,7 @@ export async function discoverTaskModel(profile, origins, fetchImpl = fetch) {
   selected.supports_function_calling=info.supports_function_calling===true;
   selected.supports_reasoning=info.supports_reasoning===true;
   // A Java-frozen preference must not acquire a gateway default. An explicit
-  // empty list disables inference of generic efforts by OpenCode 2.6.7.
+  // empty list disables inference of generic efforts by OpenCode 2.7.0.
   if (selected.supports_reasoning && profile.requestedReasoningEffort===undefined
       && Array.isArray(info.reasoning_effort_levels)) {
     const allowed=new Set(['none','minimal','low','medium','high','xhigh','max']);

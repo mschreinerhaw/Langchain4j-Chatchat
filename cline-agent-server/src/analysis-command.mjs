@@ -16,7 +16,7 @@ export const analyzeCommand={
 };
 
 export function useAnalyzeCommand(input){
-  // v2.6.7 expands shell substitutions AFTER inserting arguments. Treat such
+  // v2.7.0 expands shell substitutions AFTER inserting arguments. Treat such
   // requests as ordinary user text. Do not escape, rewrite or resubmit them.
   return input.analyze===true && !input.imageAttachments.length &&
     typeof input.text==='string' && !input.text.includes('!`');
@@ -36,7 +36,7 @@ export async function submitAnalysis(api,id,text,signal){
     for (;;) {
       pending.throwIfAborted();
       for await(const message of api.history(id,pending,{type:'user',limit:1})){
-        // v2.6.7 scopes messages by URL and omits sessionID on the user record.
+        // v2.7.0 scopes messages by URL and omits sessionID on the user record.
         if((message.sessionID===undefined || message.sessionID===id) && message.type==='user' &&
            /^msg_[A-Za-z0-9_-]{1,128}$/.test(message.id) && message.text===expected)
           return message.id;

@@ -295,7 +295,11 @@ export function openCodeWorkerPermissions(config, agent, directory = [], exposur
     ...(config.openCodeOciShell===true&&agent!=='runtime-planning'?[allow('shell')]:[]),
     ...(config.openCodeQuestions === true ? [allow('question')] : []),
     ...(scoped ? [deny('webfetch')] : []),
-    ...(codeMode ? [allow('execute')] : []),
+    // Native fetch authorizes METHOD + pathname separately from execute.
+    // Only expose this worker's skill catalog under the existing Java grant.
+    ...(codeMode ? [allow('execute'), deny('external_directory'),
+      ...(config.toolPermissions.includes('skills') ? [allow('opencode_api', 'GET /api/skill')] : []),
+    ] : []),
     ...(directAlias ? resources.map(name=>allow('runtime_direct_'+name)) : []),
     ...(canExplore ? [allow('subagent', exploreAgent)] : []),
     ...(sameScope ? [allow('subagent', 'runtime-shell')] : []),

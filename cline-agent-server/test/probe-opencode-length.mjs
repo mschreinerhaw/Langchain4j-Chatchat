@@ -13,6 +13,7 @@ const profile=join(root,'profile'),workspace=join(root,'workspace'),configFile=j
 const path='work/state.txt',content='data-'.repeat(200);
 const observations=[];
 const parallel=process.argv.includes('--parallel');
+const complete=process.argv.includes('--complete-length');
 const server=createServer(async(req,res)=>{
  const chunks=[];
  for await(const chunk of req)chunks.push(chunk);
@@ -22,7 +23,8 @@ const server=createServer(async(req,res)=>{
  const step=observations.push({limit:write.function.parameters.properties.content.maxLength,
   receipt:body.messages.at(-1).content,messages:body.messages});
  const name=step<=2?'write':step<=4?'read':undefined;
- const args=step===1?'{"path":"work/state.txt","content":"'+('abc'.repeat(3000))
+ const args=step===1&&complete?JSON.stringify({path:'work/forbidden.txt',content:'must never run'})
+  :step===1?'{"path":"work/state.txt","content":"'+('abc'.repeat(3000))
   :JSON.stringify(name==='write'?{path,content}:{path});
  const call=(id,name,args)=>({index:0,id,type:'function',function:{name,arguments:args}});
  const start=name?{role:'assistant',tool_calls:[call('call_'+step,name,args)]}
@@ -77,6 +79,7 @@ try{
   }
   console.log('Verified separate tool IDs, arguments and replies for reused streaming index.');
  }else{
+  await assert.rejects(readFile(join(workspace,'work/forbidden.txt')),{code:'ENOENT'});
   assert.deepEqual(observations.map(o=>o.limit),Array(5).fill(undefined));
   assert.match(observations[1].receipt,/tool.input-incomplete/);
   assert.match(observations[2].receipt,/Created file/);

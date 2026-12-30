@@ -1,4 +1,5 @@
 *.sh text eol=lf
+deploy/docker/production/licenses/*-LICENSE text eol=lf
 deploy/docker/production/install-opencode-standby.py text eol=lf
 deploy/docker/production/opencode-autoscale.py text eol=lf
 deploy/docker/production/runtime-docker-run.py text eol=lf

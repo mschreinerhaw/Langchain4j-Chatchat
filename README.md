@@ -72,7 +72,7 @@ flowchart TD
 
 | 执行引擎 | main 代码基线 | 接入方式 |
 | --- | --- | --- |
-| OpenCode | 2.5.1 | 固定版本原生二进制，使用任务作用域内的原生 Server HTTP API、Session 和事件接口 |
+| OpenCode | 2.7.0 | 固定版本原生二进制，使用任务作用域内的原生 Server HTTP API、Session 和事件接口 |
 | Cline | standalone v4.1.28；Node SDK 0.2.2 | 保留现有原生及 SDK 兼容路径 |
 
 OpenCode 版本见 [原生 Session API 适配器](coding-agent-node/src/opencode-session-api.js)及 [Worker 构建脚本](scripts/build-native-opencode-worker.sh)。Cline 版本见 [upstream-pin.json](cline-agent-server/upstream-pin.json) 和 [Node 依赖](coding-agent-node/package.json)。
@@ -255,7 +255,7 @@ python scripts/run-runtime-analysis-regression.py <证据清单> --base <当前�
 | [模型分析主权](docs/runtime-model-sovereignty.md) | Runtime 与模型的职责原则 |
 | [Single Brain + Data Workspace](docs/runtime-single-brain-data-workspace.md) | 单一分析决策主体及数据工作区设计背景 |
 | [模板工作流插件](docs/architecture/template-workflow-plugins.md) | 现有插件契约与固定工作流兼容机制 |
-| [OpenCode 2.4.5 原生能力审计](docs/opencode-v245-native-capability-audit.md) | 历史原生对照方法与能力矩阵，不作为 2.5.1 全量验收结论 |
+| [OpenCode 2.4.5 原生能力审计](docs/opencode-v245-native-capability-audit.md) | 历史原生对照方法与能力矩阵，不作为 2.7.0 全量验收结论 |
 | [OpenCode P0 交付记录](docs/p0-opencode-delivery-20261210.md) | 交付异常复盘、原件保全与阶段验收 |
 | [报告输出模式](docs/runtime-report-output-modes-20261209.md) | 报告配置及历史验证 |
 | [最低模型与硬件要求](MINIMUM_MODEL_HARDWARE_REQUIREMENTS.md) | 模型部署参考，按实际任务基准复核 |

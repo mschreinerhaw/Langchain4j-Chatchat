@@ -395,7 +395,12 @@
       "runtime_python_frontend_generate_report": 5
     },
     "longestIdenticalSequence": 5,
-    "matchedSnapshotFiles": 3
+    "matchedSnapshotFiles": 3,
+    "userReview": {
+      "termination": "user_cancelled",
+      "reason": "repeated_exploration_of_unresolved_business_meaning",
+      "includeInVersionFailureRate": false
+    }
   },
   "F3": {
     "status": "FAILED",
@@ -446,7 +451,12 @@
       "runtime_python_analysis_query": 1
     },
     "longestIdenticalSequence": 2,
-    "matchedSnapshotFiles": 3
+    "matchedSnapshotFiles": 3,
+    "userReview": {
+      "termination": "user_cancelled",
+      "reason": "repeated_exploration_of_unresolved_business_meaning",
+      "includeInVersionFailureRate": false
+    }
   },
   "offline": {
     "profiles": {

@@ -83,15 +83,23 @@ A–D 在独立无外网 Worker 中运行官方 run --standalone，Unix 转发�
 |E|成功交付|733.376|46 / 46|2259319 / 20970|39 / 46|1|缺采样|
 |E2|成功交付|545.985|50 / 50|2634882 / 16595|42 / 50|0|缺采样|
 |F|取消|39.504|无回执|未知|未观察到|未知|缺采样|
-|F2|失败|1237.926|82 / 81|6985002 / 38262|46 / 80|36|9.8% / 432.5|
-|F3|失败|932.390|82 / 81|5824382 / 23808|78 / 79|2|18.7% / 421.0|
+|F2|用户终止（系统 FAILED）|1237.926|82 / 81|6985002 / 38262|46 / 80|36|9.8% / 432.5|
+|F3|用户终止（系统 FAILED）|932.390|82 / 81|5824382 / 23808|78 / 79|2|18.7% / 421.0|
 
-E 两次交付、两次均未通过业务校验。F 含切换期取消为 0/3，信任就绪后交付 0/2。E、E2、F2、F3 各自匹配全部三个原始快照文件。动态分析指南摘要在 F2、F3 间有差异。F3 启动时 F2 尚未退出，按容器名分开统计采样，模型服务可能存在资源竞争。缺少相同负载下的独立重复实验，无法判定性能无退化。
+E 两次交付、两次均未通过业务校验。F 首次因部署重启中断。F2、F3 经用户确认均为主动终止，计入中断与资源消耗，排除出自然完成成功率及版本失败率计算。F 组没有可判分的完整样本，无法比较两版本的业务成功率。E、E2、F2、F3 各自匹配全部三个原始快照文件。动态分析指南摘要在 F2、F3 间有差异。F3 启动时 F2 尚未退出，按容器名分开统计采样，模型服务可能存在资源竞争。缺少相同负载下的独立重复实验，无法判定性能无退化。
 
 - C 的重复含 261 次 websearch 和 40 次 shell，D 有 18 次同参 websearch。F2 的 36 次重复包括 read 1、分析查询 6、Python 24、报告生成 5。最长同参连续序列为 5。F3 有 50 次分析查询，只有一次同参重复，另有一次重复读取。不能把重复请求都算作实际重算。
 - F2 第 397 号反馈显示报告章节使用 rowsFile，要求注册的 tableRef。参见 deploy/docker/python-runtime/analysis-sdk/src/analysis_sdk/report_spec.py 第 127、260 行及 dashboard.py 第 164 行，两种组件的输入契约不同。第 384、391 号反馈明确标示同一脚本曾执行成功，本次未执行，见 cline-agent-server/src/opencode-python.mjs 第 481 行。F3 取消前没有发起报告生成，不能将两次取消都归因于报告校验。
-- 两次各有四个任务节点，模型调用分布均为 4、4、5、69。末次分析请求按原生时间分别在 14:18:41.831 与 14:30:44.797 开始。API 记录 CANCELLATION_REQUESTED 的时间为 14:18:51.544 与 14:30:45.679。模型失败终态在 14:18:54.140 与 14:30:47.177。两次 enterprise_token_charge 各有 81 条 SETTLED 与 1 条 UNKNOWN，汇总未把未知用量当作已结算。两次最终均为 Native analysis cancelled，最后一个节点的 stopReason 为 CANCEL_REQUESTED。DurableCodingTaskService.requestNativeModelBudgetStop 使用 BUDGET_EXCEEDED。现有记录没有证明预算耗尽、人工取消或上游拒绝。需要关联取消入口审计与请求来源后才能确定触发方。
+- 两次各有四个任务节点，模型调用分布均为 4、4、5、69。末次分析请求按原生时间分别在 14:18:41.831 与 14:30:44.797 开始。API 记录 CANCELLATION_REQUESTED 的时间为 14:18:51.544 与 14:30:45.679。模型失败终态在 14:18:54.140 与 14:30:47.177。两次 enterprise_token_charge 各有 81 条 SETTLED 与 1 条 UNKNOWN，汇总未把未知用量当作已结算。两次最终均为 Native analysis cancelled，最后一个节点的 stopReason 为 CANCEL_REQUESTED。DurableCodingTaskService.requestNativeModelBudgetStop 使用 BUDGET_EXCEEDED。用户确认在观察到反复查询同一业务语义后主动终止两次任务。相同的请求序号不能说明调用存在固定上限。取消不归因于 OpenCode 版本、预算或网关。
 - F2 取消期间有 Stopped Native artifact unavailable 和 Temporal 不可重试 CodingContractException。NativeAnalysisActivityImpl 第 30 行把多种异常合并处理。NativeAnalysisBridge 第 855 行将已终止的取消任务转成异常。未获得可以判定越权的具体错误码。两次都没有可验收的最终报告。保留原授权、预算、工具和 SDK 校验。
+
+## 业务语义澄清机制（用户复核）
+
+用户观察到模型在业务定义不明确时反复改写 SQL，未标记未知或待补充，也未在页面请求澄清。参数摘要只测完全重复，不能量化同义改写。此项归入平台分析机制，独立于升级判定。
+
+原始请求 openCodeQuestions 为 true。AgentChatModeHandler 传递该标记，NativeAnalysisBridge 还要求有效会话、OpenCode 和非绑定程序。opencode-worker.mjs 按授权开放 question，ChatMessageList.js 提交答复。F2、F3 均未记录 question 工具调用，无法据此证明原生工具已在该轮可用，也没有证据判定前端丢失了问题。coding-agent-node/skills/analysis-core/SKILL.md 已要求不猜测字段含义、暂停受影响部分并按需询问，但对重复查询的复核主要针对相同查询。
+
+后续独立验证应以业务问题和证据是否变化为准。若缺少定义且现有数据不能回答，将受影响指标标为“未知（待补充）”，说明缺少的定义及影响。关键口径通过已授权的原生 question 请用户确认，保留已验证结果，回复后仅继续相关分析。无交互能力时在报告列出待补充项，继续可独立完成的部分。用等价 SQL 改写、正常分页、独立复算和新增证据分别验证，避免以固定次数限制正常探索。本次实验未验证该闭环。
 
 ## 回滚实测与剩余风险
 
